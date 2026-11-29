@@ -397,23 +397,12 @@ def test_pi_sync_invokes_canonical_and_surfaces_failures(fleet_dir, monkeypatch)
     assert raised.exit_code != 0 and "Pi sync failed: boom" in raised.output
 
 
-def test_pi_channel_and_integration_attach_reject_before_metadata_write(
+def test_pi_integration_attach_reject_before_metadata_write(
     fleet_dir, monkeypatch
 ):
+    # #1076: `clawctl agent channel` was removed — channel integrations
+    # are integration types routed through `clawctl agent integration`.
     add_pi(fleet_dir)
-    monkeypatch.setattr(
-        "clawrium.cli.clawctl.agent.channel._safe_get_channel", lambda _name: {}
-    )
-    monkeypatch.setattr("clawrium.cli.clawctl.agent.channel.add_agent_channel", boom)
-    channel = runner.invoke(
-        app, ["agent", "channel", "attach", "discord", "--agent", "pi-test"]
-    )
-    assert channel.exit_code != 0 and "unavailable" in channel.output
-    monkeypatch.setattr("clawrium.cli.clawctl.agent.channel.remove_agent_channel", boom)
-    channel_detach = runner.invoke(
-        app, ["agent", "channel", "detach", "discord", "--agent", "pi-test"]
-    )
-    assert channel_detach.exit_code != 0 and "unavailable" in channel_detach.output
 
     monkeypatch.setattr(
         "clawrium.cli.clawctl.agent.integration._safe_get_integration",

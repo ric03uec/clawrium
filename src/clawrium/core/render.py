@@ -36,7 +36,6 @@ __all__ = [
     "ProviderInputs",
     "AttachedProviderInputs",
     "HermesProviderBundle",
-    "ChannelInputs",
     "IntegrationInputs",
     "APIServerInputs",
     "GatewayInputs",
@@ -226,33 +225,6 @@ class IntegrationInputs:
     config: tuple[tuple[str, object], ...] = ()
 
 
-@dataclass(frozen=True)
-class ChannelInputs:
-    """Deprecated: stub retained for test-source backwards compatibility.
-
-    Channel storage was removed in #1076. The real render path reads
-    discord / slack as integration types (see
-    `core/channels.py:render_discord_channels`). This stub lets legacy
-    `tests/core/test_render.py` fixtures still construct a value — any
-    test that threads one through `RenderInputs.channels` will see an
-    empty render output since every renderer now ignores that field.
-    Remove after test_render.py is rewritten to the integration-based
-    channel contract.
-    """
-
-    name: str = ""
-    type: str = ""
-    bot_token: str = ""
-    app_token: str = ""
-    allowed_users: tuple[str, ...] = ()
-    allowed_guilds: tuple[str, ...] = ()
-    allowed_channels: tuple[str, ...] = ()
-    require_mention: bool = True
-    allow_all_users: bool = False
-    stream_mode: str = ""
-    home_channel: str = ""
-    home_channel_name: str = ""
-    home_channel_thread_id: str = ""
 
 
 @dataclass(frozen=True)
@@ -279,11 +251,6 @@ class RenderInputs:
     agent_name: str
     agent_type: str
     provider: ProviderInputs
-    # Deprecated: channels storage was removed in #1076. The field is
-    # retained for test_render.py backwards compatibility and is
-    # ignored by every renderer — channel integrations flow through
-    # `integrations` instead. Remove after test_render.py rewrite.
-    channels: tuple[ChannelInputs, ...] = ()
     integrations: tuple[IntegrationInputs, ...] = ()
     api_server: APIServerInputs | None = None
     gateway: GatewayInputs | None = None

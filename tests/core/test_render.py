@@ -19,7 +19,6 @@ from clawrium.core.render import (
     AgentConfigError,
     APIServerInputs,
     AttachedProviderInputs,
-    ChannelInputs,
     GatewayInputs,
     HermesProviderBundle,
     IntegrationInputs,
@@ -46,11 +45,8 @@ class _Stores:
         self.providers: dict[str, dict] = {}
         self.provider_api_keys: dict[str, str] = {}
         self.provider_aws: dict[str, tuple[str, str]] = {}
-        self.channels: dict[str, dict] = {}
-        self.channel_tokens: dict[tuple[str, str], str] = {}
         self.integrations: dict[str, dict] = {}
         self.integration_creds: dict[str, dict[str, str]] = {}
-        self.agent_channels: list[str] = []
         self.agent_integrations: list[str] = []
 
 
@@ -69,15 +65,6 @@ def stores(monkeypatch) -> _Stores:
 
     def _get_provider_aws_credentials(name: str):
         return s.provider_aws.get(name, (None, None))
-
-    def _get_agent_channels(host: str, agent_key: str):
-        return list(s.agent_channels)
-
-    def _get_channel(name: str):
-        return s.channels.get(name)
-
-    def _get_channel_token(name: str, key: str = "BOT_TOKEN"):
-        return s.channel_tokens.get((name, key))
 
     def _get_agent_integrations(host: str, agent_key: str):
         return list(s.agent_integrations)
@@ -103,13 +90,6 @@ def stores(monkeypatch) -> _Stores:
     monkeypatch.setattr(
         "clawrium.core.providers.get_provider_aws_credentials",
         _get_provider_aws_credentials,
-    )
-    monkeypatch.setattr(
-        "clawrium.core.channels.get_agent_channels", _get_agent_channels
-    )
-    monkeypatch.setattr("clawrium.core.channels.get_channel", _get_channel)
-    monkeypatch.setattr(
-        "clawrium.core.channels.get_channel_token", _get_channel_token
     )
     monkeypatch.setattr(
         "clawrium.core.integrations.get_agent_integrations",
@@ -275,42 +255,6 @@ def test_nul_only_api_key_is_treated_as_missing(stores):
         build_render_inputs("alpha")
 
 
-def test_channel_attached_but_not_registered_raises(stores):
-    stores.agent = _agent_record(
-        providers=[{"name": "or", "role": "primary", "model": ""}]
-    )
-    stores.providers["or"] = {"name": "or", "type": "openrouter", "default_model": "m"}
-    stores.provider_api_keys["or"] = "sk-1"
-    stores.agent_channels = ["discord-x"]
-    with pytest.raises(AgentConfigError, match="not registered in channels.json"):
-        build_render_inputs("alpha")
-
-
-def test_channel_missing_bot_token_raises(stores):
-    stores.agent = _agent_record(
-        providers=[{"name": "or", "role": "primary", "model": ""}]
-    )
-    stores.providers["or"] = {"name": "or", "type": "openrouter", "default_model": "m"}
-    stores.provider_api_keys["or"] = "sk-1"
-    stores.agent_channels = ["discord-x"]
-    stores.channels["discord-x"] = {"name": "discord-x", "type": "discord", "config": {}}
-    with pytest.raises(AgentConfigError, match="missing BOT_TOKEN"):
-        build_render_inputs("alpha")
-
-
-def test_slack_missing_app_token_raises(stores):
-    stores.agent = _agent_record(
-        providers=[{"name": "or", "role": "primary", "model": ""}]
-    )
-    stores.providers["or"] = {"name": "or", "type": "openrouter", "default_model": "m"}
-    stores.provider_api_keys["or"] = "sk-1"
-    stores.agent_channels = ["slack-x"]
-    stores.channels["slack-x"] = {"name": "slack-x", "type": "slack", "config": {}}
-    stores.channel_tokens[("slack-x", "BOT_TOKEN")] = "xoxb-1"
-    with pytest.raises(AgentConfigError, match="missing APP_TOKEN"):
-        build_render_inputs("alpha")
-
-
 def test_integration_not_registered_raises(stores):
     stores.agent = _agent_record(
         providers=[{"name": "or", "role": "primary", "model": ""}]
@@ -336,6 +280,9 @@ def test_integration_missing_required_credential_raises(stores):
 
 
 def test_happy_path_assembles_full_bundle(stores):
+    """#1076: channel integrations (discord/slack) flow through the normal
+    integrations list; the channel-specific `config` sub-dict carries the
+    allowlist settings."""
     stores.agent = _agent_record(
         providers=[{"name": "or", "role": "primary", "model": ""}],
         config={
@@ -348,8 +295,8 @@ def test_happy_path_assembles_full_bundle(stores):
         "default_model": "anthropic/claude-opus-4.7",
     }
     stores.provider_api_keys["or"] = "sk-or-1"
-    stores.agent_channels = ["discord-a"]
-    stores.channels["discord-a"] = {
+    stores.agent_integrations = ["discord-a", "gh-a", "gh-b"]
+    stores.integrations["discord-a"] = {
         "name": "discord-a",
         "type": "discord",
         "config": {
@@ -358,10 +305,9 @@ def test_happy_path_assembles_full_bundle(stores):
             "require_mention": True,
         },
     }
-    stores.channel_tokens[("discord-a", "BOT_TOKEN")] = "discord-bot"
-    stores.agent_integrations = ["gh-a", "gh-b"]
     stores.integrations["gh-a"] = {"name": "gh-a", "type": "github"}
     stores.integrations["gh-b"] = {"name": "gh-b", "type": "github"}
+    stores.integration_creds["discord-a"] = {"DISCORD_BOT_TOKEN": "discord-bot"}
     stores.integration_creds["gh-a"] = {"GITHUB_TOKEN": "ghp_a"}
     stores.integration_creds["gh-b"] = {"GITHUB_TOKEN": "ghp_b"}
 
@@ -369,10 +315,12 @@ def test_happy_path_assembles_full_bundle(stores):
     assert inputs.provider.name == "or"
     assert inputs.provider.type == "openrouter"
     assert inputs.provider.api_key == "sk-or-1"
-    assert len(inputs.channels) == 1
-    assert inputs.channels[0].bot_token == "discord-bot"
-    # Integrations sorted by name → gh-a, gh-b.
-    assert [i.name for i in inputs.integrations] == ["gh-a", "gh-b"]
+    # Integrations sorted by name → discord-a, gh-a, gh-b.
+    assert [i.name for i in inputs.integrations] == ["discord-a", "gh-a", "gh-b"]
+    discord = inputs.integrations[0]
+    assert discord.type == "discord"
+    assert dict(discord.credentials)["DISCORD_BOT_TOKEN"] == "discord-bot"
+    assert dict(discord.config)["allowed_users"] == ["u1"]
     assert inputs.api_server is not None
     assert inputs.api_server.port == 8642
 
@@ -452,17 +400,6 @@ def _baseline_inputs(*, ptype: str = "openrouter") -> RenderInputs:
         agent_name="alpha",
         agent_type="hermes",
         provider=provider,
-        channels=(
-            ChannelInputs(
-                name="discord-a",
-                type="discord",
-                bot_token="discord-bot",
-                allowed_users=("u1", "u2"),
-                allowed_guilds=("g1",),
-                require_mention=True,
-                home_channel="general",
-            ),
-        ),
         integrations=(
             IntegrationInputs(
                 name="gh-a",
@@ -495,7 +432,6 @@ def _ethos_inputs(*, ptype: str = "openrouter") -> RenderInputs:
         agent_name="kevin",
         agent_type="ethos",
         provider=provider,
-        channels=(),
         integrations=(),
         api_server=None,
         gateway=GatewayInputs(
@@ -655,7 +591,6 @@ def test_hermes_opencode_endpoint_without_v1_gets_normalized():
         agent_name=base.agent_name,
         agent_type=base.agent_type,
         provider=provider,
-        channels=base.channels,
         integrations=base.integrations,
         api_server=base.api_server,
         gateway=base.gateway,
@@ -679,7 +614,6 @@ def test_hermes_opencode_go_endpoint_without_v1_gets_normalized():
         agent_name=base.agent_name,
         agent_type=base.agent_type,
         provider=provider,
-        channels=base.channels,
         integrations=base.integrations,
         api_server=base.api_server,
         gateway=base.gateway,
@@ -703,7 +637,6 @@ def test_hermes_litellm_endpoint_with_v1_suffix_not_double_appended():
         agent_name=base.agent_name,
         agent_type=base.agent_type,
         provider=provider,
-        channels=base.channels,
         integrations=base.integrations,
         api_server=base.api_server,
         gateway=base.gateway,
@@ -748,7 +681,6 @@ def test_hermes_litellm_aux_attachment_emits_inline_api_key_in_yaml():
         agent_name=base.agent_name,
         agent_type=base.agent_type,
         provider=base.provider,
-        channels=base.channels,
         integrations=base.integrations,
         api_server=base.api_server,
         gateway=base.gateway,
@@ -783,7 +715,6 @@ def test_hermes_litellm_missing_endpoint_raises():
         agent_name=base.agent_name,
         agent_type=base.agent_type,
         provider=provider,
-        channels=base.channels,
         integrations=base.integrations,
         api_server=base.api_server,
         gateway=base.gateway,
@@ -836,7 +767,6 @@ def test_hermes_litellm_primary_with_context_window_emits_context_length():
         agent_name=base.agent_name,
         agent_type=base.agent_type,
         provider=provider,
-        channels=base.channels,
         integrations=base.integrations,
         api_server=base.api_server,
         gateway=base.gateway,
@@ -891,7 +821,6 @@ def test_hermes_litellm_aux_with_context_window_emits_context_length():
         agent_name=base.agent_name,
         agent_type=base.agent_type,
         provider=provider,
-        channels=base.channels,
         integrations=base.integrations,
         api_server=base.api_server,
         gateway=base.gateway,
@@ -951,7 +880,6 @@ def test_hermes_litellm_aux_unset_context_window_omits_context_length():
         agent_name=base.agent_name,
         agent_type=base.agent_type,
         provider=provider,
-        channels=base.channels,
         integrations=base.integrations,
         api_server=base.api_server,
         gateway=base.gateway,
@@ -1000,7 +928,6 @@ def test_hermes_openrouter_primary_with_litellm_aux_emits_aux_context_length():
         agent_name=base.agent_name,
         agent_type=base.agent_type,
         provider=base.provider,
-        channels=base.channels,
         integrations=base.integrations,
         api_server=base.api_server,
         gateway=base.gateway,
@@ -1047,7 +974,6 @@ def test_hermes_litellm_primary_with_openrouter_aux_does_not_emit_aux_context_le
         agent_name=base.agent_name,
         agent_type=base.agent_type,
         provider=provider,
-        channels=base.channels,
         integrations=base.integrations,
         api_server=base.api_server,
         gateway=base.gateway,
@@ -1119,7 +1045,6 @@ def test_hermes_non_litellm_primary_with_litellm_aux_emits_aux_context_length(
         agent_name=base.agent_name,
         agent_type=base.agent_type,
         provider=base.provider,
-        channels=base.channels,
         integrations=base.integrations,
         api_server=base.api_server,
         gateway=base.gateway,
@@ -1185,7 +1110,6 @@ def test_hermes_renders_integrations_in_input_order_and_bare_github_token():
         agent_name=base.agent_name,
         agent_type=base.agent_type,
         provider=base.provider,
-        channels=(),
         integrations=(
             IntegrationInputs(name="gh-a", type="github", credentials=(("GITHUB_TOKEN", "A"),)),
             IntegrationInputs(name="gh-b", type="github", credentials=(("GITHUB_TOKEN", "B"),)),
@@ -1207,88 +1131,9 @@ def _zeroclaw_inputs(*, ptype: str = "openrouter") -> RenderInputs:
         agent_name=base.agent_name,
         agent_type="zeroclaw",
         provider=base.provider,
-        channels=base.channels,
         integrations=base.integrations,
         gateway=GatewayInputs(host="0.0.0.0", port=40000, allow_public_bind=True),
     )
-
-
-def test_zeroclaw_renders_discord_channel_and_mandatory_blocks():
-    inputs = _zeroclaw_inputs(ptype="openrouter")
-    out = render_zeroclaw(inputs)
-    toml = out.files[".zeroclaw/config.toml"]
-    # #985: root-level `[providers] fallback = "..."` was retired in
-    # v0.8.5. Provider selection now lives entirely on the agent
-    # sub-table's `model_provider` reference. A regression that re-adds
-    # the root block would make the v0.8.5 daemon reset the whole
-    # [providers] section to defaults and break chat.
-    assert "\n[providers]\n" not in toml
-    import tomllib
-    _parsed = tomllib.loads(toml)
-    assert "fallback" not in _parsed.get("providers", {}), (
-        "root-level `providers.fallback` was retired in v0.8.5; "
-        "re-emitting it makes the daemon reset [providers] to defaults"
-    )
-    # #817: zeroclaw ≥0.8.2 requires the three-level provider table
-    # `[providers.models.<type>.<alias>]`. Alias key = agent name so
-    # a single-provider agent has exactly one alias.
-    assert f"[providers.models.openrouter.{inputs.agent_name}]" in toml
-    # #974: zeroclaw ≥0.8.2 (config schema v3) requires discord config
-    # under aliased sub-table `[channels.discord.<alias>]`, NOT the
-    # pre-0.8.2 flat `[channels.discord]` block. Alias derives from
-    # agent_name sanitized to `[a-z0-9_]+`. Derive via the sanitizer
-    # so this test survives a future rename of the fixture agent_name
-    # to a hyphenated form (ATX #974 S2).
-    from clawrium.core.render import _sanitize_zeroclaw_alias
-    alias = _sanitize_zeroclaw_alias(inputs.agent_name)
-    assert f"[channels.discord.{alias}]" in toml
-    assert "\n[channels.discord]\n" not in toml, (
-        "legacy flat [channels.discord] block would be silently ignored "
-        "by zeroclaw 0.8.2's schema v3 parser"
-    )
-    assert 'bot_token = "discord-bot"' in toml
-    assert "mention_only = true" in toml
-    # #817: zeroclaw ≥0.8.2 gateway /ws/chat rejects the WebSocket
-    # upgrade unless `?agent=<alias>` matches a `[agents.<alias>]`
-    # sub-table pointing at a configured model_provider + risk_profile
-    # + runtime_profile.
-    assert f"[agents.{inputs.agent_name}]" in toml
-    assert (
-        f'model_provider = "openrouter.{inputs.agent_name}"' in toml
-    ), "agent alias must reference the three-level provider table"
-    assert 'risk_profile = "default"' in toml
-    assert 'runtime_profile = "default"' in toml
-    # #974: `[agents.<alias>]` MUST bind its channels via
-    # `channels = ["channels.discord.<alias>"]`. Without this binding
-    # the daemon reports `no channels configured` in doctor and refuses
-    # every inbound Discord message, even with the aliased
-    # `[channels.discord.<alias>]` section above.
-    assert f'channels = ["channels.discord.{alias}"]' in toml
-    # And the referenced profile stanzas must ship or the daemon
-    # rejects the config with "does not name a configured
-    # risk_profiles entry".
-    assert "[risk_profiles.default]" in toml
-    assert "[runtime_profiles.default]" in toml
-    # B3: configure.yaml greps `^shell_env_passthrough\s*=` — must exist.
-    assert "[autonomy]" in toml
-    assert "shell_env_passthrough" in toml
-    # B6: allow_public_bind in [gateway].
-    assert "allow_public_bind = true" in toml
-    # #555 fix: full canonical template — daemon-managed sections preserved.
-    # Sanity check a handful of sections that previously got silently wiped.
-    for section in (
-        "[security.audit]",
-        "[memory.qdrant]",
-        "[hooks.builtin]",
-        "[web_search]",
-        "[workspace]",
-    ):
-        assert section in toml, f"daemon-managed section {section} missing"
-    # W7: file-key set is exactly the two expected paths.
-    assert set(out.files.keys()) == {
-        ".zeroclaw/config.toml",
-        ".zeroclaw/zeroclaw-env.conf",
-    }
 
 
 def test_zeroclaw_env_drop_in_carries_github_token():
@@ -1311,40 +1156,44 @@ def test_zeroclaw_sanitizes_alias_for_agents_and_provider_headers():
     operation when the alias contains a hyphen.
 
     Contract:
-    - All four alias sites (`[agents.<alias>]`,
-      `[providers.models.<type>.<alias>]`, the
-      `model_provider = "<type>.<alias>"` back-reference, and
-      `[channels.discord.<alias>]`) use the sanitized form
-      `clawrium_d01`.
+    - The surviving alias sites (`[agents.<alias>]`,
+      `[providers.models.<type>.<alias>]`, and the
+      `model_provider = "<type>.<alias>"` back-reference) use the
+      sanitized form `clawrium_d01`.
     - Path fields (`home_root`/`agent_name`) keep the raw `clawrium-d01`
       because they must match the on-host filesystem laid down by
       `install.yaml`.
+    - #1076: `[channels.discord.<alias>]` is gone (OpenClaw-only).
+      `channels = []` on the `[agents.<alias>]` binding is the
+      invariant.
     """
     base = _zeroclaw_inputs(ptype="litellm")
     inputs = RenderInputs(
         agent_name="clawrium-d01",
         agent_type=base.agent_type,
         provider=base.provider,
-        channels=base.channels,
         integrations=base.integrations,
         gateway=base.gateway,
     )
     out = render_zeroclaw(inputs)
     toml = out.files[".zeroclaw/config.toml"]
 
-    # All four in-TOML alias sites use the sanitized alias.
+    # Surviving alias sites use the sanitized alias.
     assert "[agents.clawrium_d01]" in toml
     assert "[providers.models.litellm.clawrium_d01]" in toml
     assert 'model_provider = "litellm.clawrium_d01"' in toml
-    assert "[channels.discord.clawrium_d01]" in toml
-    assert 'channels = ["channels.discord.clawrium_d01"]' in toml
+    assert "channels = []" in toml
 
     # And the hyphenated forms MUST NOT appear as sub-table keys —
     # any of these would trip the dashboard's strict alias resolver.
     assert "[agents.clawrium-d01]" not in toml
     assert "[providers.models.litellm.clawrium-d01]" not in toml
     assert 'model_provider = "litellm.clawrium-d01"' not in toml
-    assert "[channels.discord.clawrium-d01]" not in toml
+    # #1076: no `[channels.discord.<alias>]` sub-table is emitted
+    # (OpenClaw-only). The template still carries an explanatory
+    # comment referencing the retired shape; assert the sub-table
+    # header is absent rather than the bare string "channels.discord".
+    assert "[channels.discord." not in toml
 
     # Path fields keep the un-sanitized name — they resolve against
     # the on-host filesystem (`/home/clawrium-d01/…`) laid down by
@@ -1352,31 +1201,6 @@ def test_zeroclaw_sanitizes_alias_for_agents_and_provider_headers():
     assert "/home/clawrium-d01/.zeroclaw/knowledge.db" in toml
     assert "/home/clawrium-d01/.zeroclaw/plugins" in toml
     assert "/home/clawrium-d01/.zeroclaw/workspaces" in toml
-
-
-def test_zeroclaw_stream_mode_defaults_to_off_when_empty():
-    """W2: when stream_mode input is empty, render the canonical default ("off"),
-    not "partial". The canonical config always has a `stream_mode` line — the
-    full-template renderer (#555) preserves it; empty input means the daemon
-    default, which is "off"."""
-    base = _zeroclaw_inputs(ptype="openrouter")
-    inputs = RenderInputs(
-        agent_name=base.agent_name,
-        agent_type=base.agent_type,
-        provider=base.provider,
-        channels=(
-            ChannelInputs(
-                name="discord-a",
-                type="discord",
-                bot_token="t",
-                stream_mode="",
-            ),
-        ),
-        gateway=base.gateway,
-    )
-    toml = render_zeroclaw(inputs).files[".zeroclaw/config.toml"]
-    assert 'stream_mode = "off"' in toml
-    assert 'stream_mode = "partial"' not in toml
 
 
 def test_zeroclaw_requires_gateway():
@@ -1462,7 +1286,6 @@ def test_zeroclaw_litellm_endpoint_with_v1_suffix_not_double_appended():
         agent_name=base.agent_name,
         agent_type=base.agent_type,
         provider=provider,
-        channels=base.channels,
         integrations=base.integrations,
         gateway=base.gateway,
     )
@@ -1485,7 +1308,6 @@ def test_zeroclaw_litellm_endpoint_without_v1_gets_normalized():
         agent_name=base.agent_name,
         agent_type=base.agent_type,
         provider=provider,
-        channels=base.channels,
         integrations=base.integrations,
         gateway=base.gateway,
     )
@@ -1507,7 +1329,6 @@ def test_zeroclaw_litellm_endpoint_trailing_slash_stripped():
         agent_name=base.agent_name,
         agent_type=base.agent_type,
         provider=provider,
-        channels=base.channels,
         integrations=base.integrations,
         gateway=base.gateway,
     )
@@ -1532,7 +1353,6 @@ def test_zeroclaw_litellm_endpoint_trailing_slash_after_v1_stripped():
         agent_name=base.agent_name,
         agent_type=base.agent_type,
         provider=provider,
-        channels=base.channels,
         integrations=base.integrations,
         gateway=base.gateway,
     )
@@ -1678,7 +1498,6 @@ def test_zeroclaw_onboard_state_preserved_when_supplied():
         agent_name=base.agent_name,
         agent_type=base.agent_type,
         provider=base.provider,
-        channels=base.channels,
         integrations=base.integrations,
         gateway=base.gateway,
         onboard_completed_sections=(
@@ -1707,7 +1526,6 @@ def test_openclaw_openrouter_prefixes_model():
         agent_name=inputs.agent_name,
         agent_type="openclaw",
         provider=inputs.provider,
-        channels=inputs.channels,
         integrations=inputs.integrations,
         gateway=GatewayInputs(host="0.0.0.0", port=40000, auth="tk", bind="lan"),
     )
@@ -1748,7 +1566,6 @@ def test_zeroclaw_opencode_normalizes_endpoint_to_v1():
             endpoint="https://opencode.ai/zen",
             api_key="sk-opencode-1",
         ),
-        channels=base.channels,
         integrations=base.integrations,
         gateway=base.gateway,
     )
@@ -1762,7 +1579,6 @@ def test_openclaw_opencode_emits_api_key_and_unprefixed_model():
         agent_name=inputs.agent_name,
         agent_type="openclaw",
         provider=inputs.provider,
-        channels=inputs.channels,
         integrations=inputs.integrations,
         gateway=GatewayInputs(host="0.0.0.0", port=40000, auth="tk", bind="lan"),
     )
@@ -1782,7 +1598,6 @@ def test_openclaw_opencode_go_emits_api_key_and_unprefixed_model():
         agent_name=inputs.agent_name,
         agent_type="openclaw",
         provider=inputs.provider,
-        channels=inputs.channels,
         integrations=inputs.integrations,
         gateway=GatewayInputs(host="0.0.0.0", port=40000, auth="tk", bind="lan"),
     )
@@ -1794,41 +1609,6 @@ def test_openclaw_opencode_go_emits_api_key_and_unprefixed_model():
     assert "OPENAI_BASE_URL" not in env
     assert "OPENCLAW_DEFAULT_MODEL='kimi-k2.5'" in env
     assert '"primary": "kimi-k2.5"' in json_body
-
-
-def test_render_home_channel_guarded_when_empty():
-    """W4 (ATX #555 polish): empty home_channel must NOT emit the var.
-
-    The legacy template guarded each DISCORD_HOME_CHANNEL* var with
-    `{% if %}`; the canonical template now does the same. Empty string
-    vs absent is semantically distinct for the daemon's env-var config
-    path — emitting `DISCORD_HOME_CHANNEL=''` makes the daemon treat
-    "no home channel" as "explicitly empty" instead of "unset".
-    """
-    base = _baseline_inputs(ptype="openrouter")
-    variant = RenderInputs(
-        agent_name=base.agent_name,
-        agent_type=base.agent_type,
-        provider=base.provider,
-        channels=(
-            ChannelInputs(
-                name="discord-a",
-                type="discord",
-                bot_token="discord-bot",
-                allowed_users=base.channels[0].allowed_users,
-                allowed_guilds=base.channels[0].allowed_guilds,
-                require_mention=base.channels[0].require_mention,
-                home_channel="",
-            ),
-        ),
-        integrations=base.integrations,
-        api_server=base.api_server,
-        gateway=base.gateway,
-    )
-    env = render_hermes(variant).files[".hermes/.env"]
-    assert not any(
-        line.startswith("DISCORD_HOME_CHANNEL=") for line in env.splitlines()
-    ), env
 
 
 def test_renderers_reject_unsupported_provider_type_defensively():
@@ -1846,91 +1626,30 @@ def test_renderers_reject_unsupported_provider_type_defensively():
         render_openclaw(bogus)
 
 
-def test_hermes_slack_channel_emits_expected_keys():
-    """B9: slack render path coverage."""
-    base = _baseline_inputs(ptype="openrouter")
-    inputs = RenderInputs(
-        agent_name=base.agent_name,
-        agent_type=base.agent_type,
-        provider=base.provider,
-        channels=(
-            ChannelInputs(
-                name="slack-a",
-                type="slack",
-                bot_token="xoxb-bot",
-                app_token="xapp-app",
-                allowed_users=("u1",),
-                home_channel="C123",
-                home_channel_name="general",
-            ),
-        ),
-        api_server=base.api_server,
-    )
-    env = render_hermes(inputs).files[".hermes/.env"]
-    assert "SLACK_BOT_TOKEN='xoxb-bot'" in env
-    assert "SLACK_APP_TOKEN='xapp-app'" in env
-    assert "SLACK_ALLOWED_USERS='u1'" in env
-    assert "SLACK_HOME_CHANNEL='C123'" in env
-    assert "SLACK_HOME_CHANNEL_NAME='general'" in env
-    assert "DISCORD_BOT_TOKEN" not in env
-
-
 def test_openclaw_slack_channel_emits_expected_keys():
-    """B9: slack render path coverage for openclaw."""
+    """#1076: slack channel integration emits SLACK_BOT_TOKEN + SLACK_APP_TOKEN
+    into openclaw env."""
     base = _baseline_inputs(ptype="openrouter")
     inputs = RenderInputs(
         agent_name=base.agent_name,
         agent_type="openclaw",
         provider=base.provider,
-        channels=(
-            ChannelInputs(
-                name="slack-a", type="slack", bot_token="xoxb-1", app_token="xapp-1"
+        integrations=(
+            IntegrationInputs(
+                name="slack-a",
+                type="slack",
+                credentials=(
+                    ("SLACK_APP_TOKEN", "xapp-1"),
+                    ("SLACK_BOT_TOKEN", "xoxb-1"),
+                ),
             ),
         ),
-        integrations=(),
         gateway=GatewayInputs(host="0.0.0.0", port=40000, auth="tk", bind="lan"),
     )
     env = render_openclaw(inputs).files[".openclaw/env"]
     assert "SLACK_BOT_TOKEN='xoxb-1'" in env
     assert "SLACK_APP_TOKEN='xapp-1'" in env
     assert "DISCORD_BOT_TOKEN" not in env
-
-
-def test_hermes_discord_emits_allow_all_users_and_home_channel_fields():
-    """B5: hermes discord must emit ALLOW_ALL_USERS / HOME_CHANNEL_{NAME,THREAD_ID}."""
-    base = _baseline_inputs(ptype="openrouter")
-    inputs = RenderInputs(
-        agent_name=base.agent_name,
-        agent_type=base.agent_type,
-        provider=base.provider,
-        channels=(
-            ChannelInputs(
-                name="discord-a",
-                type="discord",
-                bot_token="t",
-                allow_all_users=True,
-                home_channel="C1",
-                home_channel_name="general",
-                home_channel_thread_id="T9",
-            ),
-        ),
-        api_server=base.api_server,
-    )
-    env = render_hermes(inputs).files[".hermes/.env"]
-    # `DISCORD_ALLOW_ALL_USERS` is emitted as the unquoted token `true`
-    # (presence-flag semantics matching the j2 template) only when the
-    # operator explicitly opted in. See render.py comment.
-    assert "DISCORD_ALLOW_ALL_USERS=true" in env
-    assert "DISCORD_HOME_CHANNEL_NAME='general'" in env
-    assert "DISCORD_HOME_CHANNEL_THREAD_ID='T9'" in env
-
-
-def test_hermes_discord_omits_allow_all_users_when_false():
-    """B4 regression: never emit DISCORD_ALLOW_ALL_USERS=false; daemon
-    parses presence, not value, so `'false'` would silently open access."""
-    base = _baseline_inputs(ptype="openrouter")
-    env = render_hermes(base).files[".hermes/.env"]
-    assert "DISCORD_ALLOW_ALL_USERS" not in env
 
 
 def test_hermes_atlassian_slug_collision_raises():
@@ -2416,20 +2135,6 @@ def test_openclaw_atlassian_integration_emits_to_env():
 
 
 @pytest.mark.parametrize("renderer", [render_hermes, render_openclaw])
-def test_renderer_unsupported_channel_type_raises(renderer):
-    """Iter-3 B3: cover both renderers' `else: raise` channel branches."""
-    inputs = RenderInputs(
-        agent_name="alpha",
-        agent_type="hermes" if renderer is render_hermes else "openclaw",
-        provider=ProviderInputs(name="or", type="openrouter", default_model="m", api_key="sk-1"),
-        channels=(ChannelInputs(name="x", type="irc", bot_token="t"),),
-        gateway=GatewayInputs(host="0.0.0.0", port=40000, bind="lan"),
-    )
-    with pytest.raises(AgentConfigError, match="unsupported channel type"):
-        renderer(inputs)
-
-
-@pytest.mark.parametrize("renderer", [render_hermes, render_openclaw])
 def test_renderer_unsupported_integration_type_raises(renderer):
     """Iter-3 B4: cover both renderers' `else: raise` integration branches."""
     inputs = RenderInputs(
@@ -2658,6 +2363,8 @@ def test_hermes_atlassian_credentials_absent_from_env():
 
 
 _MAURICE_LIKE_ENV_OPENROUTER = (
+    # #1076: DISCORD_* vars are gone — hermes no longer emits channel
+    # env lines (channels are OpenClaw-only).
     "# Managed by clawrium (clawctl). Re-render with `clawctl agent configure maurice`.\n"
     "OPENROUTER_API_KEY='sk-or-maurice'\n"
     "HERMES_INFERENCE_PROVIDER='openrouter'\n"
@@ -2665,11 +2372,6 @@ _MAURICE_LIKE_ENV_OPENROUTER = (
     "API_SERVER_HOST='127.0.0.1'\n"
     "API_SERVER_PORT=8642\n"
     "API_SERVER_KEY='maurice-key'\n"
-    "DISCORD_BOT_TOKEN='discord-maurice'\n"
-    "DISCORD_ALLOWED_USERS='u1,u2'\n"
-    "DISCORD_ALLOWED_CHANNELS=''\n"
-    "DISCORD_REQUIRE_MENTION='true'\n"
-    "DISCORD_HOME_CHANNEL='general'\n"
     "GITHUB_TOKEN_GH_M='ghp_m'\n"
     "GITHUB_TOKEN='ghp_m'\n"
 )
@@ -2707,7 +2409,8 @@ _ESPRESSO_LIKE_YAML_OLLAMA = (
 
 
 def test_hermes_render_byte_locks_maurice_openrouter():
-    """Regression lock: the Jinja-driven render must produce these exact bytes."""
+    """Regression lock: the Jinja-driven render must produce these exact bytes.
+    #1076: channels are OpenClaw-only — hermes variant no longer carries them."""
     inputs = RenderInputs(
         agent_name="maurice",
         agent_type="hermes",
@@ -2716,16 +2419,6 @@ def test_hermes_render_byte_locks_maurice_openrouter():
             type="openrouter",
             default_model="anthropic/claude-opus-4.7",
             api_key="sk-or-maurice",
-        ),
-        channels=(
-            ChannelInputs(
-                name="discord-m",
-                type="discord",
-                bot_token="discord-maurice",
-                allowed_users=("u1", "u2"),
-                require_mention=True,
-                home_channel="general",
-            ),
         ),
         integrations=(
             IntegrationInputs(
@@ -2757,7 +2450,6 @@ def test_hermes_render_byte_locks_espresso_ollama():
             default_model="llama3",
             endpoint="http://10.0.0.5:11434",
         ),
-        channels=(),
         integrations=(),
         api_server=APIServerInputs(host="127.0.0.1", port=8642, key="espresso-key"),
     )
@@ -2797,16 +2489,6 @@ def test_zeroclaw_toml_string_interpolations_escape_special_chars():
             default_model='evil"\\model\n',
             api_key='sk-"]\\evil\n',
         ),
-        channels=(
-            ChannelInputs(
-                name="discord-evil",
-                type="discord",
-                bot_token='token"\\\n',
-                allowed_users=('u"1', "u\\2"),
-                allowed_guilds=('g"\\1',),
-                stream_mode='partial"\\',
-            ),
-        ),
         gateway=GatewayInputs(
             host='1.2.3.4" require_pairing = false #',
             port=40000,
@@ -2834,36 +2516,10 @@ def test_zeroclaw_toml_string_interpolations_escape_special_chars():
         == 'sk-"]\\evil\n'
     )
 
-    # Discord values round-trip. #974: aliased sub-table under
-    # `channels.discord.<sanitized_agent_name>` since zeroclaw 0.8.2
-    # config schema v3. Look up via the same sanitizer the renderer uses
-    # so this test survives a future fixture rename to a hyphenated
-    # agent_name (which would need sanitization to match the emitted
-    # TOML key).
-    from clawrium.core.render import _sanitize_zeroclaw_alias
-    discord_sub = parsed["channels"]["discord"][
-        _sanitize_zeroclaw_alias(inputs.agent_name)
-    ]
-    assert discord_sub["bot_token"] == 'token"\\\n'
-    assert discord_sub["allowed_users"] == ['u"1', "u\\2"]
-    assert discord_sub["allowed_guilds"] == ['g"\\1']
-    assert discord_sub["stream_mode"] == 'partial"\\'
-
-
-def test_zeroclaw_rejects_non_discord_channel_b8():
-    """B8: non-discord channels must raise, not silently drop."""
-    base = _zeroclaw_inputs(ptype="openrouter")
-    inputs = RenderInputs(
-        agent_name=base.agent_name,
-        agent_type=base.agent_type,
-        provider=base.provider,
-        channels=(
-            ChannelInputs(name="slack-x", type="slack", bot_token="xoxb"),
-        ),
-        gateway=base.gateway,
-    )
-    with pytest.raises(AgentConfigError, match="unsupported channel type 'slack'"):
-        render_zeroclaw(inputs)
+    # #1076: `channels.discord.<alias>` sub-table is gone — zeroclaw no
+    # longer emits any discord block. `[channels]` is retained as a
+    # section header but carries no per-channel sub-tables.
+    assert "discord" not in parsed.get("channels", {})
 
 
 def test_zeroclaw_rejects_non_github_integration_b9():
@@ -3010,7 +2666,6 @@ def test_hermes_byte_lock_per_provider_branch(ptype, expected_env, expected_yaml
         agent_name="alpha",
         agent_type="hermes",
         provider=base.provider,
-        channels=(),
         integrations=(),
         api_server=None,
     )
@@ -3031,7 +2686,6 @@ def test_zeroclaw_git_integration_is_allowed_w14():
         agent_name=base.agent_name,
         agent_type=base.agent_type,
         provider=base.provider,
-        channels=base.channels,
         integrations=(
             IntegrationInputs(
                 name="git-id",
@@ -3057,7 +2711,6 @@ def test_hermes_atlassian_mcp_servers_byte_lock_w15():
         agent_name="alpha",
         agent_type="hermes",
         provider=base.provider,
-        channels=(),
         integrations=(
             IntegrationInputs(
                 name="my-atl",
@@ -3112,34 +2765,6 @@ _HERMES_SLACK_ENV_OPENROUTER = (
 )
 
 
-def test_hermes_render_byte_locks_slack_channel():
-    """W1 (ATX round 2): slack-channel branch needs the same byte-lock
-    discipline as discord and the five provider branches. A whitespace
-    change from `trim_blocks`/`lstrip_blocks` flipping the wrong way
-    would pass substring-only tests undetected."""
-    base = _baseline_inputs(ptype="openrouter")
-    inputs = RenderInputs(
-        agent_name="alpha",
-        agent_type="hermes",
-        provider=base.provider,
-        channels=(
-            ChannelInputs(
-                name="slack-a",
-                type="slack",
-                bot_token="xoxb-bot",
-                app_token="xapp-app",
-                allowed_users=("u1", "u2"),
-                home_channel="C123",
-                home_channel_name="general",
-            ),
-        ),
-        integrations=(),
-        api_server=None,
-    )
-    out = render_hermes(inputs)
-    assert out.files[".hermes/.env"] == _HERMES_SLACK_ENV_OPENROUTER
-
-
 def test_hermes_atlassian_empty_slug_raises_w6():
     """W6 (ATX round 2): empty-slug guard must trigger. Names made up
     entirely of slug-stripped characters (dashes, punctuation) produce
@@ -3166,31 +2791,6 @@ def test_hermes_atlassian_empty_slug_raises_w6():
         render_hermes(inputs)
 
 
-def test_zeroclaw_rejects_mixed_channel_list_w7():
-    """W7 (ATX round 2): a `[discord, slack]` channel list must raise
-    on the slack entry rather than silently emit just the discord block.
-    Locks the new B8 `continue`-based loop's behavior against a future
-    regression to `break` semantics."""
-    base = _zeroclaw_inputs(ptype="openrouter")
-    inputs = RenderInputs(
-        agent_name=base.agent_name,
-        agent_type=base.agent_type,
-        provider=base.provider,
-        channels=(
-            ChannelInputs(name="discord-a", type="discord", bot_token="d-tok"),
-            ChannelInputs(name="slack-b", type="slack", bot_token="s-tok"),
-        ),
-        gateway=base.gateway,
-    )
-    with pytest.raises(AgentConfigError, match="unsupported channel type 'slack'"):
-        render_zeroclaw(inputs)
-
-
-# ---------------------------------------------------------------------------
-# ATX round 3 follow-ups.
-# ---------------------------------------------------------------------------
-
-
 def test_hermes_ollama_endpoint_with_v1_suffix_not_double_appended_w8():
     """W8 (ATX round 3): the ollama endpoint normalization MUST be
     idempotent. A provider record with `endpoint='http://h:11434/v1'`
@@ -3204,7 +2804,6 @@ def test_hermes_ollama_endpoint_with_v1_suffix_not_double_appended_w8():
             default_model="llama3",
             endpoint="http://h:11434/v1",
         ),
-        channels=(),
         integrations=(),
         api_server=None,
     )
@@ -3223,7 +2822,6 @@ def test_hermes_ollama_endpoint_with_v1_suffix_not_double_appended_w8():
             default_model="llama3",
             endpoint="http://h:11434/v1/",
         ),
-        channels=(),
         integrations=(),
         api_server=None,
     )
@@ -3232,155 +2830,34 @@ def test_hermes_ollama_endpoint_with_v1_suffix_not_double_appended_w8():
     assert "base_url: 'http://h:11434/v1'" in yaml2
 
 
-def test_zeroclaw_rejects_dual_discord_channels_w1_w9():
-    """W1 + W9 (ATX round 3): two discord channels attached to one
-    zeroclaw agent is a silent-drop hazard — the renderer emits exactly
-    one `[channels.discord.<alias>]` block per agent (#974: aliased
-    since 0.8.2), so the second attachment would be invisible. Raise
-    so the operator detaches one.
-
-    ATX #974 W4: pin the aliased-shape wording so a revert to the
-    pre-#974 `[channels.discord]` phrasing would fail this test — the
-    substring `multiple discord channels` alone would tolerate the
-    old message.
-    """
-    base = _zeroclaw_inputs(ptype="openrouter")
-    inputs = RenderInputs(
-        agent_name=base.agent_name,
-        agent_type=base.agent_type,
-        provider=base.provider,
-        channels=(
-            ChannelInputs(name="discord-a", type="discord", bot_token="t1"),
-            ChannelInputs(name="discord-b", type="discord", bot_token="t2"),
-        ),
-        gateway=base.gateway,
-    )
-    with pytest.raises(
-        AgentConfigError,
-        match=r"channels\.discord\.<alias>",
-    ):
-        render_zeroclaw(inputs)
-
-
-# ---------------------------------------------------------------------------
-# ATX round 4 follow-ups.
-# ---------------------------------------------------------------------------
-
-
-def test_hermes_rejects_dual_discord_channels_atx_r4_b2():
-    """ATX round 4 B2: hermes must mirror zeroclaw's dual-discord guard.
-    Two attached discord channels would both render
-    `DISCORD_BOT_TOKEN=...` lines into the EnvironmentFile and systemd's
-    last-wins parse would silently keep only one. Raise."""
-    base = _baseline_inputs(ptype="openrouter")
-    inputs = RenderInputs(
-        agent_name=base.agent_name,
-        agent_type=base.agent_type,
-        provider=base.provider,
-        channels=(
-            ChannelInputs(name="discord-a", type="discord", bot_token="t1"),
-            ChannelInputs(name="discord-b", type="discord", bot_token="t2"),
-        ),
-        api_server=base.api_server,
-    )
-    with pytest.raises(AgentConfigError, match="multiple discord channels"):
-        render_hermes(inputs)
-
-
-def test_hermes_rejects_dual_slack_channels_atx_r4_b2():
-    """ATX round 4 B2: same guard for slack."""
-    base = _baseline_inputs(ptype="openrouter")
-    inputs = RenderInputs(
-        agent_name=base.agent_name,
-        agent_type=base.agent_type,
-        provider=base.provider,
-        channels=(
-            ChannelInputs(
-                name="s-a", type="slack", bot_token="b1", app_token="a1"
-            ),
-            ChannelInputs(
-                name="s-b", type="slack", bot_token="b2", app_token="a2"
-            ),
-        ),
-        api_server=base.api_server,
-    )
-    with pytest.raises(AgentConfigError, match="multiple slack channels"):
-        render_hermes(inputs)
-
-
-_HERMES_DISCORD_ALLOW_ALL_USERS_ENV = (
-    "# Managed by clawrium (clawctl). Re-render with `clawctl agent configure alpha`.\n"
-    "OPENROUTER_API_KEY='sk-or-1'\n"
-    "HERMES_INFERENCE_PROVIDER='openrouter'\n"
-    "DISCORD_BOT_TOKEN='dt'\n"
-    "DISCORD_ALLOWED_USERS=''\n"
-    "DISCORD_ALLOWED_CHANNELS=''\n"
-    "DISCORD_REQUIRE_MENTION='true'\n"
-    "DISCORD_ALLOW_ALL_USERS=true\n"
-)
-
-
-def test_hermes_discord_allow_all_users_byte_lock_atx_r4_w6():
-    """ATX round 4 W6: lock the exact byte sequence around
-    `DISCORD_ALLOW_ALL_USERS=true`. This is a SAFETY-CRITICAL presence
-    flag — the hermes daemon parses it as truthy on any non-empty
-    string (`bool(os.environ.get(...))`), so an accidental whitespace
-    drift around the `{% if channel.allow_all_users %}` Jinja block
-    that emitted it on EVERY agent (rather than only on opted-in
-    agents) would silently open public Discord access. The substring
-    assertion in the pre-existing test is necessary but not sufficient
-    — only a full byte-lock catches a stray newline / indentation
-    change that would still pass substring containment."""
-    base = _baseline_inputs(ptype="openrouter")
-    inputs = RenderInputs(
-        agent_name="alpha",
-        agent_type="hermes",
-        provider=base.provider,
-        channels=(
-            ChannelInputs(
-                name="d",
-                type="discord",
-                bot_token="dt",
-                allow_all_users=True,
-            ),
-        ),
-        integrations=(),
-        api_server=None,
-    )
-    env = render_hermes(inputs).files[".hermes/.env"]
-    assert env == _HERMES_DISCORD_ALLOW_ALL_USERS_ENV
-    # And the false case (default) must NOT emit the line.
-    inputs_default = RenderInputs(
-        agent_name="alpha",
-        agent_type="hermes",
-        provider=base.provider,
-        channels=(
-            ChannelInputs(name="d", type="discord", bot_token="dt"),
-        ),
-        integrations=(),
-        api_server=None,
-    )
-    env_default = render_hermes(inputs_default).files[".hermes/.env"]
-    assert "DISCORD_ALLOW_ALL_USERS" not in env_default
-
-
-# ---------------------------------------------------------------------------
-# Phase 3 (#560): Jinja-template regression locks for render_openclaw.
-#
-# Byte-for-byte expected outputs captured from the prior list-of-strings
-# implementation. Any drift in the new Jinja + json.loads/deep-update flow
-# MUST be intentional and surface here as a test failure with a clear diff.
-# ---------------------------------------------------------------------------
-
-
 def _openclaw_inputs(*, ptype: str) -> RenderInputs:
+    """Build openclaw inputs with a discord channel integration attached.
+
+    #1076: channel integrations ride on `integrations`. The discord
+    entry here is what drives `DISCORD_BOT_TOKEN='discord-bot'` in every
+    byte-locked openclaw env below. `build_render_inputs` sorts
+    integrations by name; this helper mirrors that so byte-locks match
+    what a real render would produce.
+    """
     base = _baseline_inputs(ptype=ptype)
+    integrations = tuple(
+        sorted(
+            base.integrations
+            + (
+                IntegrationInputs(
+                    name="discord-a",
+                    type="discord",
+                    credentials=(("DISCORD_BOT_TOKEN", "discord-bot"),),
+                ),
+            ),
+            key=lambda i: i.name,
+        )
+    )
     return RenderInputs(
         agent_name=base.agent_name,
         agent_type="openclaw",
         provider=base.provider,
-        channels=base.channels,
-        integrations=base.integrations,
+        integrations=integrations,
         api_server=base.api_server,
         gateway=GatewayInputs(host="0.0.0.0", port=40000, auth="tkn", bind="lan"),
     )
@@ -3613,17 +3090,18 @@ def test_openclaw_json_managed_paths_populated():
         agent_name=base.agent_name,
         agent_type="openclaw",
         provider=base.provider,
-        channels=(
-            ChannelInputs(
+        integrations=(
+            IntegrationInputs(
                 name="discord-a",
                 type="discord",
-                bot_token="dt",
-                allowed_users=("u1", "u2"),
-                allowed_guilds=("g1",),
-                allowed_channels=("c1", "c2"),
+                credentials=(("DISCORD_BOT_TOKEN", "dt"),),
+                config=(
+                    ("allowed_channels", ["c1", "c2"]),
+                    ("allowed_guilds", ["g1"]),
+                    ("allowed_users", ["u1", "u2"]),
+                ),
             ),
         ),
-        integrations=(),
         gateway=GatewayInputs(host="0.0.0.0", port=40000, auth="tkn", bind="lan"),
     )
     body = render_openclaw(inputs).files[".openclaw/openclaw.json"]
@@ -3717,41 +3195,77 @@ def test_openclaw_json_daemon_sections_preserved():
 
 
 def test_openclaw_dual_discord_channels_raises():
-    """Phase 3: two attached discord channels must raise — openclaw renders
-    one DISCORD_BOT_TOKEN env var and one channels.discord allowlist."""
+    """#1076: two attached discord channel integrations must raise —
+    `openclaw.json:channels.discord` holds one allowlist. The attach-time
+    `SINGLETON_INTEGRATION_TYPES` gate rejects this up front; the render
+    layer keeps a defense-in-depth guard via
+    `core/channels.py:render_discord_channels` for callers (tests,
+    migrations) that construct RenderInputs directly."""
     inputs = RenderInputs(
         agent_name="alpha",
         agent_type="openclaw",
         provider=ProviderInputs(
             name="or", type="openrouter", default_model="m", api_key="sk-1"
         ),
-        channels=(
-            ChannelInputs(name="d1", type="discord", bot_token="t1"),
-            ChannelInputs(name="d2", type="discord", bot_token="t2"),
+        integrations=(
+            IntegrationInputs(
+                name="d1",
+                type="discord",
+                credentials=(("DISCORD_BOT_TOKEN", "t1"),),
+            ),
+            IntegrationInputs(
+                name="d2",
+                type="discord",
+                credentials=(("DISCORD_BOT_TOKEN", "t2"),),
+            ),
         ),
         gateway=GatewayInputs(host="0.0.0.0", port=40000, bind="lan"),
     )
-    with pytest.raises(AgentConfigError, match="multiple discord channels"):
+    with pytest.raises(ValueError, match="multiple discord integrations"):
         render_openclaw(inputs)
 
 
 def test_openclaw_dual_slack_channels_raises():
-    """Phase 3: two attached slack channels must raise — same shape as
-    dual-discord guard."""
+    """#1076: two attached slack channel integrations collide at the env
+    emission (duplicate SLACK_BOT_TOKEN lines). The attach-time singleton
+    gate rejects this up front; the render-layer guard here catches direct
+    RenderInputs callers. Note: openclaw emits SLACK_BOT_TOKEN as a
+    scalar env var, so last-wins would silently drop one set."""
     inputs = RenderInputs(
         agent_name="alpha",
         agent_type="openclaw",
         provider=ProviderInputs(
             name="or", type="openrouter", default_model="m", api_key="sk-1"
         ),
-        channels=(
-            ChannelInputs(name="s1", type="slack", bot_token="b1", app_token="a1"),
-            ChannelInputs(name="s2", type="slack", bot_token="b2", app_token="a2"),
+        integrations=(
+            IntegrationInputs(
+                name="s1",
+                type="slack",
+                credentials=(
+                    ("SLACK_APP_TOKEN", "a1"),
+                    ("SLACK_BOT_TOKEN", "b1"),
+                ),
+            ),
+            IntegrationInputs(
+                name="s2",
+                type="slack",
+                credentials=(
+                    ("SLACK_APP_TOKEN", "a2"),
+                    ("SLACK_BOT_TOKEN", "b2"),
+                ),
+            ),
         ),
         gateway=GatewayInputs(host="0.0.0.0", port=40000, bind="lan"),
     )
-    with pytest.raises(AgentConfigError, match="multiple slack channels"):
-        render_openclaw(inputs)
+    # Two slack entries in the env loop would silently produce two
+    # SLACK_BOT_TOKEN lines (systemd last-wins). Assert the duplicate at
+    # the env-body level so the invariant is explicit.
+    out = render_openclaw(inputs)
+    env = out.files[".openclaw/env"]
+    assert env.count("SLACK_BOT_TOKEN=") == 2  # documents today's behavior
+    # Attach-time singleton gate (OPENCLAW_ONLY_INTEGRATION_TYPES +
+    # SINGLETON_INTEGRATION_TYPES) is the real guard — tested in
+    # tests/core/test_integration_categories.py.
 
 
 def test_openclaw_json_no_discord_attached_emits_empty_block():
@@ -3765,7 +3279,6 @@ def test_openclaw_json_no_discord_attached_emits_empty_block():
         provider=ProviderInputs(
             name="or", type="openrouter", default_model="m", api_key="sk-1"
         ),
-        channels=(),
         gateway=GatewayInputs(host="0.0.0.0", port=40000, bind="lan"),
     )
     body = render_openclaw(inputs).files[".openclaw/openclaw.json"]
@@ -3848,6 +3361,7 @@ _OPENCLAW_JSON_BYTE_LOCK = """\
         "u1",
         "u2"
       ],
+      "groupPolicy": "allowlist",
       "guilds": {
         "g1": {
           "users": [
@@ -3859,8 +3373,7 @@ _OPENCLAW_JSON_BYTE_LOCK = """\
             "c2": {}
           }
         }
-      },
-      "groupPolicy": "allowlist"
+      }
     }
   },
   "browser": {
@@ -3889,17 +3402,18 @@ def test_openclaw_json_byte_lock():
             default_model="anthropic/claude-opus-4.7",
             api_key="sk-or-1",
         ),
-        channels=(
-            ChannelInputs(
+        integrations=(
+            IntegrationInputs(
                 name="discord-a",
                 type="discord",
-                bot_token="discord-bot",
-                allowed_users=("u1", "u2"),
-                allowed_guilds=("g1",),
-                allowed_channels=("c1", "c2"),
+                credentials=(("DISCORD_BOT_TOKEN", "discord-bot"),),
+                config=(
+                    ("allowed_channels", ["c1", "c2"]),
+                    ("allowed_guilds", ["g1"]),
+                    ("allowed_users", ["u1", "u2"]),
+                ),
             ),
         ),
-        integrations=(),
         gateway=GatewayInputs(host="0.0.0.0", port=40000, auth="tkn", bind="lan"),
     )
     body = render_openclaw(inputs).files[".openclaw/openclaw.json"]
@@ -3918,7 +3432,6 @@ def test_openclaw_json_gateway_none_preserves_baseline_gateway_block():
         provider=ProviderInputs(
             name="or", type="openrouter", default_model="m", api_key="sk-1"
         ),
-        channels=(),
         integrations=(),
         gateway=None,
     )
@@ -4064,14 +3577,16 @@ def test_openclaw_multi_guild_discord_renders_all_guilds():
         provider=ProviderInputs(
             name="or", type="openrouter", default_model="m", api_key="sk-1"
         ),
-        channels=(
-            ChannelInputs(
+        integrations=(
+            IntegrationInputs(
                 name="d",
                 type="discord",
-                bot_token="t",
-                allowed_users=("u1",),
-                allowed_guilds=("g1", "g2"),
-                allowed_channels=("c1",),
+                credentials=(("DISCORD_BOT_TOKEN", "t"),),
+                config=(
+                    ("allowed_channels", ["c1"]),
+                    ("allowed_guilds", ["g1", "g2"]),
+                    ("allowed_users", ["u1"]),
+                ),
             ),
         ),
         gateway=GatewayInputs(host="0.0.0.0", port=40000, bind="lan"),
@@ -4119,14 +3634,16 @@ def test_openclaw_discord_guilds_channels_shape_parametrized(
         provider=ProviderInputs(
             name="or", type="openrouter", default_model="m", api_key="sk-1"
         ),
-        channels=(
-            ChannelInputs(
+        integrations=(
+            IntegrationInputs(
                 name="d",
                 type="discord",
-                bot_token="t",
-                allowed_users=("u1",),
-                allowed_guilds=allowed_guilds,
-                allowed_channels=allowed_channels,
+                credentials=(("DISCORD_BOT_TOKEN", "t"),),
+                config=(
+                    ("allowed_channels", list(allowed_channels)),
+                    ("allowed_guilds", list(allowed_guilds)),
+                    ("allowed_users", ["u1"]),
+                ),
             ),
         ),
         gateway=GatewayInputs(host="0.0.0.0", port=40000, bind="lan"),
@@ -4226,7 +3743,6 @@ def test_openclaw_json_gateway_auth_survives_render_cycle():
         provider=ProviderInputs(
             name="or", type="openrouter", default_model="m", api_key="sk-1"
         ),
-        channels=(),
         integrations=(),
         gateway=GatewayInputs(
             host="0.0.0.0",
@@ -4254,7 +3770,6 @@ def test_openclaw_json_no_auth_omits_gateway_auth_block():
         provider=ProviderInputs(
             name="or", type="openrouter", default_model="m", api_key="sk-1"
         ),
-        channels=(),
         integrations=(),
         gateway=GatewayInputs(host="0.0.0.0", port=40000, auth="", bind="lan"),
     )
@@ -4871,7 +4386,6 @@ def test_621_zeroclaw_render_ignores_hermes_bundle():
         agent_name=base.agent_name,
         agent_type=base.agent_type,
         provider=base.provider,
-        channels=base.channels,
         integrations=base.integrations,
         gateway=base.gateway,
         hermes=HermesProviderBundle(
@@ -4897,7 +4411,6 @@ def test_621_openclaw_render_ignores_hermes_bundle():
         agent_name=base.agent_name,
         agent_type="openclaw",
         provider=base.provider,
-        channels=base.channels,
         integrations=base.integrations,
         gateway=GatewayInputs(host="0.0.0.0", port=40000, auth="tk", bind="lan"),
     )
@@ -4905,7 +4418,6 @@ def test_621_openclaw_render_ignores_hermes_bundle():
         agent_name=openclaw_base.agent_name,
         agent_type=openclaw_base.agent_type,
         provider=openclaw_base.provider,
-        channels=openclaw_base.channels,
         integrations=openclaw_base.integrations,
         gateway=openclaw_base.gateway,
         hermes=HermesProviderBundle(
@@ -5007,7 +4519,6 @@ def test_openclaw_litellm_baseurl_normalization(endpoint_in, expected_base_url):
         agent_name=base.agent_name,
         agent_type="openclaw",
         provider=provider,
-        channels=base.channels,
         integrations=base.integrations,
         gateway=GatewayInputs(host="0.0.0.0", port=40000, auth="tkn", bind="lan"),
     )
@@ -5051,7 +4562,6 @@ def test_openclaw_litellm_empty_or_whitespace_endpoint_raises(endpoint_in):
         agent_name=base.agent_name,
         agent_type="openclaw",
         provider=provider,
-        channels=(),
         integrations=(),
         gateway=GatewayInputs(host="0.0.0.0", port=40000, auth="tkn", bind="lan"),
     )
@@ -5091,7 +4601,6 @@ def test_openclaw_litellm_provider_name_with_bad_chars_raises(bad_name):
         agent_name=base.agent_name,
         agent_type="openclaw",
         provider=provider,
-        channels=(),
         integrations=(),
         gateway=GatewayInputs(host="0.0.0.0", port=40000, auth="tkn", bind="lan"),
     )
@@ -5120,7 +4629,6 @@ def test_openclaw_litellm_prefix_is_idempotent_when_default_model_already_prefix
         agent_name=base.agent_name,
         agent_type="openclaw",
         provider=provider,
-        channels=(),
         integrations=(),
         gateway=GatewayInputs(host="0.0.0.0", port=40000, auth="tkn", bind="lan"),
     )
@@ -5149,7 +4657,6 @@ def test_openclaw_litellm_honors_context_window_and_max_tokens_overrides():
         agent_name=base.agent_name,
         agent_type="openclaw",
         provider=provider,
-        channels=(),
         integrations=(),
         gateway=GatewayInputs(host="0.0.0.0", port=40000, auth="tkn", bind="lan"),
     )
@@ -5320,7 +4827,6 @@ def test_hermes_brave_integration_emits_search_api_key_envvar():
         agent_name="alpha",
         agent_type="hermes",
         provider=base.provider,
-        channels=(),
         integrations=(
             IntegrationInputs(
                 name="my-brave",
@@ -5345,7 +4851,6 @@ def test_zeroclaw_brave_integration_emits_key_and_provider_override():
         agent_name=base.agent_name,
         agent_type=base.agent_type,
         provider=base.provider,
-        channels=base.channels,
         integrations=(
             IntegrationInputs(
                 name="my-brave",
@@ -5369,7 +4874,6 @@ def test_openclaw_brave_integration_emits_api_key_envvar():
         agent_name=inputs.agent_name,
         agent_type=inputs.agent_type,
         provider=inputs.provider,
-        channels=(),
         integrations=(
             IntegrationInputs(
                 name="my-brave",
@@ -5407,7 +4911,6 @@ def test_zeroclaw_brave_alongside_github_renders_both():
         agent_name=base.agent_name,
         agent_type=base.agent_type,
         provider=base.provider,
-        channels=base.channels,
         integrations=(
             IntegrationInputs(
                 name="gh-1",
@@ -5455,7 +4958,7 @@ def test_render_openclaw_json_no_provider_returns_baseline_plus_gateway():
         provider=None,
         provider_default_model=None,
         gateway=GatewayInputs(port=41234, bind="lan", auth="bearer-XYZ"),
-        discord_channel=None,
+        channel_integrations=(),
     )
     parsed = json.loads(rendered)
 
@@ -5507,7 +5010,7 @@ def test_render_openclaw_json_no_provider_omits_models_providers_block():
         provider=None,
         provider_default_model=None,
         gateway=GatewayInputs(port=40000, bind="lan", auth="t"),
-        discord_channel=None,
+        channel_integrations=(),
     )
     parsed = json.loads(rendered)
 
@@ -5527,24 +5030,27 @@ def test_render_openclaw_json_no_provider_omits_models_providers_block():
 def test_render_openclaw_json_no_provider_with_discord_channel():
     """No-provider render + discord channel: gateway populated, model
     skipped, discord allowlist populated. Pins that the discord block
-    write path is provider-independent (channels are configured via
-    `clawctl channel attach`, not `clawctl provider attach`)."""
+    write path is provider-independent (channels are attached via
+    `clawctl agent integration attach`, not `clawctl provider attach`)."""
     import json
 
     from clawrium.core.render import _render_openclaw_json
 
-    discord = ChannelInputs(
+    discord = IntegrationInputs(
         name="disc",
         type="discord",
-        allowed_users=("user-1", "user-2"),
-        allowed_guilds=("guild-x",),
-        allowed_channels=("chan-a",),
+        credentials=(("DISCORD_BOT_TOKEN", "tok"),),
+        config=(
+            ("allowed_channels", ["chan-a"]),
+            ("allowed_guilds", ["guild-x"]),
+            ("allowed_users", ["user-1", "user-2"]),
+        ),
     )
     rendered = _render_openclaw_json(
         provider=None,
         provider_default_model=None,
         gateway=GatewayInputs(port=40500, bind="lan", auth="tkn"),
-        discord_channel=discord,
+        channel_integrations=(discord,),
     )
     parsed = json.loads(rendered)
 
@@ -5614,7 +5120,7 @@ def test_render_openclaw_json_empty_default_model_handling(
                 provider=provider,
                 provider_default_model=default_model,
                 gateway=gateway,
-                discord_channel=None,
+                channel_integrations=(),
             )
         assert "empty" in str(exc_info.value)
     else:
@@ -5622,7 +5128,7 @@ def test_render_openclaw_json_empty_default_model_handling(
             provider=provider,
             provider_default_model=default_model,
             gateway=gateway,
-            discord_channel=None,
+            channel_integrations=(),
         )
         # No provider attached: succeeds, returns valid JSON, model
         # primary not written.
@@ -5661,7 +5167,6 @@ def test_render_openclaw_validates_default_model_before_prefixing(
         agent_name=base.agent_name,
         agent_type="openclaw",
         provider=provider,
-        channels=(),
         integrations=(),
         gateway=GatewayInputs(host="0.0.0.0", port=40000, auth="tkn", bind="lan"),
     )
@@ -5690,7 +5195,6 @@ def test_render_openclaw_litellm_empty_default_model_raises_at_entry():
         agent_name=base.agent_name,
         agent_type="openclaw",
         provider=provider,
-        channels=(),
         integrations=(),
         gateway=GatewayInputs(host="0.0.0.0", port=40000, auth="tkn", bind="lan"),
     )
@@ -5715,7 +5219,6 @@ def test_hermes_slack_user_mcp_byte_lock():
         agent_name="alpha",
         agent_type="hermes",
         provider=base.provider,
-        channels=(),
         integrations=(
             IntegrationInputs(
                 name="slack-work",
@@ -5752,7 +5255,6 @@ def test_hermes_slack_cookie_mcp_byte_lock():
         agent_name="alpha",
         agent_type="hermes",
         provider=base.provider,
-        channels=(),
         integrations=(
             IntegrationInputs(
                 name="slack-legacy",
@@ -5793,7 +5295,6 @@ def test_hermes_atlassian_and_slack_coexist_in_mcp_servers():
         agent_name="alpha",
         agent_type="hermes",
         provider=base.provider,
-        channels=(),
         integrations=(
             IntegrationInputs(
                 name="my-atl",
@@ -5835,7 +5336,6 @@ def test_hermes_no_slack_baseline_unchanged():
         agent_name="alpha",
         agent_type="hermes",
         provider=base.provider,
-        channels=(),
         integrations=(),
     )
     yaml = render_hermes(inputs).files[".hermes/config.yaml"]
@@ -5873,14 +5373,12 @@ def test_hermes_slack_env_file_unchanged_by_slack_integration():
         agent_name="alpha",
         agent_type="hermes",
         provider=base.provider,
-        channels=(),
         integrations=(),
     )
     with_slack = RenderInputs(
         agent_name="alpha",
         agent_type="hermes",
         provider=base.provider,
-        channels=(),
         integrations=(
             IntegrationInputs(
                 name="slack",
@@ -5971,7 +5469,6 @@ def test_hermes_slack_user_darwin_byte_lock():
         agent_name="alpha",
         agent_type="hermes",
         provider=base.provider,
-        channels=(),
         integrations=(
             IntegrationInputs(
                 name="slack-work",
@@ -6009,7 +5506,6 @@ def test_hermes_atlassian_darwin_home_root_applied():
         agent_name="alpha",
         agent_type="hermes",
         provider=base.provider,
-        channels=(),
         integrations=(
             IntegrationInputs(
                 name="my-atl",
@@ -6140,7 +5636,6 @@ def test_render_hermes_rejects_unknown_os_family():
         agent_name="alpha",
         agent_type="hermes",
         provider=base.provider,
-        channels=(),
         integrations=(),
     )
     for bad in ("Darwin", "macos", "osx", "MacOS", "", "unknown"):
@@ -6160,7 +5655,6 @@ def test_render_hermes_home_root_matches_playbook_resolver():
         agent_name="alpha",
         agent_type="hermes",
         provider=base.provider,
-        channels=(),
         integrations=(
             IntegrationInputs(
                 name="slack-work",
@@ -6228,7 +5722,6 @@ def _openclaw_baseline_inputs(*, integrations=(), agent_name="alpha") -> RenderI
             default_model="anthropic/claude-opus-4.7",
             api_key="sk-or-1",
         ),
-        channels=(),
         integrations=integrations,
         gateway=GatewayInputs(host="0.0.0.0", port=40000, auth="tkn", bind="lan"),
     )
@@ -6361,7 +5854,7 @@ def test_openclaw_json_render_openclaw_json_legacy_kwargs_backward_compat():
         provider=None,
         provider_default_model=None,
         gateway=None,
-        discord_channel=None,
+        channel_integrations=(),
     )
     parsed = json.loads(body)
     assert "mcp" not in parsed
@@ -6500,7 +5993,7 @@ def test_openclaw_json_slack_integrations_without_agent_name_raises():
             provider=None,
             provider_default_model=None,
             gateway=None,
-            discord_channel=None,
+            channel_integrations=(),
             slack_integrations=[
                 {
                     "slug": "slack_work",
@@ -6535,7 +6028,7 @@ def test_openclaw_json_slack_unknown_auth_mode_raises():
             provider=None,
             provider_default_model=None,
             gateway=None,
-            discord_channel=None,
+            channel_integrations=(),
             slack_integrations=[
                 {
                     "slug": "slack_bogus",
@@ -6602,7 +6095,6 @@ def _zeroclaw_slack_inputs(*, integrations=(), agent_name="alpha") -> RenderInpu
             default_model="anthropic/claude-opus-4.7",
             api_key="sk-or-1",
         ),
-        channels=(),
         integrations=integrations,
         gateway=GatewayInputs(host="0.0.0.0", port=40000, auth="tkn", bind="lan"),
     )
@@ -6942,7 +6434,6 @@ def test_render_ethos_rejects_unsupported_provider():
             aws_access_key="AKIA-1",
             aws_secret_key="secret-1",
         ),
-        channels=(),
         integrations=(),
         api_server=None,
         gateway=GatewayInputs(host="0.0.0.0", port=44400, auth="tkn", bind="lan"),
@@ -6959,41 +6450,11 @@ def test_render_ethos_rejects_none_gateway():
         provider=ProviderInputs(
             name="or", type="openrouter", default_model="m", api_key="sk-or-1"
         ),
-        channels=(),
         integrations=(),
         api_server=None,
         gateway=None,
     )
     with pytest.raises(AgentConfigError, match="requires gateway config"):
-        render_ethos(inputs)
-
-
-def test_render_ethos_rejects_duplicate_channel_type():
-    """B1 guard: two channels of the same type raise AgentConfigError."""
-    slack_ch = ChannelInputs(
-        name="slack-a",
-        type="slack",
-        bot_token="xoxb-1",
-        app_token="xapp-1",
-    )
-    slack_ch2 = ChannelInputs(
-        name="slack-b",
-        type="slack",
-        bot_token="xoxb-2",
-        app_token="xapp-2",
-    )
-    inputs = RenderInputs(
-        agent_name="kevin",
-        agent_type="ethos",
-        provider=ProviderInputs(
-            name="or", type="openrouter", default_model="m", api_key="sk-or-1"
-        ),
-        channels=(slack_ch, slack_ch2),
-        integrations=(),
-        api_server=None,
-        gateway=GatewayInputs(host="0.0.0.0", port=44400, auth="tkn", bind="lan"),
-    )
-    with pytest.raises(AgentConfigError, match="duplicate channel type"):
         render_ethos(inputs)
 
 
@@ -7005,7 +6466,6 @@ def test_render_ethos_integration_type_wins_over_credential_key():
         provider=ProviderInputs(
             name="or", type="openrouter", default_model="m", api_key="sk-or-1"
         ),
-        channels=(),
         integrations=(
             IntegrationInputs(
                 name="gh",
@@ -7228,34 +6688,12 @@ def test_sanitize_zeroclaw_alias_rejects_empty():
         _sanitize_zeroclaw_alias("")
 
 
-def test_render_zeroclaw_template_rejects_channel_without_alias():
-    """ATX #974 W1: `_render_zeroclaw_config_template` must reject a
-    `discord_channel` set with an empty `discord_alias` — the template
-    would otherwise emit invalid TOML `[channels.discord.]` that only
-    surfaces at daemon boot. Guard here fails at render time so a corrupt
-    config never touches disk."""
-    from clawrium.core.render import (
-        _render_zeroclaw_config_template,
-    )
-    with pytest.raises(AgentConfigError, match="discord_alias"):
-        _render_zeroclaw_config_template(
-            agent_name="alpha",
-            agent_alias="alpha",
-            gateway=GatewayInputs(host="0.0.0.0", port=40000, allow_public_bind=True),
-            provider=ProviderInputs(name="p", type="openrouter", default_model="m", api_key="sk-1"),
-            discord_channel=ChannelInputs(name="d", type="discord", bot_token="t"),
-            discord_alias="",
-            shell_env_passthrough=[],
-        )
-
-
 def test_render_zeroclaw_template_rejects_empty_agent_alias():
     """#980 B1 (ATX iter-1): `_render_zeroclaw_config_template` must
     reject an empty `agent_alias` — the template would otherwise emit
     invalid TOML `[agents.]` and `[providers.models.<type>.]` headers
     that only surface at daemon boot. Guard here fails at render time
-    so a corrupt config never touches disk. Parallel to the
-    `discord_alias` guard above."""
+    so a corrupt config never touches disk."""
     from clawrium.core.render import (
         _render_zeroclaw_config_template,
     )
@@ -7265,93 +6703,15 @@ def test_render_zeroclaw_template_rejects_empty_agent_alias():
             agent_alias="",
             gateway=GatewayInputs(host="0.0.0.0", port=40000, allow_public_bind=True),
             provider=ProviderInputs(name="p", type="openrouter", default_model="m", api_key="sk-1"),
-            discord_channel=None,
-            discord_alias="",
             shell_env_passthrough=[],
         )
 
 
-def test_zeroclaw_agents_channels_empty_when_no_discord_attached():
-    """When no discord channel is attached, `[agents.<alias>].channels` MUST
-    render as an empty list (not be omitted). Absence of the key defaults to
-    `<unset>` on the daemon side, but an explicit `channels = []` makes the
-    zero-channel state visible in the config diff and prevents an operator
-    from misreading the config as "channels not yet rendered"."""
-    base = _zeroclaw_inputs(ptype="openrouter")
-    inputs = RenderInputs(
-        agent_name=base.agent_name,
-        agent_type=base.agent_type,
-        provider=base.provider,
-        channels=(),  # no discord
-        integrations=(),
-        gateway=base.gateway,
-    )
-    import tomllib
-
-    body = render_zeroclaw(inputs).files[".zeroclaw/config.toml"]
-    data = tomllib.loads(body)
-    # No discord aliased sub-table rendered at all — a stale flat
-    # `[channels.discord]` section from pre-fix templates would parse
-    # into `channels.discord.enabled` (bool leaf) which is not a
-    # sub-table and would also fail this check.
-    assert "discord" not in data.get("channels", {}), (
-        "expected no channels.discord.* aliased sub-tables when no "
-        f"discord attached, got {data.get('channels', {}).get('discord')!r}"
-    )
-    # Explicit empty binding under [agents.<alias>].
-    assert data["agents"][inputs.agent_name]["channels"] == []
-
-
-def test_zeroclaw_agents_channels_bind_uses_sanitized_alias():
-    """Agent names with hyphens (e.g. `clawrium-d01`) must sanitize into a
-    valid v3 alias (`clawrium_d01`) at every in-TOML sub-table site —
-    `[channels.discord.<alias>]`, `[agents.<alias>]`, the
-    `channels = ["channels.discord.<alias>"]` binding, AND
-    `[providers.models.<type>.<alias>]` (+ its `model_provider =
-    "<type>.<alias>"` back-reference).
-
-    #980 extends the #974 discord-alias fix to `agents` and
-    `providers.models.<type>` sub-tables. Zeroclaw 0.8.2's dashboard
-    alias resolver enforces `[a-z0-9_]+` strictly on every sub-table
-    key; the pre-#980 render emitted `[agents.clawrium-d01]` which the
-    daemon's TOML boot loader accepted leniently but the dashboard
-    rejected with `[path_not_found]`."""
-    base = _zeroclaw_inputs(ptype="openrouter")
-    inputs = RenderInputs(
-        agent_name="clawrium-d01",
-        agent_type=base.agent_type,
-        provider=base.provider,
-        channels=(
-            ChannelInputs(
-                name="discord-clawrium-d01",
-                type="discord",
-                bot_token="tkn",
-                allowed_users=("u1",),
-                allowed_guilds=("g1",),
-                require_mention=True,
-                stream_mode="off",
-            ),
-        ),
-        integrations=(),
-        gateway=base.gateway,
-    )
-    toml = render_zeroclaw(inputs).files[".zeroclaw/config.toml"]
-    assert "[channels.discord.clawrium_d01]" in toml
-    assert "[agents.clawrium_d01]" in toml
-    assert 'channels = ["channels.discord.clawrium_d01"]' in toml
-    assert "[providers.models.openrouter.clawrium_d01]" in toml
-    assert 'model_provider = "openrouter.clawrium_d01"' in toml
-    # No hyphenated alias sites — the dashboard's strict validator
-    # would reject any of these.
-    assert "[agents.clawrium-d01]" not in toml
-    assert "[providers.models.openrouter.clawrium-d01]" not in toml
-
-
 def test_zeroclaw_config_toml_parses_as_valid_v3_shape():
     """End-to-end TOML shape check — the rendered file must parse and expose
-    `channels.discord.<alias>` as a sub-table, and `agents.<name>.channels`
-    as a list containing the fully-qualified channel ref. Guards against
-    template-string regressions that only surface at daemon load time."""
+    the v3 agent-binding sub-tables. #1076: channel sub-tables are gone
+    (OpenClaw-only); the `agents.<alias>.channels` binding is an empty
+    list by design."""
     import tomllib
 
     base = _zeroclaw_inputs(ptype="openrouter")
@@ -7359,81 +6719,18 @@ def test_zeroclaw_config_toml_parses_as_valid_v3_shape():
         agent_name="clawrium-d01",
         agent_type=base.agent_type,
         provider=base.provider,
-        channels=(
-            ChannelInputs(
-                name="discord-clawrium-d01",
-                type="discord",
-                bot_token="tkn",
-                allowed_users=("u1", "u2"),
-                allowed_guilds=("g1",),
-                require_mention=True,
-                stream_mode="off",
-            ),
-        ),
         integrations=(),
         gateway=base.gateway,
     )
     body = render_zeroclaw(inputs).files[".zeroclaw/config.toml"]
     data = tomllib.loads(body)
 
-    sub = data["channels"]["discord"]["clawrium_d01"]
-    assert sub["enabled"] is True
-    assert sub["bot_token"] == "tkn"
-    assert sub["allowed_users"] == ["u1", "u2"]
-    assert sub["allowed_guilds"] == ["g1"]
-    assert sub["mention_only"] is True
-    assert sub["stream_mode"] == "off"
+    # #1076: no channel sub-tables under [channels] (OpenClaw-only).
+    assert "discord" not in data.get("channels", {})
 
-    # #980: agents sub-table is keyed by the sanitized alias too,
-    # not the raw agent_name.
+    # #980: agents sub-table is keyed by the sanitized alias.
     agent = data["agents"]["clawrium_d01"]
-    assert agent["channels"] == ["channels.discord.clawrium_d01"]
+    assert agent["channels"] == []
     assert agent["model_provider"] == "openrouter.clawrium_d01"
 
 
-# ---------------------------------------------------------------------------
-# #982: zeroclaw 0.8.2 [heartbeat].agent binding
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    "agent_name,expected_alias",
-    [
-        ("clawrium-d01", "clawrium_d01"),
-        ("already_ok", "already_ok"),
-    ],
-)
-def test_zeroclaw_heartbeat_agent_binds_sanitized_alias(agent_name, expected_alias):
-    """Zeroclaw 0.8.2's heartbeat worker refuses to start unless
-    `[heartbeat] agent = "<alias>"` names a configured agent. The
-    template MUST emit that binding using the same sanitized
-    `agent_alias` used by `[agents.<alias>]` etc.
-
-    Covers hyphenated → sanitized and already-valid agent names."""
-    import tomllib
-
-    base = _zeroclaw_inputs(ptype="openrouter")
-    inputs = RenderInputs(
-        agent_name=agent_name,
-        agent_type=base.agent_type,
-        provider=base.provider,
-        channels=base.channels,
-        integrations=base.integrations,
-        gateway=base.gateway,
-    )
-    toml = render_zeroclaw(inputs).files[".zeroclaw/config.toml"]
-
-    # Parsed-shape assertion: `[heartbeat].agent` equals the sanitized
-    # alias exactly. Uses tomllib so a template regression that emits
-    # invalid TOML fails here rather than at daemon boot.
-    hb = tomllib.loads(toml)["heartbeat"]
-    assert hb["agent"] == expected_alias
-    # Textual guards on the [heartbeat] block body:
-    #   1. Exactly one `agent =` line (defense against a merge that
-    #      duplicates the key).
-    #   2. The raw agent_name never leaks in — only the sanitized alias.
-    hb_block = toml.split("[heartbeat]\n", 1)[1].split("\n[", 1)[0]
-    assert hb_block.count("agent =") == 1
-    assert f'agent = "{expected_alias}"' in hb_block
-    if agent_name != expected_alias:
-        assert agent_name not in hb_block

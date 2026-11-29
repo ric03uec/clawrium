@@ -235,7 +235,6 @@ _ETHOS_INPUTS = RenderInputs(
         default_model="anthropic/claude-opus-4.7",
         api_key="sk-or-xxx",
     ),
-    channels=(),
     integrations=(),
     gateway=GatewayInputs(
         host="0.0.0.0",
@@ -386,7 +385,6 @@ def test_doctor_non_ethos_gateway_omits_ethos_only_fields(
             default_model="claude-opus",
             api_key="sk-xxx",
         ),
-        channels=(),
         integrations=(),
         gateway=GatewayInputs(host="0.0.0.0", port=40000, auth="tkn", bind="lan"),
     )

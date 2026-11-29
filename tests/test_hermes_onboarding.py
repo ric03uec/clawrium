@@ -24,11 +24,11 @@ from clawrium.core.validation import validate_hermes_health
 
 def test_hermes_manifest_parses_with_real_onboarding_pipeline():
     """The hermes manifest validates under the existing registry schema and
-    exposes the four canonical stages with the Phase 4 shape."""
+    exposes the canonical stages. #1076: `channels` stage was removed."""
     manifest = load_manifest("hermes")
     onboarding = manifest.get("onboarding") or {}
     stages = onboarding.get("stages") or {}
-    assert set(stages.keys()) == {"providers", "identity", "channels", "validate"}
+    assert set(stages.keys()) == {"providers", "identity", "validate"}
 
 
 def test_hermes_providers_stage_is_required():
@@ -45,20 +45,6 @@ def test_hermes_identity_stage_auto_skips():
     assert identity["description"]
 
 
-def test_hermes_channels_stage_default_cli():
-    """channels stage is required and ships confirm tasks — the first one
-    (confirm_cli) defaults to True for the always-on OpenAI API gateway."""
-    manifest = load_manifest("hermes")
-    channels = manifest["onboarding"]["stages"]["channels"]
-    assert channels["required"] is True
-
-    tasks = channels.get("tasks", [])
-    assert tasks, "hermes channels stage must declare at least one task"
-    confirm_tasks = [t for t in tasks if t.get("type") == "confirm"]
-    assert confirm_tasks
-    assert confirm_tasks[0].get("default") is True
-
-
 def test_hermes_validate_stage_runs_binary_env_health():
     manifest = load_manifest("hermes")
     validate_stage = manifest["onboarding"]["stages"]["validate"]
@@ -68,9 +54,10 @@ def test_hermes_validate_stage_runs_binary_env_health():
 
 
 def test_hermes_stage_ordering_matches_canonical():
+    """#1076: `channels` stage removed from hermes onboarding."""
     manifest = load_manifest("hermes")
     stages = list(manifest["onboarding"]["stages"].keys())
-    assert stages == ["providers", "identity", "channels", "validate"]
+    assert stages == ["providers", "identity", "validate"]
 
 
 # ---------------------------------------------------------------------------
@@ -85,10 +72,9 @@ def test_can_skip_stage_honors_hermes_identity_auto_skip():
 
 
 def test_can_skip_stage_does_not_skip_required_stages():
-    """providers/channels/validate are required for hermes — the wizard
-    must run them."""
+    """providers/validate are required for hermes — the wizard must
+    run them. #1076: channels stage removed."""
     assert can_skip_stage("hermes", "providers") is False
-    assert can_skip_stage("hermes", "channels") is False
     assert can_skip_stage("hermes", "validate") is False
 
 

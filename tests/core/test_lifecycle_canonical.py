@@ -177,8 +177,8 @@ def _stub_sync_environment(monkeypatch, *, agent_type: str = "hermes"):
     can override individual collaborators (transition_state, etc.).
     """
     from clawrium.core.render import (
-        ChannelInputs,
         GatewayInputs,
+        IntegrationInputs,
         ProviderInputs,
         RenderInputs,
         RenderedFiles,
@@ -190,7 +190,13 @@ def _stub_sync_environment(monkeypatch, *, agent_type: str = "hermes"):
         provider=ProviderInputs(
             name="o", type="openrouter", api_key="sk", default_model="m"
         ),
-        channels=(ChannelInputs(name="d", type="discord", bot_token="t"),),
+        integrations=(
+            IntegrationInputs(
+                name="d",
+                type="discord",
+                credentials=(("DISCORD_BOT_TOKEN", "t"),),
+            ),
+        ),
         gateway=GatewayInputs(host="h", port=40000, auth="a"),
     )
     monkeypatch.setattr(lc, "build_render_inputs", lambda _: inputs)
@@ -811,7 +817,6 @@ def test_sync_accepts_valid_agent_name(monkeypatch):
 def test_sync_force_bypass_writes_through_secret_removal(monkeypatch):
     """force=True must allow a sync that removes host-side secrets."""
     from clawrium.core.render import (
-        ChannelInputs,
         GatewayInputs,
         ProviderInputs,
         RenderInputs,
@@ -822,7 +827,6 @@ def test_sync_force_bypass_writes_through_secret_removal(monkeypatch):
         agent_name="alpha",
         agent_type="hermes",
         provider=ProviderInputs(name="o", type="openrouter", api_key="sk"),
-        channels=(ChannelInputs(name="d", type="discord", bot_token="t"),),
         gateway=GatewayInputs(host="h", port=1, auth="a"),
     )
     monkeypatch.setattr(lc, "build_render_inputs", lambda _: inputs)
@@ -1099,23 +1103,25 @@ class _FakeSSHClient:
 
 class TestDiagnoseUnitFailure:
     def test_discord_login_failure_translated_to_remediation(self):
+        """#1076: discord is now an openclaw integration type. The
+        pattern-catalog scope moved from hermes to openclaw."""
         journal = (
-            b"May 30 09:47:56 wolf hermes[2427668]: ERROR asyncio: ...\n"
+            b"May 30 09:47:56 wolf openclaw[2427668]: ERROR asyncio: ...\n"
             b"discord.errors.LoginFailure: Improper token has been passed.\n"
-            b"systemd[1]: hermes-x.service: Main process exited, "
+            b"systemd[1]: openclaw-x.service: Main process exited, "
             b"code=exited, status=1/FAILURE\n"
         )
         client = _FakeSSHClient(
             [("journalctl", 0, journal)],
         )
         diag = lc._diagnose_unit_failure(
-            client, unit="hermes-x.service", agent_type="hermes"
+            client, unit="openclaw-x.service", agent_type="openclaw"
         )
         assert diag is not None
         assert "Discord" in diag
-        # ATX W5: pin the remediation body so a future truncation of
-        # the catalog string fails this test loudly.
-        assert "clawctl channel registry" in diag
+        # Pin the remediation body so a future truncation of the catalog
+        # string fails this test loudly.
+        assert "clawctl integration edit" in diag
 
     def test_zeroclaw_empty_gateway_host_translated(self):
         journal = (
@@ -1480,26 +1486,26 @@ class TestDiagnoseUnitFailure:
         )
         assert diag is None
 
-    def test_discord_pattern_does_not_fire_on_openclaw(self):
-        """ATX iter-2 W4: third-type isolation for the hermes-scoped
-        Discord entry. An openclaw journal containing the Discord
-        substring must NOT receive hermes architectural blame."""
+    def test_discord_pattern_does_not_fire_on_hermes(self):
+        """#1076: the Discord catalog entry is now openclaw-scoped.
+        A hermes journal containing the Discord substring must NOT
+        receive openclaw architectural blame."""
         journal = (
-            b"openclaw[1234]: external integration: "
+            b"hermes[1234]: external integration: "
             b"discord.errors.LoginFailure: token rejected\n"
         )
         client = _FakeSSHClient(
             [("journalctl", 0, journal)],
         )
         diag = lc._diagnose_unit_failure(
-            client, unit="openclaw-x.service", agent_type="openclaw"
+            client, unit="hermes-x.service", agent_type="hermes"
         )
         assert diag is None
 
     def test_discord_pattern_does_not_fire_on_zeroclaw(self):
         """ATX B1/W7: a zeroclaw journal that contains the Discord
         substring (e.g. a config reference) must NOT receive the
-        hermes-blaming Discord remediation."""
+        openclaw-blaming Discord remediation."""
         journal = (
             b"zeroclaw[1234]: channel discord error: "
             b"discord.errors.LoginFailure: token rejected\n"
@@ -1510,27 +1516,21 @@ class TestDiagnoseUnitFailure:
         diag = lc._diagnose_unit_failure(
             client, unit="zeroclaw-x.service", agent_type="zeroclaw"
         )
-        # Discord entry is hermes-only. Zeroclaw uses its own native
-        # discord client; if/when a zeroclaw-shaped Discord catalog
-        # entry is needed, it should be a separate tuple with its own
-        # remediation string.
+        # #1076: Discord entry is openclaw-only.
         assert diag is None
 
     def test_first_pattern_wins_on_overlap(self):
-        """ATX W5 (iter-3 S5: corrected tag — this is W5, not W4):
-        pin the tuple-order contract — when a journal
-        matches multiple patterns, the earlier one in the tuple wins.
-        Future refactor to a dict would break this and the test would
-        flag it."""
+        """Pin the tuple-order contract — when a journal matches
+        multiple patterns, the earlier one in the tuple wins."""
         journal = (
-            b"hermes[1234]: discord.errors.LoginFailure: bad token\n"
-            b"hermes[1234]: also OPENROUTER_API_KEY is not set\n"
+            b"openclaw[1234]: discord.errors.LoginFailure: bad token\n"
+            b"openclaw[1234]: also OPENROUTER_API_KEY is not set\n"
         )
         client = _FakeSSHClient(
             [("journalctl", 0, journal)],
         )
         diag = lc._diagnose_unit_failure(
-            client, unit="hermes-x.service", agent_type="hermes"
+            client, unit="openclaw-x.service", agent_type="openclaw"
         )
         assert diag is not None
         # Discord entry is first in the tuple — it wins over the
@@ -1576,7 +1576,8 @@ class TestVerifyHealthDiagnosticWrap:
         ]
         client = _FakeSSHClient(scripted)
         with pytest.raises(CanonicalSyncError) as exc:
-            lc._verify_health(client, agent_type="hermes", agent_name="x")
+            # #1076: discord is openclaw-only; agent_type reflects that.
+            lc._verify_health(client, agent_type="openclaw", agent_name="x")
         msg = str(exc.value)
         assert "not active after restart" in msg
         assert "state='activating'" in msg
@@ -1584,9 +1585,10 @@ class TestVerifyHealthDiagnosticWrap:
         # right inside the error, not just the symptom.
         assert "Diagnosis:" in msg
         assert "Discord" in msg
-        # ATX W5: pin the remediation body so the test fails loudly
+        # #1076: pin the remediation body (integration edit, not the
+        # retired `clawctl channel registry`) so the test fails loudly
         # if a future change drops the actionable command.
-        assert "clawctl channel registry" in msg
+        assert "clawctl integration edit" in msg
 
     def test_failure_falls_back_to_base_message_on_unknown_pattern(self):
         scripted = [

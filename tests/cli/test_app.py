@@ -25,7 +25,6 @@ EXPECTED_TOP_LEVEL = [
     "host",
     "agent",
     "provider",
-    "channel",
     "integration",
 ]
 
@@ -41,6 +40,13 @@ def test_root_help_lists_every_group() -> None:
     # `gui` removed in #874, replaced by `server` group. If the old
     # command sneaks back in (import side-effect etc.) this test fires.
     assert "gui" not in result.output
+    # `channel` folded into `integration` in #1076. The accidental
+    # re-registration of `clawctl channel` as a top-level group must
+    # not slip through this test. `channel` may legitimately appear in
+    # help text as English prose (e.g. in a group's --help description),
+    # so match on the sub-command listing shape `  channel  <desc>`
+    # rather than a bare substring.
+    assert "\n  channel " not in result.output
 
 
 @pytest.mark.parametrize(
@@ -51,7 +57,6 @@ def test_root_help_lists_every_group() -> None:
         "host",
         "agent",
         "provider",
-        "channel",
         "integration",
     ],
 )
@@ -61,11 +66,9 @@ def test_group_help_exits_zero(group: str) -> None:
 
 
 def test_pattern_a_registry_subgroup_exposed() -> None:
-    """Each Pattern A noun has `registry` as its only subgroup (plan §3)."""
-    # `mcp` was removed in #838 — Slack MCP is now a first-class
-    # integration type via `clawctl integration registry create --type
-    # slack-*`. Generic MCP-server support is tracked in #844.
-    for noun in ("provider", "channel", "integration"):
+    """Each Pattern A noun has `registry` as its only subgroup.
+    #1076: `channel` folded into `integration`."""
+    for noun in ("provider", "integration"):
         result = runner.invoke(app, [noun, "--help"])
         assert result.exit_code == 0
         assert "registry" in result.output, f"{noun}: registry subgroup missing"

@@ -106,11 +106,12 @@ def test_describe_renders_completed_stage_status(fleet_dir) -> None:
     # Every completed agent rendered every stage as "pending". The fixture
     # also had `state`, so no test caught the mismatch end-to-end until
     # both sides were aligned on the real key (`status`).
+    # #1076: the `channels` stage was removed; only providers / identity /
+    # validate remain in the describe output.
     result = runner.invoke(app, ["agent", "describe", "wise-hypatia"])
     assert result.exit_code == 0
     onboarding_block = result.output.split("Onboarding:", 1)[1]
     assert "complete" in onboarding_block
-    assert "skipped" in onboarding_block
     # Should NOT show pending for a stage that has a recorded status.
     # (Empty stages would still default to pending; the fixture has none.)
     pending_count = onboarding_block.lower().count("pending")

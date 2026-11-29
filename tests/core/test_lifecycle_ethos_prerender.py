@@ -103,11 +103,8 @@ def render_stores(monkeypatch):
         "providers": {},
         "provider_api_keys": {},
         "provider_aws": {},
-        "channels": {},
-        "channel_tokens": {},
         "integrations": {},
         "integration_creds": {},
-        "agent_channels": [],
         "agent_integrations": [],
     }
 
@@ -126,18 +123,6 @@ def render_stores(monkeypatch):
     monkeypatch.setattr(
         "clawrium.core.providers.get_provider_aws_credentials",
         lambda n: state["provider_aws"].get(n, (None, None)),
-    )
-    monkeypatch.setattr(
-        "clawrium.core.channels.get_agent_channels",
-        lambda *_a: list(state["agent_channels"]),
-    )
-    monkeypatch.setattr(
-        "clawrium.core.channels.get_channel",
-        lambda n: state["channels"].get(n),
-    )
-    monkeypatch.setattr(
-        "clawrium.core.channels.get_channel_token",
-        lambda n, key="BOT_TOKEN": state["channel_tokens"].get((n, key)),
     )
     monkeypatch.setattr(
         "clawrium.core.integrations.get_agent_integrations",

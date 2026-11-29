@@ -4,7 +4,7 @@
 # #974: bumped 2 → 3 alongside the aliased-channels migration. Zeroclaw 0.8.2
 # does auto-migrate `schema_version = 2` on load, but rendering `= 3`
 # eliminates any risk that a future daemon version picks a v2 parser code
-# path and silently ignores the new `[channels.discord.<alias>]` shape.
+# path and silently ignores the new sub-table shape.
 # Any future bump requires regenerating every fixture under
 # tests/core/fixtures/zeroclaw_config_*.toml alongside the daemon-side
 # migration path in `crates/zeroclaw-config/src/schema/vN.rs`.

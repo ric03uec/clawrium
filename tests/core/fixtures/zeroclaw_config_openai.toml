@@ -4,7 +4,7 @@
 # #974: bumped 2 → 3 alongside the aliased-channels migration. Zeroclaw 0.8.2
 # does auto-migrate `schema_version = 2` on load, but rendering `= 3`
 # eliminates any risk that a future daemon version picks a v2 parser code
-# path and silently ignores the new `[channels.discord.<alias>]` shape.
+# path and silently ignores the new sub-table shape.
 # Any future bump requires regenerating every fixture under
 # tests/core/fixtures/zeroclaw_config_*.toml alongside the daemon-side
 # migration path in `crates/zeroclaw-config/src/schema/vN.rs`.
@@ -121,21 +121,6 @@ show_tool_calls = false
 
 
 
-[channels.discord.alpha]
-enabled = true
-bot_token = "discord-bot"
-allowed_users = ["u1", "u2"]
-allowed_guilds = ["g1"]
-
-mention_only = true
-stream_mode = "off"
-approval_timeout_secs = 300
-draft_update_interval_ms = 1000
-interrupt_on_new_message = false
-listen_to_bots = false
-multi_message_delay_ms = 800
-stall_timeout_secs = 0
-
 
 
 [autonomy]
@@ -224,11 +209,8 @@ loop_ignore_tools = [
 model_provider = "openai.alpha"
 risk_profile = "default"
 runtime_profile = "default"
-# #974: bind the aliased discord sub-table above to this agent. Empty
-# list when no discord channel attached — the daemon reports `no
-# channels configured` in doctor without this binding, even if the
-# `[channels.discord.<alias>]` section is present.
-channels = ["channels.discord.alpha"]
+# #1076: channels are OpenClaw-only; zeroclaw emits an empty binding.
+channels = []
 
 # `[risk_profiles.<alias>]` and `[runtime_profiles.<alias>]` must exist
 # for the refs above to resolve — the daemon errors with "does not
