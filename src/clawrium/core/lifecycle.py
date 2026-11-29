@@ -2241,118 +2241,17 @@ def _hydrate_channels_from_canonical(
     resolved_type: str,
     include_slack: bool,
 ) -> tuple[bool, str | None]:
-    """Populate `config_data["channels"]` from canonical channels.json + secrets.
+    """Stub retained for legacy configure_agent call sites (#1076).
 
-    Replaces the legacy hosts.json `agent_record.config.channels.<type>`
-    read (the original #555 silent-wipe surface) with a canonical-sourced
-    assembly that mirrors what `core/render.build_render_inputs` produces.
-    The ansible configure playbook consumes the same legacy dict shape it
-    always did (`channels.discord = {enabled, bot_token, ...}` and
-    `channels.slack = {enabled, bot_token, app_token, ...}`); only the
-    *source* of the data changes.
-
-    For each attached channel (via `get_agent_channels`), we read its
-    record from `channels.json`, hydrate the secret from secrets.json,
-    and reshape into the legacy dict. Discord and Slack are the only
-    types currently supported; other types are ignored at this layer
-    (the canonical renderer in `core/render.py` validates the broader
-    surface).
-
-    Caller-passed `config_data["channels"]` is overwritten for Discord
-    and (when `include_slack`) Slack to keep canonical channels.json as
-    the single source of truth — there is no merge path that could
-    silently re-introduce the deprecated shape.
+    Channels storage was removed in #1076 — discord/slack are now
+    first-class integration types and emit through the canonical
+    render path (`core/render.py` + `core/channels.py`). This helper
+    now unconditionally clears any stale `channels` entry so the
+    legacy ansible playbook does not consume ghost records from an
+    older on-host config.
     """
-    from clawrium.core.channels import (
-        get_channel,
-        get_channel_token,
-    )
-
-    discord_record: dict | None = None
-    discord_token: str | None = None
-    slack_record: dict | None = None
-    slack_bot_token: str | None = None
-    slack_app_token: str | None = None
-
-    # Read attached channels off the already-loaded agent_record. This
-    # avoids a redundant hosts.json read (which `get_agent_channels`
-    # does) and keeps the helper test-friendly: the existing test
-    # harnesses for configure_agent mock the agent_record dict but do
-    # NOT always materialize hosts.json on disk.
-    attached = agent_record.get("channels", [])
-    if not isinstance(attached, list):
-        attached = []
-
-    for channel_name in attached:
-        if not isinstance(channel_name, str):
-            continue
-        record = get_channel(channel_name)
-        if not isinstance(record, dict):
-            continue
-        ctype = record.get("type") or ""
-        if ctype == "discord" and discord_record is None:
-            discord_record = record
-            discord_token = get_channel_token(channel_name, "BOT_TOKEN")
-        elif ctype == "slack" and include_slack and slack_record is None:
-            slack_record = record
-            slack_bot_token = get_channel_token(channel_name, "BOT_TOKEN")
-            slack_app_token = get_channel_token(channel_name, "APP_TOKEN")
-
-    current_channels = config_data.get("channels")
-    if not isinstance(current_channels, dict):
-        current_channels = {}
-
-    if discord_record is not None:
-        cfg = discord_record.get("config") or {}
-        if not isinstance(cfg, dict):
-            cfg = {}
-        if not isinstance(discord_token, str) or len(discord_token) < 50:
-            return (
-                False,
-                "Discord channel attached to this agent but BOT_TOKEN "
-                "is missing or invalid in secrets.json. Re-run "
-                "'clawctl channel set-secret <channel> BOT_TOKEN <token>'.",
-            )
-        current_channels["discord"] = {
-            **cfg,
-            "enabled": True,
-            "bot_token": discord_token,
-        }
-
-    if slack_record is not None:
-        cfg = slack_record.get("config") or {}
-        if not isinstance(cfg, dict):
-            cfg = {}
-        # Same prefix validation as the legacy block (xoxb-, xapp-).
-        if not isinstance(slack_bot_token, str) or not slack_bot_token.startswith(
-            "xoxb-"
-        ):
-            return (
-                False,
-                "Slack channel attached to this agent but SLACK_BOT_TOKEN is "
-                "missing or invalid in secrets.json (expected `xoxb-...`).",
-            )
-        if not isinstance(slack_app_token, str) or not slack_app_token.startswith(
-            "xapp-"
-        ):
-            return (
-                False,
-                "Slack channel attached to this agent but SLACK_APP_TOKEN is "
-                "missing or invalid in secrets.json (expected `xapp-...`).",
-            )
-        slack_dict = {
-            **cfg,
-            "enabled": True,
-            "bot_token": slack_bot_token,
-            "app_token": slack_app_token,
-        }
-        current_channels["slack"] = slack_dict
-
-    if discord_record is not None or slack_record is not None:
-        config_data["channels"] = current_channels
-
-    # Resolved_type is captured for future per-type branching; not used yet.
-    _ = resolved_type
+    _ = host, agent_key, agent_record, resolved_type, include_slack
+    config_data.pop("channels", None)
     return True, None
 
 
@@ -2980,10 +2879,11 @@ def configure_agent(
                 "api_key": ethos_api_key,
             }
 
-    # #560: Discord/Slack channel hydration now reads from the canonical
-    # `channels.json` store via `_hydrate_channels_from_canonical` rather
-    # than the deprecated `agent_record.config.channels.<type>` shape.
-    # Ethos supports Discord + Slack (same as hermes), so include_slack=True.
+    # #1076: channels storage was removed; discord/slack are now
+    # OpenClaw-only integration types. Call the hydration stub so any
+    # ghost `channels` in config_data is cleared before the playbook
+    # runs — this preserves the pre-#1076 playbook contract that no
+    # `channels` key reaches the host.
     if resolved_type in ("hermes", "zeroclaw", "ethos"):
         ok, err = _hydrate_channels_from_canonical(
             config_data,
@@ -2991,7 +2891,7 @@ def configure_agent(
             agent_key=agent_key,
             agent_record=agent_record,
             resolved_type=resolved_type,
-            include_slack=(resolved_type in ("hermes", "ethos")),
+            include_slack=False,
         )
         if not ok:
             return False, err
@@ -3778,24 +3678,16 @@ def configure_agent(
             # Strip so a subsequent load_hosts() never sees a stale copy.
             persisted_config.pop("provider", None)
             persisted_config.pop("providers", None)
-            # `channels` is render + security state — the configure
-            # playbook hydrates channels.discord.bot_token (B3) /
-            # channels.slack.bot_token / app_token for templating, but
-            # the canonical store is `channels.json` + secrets.json.
-            # Strip unconditionally; the broader strip subsumes the
-            # earlier targeted bot_token/app_token scrubs (ATX #794
-            # iter-1 W3) so the B3 isolation invariant now holds for
-            # every agent type, not just hermes/zeroclaw.
-            #
-            # ATX #794 iter-2 W2: emit a debug crumb when we drop a
-            # populated channels block so an operator chasing
-            # hosts.json corruption from a pre-#794 build can see the
-            # strip happened.
+            # #1076: channels storage was removed; discord/slack are now
+            # integration types on openclaw. Strip any residual
+            # `channels` block from the persisted config so a
+            # hosts.json upgraded from a pre-#1076 build shrinks on the
+            # next sync.
             stripped_channels = persisted_config.pop("channels", None)
             if stripped_channels:
                 logger.debug(
-                    "Stripped channels block from persisted_config for %s "
-                    "(canonical store is channels.json).",
+                    "Stripped legacy channels block from persisted_config for %s "
+                    "(discord/slack are now integration types; #1076).",
                     agent_key,
                 )
 

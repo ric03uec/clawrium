@@ -16,6 +16,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from clawrium.core.integrations import (
+    INTEGRATION_CATEGORIES,
     INTEGRATION_TYPES,
     DuplicateIntegrationError,
     IntegrationInUseError,
@@ -83,9 +84,14 @@ def _summarize_integration(record: dict, *, agent_count: int = 0) -> dict:
                 "failed to read credentials for integration %s: %s", name, exc
             )
 
+    category = ""
+    if integration_type:
+        category = INTEGRATION_TYPES.get(integration_type, {}).get("category", "")
+
     return {
         "name": name,
         "type": integration_type,
+        "category": category,
         "credential_keys": [c["key"] for c in _credential_keys_for(integration_type)],
         "configured_credential_keys": configured_keys,
         "agent_count": agent_count,
@@ -160,10 +166,37 @@ async def list_integration_types():
     types: dict[str, dict] = {}
     for type_key, spec in INTEGRATION_TYPES.items():
         types[type_key] = {
+            "category": spec.get("category", ""),
             "description": spec.get("description", ""),
             "credentials": list(spec.get("credentials", [])),
         }
     return {"types": types}
+
+
+@router.get("/registry")
+async def integration_registry():
+    """Return the integration catalog grouped by category (#1076).
+
+    Single source of truth for the GUI's two-step Add Integration
+    picker and the Category filter dropdown. The response shape pairs
+    the ordered category list with the catalog grouped by category so
+    the frontend hardcodes no category names of its own.
+    """
+    by_category: dict[str, list[dict]] = {cat: [] for cat in INTEGRATION_CATEGORIES}
+    for type_key, spec in sorted(INTEGRATION_TYPES.items()):
+        cat = spec.get("category", "")
+        if cat in by_category:
+            by_category[cat].append(
+                {
+                    "name": type_key,
+                    "description": spec.get("description", ""),
+                    "credentials": list(spec.get("credentials", [])),
+                }
+            )
+    return {
+        "categories": list(INTEGRATION_CATEGORIES),
+        "types_by_category": by_category,
+    }
 
 
 @router.get("/{name}")

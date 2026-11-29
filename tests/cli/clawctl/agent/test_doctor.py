@@ -16,7 +16,6 @@ from typer.testing import CliRunner
 from clawrium.cli import app
 from clawrium.core.render import (
     AgentConfigError,
-    ChannelInputs,
     GatewayInputs,
     IntegrationInputs,
     ProviderInputs,
@@ -37,18 +36,16 @@ _OK_INPUTS = RenderInputs(
         default_model="claude-opus",
         api_key="sk-xxx",
     ),
-    channels=(
-        ChannelInputs(
-            name="discord-wise",
-            type="discord",
-            bot_token="bot-xxx",
-        ),
-    ),
     integrations=(
         IntegrationInputs(
             name="wise-github",
             type="github",
             credentials=(("GITHUB_TOKEN", "ghp_xxx"),),
+        ),
+        IntegrationInputs(
+            name="discord-wise",
+            type="discord",
+            credentials=(("DISCORD_BOT_TOKEN", "bot-xxx"),),
         ),
     ),
 )
@@ -101,7 +98,7 @@ def test_doctor_ok_json(fleet_dir, monkeypatch) -> None:
     assert row["name"] == "wise-hypatia"
     assert row["status"] == "ok"
     assert row["inputs"]["provider"]["api_key"] == "present"
-    assert row["inputs"]["channels"][0]["name"] == "discord-wise"
+    assert any(i["name"] == "discord-wise" for i in row["inputs"]["integrations"])
     assert row["files"][0]["path"] == ".openclaw/.env"
     assert row["files"][0]["bytes"] > 0
     assert len(row["files"][0]["sha256_prefix"]) == 16

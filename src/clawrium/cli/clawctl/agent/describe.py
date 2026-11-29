@@ -87,23 +87,11 @@ def describe(
     for integration in integration_names:
         lines.append(f"  {_s(integration)}  (configured)")
 
-    channels = (claw_record.get("channels") or []) or []
-    lines.append("")
-    if channels:
-        lines.append(f"Channels ({len(channels)}):")
-        for channel in channels:
-            if isinstance(channel, dict):
-                lines.append(f"  {_s(channel.get('name') or channel.get('type', '?'))}")
-            else:
-                lines.append(f"  {_s(channel)}")
-    else:
-        lines.append("Channels: none")
-
     onboarding = claw_record.get("onboarding", {}) or {}
     stages = onboarding.get("stages", {}) or {}
     lines.append("")
     lines.append("Onboarding:")
-    for stage in ("providers", "identity", "channels", "validate"):
+    for stage in ("providers", "identity", "validate"):
         info = stages.get(stage, {})
         if isinstance(info, dict):
             # Stage records are written by core/onboarding.py under the

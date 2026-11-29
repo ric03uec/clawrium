@@ -4,8 +4,8 @@ This module is the F1+F2 scaffolding for parent issue #555. It is the
 single source of truth for the canonical agent-config bundle:
 
 1. `build_render_inputs(agent_name)` assembles `RenderInputs` from
-   clawctl's own stores (providers.json + channels.json +
-   integrations.json + secrets.json + hosts.json attachment lists).
+   clawctl's own stores (providers.json + integrations.json +
+   secrets.json + hosts.json attachment lists).
    Any unresolved attachment raises `AgentConfigError` — there is no
    "skip on missing" branch. This is the rule restated by #555's TL;DR.
 
@@ -213,9 +213,35 @@ class HermesProviderBundle:
 
 
 @dataclass(frozen=True)
-class ChannelInputs:
+class IntegrationInputs:
     name: str
     type: str
+    # Sorted tuple of (key, value) for deterministic iteration.
+    credentials: tuple[tuple[str, str], ...] = ()
+    # Optional per-integration `config` sub-dict (e.g. channel allowlists
+    # for discord/slack). Empty for every non-channel integration type;
+    # `core/channels.py` is the only module that reads this. Stored as a
+    # sorted tuple of (key, json-serializable-value) to keep the dataclass
+    # frozen and byte-deterministic — callers rebuild a dict via `dict()`.
+    config: tuple[tuple[str, object], ...] = ()
+
+
+@dataclass(frozen=True)
+class ChannelInputs:
+    """Deprecated: stub retained for test-source backwards compatibility.
+
+    Channel storage was removed in #1076. The real render path reads
+    discord / slack as integration types (see
+    `core/channels.py:render_discord_channels`). This stub lets legacy
+    `tests/core/test_render.py` fixtures still construct a value — any
+    test that threads one through `RenderInputs.channels` will see an
+    empty render output since every renderer now ignores that field.
+    Remove after test_render.py is rewritten to the integration-based
+    channel contract.
+    """
+
+    name: str = ""
+    type: str = ""
     bot_token: str = ""
     app_token: str = ""
     allowed_users: tuple[str, ...] = ()
@@ -227,14 +253,6 @@ class ChannelInputs:
     home_channel: str = ""
     home_channel_name: str = ""
     home_channel_thread_id: str = ""
-
-
-@dataclass(frozen=True)
-class IntegrationInputs:
-    name: str
-    type: str
-    # Sorted tuple of (key, value) for deterministic iteration.
-    credentials: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -261,6 +279,10 @@ class RenderInputs:
     agent_name: str
     agent_type: str
     provider: ProviderInputs
+    # Deprecated: channels storage was removed in #1076. The field is
+    # retained for test_render.py backwards compatibility and is
+    # ignored by every renderer — channel integrations flow through
+    # `integrations` instead. Remove after test_render.py rewrite.
     channels: tuple[ChannelInputs, ...] = ()
     integrations: tuple[IntegrationInputs, ...] = ()
     api_server: APIServerInputs | None = None
@@ -631,11 +653,6 @@ def build_render_inputs(agent_name: str) -> RenderInputs:
     """
     # Imports are deferred so the module is import-cheap for tests that
     # patch the data-layer functions.
-    from clawrium.core.channels import (
-        get_agent_channels,
-        get_channel,
-        get_channel_token,
-    )
     from clawrium.core.hosts import get_agent_by_name, read_gateway_auth
     from clawrium.core.integrations import (
         INTEGRATION_TYPES,
@@ -793,51 +810,6 @@ def build_render_inputs(agent_name: str) -> RenderInputs:
         max_tokens=int(provider_record.get("max_tokens") or 0),
     )
 
-    # --- Channels ----------------------------------------------------------
-    channel_inputs: list[ChannelInputs] = []
-    for channel_name in get_agent_channels(hostname, agent_key):
-        record = get_channel(channel_name)
-        if record is None:
-            raise AgentConfigError(
-                f"channel {channel_name!r} attached to agent {agent_name!r} "
-                f"is not registered in channels.json"
-            )
-        channel_type = record.get("type") or ""
-        bot_token = _clean_secret(get_channel_token(channel_name, "BOT_TOKEN"))
-        if not bot_token:
-            raise AgentConfigError(
-                f"channel {channel_name!r} (type {channel_type}) is missing BOT_TOKEN in secrets.json"
-            )
-        app_token = ""
-        if channel_type == "slack":
-            app_token = _clean_secret(get_channel_token(channel_name, "APP_TOKEN"))
-            if not app_token:
-                raise AgentConfigError(
-                    f"slack channel {channel_name!r} is missing APP_TOKEN in secrets.json"
-                )
-        cfg = record.get("config") or {}
-        channel_inputs.append(
-            ChannelInputs(
-                name=channel_name,
-                type=channel_type,
-                bot_token=bot_token,
-                app_token=app_token,
-                allowed_users=tuple(cfg.get("allowed_users", []) or []),
-                allowed_guilds=tuple(cfg.get("allowed_guilds", []) or []),
-                allowed_channels=tuple(cfg.get("allowed_channels", []) or []),
-                require_mention=bool(cfg.get("require_mention", True)),
-                allow_all_users=bool(cfg.get("allow_all_users", False)),
-                stream_mode=str(cfg.get("stream_mode", "") or ""),
-                home_channel=str(cfg.get("home_channel", "") or ""),
-                home_channel_name=str(cfg.get("home_channel_name", "") or ""),
-                home_channel_thread_id=str(
-                    cfg.get("home_channel_thread_id", "") or ""
-                ),
-            )
-        )
-    # Sort by name for byte-determinism.
-    channel_inputs.sort(key=lambda c: c.name)
-
     # --- Integrations ------------------------------------------------------
     integration_inputs: list[IntegrationInputs] = []
     for integration_name in get_agent_integrations(hostname, agent_key):
@@ -860,11 +832,22 @@ def build_render_inputs(agent_name: str) -> RenderInputs:
                     f"integration {integration_name!r} (type {integration_type}) "
                     f"is missing required credential {cred_spec['key']!r} in secrets.json"
                 )
+        # Channel integrations (discord, slack — #1076) carry an
+        # additional `config` sub-dict with allowlist settings
+        # (allowed_users / allowed_guilds / allowed_channels /
+        # home_channel / require_mention). Non-channel integrations
+        # store no config today; passing an empty tuple keeps the field
+        # shape stable across types.
+        config_blob = record.get("config") or {}
+        config_tuple: tuple[tuple[str, object], ...] = tuple(
+            sorted(config_blob.items())
+        ) if isinstance(config_blob, dict) else ()
         integration_inputs.append(
             IntegrationInputs(
                 name=integration_name,
                 type=integration_type,
                 credentials=tuple(sorted(creds_map.items())),
+                config=config_tuple,
             )
         )
     integration_inputs.sort(key=lambda i: i.name)
@@ -1163,7 +1146,6 @@ def build_render_inputs(agent_name: str) -> RenderInputs:
         agent_name=agent_name,
         agent_type=agent_type,
         provider=provider,
-        channels=tuple(channel_inputs),
         integrations=tuple(integration_inputs),
         api_server=api_server_input,
         gateway=gateway_input,
@@ -1297,7 +1279,6 @@ _SLACK_MCP_SLUG = "slack"
 _HERMES_SUPPORTED_PROVIDERS = frozenset(
     {"openrouter", "anthropic", "openai", "bedrock", "ollama", "litellm", "opencode", "opencode-go"}
 )
-_HERMES_SUPPORTED_CHANNELS = frozenset({"discord", "slack"})
 _HERMES_SUPPORTED_INTEGRATIONS = frozenset(
     {
         "github",
@@ -1371,31 +1352,11 @@ def render_hermes(
             f"Supported: {sorted(_HERMES_SUPPORTED_PROVIDERS)}"
         )
 
-    # B2 (ATX round 4): duplicate-discord/duplicate-slack guard. The
-    # hermes daemon reads DISCORD_BOT_TOKEN / SLACK_BOT_TOKEN as scalar
-    # env vars — two attached channels of the same type would render
-    # two `DISCORD_BOT_TOKEN=` lines into the EnvironmentFile and
-    # systemd's last-wins parse semantics would silently keep one.
-    # Mirror the zeroclaw guard added in ATX round 3.
-    seen_channel_types: dict[str, str] = {}
-    for channel in inputs.channels:
-        if channel.type not in _HERMES_SUPPORTED_CHANNELS:
-            raise AgentConfigError(
-                f"render_hermes: unsupported channel type {channel.type!r}. "
-                f"Supported: {sorted(_HERMES_SUPPORTED_CHANNELS)}"
-            )
-        prior = seen_channel_types.get(channel.type)
-        if prior is not None:
-            raise AgentConfigError(
-                f"render_hermes: agent {inputs.agent_name!r} has "
-                f"multiple {channel.type} channels attached "
-                f"({prior!r}, {channel.name!r}); hermes emits one "
-                f"{channel.type.upper()}_BOT_TOKEN env var and "
-                f"systemd's last-wins parse would silently keep one. "
-                f"Detach one with `clawctl channel detach`."
-            )
-        seen_channel_types[channel.type] = channel.name
-
+    # #1076: channels (discord, slack) are OpenClaw-only. Hermes does
+    # not accept channel-category integration types; the attach-time
+    # gate (`OPENCLAW_ONLY_INTEGRATION_TYPES`) already rejects these,
+    # but we keep a render-time whitelist check below for defense in
+    # depth.
     for integration in inputs.integrations:
         if integration.type not in _HERMES_SUPPORTED_INTEGRATIONS:
             # W2 (ATX round 1): same listing rule.
@@ -1624,7 +1585,6 @@ def render_hermes(
         aux_api_keys=aux_api_keys,
         aux_aws_credentials=aux_aws_credentials,
         api_server=inputs.api_server,
-        channels=inputs.channels,
         integrations=integration_views,
         last_github_token=last_github_token,
     )
@@ -1764,36 +1724,9 @@ def render_zeroclaw(
     if any_github:
         passthrough.append("GITHUB_TOKEN")
 
-    # --- discord channel (zeroclaw supports discord only today) -----------
-    # B8: surface unsupported channel types up-front. Silently dropping a
-    # non-discord channel (slack, etc.) here meant operators who attached
-    # the wrong channel type would see a successful render with no Discord
-    # output — the daemon would then run without channel access and the
-    # mistake would only show up on first @mention.
-    # W1 (ATX round 3): a second `discord` channel is ALSO a silent-drop
-    # surface — the renderer emits exactly one [channels.discord.<alias>]
-    # sub-table per agent (#974: aliased since ≥0.8.2 schema v3), so a
-    # second attached discord channel would be invisible. Raise so the
-    # operator detaches one rather than getting nondeterministic
-    # "which one won?" behavior.
-    discord_channel = None
-    for channel in inputs.channels:
-        if channel.type == "discord":
-            if discord_channel is not None:
-                raise AgentConfigError(
-                    f"render_zeroclaw: agent {inputs.agent_name!r} has "
-                    f"multiple discord channels attached "
-                    f"({discord_channel.name!r}, {channel.name!r}); "
-                    f"zeroclaw renders exactly one "
-                    f"[channels.discord.<alias>] block. "
-                    f"Detach one with `clawctl channel detach`."
-                )
-            discord_channel = channel
-            continue
-        raise AgentConfigError(
-            f"render_zeroclaw: unsupported channel type {channel.type!r} "
-            f"(zeroclaw supports 'discord' only)"
-        )
+    # #1076: channels (discord, slack) are OpenClaw-only. Attach-time
+    # gate (OPENCLAW_ONLY_INTEGRATION_TYPES) rejects non-openclaw
+    # attachments so zeroclaw never sees these integration types.
 
     # --- normalize provider endpoint for OpenAI-compatible gateways ------
     # zeroclaw's config.toml uses the endpoint verbatim as base_url. For
@@ -1887,22 +1820,16 @@ def render_zeroclaw(
         f"{home_root}/{inputs.agent_name}/.local/bin/slack-mcp-server"
     )
     # #974/#980: zeroclaw ≥0.8.2's schema v3 requires every alias key —
-    # `[agents.<alias>]`, `[providers.models.<type>.<alias>]`, and
-    # `[channels.discord.<alias>]` — to match `[a-z0-9_]+`. Derive one
-    # sanitized alias from `agent_name` and reuse it at every in-TOML
-    # alias site. `discord_alias` is kept as a distinct named argument
-    # so the intent is explicit at the template call site; both derive
-    # from the same sanitizer for lockstep semantics.
+    # `[agents.<alias>]` and `[providers.models.<type>.<alias>]` — to
+    # match `[a-z0-9_]+`. Derive one sanitized alias from `agent_name`
+    # and reuse it at every in-TOML alias site.
     agent_alias = _sanitize_zeroclaw_alias(inputs.agent_name)
-    discord_alias = agent_alias
     toml_body = _render_zeroclaw_config_template(
         agent_name=inputs.agent_name,
         agent_alias=agent_alias,
         home_root=home_root,
         gateway=inputs.gateway,
         provider=provider,
-        discord_channel=discord_channel,
-        discord_alias=discord_alias,
         shell_env_passthrough=passthrough,
         slack_integrations=slack_views,
         slack_mcp_binary=slack_mcp_binary,
@@ -2017,11 +1944,9 @@ def _sanitize_zeroclaw_alias(name: str) -> str:
     """Sanitize a clawctl name into a zeroclaw v3-compatible alias.
 
     Zeroclaw ≥0.8.2 config schema v3 requires alias keys under
-    `[channels.<type>.<alias>]` and `[agents.<alias>]` to match
-    `[a-z0-9_]+`. clawctl channel/agent names permit hyphens
-    (e.g. `discord-clawrium-d01`, `clawrium-d01`) — sanitize them
-    to underscores so the daemon's `channels create` / `channels
-    rename` CLI validation would accept the alias.
+    `[agents.<alias>]` and `[providers.models.<type>.<alias>]` to match
+    `[a-z0-9_]+`. Agent names permit hyphens (e.g. `clawrium-d01`) —
+    sanitize them to underscores so the daemon accepts the alias.
 
     Deterministic per input string; safe to call repeatedly.
 
@@ -2048,8 +1973,6 @@ def _render_zeroclaw_config_template(
     home_root: str = "/home",
     gateway: "GatewayInputs",
     provider: "ProviderInputs",
-    discord_channel: "ChannelInputs | None",
-    discord_alias: str,
     shell_env_passthrough: list[str],
     slack_integrations: list[dict] | tuple[dict, ...] = (),
     slack_mcp_binary: str = "",
@@ -2075,17 +1998,6 @@ def _render_zeroclaw_config_template(
     subsequent sync by `sync_agent_canonical` reading the on-host
     daemon state so re-render does not wipe it.
     """
-    # #974 W1: discord_alias must be non-empty whenever a discord channel
-    # is attached. Empty alias with a channel would emit
-    # `[channels.discord.]` — invalid TOML that only surfaces at daemon
-    # load time. Fail here so the corrupt render never touches disk.
-    if discord_channel is not None and not discord_alias:
-        raise AgentConfigError(
-            "_render_zeroclaw_config_template: discord_channel supplied "
-            "without a discord_alias — would render invalid TOML header "
-            "`[channels.discord.]`. This is a caller bug in "
-            "`render_zeroclaw`."
-        )
     # #980: agent_alias drives the `[agents.<alias>]` and
     # `[providers.models.<type>.<alias>]` sub-table keys. Empty alias
     # would emit `[agents.]` — invalid TOML that only surfaces at
@@ -2105,8 +2017,6 @@ def _render_zeroclaw_config_template(
         home_root=home_root,
         gateway=gateway,
         provider=provider,
-        discord_channel=discord_channel,
-        discord_alias=discord_alias,
         shell_env_passthrough=shell_env_passthrough,
         slack_integrations=list(slack_integrations),
         slack_mcp_binary=slack_mcp_binary,
@@ -2123,7 +2033,10 @@ def _render_zeroclaw_config_template(
 _OPENCLAW_SUPPORTED_PROVIDERS = frozenset(
     {"openrouter", "anthropic", "openai", "bedrock", "ollama", "zai", "litellm", "opencode", "opencode-go"}
 )
-_OPENCLAW_SUPPORTED_CHANNELS = frozenset({"discord", "slack"})
+# #1076: channels (discord, slack) are first-class integration types
+# supported only on openclaw. The attach-time gate in
+# `core/integrations.py:add_agent_integration` rejects attachment to
+# any other agent type; this set keeps the renderer's whitelist aligned.
 _OPENCLAW_SUPPORTED_INTEGRATIONS = frozenset(
     {
         "github",
@@ -2135,6 +2048,8 @@ _OPENCLAW_SUPPORTED_INTEGRATIONS = frozenset(
         "brave",
         "slack-user",
         "slack-cookie",
+        "discord",
+        "slack",
     }
 )
 _OPENCLAW_MODEL_PREFIX = {
@@ -2163,7 +2078,7 @@ def render_openclaw(
     and the clawctl-managed paths are deep-updated from `inputs`:
 
       - `channels.discord.enabled`
-      - `channels.discord.allowFrom` (from inputs.channels[discord].allowed_users)
+      - `channels.discord.allowFrom` (from the attached `discord` integration's config.allowed_users)
       - `channels.discord.guilds`    (nested reshape from allowed_guilds + allowed_channels)
       - `gateway.port` + `gateway.bind`
       - `agents.defaults.model.primary` (from inputs.provider.default_model + type prefix)
@@ -2202,30 +2117,12 @@ def render_openclaw(
             f"Supported: {sorted(_OPENCLAW_SUPPORTED_PROVIDERS)}"
         )
 
-    # Up-front validation: channel + integration types, dual-discord +
-    # dual-slack guards (matches hermes/zeroclaw patterns from Phases 1+2).
-    seen_channel_types: dict[str, str] = {}
-    discord_channel: ChannelInputs | None = None
-    for channel in inputs.channels:
-        if channel.type not in _OPENCLAW_SUPPORTED_CHANNELS:
-            raise AgentConfigError(
-                f"render_openclaw: unsupported channel type {channel.type!r}. "
-                f"Supported: {sorted(_OPENCLAW_SUPPORTED_CHANNELS)}"
-            )
-        prior = seen_channel_types.get(channel.type)
-        if prior is not None:
-            raise AgentConfigError(
-                f"render_openclaw: agent {inputs.agent_name!r} has "
-                f"multiple {channel.type} channels attached "
-                f"({prior!r}, {channel.name!r}); openclaw emits one "
-                f"{channel.type.upper()}_BOT_TOKEN env var and the "
-                f"`channels.{channel.type}` block in openclaw.json holds "
-                f"one allowlist — detach one with `clawctl channel detach`."
-            )
-        seen_channel_types[channel.type] = channel.name
-        if channel.type == "discord":
-            discord_channel = channel
-
+    # Up-front validation: integration types + dual-channel guard. The
+    # `discord` and `slack` channel integration types (#1076) are
+    # singletons enforced at attach-time (SINGLETON_INTEGRATION_TYPES),
+    # but we also validate once here so render-time callers that
+    # construct RenderInputs directly (tests, future migrations) still
+    # get a clear error.
     for integration in inputs.integrations:
         if integration.type not in _OPENCLAW_SUPPORTED_INTEGRATIONS:
             raise AgentConfigError(
@@ -2277,6 +2174,12 @@ def render_openclaw(
     # last-write-win. (ATX #835 iter-1 W6.)
     seen_mcp_slugs: set[str] = set()
     last_github_token = ""
+    # #1076: collect channel-integration inputs once so the openclaw.json
+    # deep-update can call `core/channels.py:render_discord_channels`.
+    # Env emission (DISCORD_BOT_TOKEN / SLACK_BOT_TOKEN / SLACK_APP_TOKEN)
+    # happens below via the normal `integration_views` loop so the env
+    # template's single integrations iterator stays the source of truth.
+    channel_integrations: list = []
     for integration in inputs.integrations:
         if integration.type == "git":
             # `git` is a clientside-only identity integration; no env var.
@@ -2379,6 +2282,22 @@ def render_openclaw(
             # template. Skip the shared append so `integration_views`
             # only ever contains entries that produce env output.
             continue
+        elif integration.type == "discord":
+            # #1076: channel integration — emits DISCORD_BOT_TOKEN into
+            # the env, plus a `channels.discord.*` sub-tree built from
+            # the integration's `config` dict by
+            # `core/channels.py:render_discord_channels` below.
+            view["discord_bot_token"] = creds.get("DISCORD_BOT_TOKEN", "")
+            channel_integrations.append(integration)
+        elif integration.type == "slack":
+            # #1076: channel integration — emits SLACK_BOT_TOKEN and
+            # optional SLACK_APP_TOKEN into the env. The current
+            # openclaw.json baseline has no `channels.slack` block (the
+            # daemon reads the tokens straight from the env), so this
+            # type does not feed the baseline deep-update.
+            view["slack_bot_token"] = creds.get("SLACK_BOT_TOKEN", "")
+            view["slack_app_token"] = creds.get("SLACK_APP_TOKEN", "")
+            channel_integrations.append(integration)
         integration_views.append(view)
 
     env_body = _render_openclaw_template(
@@ -2388,7 +2307,6 @@ def render_openclaw(
         gateway=inputs.gateway,
         default_gateway_port=_OPENCLAW_DEFAULT_GATEWAY_PORT,
         default_model_id=model_id,
-        channels=inputs.channels,
         integrations=integration_views,
         last_github_token=last_github_token,
     )
@@ -2398,7 +2316,7 @@ def render_openclaw(
         provider=inputs.provider,
         provider_default_model=model_id,
         gateway=inputs.gateway,
-        discord_channel=discord_channel,
+        channel_integrations=tuple(channel_integrations),
         slack_integrations=slack_views,
         agent_name=inputs.agent_name,
         home_root=home_root,
@@ -2472,7 +2390,7 @@ def _render_openclaw_json(
     provider: "ProviderInputs | None",
     provider_default_model: str | None,
     gateway: "GatewayInputs | None",
-    discord_channel: "ChannelInputs | None",
+    channel_integrations: tuple["IntegrationInputs", ...] = (),
     slack_integrations: list[dict] | tuple[dict, ...] = (),
     agent_name: str = "",
     home_root: str = "/home",
@@ -2638,43 +2556,17 @@ def _render_openclaw_json(
             # to keep the state explicit: no auth → no `gateway.auth` key.
             gw.pop("auth", None)
 
-    # 5. channels.discord.enabled + channels.discord.allowFrom + guilds.
+    # 5. channels.discord — reshape attached `discord` channel
+    # integration into the nested allowlist openclaw's daemon expects
+    # (groupPolicy "allowlist", guilds → users + channels sub-dict).
+    # Delegated to `core/channels.py:render_discord_channels` so this
+    # module has no discord-specific knowledge beyond the type name;
+    # the delegation is the one import of `core.channels` across the
+    # whole codebase (#1076 grep invariant).
+    from clawrium.core.channels import render_discord_channels
+
     channels = baseline.setdefault("channels", {})
-    discord = channels.setdefault(
-        "discord", {"enabled": False, "allowFrom": [], "guilds": {}}
-    )
-    if discord_channel is not None:
-        discord["enabled"] = True
-        discord["allowFrom"] = list(discord_channel.allowed_users)
-        # Pin `groupPolicy: "allowlist"` explicitly so the channel-presence
-        # invariant below does not depend on openclaw's implicit default.
-        # The legacy `clawctl` wizard at `cli/agent.py` writes the same value
-        # when it constructs `channels_config["discord"]`; emitting it here
-        # keeps the canonical render path semantically aligned.
-        discord["groupPolicy"] = "allowlist"
-        # Reshape flat allowed_guilds[] + allowed_channels[] into the
-        # nested {<guild>: {users: [...], channels: {<chan>: {}}}} structure
-        # openclaw's daemon expects. Under `groupPolicy: "allowlist"`, mere
-        # presence in `channels` permits the channel — `{"allow": true}` was
-        # accepted by older openclaw but rejected as an additional property
-        # by 2026.5.28+ (`channels.discord.guilds.<id>.channels.<id>: must
-        # not have additional properties: "allow"`).
-        guilds_block: dict = {}
-        for guild_id in discord_channel.allowed_guilds:
-            guilds_block[guild_id] = {
-                "users": list(discord_channel.allowed_users),
-                "channels": {
-                    chan_id: {} for chan_id in discord_channel.allowed_channels
-                },
-            }
-        discord["guilds"] = guilds_block
-    else:
-        # No discord channel attached → leave defaults (`enabled: false`,
-        # empty allowFrom, empty guilds). Baseline already has this shape;
-        # explicit reset prevents stale values surviving across renders.
-        discord["enabled"] = False
-        discord["allowFrom"] = []
-        discord["guilds"] = {}
+    channels["discord"] = render_discord_channels(tuple(channel_integrations))
 
     # 6. mcp.servers.<slug> — slack-mcp-server subprocess declarations
     # for every attached slack integration. Conditional emit: an empty
@@ -2822,35 +2714,8 @@ def render_ethos(inputs: RenderInputs) -> RenderedFiles:
     # carries the hosts.json agent-config blob verbatim; we reconstruct
     # the relevant sub-keys from RenderInputs.
     #
-    # Guard: ethos channels are keyed by type (one entry per type). Raise
-    # early when a duplicate type would silently shadow the first — same
-    # invariant as hermes/zeroclaw/openclaw channel dedup guards.
-    seen_channel_types: dict[str, str] = {}
-    channels_dict: dict = {}
-    for ch in inputs.channels:
-        prior = seen_channel_types.get(ch.type)
-        if prior is not None:
-            raise AgentConfigError(
-                f"duplicate channel type {ch.type!r} on agent "
-                f"{inputs.agent_name!r}: channels {prior!r} and "
-                f"{ch.name!r} both registered as {ch.type!r}. "
-                f"Detach one with `clawctl agent channel detach`."
-            )
-        seen_channel_types[ch.type] = ch.name
-        channels_dict[ch.type] = {
-            "enabled": True,
-            "bot_token": ch.bot_token,
-            "app_token": ch.app_token,
-            "allowed_users": list(ch.allowed_users),
-            "allowed_channels": list(ch.allowed_channels),
-            "allowed_guilds": list(ch.allowed_guilds),
-            "allow_all_users": ch.allow_all_users,
-            "home_channel": ch.home_channel,
-            "home_channel_name": ch.home_channel_name,
-            "home_channel_thread_id": ch.home_channel_thread_id,
-            "require_mention": ch.require_mention,
-        }
-
+    # #1076: channels (discord, slack) are OpenClaw-only. Ethos emits an
+    # empty `channels` dict; the attach-time gate rejects attachment.
     config = {
         "provider": {
             "type": inputs.provider.type,
@@ -2861,7 +2726,7 @@ def render_ethos(inputs: RenderInputs) -> RenderedFiles:
             "internal_port": inputs.gateway.internal_port,
             "api_key": inputs.gateway.api_key,
         },
-        "channels": channels_dict,
+        "channels": {},
     }
 
     integrations_dict: dict = {}

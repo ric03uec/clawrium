@@ -1,16 +1,14 @@
 """`clawctl agent configure <name>` — non-interactive (+TTY fallback) configure.
 
-Bundle 4 (#509) closes Risk R3 from the parent plan: the `channels`
-stage no longer prompts for Discord/Slack input here. Channel
-configuration moves into the dedicated `clawctl channel registry
-create` + `clawctl agent channel attach` surfaces. Invoking
-`clawctl agent configure <n> --stage channels` now exits with a
-deprecation notice that points at the replacement commands.
+#1076 removed the `channels` stage and `--channel` flag. Discord /
+slack channels are now first-class integration types registered via
+`clawctl integration create --type {discord,slack} <name>` and
+attached per-agent with `clawctl agent integration attach`.
 
 The remaining stages (`providers`, `identity`, `validate`) continue
 to delegate to the legacy `clawrium.core.onboarding.run_stage`. The
 non-interactive contract still applies: when stdin is not a TTY and a
-mandatory stage flag is missing, the verb fails fast (plan §7).
+mandatory stage flag is missing, the verb fails fast.
 """
 
 from __future__ import annotations
@@ -242,7 +240,6 @@ def _restore_pi_provider_attachment(
 class Stage(str, Enum):
     providers = "providers"
     identity = "identity"
-    channels = "channels"
     validate = "validate"
 
 
@@ -251,10 +248,7 @@ def configure(
     stage: Optional[Stage] = typer.Option(
         None,
         "--stage",
-        help=(
-            "Specific stage to run. Valid: providers, identity, validate. "
-            "'channels' is deprecated — use 'clawctl channel registry' instead."
-        ),
+        help="Specific stage to run. Valid: providers, identity, validate.",
     ),
     provider: Optional[str] = typer.Option(
         None, "--provider", help="Provider name (when --stage=providers)."
@@ -262,39 +256,8 @@ def configure(
     personality: Optional[str] = typer.Option(
         None, "--personality", help="Personality preset (when --stage=identity)."
     ),
-    channel: Optional[list[str]] = typer.Option(
-        None,
-        "--channel",
-        help=(
-            "DEPRECATED: channels are now managed via 'clawctl channel "
-            "registry create' + 'clawctl agent channel attach'."
-        ),
-    ),
 ) -> None:
     """Configure an agent (per-stage, non-interactive when flags supplied)."""
-    # ATX iter-2 B2 / W-NEW-5: argument-shape rejections fire before
-    # `safe_resolve_agent` so a typo'd agent name combined with a
-    # deprecated flag surfaces the actionable deprecation hint, not a
-    # misleading "agent not found" error.
-    if channel:
-        emit_error(
-            "--channel is no longer supported on 'clawctl agent configure'",
-            hint=(
-                "use 'clawctl channel registry create <name> ...' and "
-                f"'clawctl agent channel attach <name> --agent {name}'"
-            ),
-        )
-    if stage is Stage.channels:
-        # R3 closure: --stage channels is deprecated in favour of the
-        # dedicated channel surfaces. Exit with a clear pointer; no
-        # Discord/Slack prompts here.
-        emit_error(
-            "'clawctl agent configure --stage channels' is deprecated",
-            hint=(
-                "use 'clawctl channel registry create <name> --type ... ...' "
-                "and 'clawctl agent channel attach <name> --agent " + name + "'"
-            ),
-        )
 
     # Bug #516: `safe_resolve_agent` returns the *type string* as its
     # second tuple element (per its own docstring). The dict key used

@@ -84,38 +84,9 @@ onboarding:
       auto_skip: true
       description: "Hermes manages SOUL.md/AGENTS.md inside ~/.hermes/; clawctl does not push identity files in this iteration"
 
-    channels:
-      required: true
-      description: "Configure communication channels (cli always on; discord/slack optional)"
-      tasks:
-        - id: confirm_cli
-          name: "Confirm CLI channel"
-          type: confirm
-          message: "Hermes will expose its OpenAI-compatible API on all interfaces, bearer-token protected, reachable at http://<host-ip>:<api_server_port>/v1 from any clawctl machine on the LAN. The port is per-instance (8600..8699); see `clawctl agent describe`."
-          default: true
-        - id: select_discord
-          name: "Enable Discord channel (optional)"
-          type: confirm
-          message: "Enable Discord messaging for this agent?"
-          default: false
-        # DEPRECATED (#555): the `--stage channels` interactive flow has been
-        # retired. Channels are now first-class attachables — see
-        # `clawctl channel registry create --type discord` and
-        # `clawctl agent channel attach`. Token persists to secrets.json under
-        # channel:<name>:DISCORD_BOT_TOKEN; non-sensitive config lives in
-        # channels.json. The agent attachment list is
-        # hosts.json.agents.<name>.channels[].
-        - id: select_slack
-          name: "Enable Slack channel (optional)"
-          type: confirm
-          message: "Enable Slack messaging (Socket Mode) for this agent?"
-          default: false
-        # DEPRECATED (#555): the `--stage channels` interactive flow has been
-        # retired. Use `clawctl channel registry create --type slack` and
-        # `clawctl agent channel attach`. Tokens persist to secrets.json under
-        # channel:<name>:{SLACK_BOT_TOKEN,SLACK_APP_TOKEN}; non-sensitive
-        # config lives in channels.json. The agent attachment list is
-        # hosts.json.agents.<name>.channels[].
+    # #1076: the `channels` onboarding stage was removed. Discord /
+    # Slack channels are now OpenClaw-only integration types. Hermes
+    # operators attach normal integration types instead.
 
     validate:
       required: true

@@ -208,10 +208,9 @@ class SecretRemovalRefused(CanonicalSyncError):
 
     The message names every secret key that would disappear. The
     operator's recovery is either to fix the underlying attachment
-    (most often: re-attach the channel/integration that owns the
-    secret, or `clawctl secret set ...` for the missing record) or
-    re-run with `--force` if the removal is intentional (e.g. they
-    actually did `clawctl agent channel detach`).
+    (re-attach the integration that owns the secret, or `clawctl
+    secret set ...` for the missing record) or re-run with `--force`
+    if the removal is intentional.
     """
 
 
@@ -1678,15 +1677,11 @@ def _restart_unit(
 _KNOWN_UNIT_FATAL_PATTERNS: tuple[tuple[str, frozenset[str], str, str], ...] = (
     (
         r"discord\.errors\.LoginFailure",
-        frozenset({"hermes"}),
+        frozenset({"openclaw"}),
         "Discord rejected the bot token (LoginFailure / 401 Unauthorized).",
-        "Re-issue the channel record with a valid token: `clawctl channel "
-        "registry delete <name> --yes` + `clawctl channel registry create "
-        "<name> --type discord --token-stdin …` + `clawctl agent sync "
-        "<agent>`. The current hermes upstream does not isolate Discord "
-        "client failures from the gateway process, so a stale or "
-        "fat-fingered token currently takes the chat endpoint down with "
-        "it (tracked in #575).",
+        "Rotate the discord integration credential: "
+        "`clawctl integration edit <name> --credential DISCORD_BOT_TOKEN=<new-token>` "
+        "+ `clawctl agent sync <agent>`.",
     ),
     (
         # ATX B3: zeroclaw v0.7.5 emits the exact token

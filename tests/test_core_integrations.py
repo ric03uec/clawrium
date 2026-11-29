@@ -126,6 +126,9 @@ class TestIntegrationTypes:
             # #834: Slack MCP integration for hermes (Phase 1 of #499).
             "slack-user",
             "slack-cookie",
+            # #1076: discord + slack channel integrations (OpenClaw-only).
+            "discord",
+            "slack",
         }
         assert set(INTEGRATION_TYPES.keys()) == expected_types
 

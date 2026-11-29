@@ -36,6 +36,7 @@ from clawrium.cli.output import (
 )
 from clawrium.core.integrations import (
     DuplicateIntegrationError,
+    INTEGRATION_CATEGORIES,
     INTEGRATION_TYPES,
     IntegrationInUseError,
     IntegrationsFileCorruptedError,
@@ -50,6 +51,7 @@ from clawrium.core.integrations import (
     remove_integration,
     remove_integration_credentials,
     set_integration_credential,
+    types_in_category,
     update_integration,
     validate_integration_name,
     validate_integration_type,
@@ -237,10 +239,15 @@ def _integration_to_row(record: dict) -> dict:
     }
     missing = sorted(required - set(stored.keys()))
     creds_status = "configured" if not missing else f"missing: {','.join(missing)}"
+    # #1076: expose the integration-type's category (channel, vcs,
+    # project, search, mcp, identity) so `integration list` groups
+    # types alongside the new `--category` filter.
+    category = INTEGRATION_TYPES.get(itype, {}).get("category", "")
     return {
         "kind": "integration",
         "name": name,
         "type": itype,
+        "category": category,
         "credentials": creds_status,
         "credential_keys": sorted(stored.keys()),
         "age_seconds": now_seconds_since(record.get("created_at")),
@@ -388,14 +395,31 @@ def get(
     types: bool = typer.Option(
         False, "--types", help="List supported integration types (catalog)."
     ),
+    category: Optional[str] = typer.Option(
+        None,
+        "--category",
+        help=(
+            "Filter rows to one category "
+            f"({', '.join(INTEGRATION_CATEGORIES)}). Applies to both the "
+            "catalog (--types) and the registered-integration listing."
+        ),
+    ),
     no_headers: bool = typer.Option(False, "--no-headers", help="Skip header row."),
 ) -> None:
     """List registered integrations (or supported types with `--types`)."""
+    if category is not None and category not in INTEGRATION_CATEGORIES:
+        emit_error(
+            f"invalid --category {category!r}",
+            hint=f"valid categories: {', '.join(INTEGRATION_CATEGORIES)}",
+        )
+
     if types:
-        _emit_types(output, no_headers=no_headers)
+        _emit_types(output, no_headers=no_headers, category=category)
         return
 
     rows = [_integration_to_row(i) for i in _safe_load_integrations()]
+    if category is not None:
+        rows = [r for r in rows if r.get("category") == category]
 
     if output is OutputFormat.json:
         typer.echo(dump_json(rows), nl=False)
@@ -407,20 +431,31 @@ def get(
         typer.echo(dump_name(rows), nl=False)
         return
 
-    headers = ["NAME", "TYPE", "CREDENTIALS"]
-    body = [[str(r["name"]), str(r["type"]), str(r["credentials"])] for r in rows]
+    headers = ["NAME", "TYPE", "CATEGORY", "CREDENTIALS"]
+    body = [
+        [str(r["name"]), str(r["type"]), str(r["category"] or "-"), str(r["credentials"])]
+        for r in rows
+    ]
     typer.echo(render_table(headers, body, no_headers=no_headers), nl=False)
 
 
-def _emit_types(output: OutputFormat, *, no_headers: bool) -> None:
+def _emit_types(
+    output: OutputFormat, *, no_headers: bool, category: Optional[str] = None
+) -> None:
+    if category is not None:
+        candidate_types = set(types_in_category(category))
+    else:
+        candidate_types = set(INTEGRATION_TYPES.keys())
     rows = [
         {
             "kind": "integration-type",
             "name": itype,
+            "category": cfg.get("category", ""),
             "description": cfg.get("description", ""),
             "credentials": [c["key"] for c in cfg.get("credentials", [])],
         }
         for itype, cfg in sorted(INTEGRATION_TYPES.items())
+        if itype in candidate_types
     ]
     if output is OutputFormat.json:
         typer.echo(dump_json(rows), nl=False)
@@ -431,10 +466,11 @@ def _emit_types(output: OutputFormat, *, no_headers: bool) -> None:
     if output is OutputFormat.name:
         typer.echo(dump_name(rows), nl=False)
         return
-    headers = ["NAME", "DESCRIPTION", "CREDENTIAL-KEYS"]
+    headers = ["NAME", "CATEGORY", "DESCRIPTION", "CREDENTIAL-KEYS"]
     body = [
         [
             str(r["name"]),
+            str(r["category"] or "-"),
             str(r["description"] or "-"),
             ",".join(r["credentials"]) or "-",
         ]
@@ -469,6 +505,7 @@ def describe(
     typer.echo(f"Name:            {row['name']}")
     typer.echo("Kind:            integration")
     typer.echo(f"Type:            {row['type']}")
+    typer.echo(f"Category:        {row.get('category') or '-'}")
     typer.echo(f"Credentials:     {row['credentials']}")
     if row["credential_keys"]:
         typer.echo(f"Credential keys: {', '.join(row['credential_keys'])}")
