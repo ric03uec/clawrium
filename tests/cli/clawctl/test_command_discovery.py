@@ -17,7 +17,7 @@ from clawrium.cli import app
 runner = CliRunner()
 
 
-# Top-level clawctl verbs that must be present post-#1071.
+# Top-level clawctl verbs that must be present post-#1071 / #1076.
 RETAINED_ROOT_COMMANDS = {
     "version",
     "completion",
@@ -28,19 +28,20 @@ RETAINED_ROOT_COMMANDS = {
     "host",
     "agent",
     "provider",
-    "channel",
     "integration",
 }
 
-# Top-level clawctl groups / verbs removed by #1071.
+# Top-level clawctl groups / verbs removed by #1071 / #1076.
 REMOVED_ROOT_COMMANDS = {
     "apply",
     "diff",
     "audit",
     "doctor",
+    # #1076: `clawctl channel` folded into `clawctl integration`.
+    "channel",
 }
 
-# Per-agent verbs that must be present post-#1071.
+# Per-agent verbs that must be present post-#1071 / #1076.
 RETAINED_AGENT_COMMANDS = {
     "create",
     "get",
@@ -60,18 +61,19 @@ RETAINED_AGENT_COMMANDS = {
     "port-forward",
     "shell",
     "provider",
-    "channel",
     "integration",
     "registry",
 }
 
-# Per-agent verbs removed by #1071.
+# Per-agent verbs removed by #1071 / #1076.
 REMOVED_AGENT_COMMANDS = {
     "chat",
     "memory",
     "exec",
     "audit",
     "secret",
+    # #1076: `clawctl agent channel` folded into `clawctl agent integration`.
+    "channel",
 }
 
 

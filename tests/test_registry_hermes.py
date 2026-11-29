@@ -259,28 +259,26 @@ def test_hermes_install_env_file_created_with_mode_0600():
 
 
 def test_hermes_manifest_onboarding_real_pipeline():
-    """Phase 4 replaces the Phase 1 placeholder all-auto_skip block with a real
-    onboarding pipeline mirroring openclaw's structure:
+    """Phase 4 onboarding pipeline post-#1076:
 
       * ``providers`` is required (no auto_skip) and exposes the canonical
         provider_select + provider_test tasks.
       * ``identity`` keeps auto_skip:true (hermes manages SOUL.md/AGENTS.md
         internally inside ~/.hermes/; clawctl does not push identity files in
         this iteration).
-      * ``channels`` is required (no auto_skip) with a confirm task — the
-        only legal option is `cli` since the api_server platform is the
-        local-CLI-equivalent endpoint.
       * ``validate`` runs a composite shell check (hermes binary present,
         ~/.hermes/.env exists, /health returns 200).
 
-    Each assertion guards a specific contract independently so a future
-    regression points at exactly which property changed."""
+    #1076: the previous `channels` stage was removed when channels became
+    OpenClaw-only integration types.
+    """
     manifest = load_manifest("hermes")
     onboarding = manifest.get("onboarding") or {}
     stages = onboarding.get("stages") or {}
 
-    for stage_name in ("providers", "identity", "channels", "validate"):
+    for stage_name in ("providers", "identity", "validate"):
         assert stage_name in stages, f"hermes onboarding missing stage: {stage_name}"
+    assert "channels" not in stages, "hermes channels stage must be removed (#1076)"
 
     # providers — required, exposes provider_select + provider_test
     providers = stages["providers"]
@@ -296,13 +294,6 @@ def test_hermes_manifest_onboarding_real_pipeline():
     assert identity.get("required") is not True
     assert identity.get("description")
 
-    # channels — required, cli-only confirm task
-    channels = stages["channels"]
-    assert channels.get("required") is True
-    assert channels.get("auto_skip") is not True
-    channel_task_types = [t.get("type") for t in channels.get("tasks", [])]
-    assert "confirm" in channel_task_types
-
     # validate — three composite checks (binary + env + health)
     validate_stage = stages["validate"]
     assert validate_stage.get("auto_skip") is not True
@@ -313,13 +304,12 @@ def test_hermes_manifest_onboarding_real_pipeline():
 
 
 def test_hermes_manifest_onboarding_stage_ordering():
-    """Stage order must match the canonical openclaw ordering (providers →
-    identity → channels → validate) so the configure wizard walks them in
-    the expected sequence."""
+    """Stage order must match the canonical pipeline (providers →
+    identity → validate). #1076 removed the channels stage."""
     manifest = load_manifest("hermes")
     stages = (manifest.get("onboarding") or {}).get("stages") or {}
     keys = list(stages.keys())
-    assert keys == ["providers", "identity", "channels", "validate"], (
+    assert keys == ["providers", "identity", "validate"], (
         f"hermes stage ordering must match canonical pipeline, got {keys}"
     )
 

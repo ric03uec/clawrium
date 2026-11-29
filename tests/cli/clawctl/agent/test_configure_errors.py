@@ -184,16 +184,14 @@ def test_run_stage_returns_false_surfaces_did_not_complete(
     assert "did not complete" in result.output
 
 
-def test_channels_stage_deprecation_fires_before_agent_lookup(fleet_dir) -> None:
-    """ATX iter-3 W5: the `--stage channels` deprecation guard is
-    hoisted above `safe_resolve_agent` so a typo'd agent name surfaces
-    the actionable deprecation hint, not a misleading 'agent not found'
-    error. Pin the ordering with a regression test.
+def test_channels_stage_rejected_by_typer(fleet_dir) -> None:
+    """#1076: the `channels` stage was removed. Typer now rejects
+    `--stage channels` as an invalid enum value (exit 2) before any
+    agent lookup runs.
     """
     result = runner.invoke(
         app,
         ["agent", "configure", "NO-SUCH-AGENT", "--stage", "channels"],
     )
-    assert result.exit_code == 1
-    assert "deprecated" in result.output
+    assert result.exit_code == 2
     assert "not found" not in result.output

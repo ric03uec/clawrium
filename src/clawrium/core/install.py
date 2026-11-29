@@ -358,7 +358,7 @@ def _prerender_openclaw_install_stub(
         provider=provider_inputs,
         provider_default_model=model_id or None,
         gateway=gateway,
-        discord_channel=None,
+        channel_integrations=(),
     )
 
     env_body = _render_openclaw_template(
@@ -368,7 +368,6 @@ def _prerender_openclaw_install_stub(
         gateway=gateway,
         default_gateway_port=_OPENCLAW_DEFAULT_GATEWAY_PORT,
         default_model_id=model_id,
-        channels=[],
         integrations=[],
         last_github_token=None,
     )

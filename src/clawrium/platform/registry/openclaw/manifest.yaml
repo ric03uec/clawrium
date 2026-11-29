@@ -110,15 +110,9 @@ onboarding:
           path: "~/.openclaw/IDENTITY.md"
           template: "templates/default-identity.md"
 
-    channels:
-      required: true
-      description: "Configure communication channels"
-      tasks:
-        - id: default_channel
-          name: "Select default channel"
-          type: select
-          options: [cli, web, whatsapp, slack, discord, telegram]
-          default: cli
+    # #1076: `channels` onboarding stage removed. Discord / Slack are
+    # now integration types attached via `clawctl agent integration
+    # attach`.
 
     validate:
       description: "Verify configuration"

@@ -4,8 +4,8 @@ Lists every declared attachment, every secret status, and every
 rendered field for one agent. Local-only: never touches the host. The
 output is a deterministic, machine-comparable snapshot of what
 `build_render_inputs` would assemble *right now* from clawctl's own
-stores (providers.json + channels.json + integrations.json +
-secrets.json + hosts.json).
+stores (providers.json + integrations.json + secrets.json +
+hosts.json).
 
 Two outputs:
 
@@ -119,7 +119,6 @@ def _attachments_block(claw_record: dict) -> dict:
     """
     return {
         "providers": list(claw_record.get("providers") or []),
-        "channels": list(claw_record.get("channels") or []),
         "integrations": list(claw_record.get("integrations") or []),
         "skills": list(claw_record.get("skills") or []),
     }
@@ -143,21 +142,6 @@ def _inputs_block(inputs: RenderInputs) -> dict:
         "aws_access_key": _present(inputs.provider.aws_access_key),
         "aws_secret_key": _present(inputs.provider.aws_secret_key),
     }
-    channels = [
-        {
-            "name": ch.name,
-            "type": ch.type,
-            "bot_token": _present(ch.bot_token),
-            "app_token": _present(ch.app_token),
-            "allowed_users": list(ch.allowed_users),
-            "allowed_guilds": list(ch.allowed_guilds),
-            "allowed_channels": list(ch.allowed_channels),
-            "require_mention": ch.require_mention,
-            "allow_all_users": ch.allow_all_users,
-            "stream_mode": ch.stream_mode,
-        }
-        for ch in inputs.channels
-    ]
     integrations = [
         {
             "name": it.name,
@@ -194,7 +178,6 @@ def _inputs_block(inputs: RenderInputs) -> dict:
             gateway["internal_port"] = inputs.gateway.internal_port
     return {
         "provider": provider,
-        "channels": channels,
         "integrations": integrations,
         "api_server": api_server,
         "gateway": gateway,
@@ -273,7 +256,6 @@ def _render_table(report: dict) -> str:
     lines.append("")
     lines.append("Declared attachments:")
     lines.append(f"  providers:    {declared['providers'] or '-'}")
-    lines.append(f"  channels:     {declared['channels'] or '-'}")
     lines.append(f"  integrations: {declared['integrations'] or '-'}")
     lines.append(f"  skills:       {declared['skills'] or '-'}")
 
@@ -294,22 +276,6 @@ def _render_table(report: dict) -> str:
         if provider["aws_access_key"] != "missing":
             lines.append(f"  aws_access_key: {provider['aws_access_key']}")
             lines.append(f"  aws_secret_key: {provider['aws_secret_key']}")
-
-        lines.append("")
-        if inputs["channels"]:
-            lines.append(f"Resolved channels ({len(inputs['channels'])}):")
-            for ch in inputs["channels"]:
-                lines.append(
-                    f"  {_s(ch['name'])}  type={_s(ch['type'])}  "
-                    f"bot_token={ch['bot_token']}"
-                    + (
-                        f"  app_token={ch['app_token']}"
-                        if ch["type"] == "slack"
-                        else ""
-                    )
-                )
-        else:
-            lines.append("Resolved channels: none")
 
         lines.append("")
         if inputs["integrations"]:

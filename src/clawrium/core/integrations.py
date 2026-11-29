@@ -18,6 +18,9 @@ from clawrium.core.config import get_config_dir, init_config_dir
 __all__ = [
     "INTEGRATIONS_FILE",
     "INTEGRATION_TYPES",
+    "INTEGRATION_CATEGORIES",
+    "types_in_category",
+    "category_of_type",
     "load_integrations",
     "save_integrations",
     "add_integration",
@@ -40,15 +43,23 @@ __all__ = [
     "DuplicateIntegrationError",
     "InvalidIntegrationTypeError",
     "InvalidIntegrationNameError",
+    "InvalidIntegrationCategoryError",
     "IntegrationInUseError",
     "IntegrationSingletonViolation",
+    "IntegrationAgentTypeNotSupportedError",
     "SINGLETON_INTEGRATION_TYPES",
     "SLACK_INTEGRATION_TYPES",
+    "OPENCLAW_ONLY_INTEGRATION_TYPES",
 ]
 
 # Integration types that cannot be attached more than once per agent.
 # Enforced atomically inside `add_agent_integration`'s update_host closure.
-SINGLETON_INTEGRATION_TYPES = frozenset({"git"})
+SINGLETON_INTEGRATION_TYPES = frozenset({"git", "discord", "slack"})
+
+# Integration types whose rendered output is only supported for openclaw.
+# Enforced inside `add_agent_integration`'s update_host closure so the
+# check shares the `_hosts_lock` acquisition with the write. Issue #1076.
+OPENCLAW_ONLY_INTEGRATION_TYPES = frozenset({"discord", "slack"})
 
 # #846: slack-* integration types share a pinned MCP toolset slug
 # (`slack`) and a matching CLI-time naming rule. Consumer today: the
@@ -71,9 +82,33 @@ INTEGRATIONS_FILE = "integrations.json"
 # Integration name pattern: starts with letter, alphanumeric/underscore/hyphen, 1-64 chars
 INTEGRATION_NAME_PATTERN = re.compile(r"^[a-zA-Z][a-zA-Z0-9_-]{0,63}$")
 
-# Supported integration types with their credential requirements
+# First-class integration categories exposed in the CLI (`--category`
+# filter, two-step `integration create` picker) and GUI (Category column,
+# filter dropdown, two-step Add modal). Every entry in
+# `INTEGRATION_TYPES` carries a `category` field drawn from this tuple;
+# add here first when adding a new category. Order is the preferred
+# display order.
+INTEGRATION_CATEGORIES: tuple[str, ...] = (
+    "channel",
+    "vcs",
+    "project",
+    "search",
+    "mcp",
+    "identity",
+)
+
+
+class InvalidIntegrationCategoryError(Exception):
+    """Raised when an unsupported category name is supplied."""
+
+
+# Supported integration types with their credential requirements. The
+# `category` field groups types for the CLI/GUI pickers and the
+# `--category` filter; it carries no semantic weight on its own (no
+# behavior branches on category value — see issue #1076).
 INTEGRATION_TYPES: dict[str, dict] = {
     "github": {
+        "category": "vcs",
         "description": "GitHub for code hosting, PRs, and issues",
         "credentials": [
             {
@@ -84,6 +119,7 @@ INTEGRATION_TYPES: dict[str, dict] = {
         ],
     },
     "gitlab": {
+        "category": "vcs",
         "description": "GitLab for code hosting, MRs, and issues",
         "credentials": [
             {
@@ -99,6 +135,7 @@ INTEGRATION_TYPES: dict[str, dict] = {
         ],
     },
     "atlassian": {
+        "category": "project",
         "description": "Atlassian Cloud (Jira + Confluence) via API token",
         "credentials": [
             {
@@ -129,6 +166,7 @@ INTEGRATION_TYPES: dict[str, dict] = {
         ],
     },
     "linear": {
+        "category": "project",
         "description": "Linear for issue tracking and project management",
         "credentials": [
             {
@@ -139,6 +177,7 @@ INTEGRATION_TYPES: dict[str, dict] = {
         ],
     },
     "notion": {
+        "category": "project",
         "description": "Notion for documentation and workspace management",
         "credentials": [
             {
@@ -149,6 +188,7 @@ INTEGRATION_TYPES: dict[str, dict] = {
         ],
     },
     "brave": {
+        "category": "search",
         "description": "Brave Search API for web-search tooling",
         "credentials": [
             {
@@ -159,6 +199,7 @@ INTEGRATION_TYPES: dict[str, dict] = {
         ],
     },
     "slack-user": {
+        "category": "mcp",
         "description": "Slack workspace (recommended: user OAuth token — xoxp)",
         "credentials": [
             {
@@ -169,6 +210,7 @@ INTEGRATION_TYPES: dict[str, dict] = {
         ],
     },
     "slack-cookie": {
+        "category": "mcp",
         "description": "Slack workspace via browser session cookies (xoxc + xoxd) — fragile fallback; abuse-detection prone",
         "credentials": [
             {
@@ -184,6 +226,7 @@ INTEGRATION_TYPES: dict[str, dict] = {
         ],
     },
     "git": {
+        "category": "identity",
         "description": "Git commit identity and ~/.gitconfig defaults (forge-agnostic)",
         "credentials": [
             {
@@ -213,7 +256,60 @@ INTEGRATION_TYPES: dict[str, dict] = {
             },
         ],
     },
+    "discord": {
+        "category": "channel",
+        "description": "Discord bot for OpenClaw channel messaging",
+        "credentials": [
+            {
+                "key": "DISCORD_BOT_TOKEN",
+                "description": "Discord bot token (https://discord.com/developers/applications)",
+                "required": True,
+            },
+        ],
+    },
+    "slack": {
+        "category": "channel",
+        "description": "Slack bot for OpenClaw channel messaging",
+        "credentials": [
+            {
+                "key": "SLACK_BOT_TOKEN",
+                "description": "Slack bot token (xoxb-...)",
+                "required": True,
+            },
+            {
+                "key": "SLACK_APP_TOKEN",
+                "description": "Socket-mode app token (xapp-...) — optional",
+                "required": False,
+            },
+        ],
+    },
 }
+
+
+def types_in_category(category: str) -> list[str]:
+    """Return the sorted list of integration type names in `category`.
+
+    Raises `InvalidIntegrationCategoryError` on unknown category names so
+    the CLI `--category <bogus>` surface fails loudly rather than
+    silently returning an empty filter result.
+    """
+    if category not in INTEGRATION_CATEGORIES:
+        valid = ", ".join(INTEGRATION_CATEGORIES)
+        raise InvalidIntegrationCategoryError(
+            f"Invalid category {category!r}. Valid categories: {valid}"
+        )
+    return sorted(
+        t for t, cfg in INTEGRATION_TYPES.items() if cfg.get("category") == category
+    )
+
+
+def category_of_type(integration_type: str) -> str:
+    """Return the category name for `integration_type`.
+
+    Raises `InvalidIntegrationTypeError` on unknown types.
+    """
+    validate_integration_type(integration_type)
+    return INTEGRATION_TYPES[integration_type].get("category", "")
 
 
 class IntegrationsFileCorruptedError(Exception):
@@ -254,6 +350,15 @@ class IntegrationSingletonViolation(Exception):
     def __init__(self, message: str, existing_name: str):
         super().__init__(message)
         self.existing_name = existing_name
+
+
+class IntegrationAgentTypeNotSupportedError(Exception):
+    """Raised when an integration type is attached to an unsupported agent
+    type (e.g. channels — discord/slack — onto a non-openclaw agent).
+
+    Mirrors the posture of the web-UI tunnel gating added in #1071: one
+    rejection point, one-line error. The check is `type in
+    OPENCLAW_ONLY_INTEGRATION_TYPES and agent_type != "openclaw"`."""
 
 
 def validate_integration_name(name: str | None) -> None:
@@ -774,6 +879,19 @@ def add_agent_integration(host: str, claw_name: str, integration_name: str) -> b
             None,
         )
         target_type = (target or {}).get("type")
+
+    # OpenClaw-only gate (#1076): channels — `discord` / `slack` — are
+    # only supported on openclaw. Rejected pre-lock so the error message
+    # points at the actual agent type the operator is attaching to;
+    # mirrors the web-UI tunnel gate from #1071.
+    if target_type in OPENCLAW_ONLY_INTEGRATION_TYPES:
+        agents_map = host_data.get("agents", {}) or {}
+        agent_record = agents_map.get(claw_name) or {}
+        agent_type = agent_record.get("type") or agent_record.get("agent_type") or ""
+        if agent_type and agent_type != "openclaw":
+            raise IntegrationAgentTypeNotSupportedError(
+                f"channels are OpenClaw-only (agent {claw_name!r} is {agent_type!r})"
+            )
 
     def updater(h: dict) -> dict:
         nonlocal added

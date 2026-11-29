@@ -966,11 +966,11 @@ def test_load_manifest_openclaw_with_onboarding():
     assert isinstance(onboarding, dict)
     stages = onboarding["stages"]
 
-    # Check all expected stages are present
+    # Check all expected stages are present. #1076: channels stage removed.
     assert "providers" in stages
     assert "identity" in stages
-    assert "channels" in stages
     assert "validate" in stages
+    assert "channels" not in stages
 
     # Validate providers stage structure
     providers = stages["providers"]
@@ -1002,11 +1002,11 @@ def test_load_manifest_zeroclaw_with_onboarding():
     assert isinstance(onboarding, dict)
     stages = onboarding["stages"]
 
-    # Check all expected stages are present
+    # Check all expected stages are present. #1076: channels stage removed.
     assert "providers" in stages
     assert "identity" in stages
-    assert "channels" in stages
     assert "validate" in stages
+    assert "channels" not in stages
 
     # Validate identity stage has auto_skip
     identity = stages["identity"]
@@ -1014,21 +1014,6 @@ def test_load_manifest_zeroclaw_with_onboarding():
     assert identity["auto_skip"] is True
     # Should not have tasks when auto_skip is true
     assert "tasks" not in identity or len(identity.get("tasks", [])) == 0
-
-    # Validate channels stage: cli always-on (default true) + discord optional
-    # (default false). Discord was added in #422 so zeroclaw could mirror the
-    # hermes wizard's Discord opt-in step.
-    channels = stages["channels"]
-    assert channels["required"] is True
-    assert "tasks" in channels
-    assert len(channels["tasks"]) == 2
-    task_by_id = {t["id"]: t for t in channels["tasks"]}
-    assert "confirm_cli" in task_by_id
-    assert task_by_id["confirm_cli"]["type"] == "confirm"
-    assert task_by_id["confirm_cli"]["default"] is True
-    assert "select_discord" in task_by_id
-    assert task_by_id["select_discord"]["type"] == "confirm"
-    assert task_by_id["select_discord"]["default"] is False
 
     # Validate validate stage structure
     validate = stages["validate"]
@@ -1056,13 +1041,14 @@ def test_onboarding_task_types():
             for task in tasks:
                 task_types.add(task["type"])
 
-    # Verify expected task types are present
+    # Verify expected task types are present. #1076: `select` + `confirm`
+    # task types lived in the removed `channels` stage; the surviving
+    # stages (providers, identity, validate) cover the remaining task
+    # type surface.
     expected_types = {
         "provider_select",
         "provider_test",
         "file_create",
-        "select",
-        "confirm",
         "command",
         "file_exists",
     }
@@ -1077,10 +1063,10 @@ def test_onboarding_stage_required_field():
 
     onboarding = manifest_openclaw["onboarding"]["stages"]
 
-    # providers, identity, channels should be required
+    # providers, identity should be required. #1076: channels stage removed.
     assert onboarding["providers"]["required"] is True
     assert onboarding["identity"]["required"] is True
-    assert onboarding["channels"]["required"] is True
+    assert "channels" not in onboarding
 
     # validate stage may not have required field (defaults to false)
     validate = onboarding.get("validate", {})

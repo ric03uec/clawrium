@@ -46,7 +46,6 @@ def _zeroclaw_inputs(*, integrations=()) -> RenderInputs:
             default_model="anthropic/claude-opus-4.7",
             api_key="sk-or-1",
         ),
-        channels=(),
         integrations=integrations,
         gateway=GatewayInputs(host="0.0.0.0", port=40000, auth="tkn", bind="lan"),
     )

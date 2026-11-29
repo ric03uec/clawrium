@@ -44,23 +44,6 @@ def _create_provider(name: str = "p1") -> None:
     assert result.exit_code == 0, result.output
 
 
-def _create_channel(name: str = "c1", channel_type: str = "discord") -> None:
-    result = runner.invoke(
-        app,
-        [
-            "channel",
-            "registry",
-            "create",
-            name,
-            "--type",
-            channel_type,
-            "--token",
-            "t",
-        ],
-    )
-    assert result.exit_code == 0, result.output
-
-
 def _create_integration(name: str = "i1") -> None:
     result = runner.invoke(
         app,
@@ -179,44 +162,6 @@ def test_provider_registry_delete_noninteractive(fleet_dir, stdin_not_tty) -> No
     assert result.exit_code == 0
 
 
-def test_channel_registry_create_noninteractive(fleet_dir, stdin_not_tty) -> None:
-    _create_channel("chA")
-
-
-def test_channel_registry_get_noninteractive(fleet_dir, stdin_not_tty) -> None:
-    _create_channel("chG")
-    result = runner.invoke(app, ["channel", "registry", "get"])
-    assert result.exit_code == 0
-
-
-def test_channel_registry_describe_noninteractive(fleet_dir, stdin_not_tty) -> None:
-    _create_channel("chD")
-    result = runner.invoke(app, ["channel", "registry", "describe", "chD"])
-    assert result.exit_code == 0
-
-
-def test_channel_registry_edit_noninteractive(fleet_dir, stdin_not_tty) -> None:
-    _create_channel("chE", channel_type="slack")
-    result = runner.invoke(
-        app,
-        [
-            "channel",
-            "registry",
-            "edit",
-            "chE",
-            "--stream-mode",
-            "append",
-        ],
-    )
-    assert result.exit_code == 0
-
-
-def test_channel_registry_delete_noninteractive(fleet_dir, stdin_not_tty) -> None:
-    _create_channel("chX")
-    result = runner.invoke(app, ["channel", "registry", "delete", "chX", "--yes"])
-    assert result.exit_code == 0
-
-
 def test_integration_registry_create_noninteractive(fleet_dir, stdin_not_tty) -> None:
     _create_integration("iA")
 
@@ -269,16 +214,6 @@ def test_agent_provider_attach_get_noninteractive(fleet_dir, stdin_not_tty) -> N
     assert listed.exit_code == 0
 
 
-def test_agent_channel_attach_get_noninteractive(fleet_dir, stdin_not_tty) -> None:
-    _create_channel("aac")
-    result = runner.invoke(
-        app, ["agent", "channel", "attach", "aac", "--agent", "wise-hypatia"]
-    )
-    assert result.exit_code == 0
-    listed = runner.invoke(app, ["agent", "channel", "get", "--agent", "wise-hypatia"])
-    assert listed.exit_code == 0
-
-
 def test_agent_integration_attach_get_noninteractive(fleet_dir, stdin_not_tty) -> None:
     _create_integration("aai")
     result = runner.invoke(
@@ -301,15 +236,6 @@ def test_agent_provider_detach_noninteractive(fleet_dir, stdin_not_tty) -> None:
     runner.invoke(app, ["agent", "provider", "attach", "dp", "--agent", "wise-hypatia"])
     result = runner.invoke(
         app, ["agent", "provider", "detach", "dp", "--agent", "wise-hypatia"]
-    )
-    assert result.exit_code == 0
-
-
-def test_agent_channel_detach_noninteractive(fleet_dir, stdin_not_tty) -> None:
-    _create_channel("dc")
-    runner.invoke(app, ["agent", "channel", "attach", "dc", "--agent", "wise-hypatia"])
-    result = runner.invoke(
-        app, ["agent", "channel", "detach", "dc", "--agent", "wise-hypatia"]
     )
     assert result.exit_code == 0
 

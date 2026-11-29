@@ -20,6 +20,8 @@ from clawrium.cli.output import (
     render_table,
 )
 from clawrium.core.integrations import (
+    IntegrationAgentTypeNotSupportedError,
+    IntegrationSingletonViolation,
     IntegrationsFileCorruptedError,
     add_agent_integration,
     get_agent_integrations,
@@ -88,7 +90,20 @@ def attach(
             exit_code=2,
         )
 
-    if add_agent_integration(hostname, agent_key, name):
+    try:
+        added = add_agent_integration(hostname, agent_key, name)
+    except IntegrationAgentTypeNotSupportedError as exc:
+        # #1076: OpenClaw-only gate (discord / slack channels). The
+        # core exception message is already operator-shaped; surface
+        # it directly.
+        emit_error(str(exc), exit_code=2)
+    except IntegrationSingletonViolation as exc:
+        emit_error(
+            str(exc),
+            hint=f"detach the existing attachment with `clawctl agent integration detach {exc.existing_name} --agent {agent}` first",
+            exit_code=2,
+        )
+    if added:
         typer.echo(f"agent/{agent}: attached integration {name!r}")
     else:
         typer.echo(f"agent/{agent}: integration {name!r} already attached")

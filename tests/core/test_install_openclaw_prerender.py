@@ -22,16 +22,17 @@ from clawrium.core.render import GatewayInputs
 
 def test_install_openclaw_pre_renders_with_correct_gateway_inputs(monkeypatch):
     """Provider-less install path: stub calls `_render_openclaw_json`
-    with provider=None + provider_default_model=None + discord_channel=None
-    and a `GatewayInputs` carrying the install-minted port + bearer.
-    Env body has gateway lines only, no bearer."""
+    with provider=None + provider_default_model=None +
+    channel_integrations=() and a `GatewayInputs` carrying the
+    install-minted port + bearer. Env body has gateway lines only, no
+    bearer."""
     captured: dict = {}
 
-    def _spy(*, provider, provider_default_model, gateway, discord_channel):
+    def _spy(*, provider, provider_default_model, gateway, channel_integrations):
         captured["provider"] = provider
         captured["provider_default_model"] = provider_default_model
         captured["gateway"] = gateway
-        captured["discord_channel"] = discord_channel
+        captured["channel_integrations"] = channel_integrations
         return '{"rendered": true}'
 
     monkeypatch.setattr("clawrium.core.render._render_openclaw_json", _spy)
@@ -44,7 +45,7 @@ def test_install_openclaw_pre_renders_with_correct_gateway_inputs(monkeypatch):
     assert json_body == '{"rendered": true}'
     assert captured["provider"] is None
     assert captured["provider_default_model"] is None
-    assert captured["discord_channel"] is None
+    assert captured["channel_integrations"] == ()
     gw = captured["gateway"]
     assert isinstance(gw, GatewayInputs)
     assert gw.port == 40500

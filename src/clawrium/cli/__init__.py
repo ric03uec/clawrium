@@ -15,7 +15,6 @@ import typer
 
 from clawrium import format_version
 from clawrium.cli.clawctl.agent import agent_app
-from clawrium.cli.clawctl.channel import channel_app
 from clawrium.cli.clawctl.host import host_app
 from clawrium.cli.clawctl.integration import integration_app
 from clawrium.cli.clawctl.provider import provider_app
@@ -85,7 +84,6 @@ app.add_typer(server_app, name="server")
 app.add_typer(host_app, name="host")
 app.add_typer(agent_app, name="agent")
 app.add_typer(provider_app, name="provider")
-app.add_typer(channel_app, name="channel")
 app.add_typer(integration_app, name="integration")
 # Declarative fleet management: `clawctl delete -f` remains; `apply` + `diff`
 # were removed in #1071 alongside the agent chat/memory/exec/audit/secret

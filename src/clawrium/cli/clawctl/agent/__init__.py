@@ -2,14 +2,14 @@
 
 Surface: create, get, describe, delete, edit, configure, start, stop,
 status, restart, sync, upgrade, doctor, logs, open, port-forward,
-shell, registry (plus provider / channel / integration sub-groups).
+shell, registry (plus provider / integration sub-groups).
 
 Per-verb modules under this package wire onto `agent_app`. The CLI
 layer delegates all data-plane work to `clawrium.core.*`.
 
 `chat`, `exec`, `memory`, `audit`, and `secret` were removed in #1071.
-Operators SSH to the host for one-off commands; `clawctl agent shell`
-still wraps the SSH session.
+`channel` was folded into `integration` in #1076 — discord / slack
+are now integration types, OpenClaw-only.
 """
 
 from __future__ import annotations
@@ -17,7 +17,6 @@ from __future__ import annotations
 import typer
 
 from clawrium.cli.clawctl.agent import (
-    channel as _channel,
     configure as _configure,
     create as _create,
     delete as _delete,
@@ -112,6 +111,5 @@ agent_app.command(
 
 # Sub-groups.
 agent_app.add_typer(_provider.provider_app, name="provider")
-agent_app.add_typer(_channel.channel_app, name="channel")
 agent_app.add_typer(_integration.integration_app, name="integration")
 agent_app.add_typer(_registry.registry_app, name="registry")

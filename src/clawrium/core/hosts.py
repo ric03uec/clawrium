@@ -298,8 +298,8 @@ def _prune_agent_config_mirror(host: dict) -> dict:
     """Strip the legacy `config.provider/providers/channels` mirror.
 
     These keys were a stale denormalized copy of canonical state held in
-    `providers.json` (provider attachments) and `channels.json` (channel
-    attachments). #794 stopped writing them; this strips any residue
+    `providers.json` (provider attachments) and the pre-#1076 channels
+    store (now removed). #794 stopped writing them; this strips any residue
     from `hosts.json` files written before that change so the file
     shrinks naturally on the next save round-trip. `config.gateway`,
     `config.dashboard`, and `config.api_server` (Group B) are

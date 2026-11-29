@@ -53,11 +53,8 @@ class _Stores:
         self.providers: dict[str, dict] = {}
         self.provider_api_keys: dict[str, str] = {}
         self.provider_aws: dict[str, tuple[str, str]] = {}
-        self.channels: dict[str, dict] = {}
-        self.channel_tokens: dict[tuple[str, str], str] = {}
         self.integrations: dict[str, dict] = {}
         self.integration_creds: dict[str, dict[str, str]] = {}
-        self.agent_channels: list[str] = []
         self.agent_integrations: list[str] = []
 
 
@@ -76,17 +73,6 @@ def stores(monkeypatch) -> _Stores:
     monkeypatch.setattr(
         "clawrium.core.providers.get_provider_aws_credentials",
         lambda n: s.provider_aws.get(n, (None, None)),
-    )
-    monkeypatch.setattr(
-        "clawrium.core.channels.get_agent_channels",
-        lambda h, k: list(s.agent_channels),
-    )
-    monkeypatch.setattr(
-        "clawrium.core.channels.get_channel", lambda n: s.channels.get(n)
-    )
-    monkeypatch.setattr(
-        "clawrium.core.channels.get_channel_token",
-        lambda n, key="BOT_TOKEN": s.channel_tokens.get((n, key)),
     )
     monkeypatch.setattr(
         "clawrium.core.integrations.get_agent_integrations",
@@ -161,27 +147,10 @@ def _setup_hermes_openrouter(s: _Stores) -> None:
     s.provider_api_keys["or"] = "sk-or-XXXX"
 
 
-def _setup_hermes_openrouter_discord(s: _Stores) -> None:
+def _setup_hermes_openrouter_github(s: _Stores) -> None:
+    # #1076: channels are OpenClaw-only. Hermes matrix cells no
+    # longer carry discord/slack channel integrations.
     _setup_hermes_openrouter(s)
-    s.agent_channels = ["disc"]
-    s.channels["disc"] = {
-        "name": "disc",
-        "type": "discord",
-        "config": {"allowed_users": ["111"], "require_mention": True},
-    }
-    s.channel_tokens[("disc", "BOT_TOKEN")] = "discord-bot-XXXX"
-
-
-def _setup_hermes_openrouter_discord_slack_github(s: _Stores) -> None:
-    _setup_hermes_openrouter_discord(s)
-    s.agent_channels = ["disc", "slk"]
-    s.channels["slk"] = {
-        "name": "slk",
-        "type": "slack",
-        "config": {"allowed_users": ["U1"]},
-    }
-    s.channel_tokens[("slk", "BOT_TOKEN")] = "xoxb-slack-XXXX"
-    s.channel_tokens[("slk", "APP_TOKEN")] = "xapp-slack-XXXX"
     s.agent_integrations = ["gh"]
     s.integrations["gh"] = {"name": "gh", "type": "github"}
     s.integration_creds["gh"] = {"GITHUB_TOKEN": "ghp_XXXX"}
@@ -202,15 +171,10 @@ def _setup_hermes_bedrock(s: _Stores) -> None:
     s.provider_aws["br"] = ("AKIA-XXXX", "AWS-SECRET-XXXX")
 
 
-def _setup_hermes_bedrock_discord_gh_atl(s: _Stores) -> None:
+def _setup_hermes_bedrock_gh_atl(s: _Stores) -> None:
+    # #1076: channels are OpenClaw-only. Hermes cells cover vcs +
+    # project integrations only.
     _setup_hermes_bedrock(s)
-    s.agent_channels = ["disc"]
-    s.channels["disc"] = {
-        "name": "disc",
-        "type": "discord",
-        "config": {"allowed_users": ["111"]},
-    }
-    s.channel_tokens[("disc", "BOT_TOKEN")] = "discord-bot-XXXX"
     s.agent_integrations = ["gh", "atl"]
     s.integrations["gh"] = {"name": "gh", "type": "github"}
     s.integration_creds["gh"] = {"GITHUB_TOKEN": "ghp_XXXX"}
@@ -264,7 +228,9 @@ def _setup_hermes_ollama(s: _Stores) -> None:
     }
 
 
-def _setup_zeroclaw_openrouter_discord_gh(s: _Stores) -> None:
+def _setup_zeroclaw_openrouter_gh(s: _Stores) -> None:
+    # #1076: channels are OpenClaw-only. Zeroclaw matrix cell drops
+    # the discord channel.
     s.agent = _agent(
         "zeroclaw",
         [{"name": "or", "role": "primary", "model": "x-large"}],
@@ -276,13 +242,6 @@ def _setup_zeroclaw_openrouter_discord_gh(s: _Stores) -> None:
         "default_model": "x-large",
     }
     s.provider_api_keys["or"] = "sk-or-XXXX"
-    s.agent_channels = ["disc"]
-    s.channels["disc"] = {
-        "name": "disc",
-        "type": "discord",
-        "config": {"allowed_users": ["111"]},
-    }
-    s.channel_tokens[("disc", "BOT_TOKEN")] = "discord-bot-XXXX"
     s.agent_integrations = ["gh"]
     s.integrations["gh"] = {"name": "gh", "type": "github"}
     s.integration_creds["gh"] = {"GITHUB_TOKEN": "ghp_XXXX"}
@@ -303,6 +262,8 @@ def _setup_zeroclaw_ollama(s: _Stores) -> None:
 
 
 def _setup_openclaw_bedrock_discord(s: _Stores) -> None:
+    # #1076: openclaw still supports discord channels — now via an
+    # integration-type attachment.
     s.agent = _agent(
         "openclaw",
         [{"name": "br", "role": "primary", "model": "claude-sonnet"}],
@@ -314,13 +275,13 @@ def _setup_openclaw_bedrock_discord(s: _Stores) -> None:
         "region": "us-west-2",
     }
     s.provider_aws["br"] = ("AKIA-XXXX", "AWS-SECRET-XXXX")
-    s.agent_channels = ["disc"]
-    s.channels["disc"] = {
+    s.agent_integrations = ["disc"]
+    s.integrations["disc"] = {
         "name": "disc",
         "type": "discord",
         "config": {"allowed_users": ["111"]},
     }
-    s.channel_tokens[("disc", "BOT_TOKEN")] = "discord-bot-XXXX"
+    s.integration_creds["disc"] = {"DISCORD_BOT_TOKEN": "discord-bot-XXXX"}
 
 
 # --- Issue #756: per-provider-type openclaw render-matrix cells --------------
@@ -423,22 +384,10 @@ MATRIX_CELLS: list[tuple] = [
         ["OPENROUTER_API_KEY", "HERMES_INFERENCE_PROVIDER"],
     ),
     (
-        "hermes_openrouter_discord",
+        "hermes_openrouter_github",
         "hermes",
-        _setup_hermes_openrouter_discord,
-        ["OPENROUTER_API_KEY", "DISCORD_BOT_TOKEN", "DISCORD_ALLOWED_USERS"],
-    ),
-    (
-        "hermes_openrouter_discord_slack_github",
-        "hermes",
-        _setup_hermes_openrouter_discord_slack_github,
-        [
-            "OPENROUTER_API_KEY",
-            "DISCORD_BOT_TOKEN",
-            "SLACK_BOT_TOKEN",
-            "SLACK_APP_TOKEN",
-            "GITHUB_TOKEN",
-        ],
+        _setup_hermes_openrouter_github,
+        ["OPENROUTER_API_KEY", "GITHUB_TOKEN"],
     ),
     (
         "hermes_bedrock_bare",
@@ -452,12 +401,11 @@ MATRIX_CELLS: list[tuple] = [
         ],
     ),
     (
-        "hermes_bedrock_discord_gh_atl",
+        "hermes_bedrock_gh_atl",
         "hermes",
-        _setup_hermes_bedrock_discord_gh_atl,
+        _setup_hermes_bedrock_gh_atl,
         [
             "AWS_ACCESS_KEY_ID",
-            "DISCORD_BOT_TOKEN",
             "GITHUB_TOKEN",
             # Atlassian creds render under MCP server env as
             # JIRA_API_TOKEN / CONFLUENCE_API_TOKEN, not as a single
@@ -486,17 +434,13 @@ MATRIX_CELLS: list[tuple] = [
         ["HERMES_INFERENCE_PROVIDER"],
     ),
     (
-        "zeroclaw_openrouter_discord_gh",
+        "zeroclaw_openrouter_gh",
         "zeroclaw",
-        _setup_zeroclaw_openrouter_discord_gh,
-        # zeroclaw emits provider api_key into config.toml as a quoted
-        # value (`api_key = "..."`), not as a bare ENV-style key. The
-        # substring assertion below catches both the discord bot_token
-        # and the GitHub integration secret while skipping
-        # OPENROUTER_API_KEY (which would only ever appear if zeroclaw
-        # ever started emitting bare env-style provider keys — that
-        # would be a render-shape change worth a separate test cell).
-        ["sk-or-XXXX", "discord-bot-XXXX", "GITHUB_TOKEN"],
+        _setup_zeroclaw_openrouter_gh,
+        # #1076: zeroclaw no longer emits channel bot tokens. Assert
+        # the provider api_key (inside config.toml) and the GitHub
+        # integration env.
+        ["sk-or-XXXX", "GITHUB_TOKEN"],
     ),
     (
         "zeroclaw_ollama_bare",
@@ -625,16 +569,20 @@ def test_render_matrix_cell(cell_id, agent_type, setup_fn, expected_keys, stores
 # ---------------------------------------------------------------------------
 
 
-def test_attached_channel_missing_secret_fails(stores):
-    """Plan row: 'ANY attached but secret missing → sync FAILS clear error'."""
+def test_attached_integration_missing_secret_fails(stores):
+    """Plan row: 'ANY attached but secret missing → sync FAILS clear error'.
+
+    #1076: channels became integration types. The missing-credential
+    surface is now `build_render_inputs` raising on an integration
+    without its required credential key in the secrets store."""
     from clawrium.core.render import AgentConfigError, build_render_inputs
 
     _setup_hermes_openrouter(stores)
-    stores.agent_channels = ["disc"]
-    stores.channels["disc"] = {"name": "disc", "type": "discord", "config": {}}
-    # No channel token in stores → must raise.
+    stores.agent_integrations = ["gh"]
+    stores.integrations["gh"] = {"name": "gh", "type": "github"}
+    # No integration creds in stores → must raise.
 
-    with pytest.raises(AgentConfigError, match="missing BOT_TOKEN"):
+    with pytest.raises(AgentConfigError, match="missing required credential"):
         build_render_inputs("alpha")
 
 
@@ -652,7 +600,7 @@ def test_render_idempotent(stores):
     from clawrium.core import render as render_mod
     from clawrium.core.render import build_render_inputs
 
-    _setup_hermes_openrouter_discord_slack_github(stores)
+    _setup_hermes_openrouter_github(stores)
 
     rendered_a = render_mod.render_hermes(build_render_inputs("alpha"))
     rendered_b = render_mod.render_hermes(build_render_inputs("alpha"))

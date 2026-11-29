@@ -14,6 +14,14 @@ cut. The `itx-release` skill archives this section into a new
 
 ### BREAKING
 
+- **Channels are folded into integrations and are now OpenClaw-only.** The `clawctl channel` and `clawctl agent channel` command groups are removed. Discord and Slack become first-class integration types (`discord`, `slack`) registered via `clawctl integration create --type {discord,slack} <name>` and attached per-agent with `clawctl agent integration attach`. Attaching either to a non-openclaw agent (hermes, zeroclaw, ethos) is rejected with a one-line "channels are OpenClaw-only" error (same posture as the web-UI tunnel gate from #1071). Zeroclaw's Discord support is gone — this is a real feature loss for anyone running a Discord-aware zeroclaw. Hermes' Discord / Slack env vars (`DISCORD_*`, `SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN`) and ethos' `channels_dict` emission are dropped. Legacy on-disk state (`~/.config/clawrium/channels.json`, the `channels[]` list on host records, the `channel:<name>` secret-key namespace) is ignored on upgrade — **there is no automatic migration**. Operators re-register their channels as integrations:
+  ```bash
+  clawctl integration create --type discord mydiscord --credential DISCORD_BOT_TOKEN=…
+  clawctl agent integration attach mydiscord --agent <openclaw-agent>
+  clawctl agent sync <openclaw-agent>
+  ```
+  Secret-key namespace also moves: previously `channel:<name>:DISCORD_BOT_TOKEN`, now `integration:<name>:DISCORD_BOT_TOKEN`. Re-run `clawctl integration edit <name> --credential …` after re-registering. Alongside the CLI surface, `clawctl agent configure --stage channels`, the `--channel` flag on `clawctl agent configure`, the `channels` onboarding stage in hermes + zeroclaw manifests, the per-agent `channels` block in `agent describe` / `agent doctor` output, and the `ChannelInputs` input / render-time channel dedup are all gone. `core/channels.py` is rewritten from a 530-LOC storage layer into a thin ~190-LOC render helper that only the openclaw emitter in `core/render.py` imports. New integration surface: `clawctl integration registry get --category channel` lists discord + slack; `clawctl integration list --category <name>` filters; the new backend route `GET /api/integrations/registry` returns the catalog grouped by category (feeds the GUI's planned two-step Add Integration picker) (#1076).
+
 - Removed the per-agent chat / memory / exec / audit / secret CLI surfaces and the top-level `clawctl apply`, `clawctl diff`, `clawctl audit`, and `clawctl doctor` command groups. **Operator scripts invoking any of the commands below will now fail with "No such command".** Removed commands and their replacement workflows (#1071, phase 1):
 
   | Removed command | Replacement |
