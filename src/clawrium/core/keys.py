@@ -1,8 +1,11 @@
 """Per-host SSH key management for Clawrium."""
 
+import base64
+import hashlib
 import os
 import re
 import shutil
+import struct
 from pathlib import Path
 
 from cryptography.hazmat.primitives import serialization
@@ -23,6 +26,7 @@ __all__ = [
     "get_agent_public_key",
     "ensure_agent_keypair",
     "read_agent_public_key",
+    "public_key_metadata",
 ]
 
 KEY_FILENAME = "xclm_ed25519"
@@ -358,3 +362,44 @@ def read_public_key(hostname: str) -> str | None:
         return None
 
     return public_key_path.read_text().strip()
+
+
+def public_key_metadata(key_content: str) -> tuple[str, str]:
+    """Return (key_type, sha256_fingerprint) for an OpenSSH public key string.
+
+    key_type is the algorithm name with the "ssh-" prefix stripped
+    (e.g. "ed25519", "rsa").  fingerprint is "SHA256:<base64>" computed
+    from the wire-format blob.
+
+    The wire-format algorithm field (length-prefixed string at the start of
+    the base64 blob) MUST match the textual type token; mismatched or
+    malformed input returns ("", "").
+
+    Returns ("", "") for any missing, blank, or unparseable input.
+    Never raises.
+    """
+    if not key_content or not key_content.strip():
+        return ("", "")
+    try:
+        parts = key_content.strip().split()
+        if len(parts) < 2:
+            return ("", "")
+        type_token = parts[0]
+        blob_b64 = parts[1]
+        raw = base64.b64decode(blob_b64, validate=True)
+        # Validate wire-format: first field is a big-endian uint32 length prefix
+        # followed by the algorithm string.
+        if len(raw) < 4:
+            return ("", "")
+        (algo_len,) = struct.unpack(">I", raw[:4])
+        if 4 + algo_len > len(raw):
+            return ("", "")
+        wire_algo = raw[4 : 4 + algo_len].decode("ascii")
+        if wire_algo != type_token:
+            return ("", "")
+        digest = hashlib.sha256(raw).digest()
+        fingerprint = "SHA256:" + base64.b64encode(digest).rstrip(b"=").decode()
+        key_type = type_token[4:] if type_token.startswith("ssh-") else type_token
+        return (key_type, fingerprint)
+    except Exception:
+        return ("", "")

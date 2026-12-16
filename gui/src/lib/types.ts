@@ -154,6 +154,14 @@ export interface TopologyHost {
   /** OS family for the host; null on hosts created before the field
    * was added. Used by the topology agent node to render an OS icon. */
   os_family?: OSFamily | null;
+  status?: string | null;
+  last_seen?: string | null;
+  /** Arbitrary key-value labels from metadata.labels; empty on legacy entries. */
+  labels?: Record<string, string> | null;
+  /** Public SSH key type (e.g. "ed25519", "rsa"); null when not captured. */
+  ssh_key_type?: string | null;
+  /** SHA256 fingerprint of the public SSH key; null when not captured. */
+  ssh_key_fingerprint?: string | null;
 }
 
 export interface HostHardwareGpu {

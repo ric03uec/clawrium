@@ -7,12 +7,14 @@ suitable for React Flow rendering.
 
 import asyncio
 import logging
+from datetime import datetime
 from typing import Any
 
 from fastapi import APIRouter
 
 from clawrium.cli.tui.data import get_fleet_data_local, load_hosts_safe
 from clawrium.core.health import ClawStatus
+from clawrium.core.keys import public_key_metadata, read_public_key
 from clawrium.core.providers.storage import (
     ProvidersFileCorruptedError,
     load_providers,
@@ -88,7 +90,7 @@ def _summarize_hardware(hw: dict[str, Any]) -> dict[str, Any]:
         gpu = {
             "present": gpu_raw.get("present", False),
             "vendor": gpu_raw.get("vendor"),
-            "error": gpu_raw.get("error"),
+            "error": "GPU detection failed." if gpu_raw.get("error") else None,
         }
     else:
         gpu = {"present": False, "vendor": None, "error": None}
@@ -161,6 +163,32 @@ async def get_topology():
         hw_raw = h.get("hardware")
         hardware = _summarize_hardware(hw_raw) if hw_raw else None
 
+        raw_meta = h.get("metadata")
+        meta = raw_meta if isinstance(raw_meta, dict) else {}
+        last_seen = meta.get("last_seen")
+        if isinstance(last_seen, str):
+            try:
+                timestamp = datetime.fromisoformat(last_seen)
+            except ValueError:
+                last_seen = None
+            else:
+                if timestamp.tzinfo is None:
+                    last_seen = None
+        else:
+            last_seen = None
+        raw_labels = meta.get("labels")
+        labels = (
+            {key: value for key, value in raw_labels.items() if isinstance(key, str) and isinstance(value, str)}
+            if isinstance(raw_labels, dict)
+            else {}
+        )
+
+        try:
+            key_content = read_public_key(key_id) if key_id else None
+        except Exception:
+            key_content = None
+        ssh_key_type, ssh_key_fingerprint = public_key_metadata(key_content or "")
+
         hosts.append(
             {
                 "hostname": hostname,
@@ -168,10 +196,15 @@ async def get_topology():
                 "user": user,
                 "addresses": addresses,
                 "has_key": key_id is not None,
+                "labels": labels,
+                "ssh_key_type": ssh_key_type,
+                "ssh_key_fingerprint": ssh_key_fingerprint,
                 "agent_count": len(host_agents),
                 "agents": host_agents,
                 "hardware": hardware,
                 "os_family": h.get("os_family"),
+                "status": "ready" if last_seen else "pending",
+                "last_seen": last_seen,
             }
         )
 

@@ -3,13 +3,60 @@
 from __future__ import annotations
 
 import json
+from copy import deepcopy
+from unittest.mock import Mock
 
+import pytest
 from typer.testing import CliRunner
 
 from clawrium.cli import app
-from clawrium.core.hosts import get_host
+from clawrium.cli.clawctl.host.edit import HostnameConflictError, apply_hostname
+from clawrium.core.hosts import AddressError, get_host
 
 runner = CliRunner()
+
+
+@pytest.mark.parametrize(
+    ("hostname", "error"),
+    [("   ", AddressError), ("not a hostname", AddressError), ("192.0.2.20", HostnameConflictError)],
+)
+def test_apply_hostname_rejected_update_leaves_record_intact(monkeypatch, hostname, error):
+    record = {"hostname": "192.0.2.10", "addresses": [{"address": "192.0.2.10", "is_primary": True}]}
+    before = deepcopy(record)
+    monkeypatch.setattr("clawrium.cli.clawctl.host.edit.load_hosts", lambda: [{"hostname": "192.0.2.20"}])
+    with pytest.raises(error):
+        apply_hostname(record, hostname)
+    assert record == before
+
+
+def test_apply_hostname_preserves_secondary_addresses_and_key_id(monkeypatch):
+    monkeypatch.setattr("clawrium.cli.clawctl.host.edit.load_hosts", lambda: [])
+    record = {
+        "hostname": "192.0.2.10",
+        "key_id": "original-key",
+        "addresses": [
+            {"address": "192.0.2.10", "is_primary": True, "label": "lan"},
+            {"address": "192.0.2.50", "is_primary": False, "label": "secondary"},
+        ],
+    }
+    apply_hostname(record, " 192.0.2.20 ")
+    assert record == {
+        "hostname": "192.0.2.20",
+        "key_id": "original-key",
+        "addresses": [
+            {"address": "192.0.2.20", "is_primary": True, "label": "lan"},
+            {"address": "192.0.2.50", "is_primary": False, "label": "secondary"},
+        ],
+    }
+
+
+def test_apply_hostname_unchanged_is_noop_and_legacy_record_can_change(monkeypatch):
+    load = Mock(return_value=[])
+    monkeypatch.setattr("clawrium.cli.clawctl.host.edit.load_hosts", load)
+    record = {"hostname": "192.0.2.10"}
+    assert apply_hostname(record, "192.0.2.10") == {"hostname": "192.0.2.10"}
+    load.assert_not_called()
+    assert apply_hostname(record, "192.0.2.20") == {"hostname": "192.0.2.20"}
 
 
 def test_edit_hostname_success(fleet_dir) -> None:

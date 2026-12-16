@@ -307,13 +307,19 @@ test("Hosts DataTable renders the fleet inventory", async ({ page }) => {
   await page.goto("/hosts");
   const table = page.locator('[data-i7n-name="hosts.page.table-card"]');
   await expect(table).toContainText("2 hosts");
-  await expect(table.getByRole("columnheader", { name: /Name/ })).toBeVisible();
-  await expect(table.getByRole("columnheader", { name: /Address/ })).toBeVisible();
-  await expect(table.getByRole("columnheader", { name: /Agents/ })).toBeVisible();
+  for (const name of ["Alias", "Address", "Agents", "CPU", "Memory", "OS", "Status", "Last check"]) {
+    await expect(table.getByRole("columnheader", { name, exact: true })).toBeVisible();
+  }
   await expect(table.getByRole("row", { name: /Lab host.*192\.0\.2\.10/ })).toBeVisible();
   await expect(table.getByRole("row", { name: /Studio Mac.*192\.0\.2\.11/ })).toBeVisible();
   await expect(page.getByText(/planned for a later delivery step/i)).toHaveCount(0);
   await evidence(page, "desktop-hosts-table.png");
+
+  await table.getByRole("button", { name: "View details for Lab host" }).click();
+  await expect(page).toHaveURL(/\/hosts\?open=Lab%20host$/);
+  const dialog = page.getByRole("dialog", { name: "Lab host" });
+  await expect(dialog.getByText("Connectivity", { exact: true })).toBeVisible();
+  await expect(dialog.getByText("192.0.2.10", { exact: true })).toBeVisible();
 });
 
 test("Agents DataTable renders fixtures and exposes keyboard-operable agent links", async ({ page }) => {
@@ -353,7 +359,10 @@ test("Agents view exposes reusable List and Graph tabs", async ({ page }) => {
   await expect(listTab).toHaveAttribute("aria-selected", "true");
   await graphTab.click();
   await expect(graphTab).toHaveAttribute("aria-selected", "true");
-  await expect(page.locator(".react-flow")).toBeVisible();
+  const panel = page.getByRole("tabpanel");
+  await expect(panel.locator('[data-i7n-component="host-card"]')).toHaveCount(2);
+  await expect(panel.getByRole("link", { name: "Lab host", exact: true })).toHaveAttribute("href", "/hosts?open=Lab%20host");
+  await expect(panel.locator(".react-flow")).toHaveCount(0);
   await evidence(page, "desktop-agents-graph.png");
   await listTab.click();
   await expect(page.getByRole("table")).toBeVisible();

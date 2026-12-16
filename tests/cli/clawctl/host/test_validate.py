@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+import yaml
 from typer.testing import CliRunner
 
 from clawrium.cli import app
@@ -100,6 +102,26 @@ def test_validate_host_without_openclaw_exits_zero_with_note(
     assert "no openclaw agents" in result.output
 
 
+def test_validate_simulated_failure_is_isolated(fleet_dir, monkeypatch) -> None:
+    from clawrium.cli.clawctl.host.validate import _simulated_ssh_failure
+    from clawrium.core import lifecycle
+
+    _stamp_nemoclaw(fleet_dir)
+    path = Path(fleet_dir) / "hosts.json"
+    before = path.read_bytes()
+
+    def fail_if_called(**_kwargs):
+        raise AssertionError("simulation must not dispatch SSH")
+
+    monkeypatch.setattr(lifecycle, "_run_lifecycle_playbook", fail_if_called)
+    result = runner.invoke(
+        app, ["host", "validate", "wolf-i", "--simulate-ssh-failure", "-o", "json"]
+    )
+    assert result.exit_code == 1, result.output
+    assert json.loads(result.output) == _simulated_ssh_failure()
+    assert path.read_bytes() == before
+
+
 def test_validate_json_output(fleet_dir, monkeypatch) -> None:
     _stamp_nemoclaw(fleet_dir)
 
@@ -113,3 +135,16 @@ def test_validate_json_output(fleet_dir, monkeypatch) -> None:
     parsed = json.loads(result.output)
     assert parsed and parsed[0]["status"] == "healthy"
     assert parsed[0]["sandbox"] == "wise-hypatia"
+
+
+@pytest.mark.parametrize(("output", "parse"), [("json", json.loads), ("yaml", yaml.safe_load)])
+def test_validate_structured_output_removes_bidi_controls(fleet_dir, monkeypatch, output, parse):
+    _stamp_nemoclaw(fleet_dir, sandbox_name="sandbox\u202espoof")
+    from clawrium.core import lifecycle
+
+    monkeypatch.setattr(lifecycle, "_run_lifecycle_playbook", lambda **_kw: (False, "probe\u202efailed"))
+    result = runner.invoke(app, ["host", "validate", "wolf-i", "-o", output])
+
+    assert result.exit_code == 1
+    assert parse(result.output)[0]["sandbox"] == "sandbox spoof"
+    assert parse(result.output)[0]["detail"] == "probe failed"

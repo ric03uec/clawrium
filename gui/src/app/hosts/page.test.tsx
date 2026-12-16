@@ -2,7 +2,7 @@ import { render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("@/components/hosts", () => ({
-  HostTable: () => <div data-testid="host-table">Fleet Hosts</div>,
+  HostsView: () => <div data-testid="host-table">Fleet Hosts</div>,
 }));
 
 import HostsPage from "./page";
