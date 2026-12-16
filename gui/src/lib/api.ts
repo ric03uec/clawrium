@@ -21,6 +21,13 @@ async function request<T>(
   return res.json();
 }
 
+export interface HostValidation {
+  host: string;
+  healthy: boolean;
+  simulated?: boolean;
+  agents: { agent: string; sandbox: string; status: string; detail: string | null }[];
+}
+
 // Backend response wrappers
 interface ProvidersResponse {
   providers: Provider[];
@@ -84,6 +91,17 @@ export const api = {
 
   // Topology
   getTopology: () => request<TopologyResponse>("/fleet/topology"),
+  removeHost: (hostId: string) =>
+    request<{ host: string; removed: boolean }>(`/hosts/${encodeURIComponent(hostId)}`, { method: "DELETE" }),
+  editHostAddress: (hostId: string, hostname: string) =>
+    request<{ hostname: string }>(`/hosts/${encodeURIComponent(hostId)}/address`, {
+      method: "PATCH",
+      body: JSON.stringify({ hostname }),
+    }),
+  validateHost: (hostId: string) =>
+    request<HostValidation>(`/hosts/${encodeURIComponent(hostId)}/validate`, { method: "POST" }),
+  simulateHostValidation: (hostId: string) =>
+    request<HostValidation>(`/hosts/${encodeURIComponent(hostId)}/validate/simulate`, { method: "POST" }),
 
   // Providers (unwrap from { providers: [...] })
   getProviders: async (): Promise<Provider[]> => {

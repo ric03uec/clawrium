@@ -35,14 +35,14 @@ describe("visual-system activation contracts", () => {
     const globals = readGuiFile("src/styles/globals.css");
     const styles = readGuiFile("src/design-system/styles.css");
     expect(globals).toMatch(/grid-template-columns:\s*248px minmax\(0, 1fr\)/);
-    expect(globals).toMatch(/\.app-header\s*\{[^}]*height:\s*72px/s);
-    expect(globals).toMatch(/\.app-root:has\(\.ds-app-sidebar\[data-collapsed="true"\]\)\s*\{[^}]*grid-template-columns:\s*72px minmax\(0, 1fr\)/s);
-    expect(styles).toMatch(/\.ds-app-sidebar-brand\s*\{[^}]*height:\s*72px/s);
-    expect(styles).toMatch(/\.ds-app-sidebar\.sidebar-collapsed \.ds-app-sidebar-card-text[^{]*\{\s*display:\s*none/s);
+    expect(globals).toMatch(/\.app-header\s*\{[^}]*height:\s*72px/);
+    expect(globals).toMatch(/\.app-root:has\(\.ds-app-sidebar\[data-collapsed="true"\]\)\s*\{[^}]*grid-template-columns:\s*72px minmax\(0, 1fr\)/);
+    expect(styles).toMatch(/\.ds-app-sidebar-brand\s*\{[^}]*height:\s*72px/);
+    expect(styles).toMatch(/\.ds-app-sidebar\.sidebar-collapsed \.ds-app-sidebar-card-text[^{]*\{\s*display:\s*none/);
     expect(styles).toContain("@media (max-width: 600px)");
-    expect(styles).toMatch(/\.ds-app-sidebar\.sidebar-collapsed\s*\{[^}]*flex-direction:\s*row/s);
-    expect(styles).toMatch(/\.ds-app-sidebar-footer\s*\{[^}]*border-top:\s*1px solid var\(--border\)/s);
-    expect(globals).toMatch(/\.app-page\s*\{[^}]*padding:\s*2rem/s);
+    expect(styles).toMatch(/\.ds-app-sidebar\.sidebar-collapsed\s*\{[^}]*flex-direction:\s*row/);
+    expect(styles).toMatch(/\.ds-app-sidebar-footer\s*\{[^}]*border-top:\s*1px solid var\(--border\)/);
+    expect(globals).toMatch(/\.app-page\s*\{[^}]*padding:\s*2rem/);
   });
 
   it("uses canonical design tokens, grid styling, and focus-visible treatment", () => {

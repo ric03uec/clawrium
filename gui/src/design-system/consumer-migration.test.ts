@@ -136,7 +136,6 @@ const pageHeaderFiles = [
   "src/app/page.tsx",
   "src/app/providers/page.tsx",
   "src/app/settings/page.tsx",
-  "src/app/topology/page.tsx",
 ] as const;
 
 const listSurfaces = [

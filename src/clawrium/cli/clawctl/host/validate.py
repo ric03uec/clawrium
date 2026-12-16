@@ -31,10 +31,21 @@ def validate(
     no_headers: bool = typer.Option(
         False, "--no-headers", help="Skip the header row (table mode only)."
     ),
+    simulate_ssh_failure: bool = typer.Option(
+        False, "--simulate-ssh-failure", help="Return a synthetic failure without SSH."
+    ),
 ) -> None:
     """Validate openclaw sandbox health on a host."""
     host = safe_get_host(hostname)
-    rows = _probe_openclaw_agents(host)
+    rows = (
+        _simulated_ssh_failure()
+        if simulate_ssh_failure
+        else _probe_openclaw_agents(host)
+    )
+    rows = [
+        {key: sanitize(value) if isinstance(value, str) else value for key, value in row.items()}
+        for row in rows
+    ]
 
     if output is OutputFormat.json:
         typer.echo(dump_json(rows), nl=False)
@@ -50,15 +61,27 @@ def validate(
     headers = ["AGENT", "SANDBOX", "STATUS", "DETAIL"]
     body = [
         [
-            sanitize(str(r["agent"])),
-            sanitize(str(r["sandbox"])),
-            sanitize(str(r["status"])),
-            sanitize(str(r["detail"] or "")),
+            str(r["agent"]),
+            str(r["sandbox"]),
+            str(r["status"]),
+            str(r["detail"] or ""),
         ]
         for r in rows
     ]
     typer.echo(render_table(headers, body, no_headers=no_headers), nl=False)
     raise typer.Exit(code=_exit_code(rows))
+
+
+def _simulated_ssh_failure() -> list[dict]:
+    """Shared synthetic result; does not contact the host or mutate fleet state."""
+    return [
+        {
+            "agent": "simulated",
+            "sandbox": "simulated",
+            "status": "unhealthy",
+            "detail": "simulated SSH failure",
+        }
+    ]
 
 
 def _exit_code(rows: list[dict]) -> int:

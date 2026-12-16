@@ -17,6 +17,15 @@ from clawrium.core.hosts import remove_host
 from clawrium.core.keys import delete_host_keys
 
 
+def remove_host_record(host: dict) -> bool:
+    """Remove the local host record and its managed keys, never the remote host."""
+    canonical = hostname_key(host)
+    if not remove_host(canonical):
+        return False
+    delete_host_keys(host.get("key_id") or canonical)
+    return True
+
+
 def delete(
     hostname: str = typer.Argument(..., help="Host name or alias to delete."),
     yes: bool = typer.Option(False, "--yes", "-y", help="Skip confirm prompt."),
@@ -29,10 +38,6 @@ def delete(
         yes=yes,
     )
 
-    canonical = hostname_key(host)
-    removed = remove_host(canonical)
-    if not removed:
+    if not remove_host_record(host):
         emit_error(f"failed to remove host {name!r}")
-    key_id = host.get("key_id") or canonical
-    delete_host_keys(key_id)
     stream_action(resource=f"host/{name}", message="deleted")

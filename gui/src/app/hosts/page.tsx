@@ -1,5 +1,6 @@
+import { Suspense } from "react";
 import { PageHeader } from "@/design-system";
-import { HostTable } from "@/components/hosts";
+import { HostsView } from "@/components/hosts";
 
 export default function HostsPage() {
   return (
@@ -10,7 +11,9 @@ export default function HostsPage() {
         title="Hosts"
         description="Machines in your agent fleet"
       />
-      <HostTable />
+      <Suspense fallback={<div className="text-muted">Loading...</div>}>
+        <HostsView />
+      </Suspense>
     </div>
   );
 }

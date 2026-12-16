@@ -23,8 +23,36 @@ import pytest
 from typer.testing import CliRunner
 
 from clawrium.cli import app
+from clawrium.cli.clawctl.host.delete import remove_host_record
 
 runner = CliRunner()
+
+
+@pytest.mark.parametrize("record_removed", [False, True])
+def test_remove_host_record_deletes_keys_only_after_removal(monkeypatch, record_removed):
+    events = []
+
+    def remove(hostname):
+        events.append(("remove", hostname))
+        return record_removed
+
+    monkeypatch.setattr("clawrium.cli.clawctl.host.delete.remove_host", remove)
+    monkeypatch.setattr("clawrium.cli.clawctl.host.delete.delete_host_keys", lambda key: events.append(("keys", key)))
+
+    assert remove_host_record({"hostname": "192.0.2.10", "key_id": "stable-key"}) is record_removed
+    assert events == [("remove", "192.0.2.10")] + ([("keys", "stable-key")] if record_removed else [])
+
+
+def test_delete_cli_does_not_report_success_or_delete_keys_on_failure(fleet_dir, monkeypatch):
+    delete_keys = MagicMock()
+    monkeypatch.setattr("clawrium.cli.clawctl.host.delete.remove_host", lambda _: False)
+    monkeypatch.setattr("clawrium.cli.clawctl.host.delete.delete_host_keys", delete_keys)
+
+    result = runner.invoke(app, ["host", "delete", "wolf-i", "--yes"])
+    assert result.exit_code != 0
+    assert "failed to remove host" in result.output
+    assert "deleted" not in result.output
+    delete_keys.assert_not_called()
 
 
 @pytest.fixture

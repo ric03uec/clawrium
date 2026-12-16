@@ -1,6 +1,9 @@
 """Tests for the topology route's provider_endpoint enrichment."""
 
+import pytest
+
 from clawrium.core.health import ClawStatus
+from clawrium.core.keys import public_key_metadata
 from clawrium.gui.routes import topology as topology_mod
 
 
@@ -339,3 +342,201 @@ def test_load_provider_accelerator_vendors_handles_corrupted_file(monkeypatch):
 
     monkeypatch.setattr(topology_mod, "load_providers", boom)
     assert topology_mod._load_provider_accelerator_vendors() == {}
+
+
+def _topo(monkeypatch, host):
+    import asyncio
+    monkeypatch.setattr(topology_mod, "get_fleet_data_local", _stub_get_fleet_data([]))
+    monkeypatch.setattr(topology_mod, "load_hosts_safe", lambda: [host])
+    monkeypatch.setattr(topology_mod, "load_providers", lambda: [])
+    return asyncio.run(topology_mod.get_topology())["hosts"][0]
+
+
+def test_host_status_ready_when_last_seen_set(monkeypatch):
+    ts = "2026-12-10T12:00:00Z"
+    h = _topo(monkeypatch, {**_make_host(), "metadata": {"last_seen": ts}})
+    assert h["status"] == "ready" and h["last_seen"] == ts
+
+
+def test_host_status_pending_when_last_seen_absent(monkeypatch):
+    h = _topo(monkeypatch, {**_make_host(), "metadata": {"last_seen": None}})
+    assert h["status"] == "pending" and h["last_seen"] is None
+
+
+def test_host_metadata_rejects_invalid_labels_and_timestamp(monkeypatch):
+    h = _topo(monkeypatch, {**_make_host(), "metadata": {"last_seen": "invalid", "labels": ["not a map"]}})
+    assert h["status"] == "pending"
+    assert h["last_seen"] is None
+    assert h["labels"] == {}
+
+
+def test_host_gpu_error_omits_internal_diagnostics(monkeypatch):
+    host = {**_make_host(), "hardware": {"gpu": {"present": False, "error": "/tmp/probe-driver.log"}}}
+    h = _topo(monkeypatch, host)
+    assert h["hardware"]["gpu"]["error"] == "GPU detection failed."
+
+
+# A known ed25519 public key string used as a fixture across SSH-metadata tests.
+_FIXTURE_ED25519_PUB = (
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIB7k1d/fBYIng/8UK8ZJVpboCSPxmNSwlPCOeLkGA6D+ clawrium"
+)
+_FIXTURE_ED25519_FP = "SHA256:FXcph1SvAQh0tabSN8GVpDUkA0NWJLTHthDA65GOok0"
+
+
+def test_host_ssh_key_metadata_populated_from_fixture_key(monkeypatch):
+    """Topology includes key type and fingerprint when a valid public key exists."""
+    host = {**_make_host(), "key_id": "wolf-i-key"}
+    monkeypatch.setattr(topology_mod, "get_fleet_data_local", _stub_get_fleet_data([]))
+    monkeypatch.setattr(topology_mod, "load_hosts_safe", lambda: [host])
+    monkeypatch.setattr(topology_mod, "load_providers", lambda: [])
+    monkeypatch.setattr(topology_mod, "read_public_key", lambda _key_id: _FIXTURE_ED25519_PUB)
+
+    import asyncio
+
+    result = asyncio.run(topology_mod.get_topology())
+    h = result["hosts"][0]
+
+    assert h["ssh_key_type"] == "ed25519"
+    assert h["ssh_key_fingerprint"] == _FIXTURE_ED25519_FP
+    assert h["has_key"] is True
+
+
+def test_host_ssh_key_metadata_empty_for_legacy_record_without_key(monkeypatch):
+    """Legacy host records with no key_id return empty ssh_key_type and fingerprint."""
+    host = {**_make_host(), "key_id": None}
+    monkeypatch.setattr(topology_mod, "get_fleet_data_local", _stub_get_fleet_data([]))
+    monkeypatch.setattr(topology_mod, "load_hosts_safe", lambda: [host])
+    monkeypatch.setattr(topology_mod, "load_providers", lambda: [])
+
+    import asyncio
+
+    result = asyncio.run(topology_mod.get_topology())
+    h = result["hosts"][0]
+
+    assert h["ssh_key_type"] == ""
+    assert h["ssh_key_fingerprint"] == ""
+    assert h["has_key"] is False
+
+
+def test_host_labels_included_in_topology(monkeypatch):
+    """Host labels from metadata.labels are surfaced in the topology response."""
+    host = {
+        **_make_host(),
+        "metadata": {"labels": {"env": "prod", "region": "us-west"}},
+    }
+    monkeypatch.setattr(topology_mod, "get_fleet_data_local", _stub_get_fleet_data([]))
+    monkeypatch.setattr(topology_mod, "load_hosts_safe", lambda: [host])
+    monkeypatch.setattr(topology_mod, "load_providers", lambda: [])
+    monkeypatch.setattr(topology_mod, "read_public_key", lambda _key_id: None)
+
+    import asyncio
+
+    result = asyncio.run(topology_mod.get_topology())
+    h = result["hosts"][0]
+
+    assert h["labels"] == {"env": "prod", "region": "us-west"}
+
+
+def test_host_labels_empty_dict_when_absent(monkeypatch):
+    """Hosts without labels return an empty dict, not None."""
+    monkeypatch.setattr(topology_mod, "get_fleet_data_local", _stub_get_fleet_data([]))
+    monkeypatch.setattr(topology_mod, "load_hosts_safe", lambda: [_make_host()])
+    monkeypatch.setattr(topology_mod, "load_providers", lambda: [])
+    monkeypatch.setattr(topology_mod, "read_public_key", lambda _key_id: None)
+
+    import asyncio
+
+    result = asyncio.run(topology_mod.get_topology())
+    h = result["hosts"][0]
+
+    assert h["labels"] == {}
+
+
+def test_host_labels_empty_dict_when_null_in_metadata(monkeypatch):
+    """metadata.labels=None (null in JSON) must not propagate as None to callers."""
+    host = {**_make_host(), "metadata": {"labels": None}}
+    monkeypatch.setattr(topology_mod, "get_fleet_data_local", _stub_get_fleet_data([]))
+    monkeypatch.setattr(topology_mod, "load_hosts_safe", lambda: [host])
+    monkeypatch.setattr(topology_mod, "load_providers", lambda: [])
+    monkeypatch.setattr(topology_mod, "read_public_key", lambda _key_id: None)
+
+    import asyncio
+
+    result = asyncio.run(topology_mod.get_topology())
+    assert result["hosts"][0]["labels"] == {}
+
+
+def test_read_public_key_called_with_key_id(monkeypatch):
+    """Topology passes the host's key_id to read_public_key, not the hostname."""
+    captured = []
+    host = {**_make_host(), "key_id": "stored-key-id"}
+    monkeypatch.setattr(topology_mod, "get_fleet_data_local", _stub_get_fleet_data([]))
+    monkeypatch.setattr(topology_mod, "load_hosts_safe", lambda: [host])
+    monkeypatch.setattr(topology_mod, "load_providers", lambda: [])
+
+    def _capture(key_id):
+        captured.append(key_id)
+        return None
+
+    monkeypatch.setattr(topology_mod, "read_public_key", _capture)
+
+    import asyncio
+
+    asyncio.run(topology_mod.get_topology())
+    assert captured == ["stored-key-id"]
+
+
+def test_ssh_metadata_empty_when_read_public_key_raises(monkeypatch):
+    """A key-read exception must not propagate; topology still returns all hosts."""
+    host = {**_make_host(), "key_id": "bad-key"}
+    monkeypatch.setattr(topology_mod, "get_fleet_data_local", _stub_get_fleet_data([]))
+    monkeypatch.setattr(topology_mod, "load_hosts_safe", lambda: [host])
+    monkeypatch.setattr(topology_mod, "load_providers", lambda: [])
+    monkeypatch.setattr(topology_mod, "read_public_key", lambda _: (_ for _ in ()).throw(OSError("disk error")))
+
+    import asyncio
+
+    result = asyncio.run(topology_mod.get_topology())
+    h = result["hosts"][0]
+    assert h["ssh_key_type"] == ""
+    assert h["ssh_key_fingerprint"] == ""
+
+
+# --- public_key_metadata unit tests ---
+
+@pytest.mark.parametrize("bad_input", [
+    "",
+    "   ",
+    "ssh-ed25519",             # only one token, no blob
+    "ssh-ed25519 !!!BAD!!!",   # invalid base64
+])
+def test_public_key_metadata_returns_empty_for_malformed_input(bad_input):
+    assert public_key_metadata(bad_input) == ("", "")
+
+
+def test_public_key_metadata_returns_empty_for_mismatched_wire_algo():
+    """Blob whose wire-format algorithm differs from the textual token is rejected."""
+    # Build a blob that claims ssh-rsa in the wire format but wrap with ssh-ed25519
+    import base64
+    import struct
+
+    wire_algo = b"ssh-rsa"
+    blob = struct.pack(">I", len(wire_algo)) + wire_algo + b"\x00" * 32
+    blob_b64 = base64.b64encode(blob).decode()
+    result = public_key_metadata(f"ssh-ed25519 {blob_b64}")
+    assert result == ("", "")
+
+
+def test_public_key_metadata_valid_key_with_comment():
+    """Comment field after the blob is ignored; type and fingerprint are correct."""
+    key_type, fp = public_key_metadata(_FIXTURE_ED25519_PUB)
+    assert key_type == "ed25519"
+    assert fp == _FIXTURE_ED25519_FP
+
+
+def test_public_key_metadata_valid_key_without_comment():
+    """Key string with no comment field (just type + blob) is accepted."""
+    parts = _FIXTURE_ED25519_PUB.split()
+    key_type, fp = public_key_metadata(f"{parts[0]} {parts[1]}")
+    assert key_type == "ed25519"
+    assert fp == _FIXTURE_ED25519_FP

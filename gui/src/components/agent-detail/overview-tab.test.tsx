@@ -34,7 +34,6 @@ function makeHealth(
   return {
     agent_key: "demo",
     status: "running",
-    uptime: "1m",
     process_running: true,
     health_error: null,
     cpu_count: 4,
@@ -45,6 +44,17 @@ function makeHealth(
     ...overrides,
   };
 }
+
+describe("OverviewTab — provider endpoint", () => {
+  it("shows the topology endpoint when present and omits it when absent", () => {
+    const agent = makeAgent({ provider: "local", provider_type: "ollama" });
+    const { rerender } = render(<OverviewTab agent={agent} health={undefined} providerEndpoint="http://10.0.0.5:11434" />);
+    expect(screen.getByText("Endpoint")).toBeTruthy();
+    expect(screen.getByText("http://10.0.0.5:11434")).toBeTruthy();
+    rerender(<OverviewTab agent={agent} health={undefined} providerEndpoint={null} />);
+    expect(screen.queryByText("Endpoint")).toBeNull();
+  });
+});
 
 describe("OverviewTab — upgrade-available badge", () => {
   it("renders upgrade-available badge when latest_supported_version > agent.version", () => {

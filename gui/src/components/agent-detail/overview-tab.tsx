@@ -9,9 +9,10 @@ interface OverviewTabProps {
   // arrive separately from the static identity. Undefined while the
   // probe + registry lookup are in flight.
   health: AgentDetailHealth | undefined;
+  providerEndpoint?: string | null;
 }
 
-export function OverviewTab({ agent, health }: OverviewTabProps) {
+export function OverviewTab({ agent, health, providerEndpoint }: OverviewTabProps) {
   const status = health?.status ?? agent.status;
   // uptime stays on the static endpoint (#758 S5).
   const uptime = agent.uptime;
@@ -54,6 +55,7 @@ export function OverviewTab({ agent, health }: OverviewTabProps) {
                 {agent.model}
               </span>
             </div>
+            {providerEndpoint && <InfoRow label="Endpoint" value={providerEndpoint} />}
           </div>
         ) : (
           <p className="text-sm text-muted">

@@ -1,11 +1,13 @@
 "use client";
 
 import { useSearchParams, useRouter } from "next/navigation";
+import Link from "next/link";
 import { Suspense, useState } from "react";
-import { useAgent, useAgentHealth } from "@/hooks";
-import { PageHeader, TabBar, getTabId, getTabPanelId } from "@/design-system";
+import { useAgent, useAgentHealth, useFleetHealth, useTopology } from "@/hooks";
+import { HostCard, PageHeader, TabBar, getTabId, getTabPanelId } from "@/design-system";
 import { AgentTable } from "@/components/dashboard";
-import { TopologyView } from "@/components/topology";
+import { AGENT_STATUS_PRESENTATION } from "@/components/ui/status-dot";
+import { safeDisplayText } from "@/lib/display-text";
 import {
   AgentHeader,
   AgentMetrics,
@@ -56,8 +58,43 @@ function AgentsListView() {
         id={getTabPanelId("agents.page.views", view)}
         aria-labelledby={getTabId("agents.page.views", view)}
       >
-        {view === "list" ? <AgentTable /> : <TopologyView />}
+        {view === "list" ? <AgentTable /> : <HostTiles />}
       </div>
+    </div>
+  );
+}
+
+function HostTiles() {
+  const { data, isLoading, error } = useTopology();
+  useFleetHealth();
+
+  if (isLoading) return <p className="text-muted">Loading hosts...</p>;
+  if (error) return <p role="alert">Failed to load hosts: {error.message}</p>;
+  if (!data?.hosts.length) return <p className="text-muted">No hosts registered yet.</p>;
+
+  return (
+    <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+      {data.hosts.map((host) => (
+        <HostCard
+          key={host.hostname}
+          trackingId="agents.graph.host-card"
+          name={safeDisplayText(host.alias || host.hostname)}
+          kind={host.os_family || "unknown"}
+          light={host.status === "ready" ? "green" : host.status === "pending" ? "yellow" : "gray"}
+          href={`/hosts?open=${encodeURIComponent(host.alias || host.hostname)}`}
+          linkAs={Link}
+          details={[{ label: "Address", value: safeDisplayText(host.hostname) }]}
+          agents={host.agents.map((agent) => ({
+            id: agent.agent_key,
+            name: safeDisplayText(agent.agent_name),
+            kind: agent.agent_type,
+            light: AGENT_STATUS_PRESENTATION[agent.status]?.tone ?? "gray",
+            title: AGENT_STATUS_PRESENTATION[agent.status]?.label ?? "Unknown",
+            href: `/agents?key=${encodeURIComponent(agent.agent_key)}`,
+          }))}
+          maxVisibleAgents={host.agents.length}
+        />
+      ))}
     </div>
   );
 }
@@ -77,6 +114,10 @@ function AgentDetailView({
   // back to the static AgentDetail (which carries status="checking"
   // until the probe lands) so they can render a sensible default.
   const health = useAgentHealth(agentKey);
+  const { data: topology } = useTopology();
+  const providerEndpoint = topology?.hosts
+    .flatMap((host) => host.agents)
+    .find((item) => item.agent_key === agentKey)?.provider_endpoint;
   const router = useRouter();
 
   if (isLoading) {
@@ -137,6 +178,7 @@ function AgentDetailView({
               key={agent.agent_key}
               agent={agent}
               health={health.data}
+              providerEndpoint={providerEndpoint}
             />
           )}
           {activeTab === "configuration" && <ConfigTab agent={agent} />}

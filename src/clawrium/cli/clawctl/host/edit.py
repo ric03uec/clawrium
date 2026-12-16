@@ -18,6 +18,27 @@ from clawrium.cli.output import emit_error, stream_action
 from clawrium.core.hosts import AddressError, _validate_address, alias_exists, load_hosts, update_host
 
 
+class HostnameConflictError(Exception):
+    """The requested primary hostname belongs to another host."""
+
+
+def apply_hostname(host: dict, hostname_new: str) -> dict:
+    """Validate and update a host's primary address inside the update lock."""
+    new_ip = hostname_new.strip()
+    if not new_ip:
+        raise AddressError("--hostname cannot be empty")
+    _validate_address(new_ip)
+    if new_ip != host["hostname"]:
+        if any(h["hostname"] == new_ip for h in load_hosts()):
+            raise HostnameConflictError(f"hostname {new_ip!r} already in use")
+        host["hostname"] = new_ip
+        for addr in host.get("addresses", []):
+            if addr.get("is_primary"):
+                addr["address"] = new_ip
+                break
+    return host
+
+
 def edit(
     hostname: str = typer.Argument(..., help="Host name or alias to edit."),
     user: Optional[str] = typer.Option(None, "--user", "-u", help="New SSH user."),
@@ -54,27 +75,6 @@ def edit(
                 hint="choose a different alias or remove the conflict first",
             )
 
-    if hostname_new is not None:
-        new_ip = hostname_new.strip()
-        if not new_ip:
-            emit_error("--hostname cannot be empty")
-        try:
-            _validate_address(new_ip)
-        except AddressError as exc:
-            emit_error(str(exc))
-        if new_ip != canonical:
-            conflicting = [
-                h
-                for h in load_hosts()
-                if h["hostname"] == new_ip
-                and h.get("key_id") != host.get("key_id")
-            ]
-            if conflicting:
-                emit_error(
-                    f"hostname {new_ip!r} already in use",
-                    hint="choose a different address or remove the conflicting host first",
-                )
-
     def apply(h: dict) -> dict:
         if user is not None:
             h["user"] = user
@@ -83,13 +83,7 @@ def edit(
         if alias is not None:
             h["alias"] = alias
         if hostname_new is not None:
-            new_ip = hostname_new.strip()
-            if new_ip and new_ip != h["hostname"]:
-                h["hostname"] = new_ip
-                for addr in h.get("addresses", []):
-                    if addr.get("is_primary"):
-                        addr["address"] = new_ip
-                        break
+            apply_hostname(h, hostname_new)
         if description is not None:
             if description == "":
                 h.pop("description", None)
@@ -97,7 +91,13 @@ def edit(
                 h["description"] = description
         return h
 
-    if not update_host(canonical, apply):
+    try:
+        updated = update_host(canonical, apply)
+    except AddressError as exc:
+        emit_error(str(exc))
+    except HostnameConflictError as exc:
+        emit_error(str(exc), hint="choose a different address or remove the conflicting host first")
+    if not updated:
         emit_error(f"failed to update host {old_name!r}")
     new_name = alias if alias is not None else old_name
     stream_action(resource=f"host/{new_name}", message="updated")

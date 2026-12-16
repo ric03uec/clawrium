@@ -14,6 +14,8 @@ cut. The `itx-release` skill archives this section into a new
 
 ### BREAKING
 
+- The obsolete GUI `/topology` page now returns 404 because its graph has been replaced by the Agents graph tab. Update bookmarks to `/agents` and select Graph; agent details are available from its host cards. There is no automatic redirect or migration. The topology API remains available (#1073).
+
 - **Channels are folded into integrations and are now OpenClaw-only.** The `clawctl channel` and `clawctl agent channel` command groups are removed. Discord and Slack become first-class integration types (`discord`, `slack`) registered via `clawctl integration create --type {discord,slack} <name>` and attached per-agent with `clawctl agent integration attach`. Attaching either to a non-openclaw agent (hermes, zeroclaw, ethos) is rejected with a one-line "channels are OpenClaw-only" error (same posture as the web-UI tunnel gate from #1071). Zeroclaw's Discord support is gone — this is a real feature loss for anyone running a Discord-aware zeroclaw. Hermes' Discord / Slack env vars (`DISCORD_*`, `SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN`) and ethos' `channels_dict` emission are dropped. Legacy on-disk state (`~/.config/clawrium/channels.json`, the `channels[]` list on host records, the `channel:<name>` secret-key namespace) is ignored on upgrade — **there is no automatic migration**. Operators re-register their channels as integrations:
   ```bash
   clawctl integration create --type discord mydiscord --credential DISCORD_BOT_TOKEN=…
@@ -46,6 +48,8 @@ cut. The `itx-release` skill archives this section into a new
 
 ### Added
 
+- The Hosts page shows searchable, sortable inventory and opens shareable host details with labels, addresses, SSH identity, and agents. From the modal, re-verify connectivity, simulate an SSH failure, edit the primary address, or confirm local host removal. `clawctl host validate --simulate-ssh-failure` also supports isolated failure testing (#1073).
+
 - Add and activate the copied-once GUI design system, including canonical blue tokens, tracking contracts, grid backdrop, and accessible global shell chrome (#1075).
 
 - Provision a distinct controller-owned SSH keypair for every agent during
@@ -61,6 +65,8 @@ cut. The `itx-release` skill archives this section into a new
 - Add finite, daemonless Codex chat through `clawctl agent chat` and the GUI Chat tab, with native JSONL thread continuation and safe error handling (#1037).
 
 ### Changed
+
+- The Agents graph tab now displays host cards with their agents instead of a topology graph (#1073).
 
 - Standardize the GUI on the copied design system: shared accessible tables for agent, host, provider, model, and integration inventories; migrated headers, controls, tabs, metrics, and status surfaces; larger fleet-wide typography; and a responsive, browser-verified app shell whose reusable sidebar matches the approved navigation hierarchy exactly and whose header exposes Documentation and feature-request actions. MCP servers retains a dedicated follow-up placeholder (#1075).
 

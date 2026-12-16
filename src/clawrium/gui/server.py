@@ -19,6 +19,7 @@ from clawrium.core import web_ui_tunnel
 from clawrium.gui.routes import (
     agents,
     fleet,
+    hosts,
     integrations,
     providers,
     settings,
@@ -105,6 +106,7 @@ app.add_middleware(
 
 # Register API routers
 app.include_router(fleet.router)
+app.include_router(hosts.router)
 app.include_router(topology.router)
 app.include_router(providers.router)
 app.include_router(settings.router)
@@ -124,7 +126,7 @@ def mount_frontend(app: FastAPI) -> None:
 
     Next.js static export generates files like:
       - /index.html (for /)
-      - /topology.html (for /topology)
+      - /hosts.html (for /hosts)
       - /agents.html (for /agents)
 
     We mount /_next as a static directory for assets, then
@@ -166,11 +168,16 @@ def mount_frontend(app: FastAPI) -> None:
     @app.get("/{path:path}")
     async def serve_frontend(request: Request, path: str) -> Response:
         """Serve static HTML pages for frontend routes."""
+        # The removed topology page must not fall through to the SPA shell,
+        # even if a stale static export still contains topology.html.
+        if path.rstrip("/") in {"topology", "topology.html"}:
+            raise HTTPException(status_code=404)
+
         # Try exact file first (e.g. favicon.ico)
         if (resp := _safe_serve(frontend_dir / path)) is not None:
             return resp
 
-        # Try path + .html (e.g. /topology -> topology.html)
+        # Try path + .html (e.g. /hosts -> hosts.html)
         if (resp := _safe_serve(frontend_dir / f"{path}.html")) is not None:
             return resp
 

@@ -48,11 +48,10 @@ def test_serves_index_at_root(tmp_path, monkeypatch):
     assert "index" in r.text
 
 
-def test_serves_topology_html(tmp_path, monkeypatch):
+def test_removed_topology_returns_404_even_with_stale_export(tmp_path, monkeypatch):
     client = _build_app_with_frontend(tmp_path, monkeypatch)
-    r = client.get("/topology")
-    assert r.status_code == 200
-    assert "topology" in r.text
+    for path in ("/topology", "/topology/", "/topology.html"):
+        assert client.get(path).status_code == 404
 
 
 def test_rejects_percent_encoded_traversal(tmp_path, monkeypatch):
