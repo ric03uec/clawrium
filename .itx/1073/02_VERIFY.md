@@ -101,6 +101,7 @@ Applied the connectivity API seed patch. Initial GUI and CLI test attempts faile
 - `make build-ui` passed, including the production TypeScript check. The static export contains `/hosts` and `/agents` but no `/topology` page.
 - `make lint` passed (Ruff and ESLint). The Python suite passed with the actual export present: 4,312 passed, 2 skipped. The final GUI suite passed: 271 tests in 36 files. The Python failures in the placeholder-only run are superseded by this result.
 - The final test-only review follow-up added direct host update and removal-helper checks. The focused host CLI and API suites passed all 65 tests, and lint passed again.
+- `npm run test:e2e:ci` in `gui/` passed all nine Chromium acceptance tests after updating the old Name-column and React Flow assertions. The browser suite verifies all eight Hosts columns, opening details from the table, and the Agents Graph tab's host cards.
 - The populated, loading, error and empty inventory states were verified in the Agents Graph tab. Browser-visible probe failures use fixed messages. CLI output and displayed identifiers are sanitized while requests retain the original host identifier. No live fleet operations were run.
 
 | Acceptance criterion | Evidence |
