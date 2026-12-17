@@ -66,6 +66,8 @@ cut. The `itx-release` skill archives this section into a new
 
 ### Changed
 
+- Make the installed ITX binary the default delegated-execution runtime for coding agents, with explicit workorder admission approval and a user-selected fallback when ITX is unavailable.
+
 - The Agents graph tab now displays host cards with their agents instead of a topology graph (#1073).
 
 - Standardize the GUI on the copied design system: shared accessible tables for agent, host, provider, model, and integration inventories; migrated headers, controls, tabs, metrics, and status surfaces; larger fleet-wide typography; and a responsive, browser-verified app shell whose reusable sidebar matches the approved navigation hierarchy exactly and whose header exposes Documentation and feature-request actions. MCP servers retains a dedicated follow-up placeholder (#1075).

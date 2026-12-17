@@ -416,6 +416,36 @@ make test-cov   # Run tests with coverage
 
 GitHub Issues are the single source of truth. See [CONTRIBUTING.md](CONTRIBUTING.md) for full workflow documentation.
 
+### ITX Work Delegation
+
+The installed `itx` binary is the default runtime for delegated implementation
+work. This is distinct from the repository's `/itx-*` workflow skills: the
+skills may triage, plan, scaffold, verify, and record issue work, while the
+binary owns delegated execution when it is available.
+
+Before choosing an execution path, run `command -v itx`.
+
+- **When `itx` is available**, inspect `itx status`, `itx server status`, and
+  `itx workorder list --all` from the repository. Reuse or continue an
+  applicable workorder instead of starting competing delegated work.
+- Author delegated work as a committed ITX workorder: create it, write
+  observable task outcomes and blocked handling, validate it, and commit the
+  definition before execution.
+- Run `itx workorder execute <slug>` as a preview. Show the operator the exact
+  digest and admission details, and never pass `--accept` without explicit
+  approval of that digest. An admission receipt means queued, not successful;
+  observe `itx workorder status` through final settlement.
+- Never silently retry, reconcile, cancel, remove, or replace a failed or
+  blocked workorder. Surface the retained evidence and obtain the operator's
+  decision before lifecycle control actions.
+- **When `itx` is absent, uninitialized, or unusable**, do not silently fall
+  back to `/itx-execute`, harness subagents, ad-hoc worktrees, or direct
+  implementation. Present the available execution choices and let the user
+  decide how agents will perform the work.
+
+Inspection, planning, conversational help, and trivial direct edits do not
+require a workorder unless the user asks to delegate them.
+
 ### Worktree Convention
 
 For parallel issue execution, use git worktrees with this naming:
