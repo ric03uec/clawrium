@@ -436,7 +436,9 @@ registered. See the [ITX setup guide](https://github.com/ric03uec/itx/blob/main/
 for authentication and server setup.
 
 ```bash
-itx project init
+itx project init --exec-provider my-codex \
+  --exec-model gpt-6.1-terra --exec-thinking medium --exec-num-turns 90 \
+  --judge-model gpt-6.2-sol --judge-thinking medium --judge-num-turns 20
 itx workorder create my-issue
 # Edit .itx/my-issue/itx.yaml in the worktree reported by create.
 itx workorder validate my-issue
