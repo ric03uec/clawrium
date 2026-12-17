@@ -9,7 +9,7 @@ repository:
   base_ref: 0f2f37a04855024247cfc3e76cdee7a5b018abef
 execution:
   runtime:
-    backend: herdr-app
+    backend: herdr
     harness: pi
     timeoutsecs: 570
     retry_count: 3
