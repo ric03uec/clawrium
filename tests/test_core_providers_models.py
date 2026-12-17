@@ -56,6 +56,10 @@ def test_provider_public_exports_are_resolvable():
 
 
 class TestSelectDefaultModel:
+    def test_openai_catalog_default_is_not_embedding(self):
+        model_id, _ = select_default_model(get_models_for_provider("openai"))
+        assert not is_non_text_model_id(model_id)
+
     def test_price_tier_and_stable_exact_tie(self):
         models = [
             model("one", input_price_per_1k=1, output_price_per_1k=2),

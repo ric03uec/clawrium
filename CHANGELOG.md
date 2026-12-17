@@ -48,6 +48,8 @@ cut. The `itx-release` skill archives this section into a new
 
 ### Added
 
+- Include available model prices, output capability, and deprecation metadata in the bundled catalog (#1083).
+
 - Add price-aware default model selection with fallbacks for recommended and text-capable models (#1083).
 
 - Add a shared `itx.yaml` so contributors can create workorders with the same execution, retry, and ATX review defaults (#1090).

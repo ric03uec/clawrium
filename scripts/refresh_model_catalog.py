@@ -12,10 +12,13 @@ Output:
 """
 
 import json
+import math
 import sys
 from pathlib import Path
 from urllib.request import urlopen, Request
 from urllib.error import URLError
+
+from clawrium.core.providers.models import is_non_text_model_id
 
 MODELS_DEV_API = "https://models.dev/api.json"
 OUTPUT_PATH = Path(__file__).parent.parent / "src/clawrium/core/providers/models.json"
@@ -88,21 +91,36 @@ def transform_model(model: dict, provider_id: str) -> dict:
     limits = model.get("limit", {})
     context_window = limits.get("context", 0)
 
-    return {
+    result = {
         "id": model.get("id", ""),
         "name": model.get("name", model.get("id", "")),
         "lab": lab,
         "context_window": context_window,
         "tags": tags if tags else ["general"],
     }
+    cost = model.get("cost") or {}
+    for source, target in (("input", "input_price_per_1k"), ("output", "output_price_per_1k")):
+        price = cost.get(source)
+        if isinstance(price, (int, float)) and not isinstance(price, bool):
+            if math.isfinite(price) and price >= 0:
+                result[target] = price / 1000
+
+    output_mods = modalities.get("output")
+    if is_non_text_model_id(result["id"]):
+        result["text_capable"] = False
+    elif output_mods:
+        result["text_capable"] = all(modality == "text" for modality in output_mods)
+    if "status" in model:
+        result["deprecated"] = model["status"] == "deprecated"
+    return result
 
 
-def transform_catalog(data: dict) -> dict:
+def transform_catalog(data: dict, existing_catalog: dict) -> dict:
     """Transform models.dev data to Clawrium catalog format."""
     catalog = {
         "version": "1.0.0",
         "source": "https://models.dev",
-        "providers": {},
+        "providers": dict(existing_catalog["providers"]),
     }
 
     for source_id, target_id in PROVIDER_MAP.items():
@@ -125,10 +143,6 @@ def transform_catalog(data: dict) -> dict:
         catalog["providers"][target_id] = {"models": transformed_models}
         print(f"  {target_id}: {len(transformed_models)} models")
 
-    # Add empty ollama entry (dynamic discovery)
-    catalog["providers"]["ollama"] = {"models": []}
-    print("  ollama: 0 models (dynamic discovery)")
-
     return catalog
 
 
@@ -142,7 +156,9 @@ def main():
 
     # Transform to our format
     print("Transforming models:")
-    catalog = transform_catalog(data)
+    with open(OUTPUT_PATH) as f:
+        existing_catalog = json.load(f)
+    catalog = transform_catalog(data, existing_catalog)
 
     # Calculate totals
     total_models = sum(
