@@ -426,6 +426,38 @@ If tmux is unavailable, ITX can use the active harness's subagent mechanism
 only when that mechanism can set the child working directory to the new
 worktree. Otherwise it fails before creating the worktree.
 
+## Create an ITX Workorder
+
+The repository's [`itx.yaml`](itx.yaml) supplies defaults for new workorders.
+To use them, open Herdr App, configure ITX with `itx init --mux herdr-app`,
+and start the ITX server. Register a local Codex login as `my-codex` with
+`itx provider add my-codex --type codex-oauth` if that alias is not already
+registered. See the [ITX setup guide](https://github.com/ric03uec/itx/blob/main/docs/cli-end-to-end.md)
+for authentication and server setup.
+
+```bash
+itx project init --exec-provider my-codex \
+  --exec-model gpt-6.1-terra --exec-thinking medium --exec-num-turns 90 \
+  --judge-model gpt-6.2-sol --judge-thinking medium --judge-num-turns 20
+itx workorder create my-issue
+# Edit .itx/my-issue/itx.yaml in the worktree reported by create.
+itx workorder validate my-issue
+```
+
+ITX sets the workorder identity and pins the base commit. Fill in
+`exec.instructions` (observable outcomes and verification commands) and
+`exec.on_blocked` for every task. Use `--tasks-count` at creation for a
+multi-task workorder. Customize any task or execution defaults in the generated
+file before validating and committing it. Edits to the root template only
+affect newly generated workorders.
+
+The success instructions try ATX MCP first, then the ATX CLI. ITX currently
+disables MCP in Pi, so the CLI must be available to obtain a score in that
+harness. After ITX accepts the final task and a completed ATX review of the
+full PR diff scores at least 3/5, the operator can publish one PR using the
+recorded review and test evidence. Open a draft at exactly 3/5 or if any
+blockers remain; follow the merge criteria below.
+
 ## Code Review
 
 All PRs attempt ATX automated review. Try an ATX MCP tool exposed by the
