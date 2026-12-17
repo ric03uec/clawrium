@@ -48,6 +48,8 @@ cut. The `itx-release` skill archives this section into a new
 
 ### Added
 
+- Add price-aware default model selection with fallbacks for recommended and text-capable models (#1083).
+
 - Add a shared `itx.yaml` so contributors can create workorders with the same execution, retry, and ATX review defaults (#1090).
 
 - The Hosts page shows searchable, sortable inventory and opens shareable host details with labels, addresses, SSH identity, and agents. From the modal, re-verify connectivity, simulate an SSH failure, edit the primary address, or confirm local host removal. `clawctl host validate --simulate-ssh-failure` also supports isolated failure testing (#1073).

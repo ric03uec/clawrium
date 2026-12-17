@@ -7,7 +7,7 @@ from the JSON model catalog.
 import json
 from functools import lru_cache
 from pathlib import Path
-from typing import TypedDict
+from typing import Literal, NotRequired, TypedDict
 
 from fuzzyfinder import fuzzyfinder
 
@@ -20,6 +20,11 @@ class ModelInfo(TypedDict):
     lab: str
     context_window: int
     tags: list[str]
+    input_price_per_1k: NotRequired[float | None]
+    output_price_per_1k: NotRequired[float | None]
+    default: NotRequired[bool | None]
+    text_capable: NotRequired[bool | None]
+    deprecated: NotRequired[bool | None]
 
 
 class ProviderModels(TypedDict):
@@ -54,6 +59,50 @@ class CatalogLoadError(Exception):
     """Raised when the model catalog cannot be loaded."""
 
     pass
+
+
+class NoModelsAvailableError(Exception):
+    """Raised when a default cannot be selected from an empty model list."""
+
+
+def is_non_text_model_id(model_id: str) -> bool:
+    """Identify common embedding, reranking, and moderation model IDs."""
+    model_id = model_id.lower()
+    return any(term in model_id for term in ("embed", "rerank", "moderation"))
+
+
+def select_default_model(
+    models: list[ModelInfo],
+) -> tuple[str, Literal["price", "recommended", "first-text", "first"]]:
+    """Select a model by price, recommendation, text capability, or list order."""
+    if not models:
+        raise NoModelsAvailableError("No models available")
+
+    priced = []
+    for model in models:
+        text_capable = model.get("text_capable")
+        if text_capable is False or (
+            text_capable is None and is_non_text_model_id(model["id"])
+        ):
+            continue
+        input_price = model.get("input_price_per_1k")
+        output_price = model.get("output_price_per_1k")
+        if (
+            model.get("deprecated") is not True
+            and input_price is not None
+            and output_price is not None
+        ):
+            priced.append((input_price, output_price, model))
+    if priced:
+        best = min(priced, key=lambda item: (item[0], item[1]))
+        return best[2]["id"], "price"
+    for model in models:
+        if model.get("default") is True:
+            return model["id"], "recommended"
+    for model in models:
+        if model.get("text_capable") is True:
+            return model["id"], "first-text"
+    return models[0]["id"], "first"
 
 
 @lru_cache(maxsize=1)
