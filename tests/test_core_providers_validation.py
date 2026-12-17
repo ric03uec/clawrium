@@ -240,6 +240,28 @@ def test_bedrock_static_filter_and_catalog(bedrock_session, monkeypatch):
     client.list_foundation_models.assert_called_once_with()
 
 
+@pytest.mark.parametrize("field,value", [
+    ("modelLifecycle", None),
+    ("modelLifecycle", {}),
+    ("outputModalities", None),
+    ("outputModalities", "TEXT"),
+    ("inferenceTypesSupported", None),
+    ("inferenceTypesSupported", [None]),
+    ("modelId", None),
+])
+def test_bedrock_malformed_nested_fields(bedrock_session, field, value):
+    _, client = bedrock_session
+    summary = bedrock_summary("model")
+    summary[field] = value
+    client.list_foundation_models.return_value = {"modelSummaries": [summary]}
+    with pytest.raises(storage.ProviderValidationError, match="Invalid provider response") as exc:
+        storage.fetch_bedrock_models(
+            "us-east-1", access_key="fake-access", secret_key="fake-secret"
+        )
+    assert "fake-access" not in str(exc.value)
+    assert "fake-secret" not in str(exc.value)
+
+
 def test_bedrock_profile(bedrock_session):
     factory, client = bedrock_session
     client.list_foundation_models.return_value = {"modelSummaries": []}
@@ -385,5 +407,39 @@ def test_create_provider_failure_restores_state(
         storage.create_provider({"name": "example", "type": "openai"}, **kwargs)
     if failure != "duplicate":
         assert exc.value is error
+        assert not getattr(exc.value, "__notes__", [])
     assert (path.read_bytes() if path.exists() else None) == original
     assert secrets.load_secrets() == before
+
+
+@pytest.mark.parametrize("existing_file", [False, True])
+def test_create_provider_rollback_failure_notes_original(provider_home, monkeypatch, existing_file):
+    from clawrium.core import secrets
+
+    if existing_file:
+        storage.add_provider({"name": "other"})
+    storage.set_provider_api_key("example", "old-api")
+    path = provider_home / storage.PROVIDERS_FILE
+    before = path.read_bytes() if path.exists() else None
+    original = RuntimeError("record write failed")
+    monkeypatch.setattr(storage, "_save_providers_atomic", Mock(side_effect=original))
+    save_secrets = secrets._save_secrets_atomic
+    calls = 0
+
+    def fail_rollback(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise RuntimeError("rollback detail")
+        return save_secrets(*args, **kwargs)
+
+    monkeypatch.setattr(secrets, "_save_secrets_atomic", fail_rollback)
+    with pytest.raises(RuntimeError) as exc:
+        storage.create_provider({"name": "example", "type": "openai"}, api_key="new-api")
+    assert exc.value is original
+    assert calls == 2
+    note, = exc.value.__notes__
+    assert "example" in note and "stored credentials may have changed" in note
+    assert "set them again" in note
+    assert all(text not in note for text in ("old-api", "new-api", "rollback detail"))
+    assert (path.read_bytes() if path.exists() else None) == before

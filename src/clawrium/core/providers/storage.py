@@ -623,14 +623,32 @@ def fetch_bedrock_models(
                 message = _redact_response(message, credential)
         raise ProviderValidationError(message) from None
 
+    if not isinstance(data, dict):
+        raise ProviderValidationError("Invalid provider response")
     entries = _entries(data, "modelSummaries")
-    eligible = [
-        {"id": entry.get("modelId")}
-        for entry in entries
-        if entry.get("modelLifecycle", {}).get("status") == "ACTIVE"
-        and "TEXT" in entry.get("outputModalities", [])
-        and "ON_DEMAND" in entry.get("inferenceTypesSupported", [])
-    ]
+    eligible = []
+    for entry in entries:
+        lifecycle = entry.get("modelLifecycle")
+        output = entry.get("outputModalities")
+        inference = entry.get("inferenceTypesSupported")
+        model_id = entry.get("modelId")
+        if (
+            not isinstance(lifecycle, dict)
+            or not isinstance(lifecycle.get("status"), str)
+            or not isinstance(output, list)
+            or not all(isinstance(item, str) for item in output)
+            or not isinstance(inference, list)
+            or not all(isinstance(item, str) for item in inference)
+            or not isinstance(model_id, str)
+            or not model_id
+        ):
+            raise ProviderValidationError("Invalid provider response")
+        if (
+            lifecycle["status"] == "ACTIVE"
+            and "TEXT" in output
+            and "ON_DEMAND" in inference
+        ):
+            eligible.append({"id": model_id})
     models = _catalog_models(eligible, "bedrock", data)
     for model in models:
         if "text_capable" not in model:
@@ -1141,7 +1159,11 @@ def create_provider(
     api_key: str | None = None,
     aws_credentials: tuple[str, str] | None = None,
 ) -> None:
-    """Create a provider and its credentials, restoring prior secrets on failure."""
+    """Create a provider and restore prior secrets on failure when possible.
+
+    If rollback fails, providers.json is untouched and the same original error is
+    re-raised with a note warning that credentials may have changed and must be reset.
+    """
     from clawrium.core import secrets
 
     name = record.get("name")
@@ -1183,6 +1205,10 @@ def create_provider(
                                 current.pop(instance, None)
                             secrets._save_secrets_atomic(current, init_config_dir())
             except Exception:
+                original.add_note(
+                    f"Provider '{name}': stored credentials may have changed; "
+                    "set them again."
+                )
                 raise original from None
             raise
 
