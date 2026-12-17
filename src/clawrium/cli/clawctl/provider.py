@@ -44,7 +44,11 @@ from clawrium.cli.output import (
     render_table,
     stream_action,
 )
-from clawrium.core.pi import PI_CODEX_MODELS, PiProvisioningError, validate_bedrock_sso_provider
+from clawrium.core.pi import (
+    PI_CODEX_MODELS,
+    PiProvisioningError,
+    validate_bedrock_sso_provider,
+)
 from clawrium.core.providers.storage import (
     DuplicateProviderError,
     InvalidLiteLLMUrlError,
@@ -236,11 +240,25 @@ def create(
     region: Optional[str] = typer.Option(
         None, "--region", help="AWS region (Bedrock)."
     ),
-    sso_profile: Optional[str] = typer.Option(None, "--sso-profile", help="Dedicated AWS Identity Center profile name (Bedrock)."),
-    sso_start_url: Optional[str] = typer.Option(None, "--sso-start-url", help="AWS Identity Center start URL (Bedrock)."),
-    sso_region: Optional[str] = typer.Option(None, "--sso-region", help="AWS Identity Center region (Bedrock)."),
-    sso_account_id: Optional[str] = typer.Option(None, "--sso-account-id", help="AWS account ID assigned to the profile (Bedrock)."),
-    sso_role_name: Optional[str] = typer.Option(None, "--sso-role-name", help="AWS IAM Identity Center role name (Bedrock)."),
+    sso_profile: Optional[str] = typer.Option(
+        None,
+        "--sso-profile",
+        help="Dedicated AWS Identity Center profile name (Bedrock).",
+    ),
+    sso_start_url: Optional[str] = typer.Option(
+        None, "--sso-start-url", help="AWS Identity Center start URL (Bedrock)."
+    ),
+    sso_region: Optional[str] = typer.Option(
+        None, "--sso-region", help="AWS Identity Center region (Bedrock)."
+    ),
+    sso_account_id: Optional[str] = typer.Option(
+        None,
+        "--sso-account-id",
+        help="AWS account ID assigned to the profile (Bedrock).",
+    ),
+    sso_role_name: Optional[str] = typer.Option(
+        None, "--sso-role-name", help="AWS IAM Identity Center role name (Bedrock)."
+    ),
     ollama_url: Optional[str] = typer.Option(
         None, "--ollama-url", help="Ollama server URL (Ollama)."
     ),
@@ -300,10 +318,33 @@ def create(
     now = _now_iso()
 
     if provider_type == PI_CODEX_OAUTH_PROVIDER_TYPE:
-        if model not in PI_CODEX_MODELS or any((api_key is not None, api_key_stdin, access_key is not None, secret_key is not None, region is not None, ollama_url is not None, litellm_url is not None, context_window is not None)):
-            emit_error("openai-codex providers require a pinned Pi 0.73.1 model and do not accept provider-scoped credentials")
-        add_provider({"name": name, "type": provider_type, "default_model": model, "created_at": now, "updated_at": now})
-        stream_action(resource=f"provider/{name}", message=f"created (type={provider_type})")
+        if model not in PI_CODEX_MODELS or any(
+            (
+                api_key is not None,
+                api_key_stdin,
+                access_key is not None,
+                secret_key is not None,
+                region is not None,
+                ollama_url is not None,
+                litellm_url is not None,
+                context_window is not None,
+            )
+        ):
+            emit_error(
+                "openai-codex providers require a pinned Pi 0.73.1 model and do not accept provider-scoped credentials"
+            )
+        add_provider(
+            {
+                "name": name,
+                "type": provider_type,
+                "default_model": model,
+                "created_at": now,
+                "updated_at": now,
+            }
+        )
+        stream_action(
+            resource=f"provider/{name}", message=f"created (type={provider_type})"
+        )
         return
 
     if provider_type in (CLAUDE_OAUTH_PROVIDER_TYPE, CODEX_OAUTH_PROVIDER_TYPE):
@@ -350,9 +391,9 @@ def create(
         except InvalidOllamaUrlError as exc:
             emit_error(str(exc))
         try:
-            available = fetch_ollama_models(ollama_url)
+            available = [m["id"] for m in fetch_ollama_models(ollama_url)]
         except OllamaConnectionError as exc:
-            emit_error(str(exc))
+            emit_error(getattr(exc, "user_message", str(exc)))
         record = {
             "name": name,
             "type": provider_type,
@@ -417,23 +458,41 @@ def create(
         return
 
     if provider_type == "bedrock":
-        sso_values = (sso_profile, sso_start_url, sso_region, sso_account_id, sso_role_name)
+        sso_values = (
+            sso_profile,
+            sso_start_url,
+            sso_region,
+            sso_account_id,
+            sso_role_name,
+        )
         if any(sso_values):
             if access_key or secret_key:
-                emit_error("cannot combine static AWS keys with AWS Identity Center SSO")
+                emit_error(
+                    "cannot combine static AWS keys with AWS Identity Center SSO"
+                )
             if api_key is not None or api_key_stdin:
                 emit_error("cannot combine API keys with AWS Identity Center SSO")
             record = {
-                "name": name, "type": provider_type, "default_model": model,
-                "credential_source": "aws-sso", "aws_profile": sso_profile,
-                "region": region, "sso_start_url": sso_start_url, "sso_region": sso_region,
-                "sso_account_id": sso_account_id, "sso_role_name": sso_role_name,
-                "created_at": now, "updated_at": now,
+                "name": name,
+                "type": provider_type,
+                "default_model": model,
+                "credential_source": "aws-sso",
+                "aws_profile": sso_profile,
+                "region": region,
+                "sso_start_url": sso_start_url,
+                "sso_region": sso_region,
+                "sso_account_id": sso_account_id,
+                "sso_role_name": sso_role_name,
+                "created_at": now,
+                "updated_at": now,
             }
             try:
                 validate_bedrock_sso_provider(record)
             except PiProvisioningError as exc:
-                emit_error(str(exc), hint="provide --model, --region, and every --sso-* setting")
+                emit_error(
+                    str(exc),
+                    hint="provide --model, --region, and every --sso-* setting",
+                )
             try:
                 add_provider(record)
             except DuplicateProviderError as exc:
@@ -453,7 +512,13 @@ def create(
             secret_key = typer.prompt("AWS Secret Access Key", hide_input=True)
         if not access_key or not secret_key:
             emit_error("AWS access key and secret key are required for Bedrock")
-        record = {"name": name, "type": provider_type, "default_model": model, "created_at": now, "updated_at": now}
+        record = {
+            "name": name,
+            "type": provider_type,
+            "default_model": model,
+            "created_at": now,
+            "updated_at": now,
+        }
         if region:
             record["region"] = region
         try:
@@ -760,9 +825,9 @@ def edit(
         except InvalidOllamaUrlError as exc:
             emit_error(str(exc))
         try:
-            available = fetch_ollama_models(ollama_url)
+            available = [m["id"] for m in fetch_ollama_models(ollama_url)]
         except OllamaConnectionError as exc:
-            emit_error(str(exc))
+            emit_error(getattr(exc, "user_message", str(exc)))
 
     if litellm_url is not None:
         if ptype != "litellm":
@@ -871,9 +936,9 @@ def refresh(
 
     if ptype == "ollama":
         try:
-            available = fetch_ollama_models(endpoint)
+            available = [m["id"] for m in fetch_ollama_models(endpoint)]
         except OllamaConnectionError as exc:
-            emit_error(str(exc))
+            emit_error(getattr(exc, "user_message", str(exc)))
     else:  # litellm
         stored_key = get_provider_api_key(name)
         if not stored_key:

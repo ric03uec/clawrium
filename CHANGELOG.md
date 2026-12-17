@@ -48,6 +48,8 @@ cut. The `itx-release` skill archives this section into a new
 
 ### Added
 
+- Added live model discovery for OpenAI, Anthropic, OpenRouter, and vLLM, with catalog pricing metadata where available (#1083).
+
 - Include available model prices, output capability, and deprecation metadata in the bundled catalog (#1083).
 
 - Add price-aware default model selection with fallbacks for recommended and text-capable models (#1083).
