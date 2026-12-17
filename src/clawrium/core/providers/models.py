@@ -74,13 +74,22 @@ def is_non_text_model_id(model_id: str) -> bool:
     )
 
 
-def classify_text_capability(model_id: str, output_modalities: list | None) -> bool | None:
+def classify_text_capability(
+    model_id: str, output_modalities: list | None
+) -> bool | None:
     """Classify output capability consistently for live and catalog models."""
     if is_non_text_model_id(model_id):
         return False
     if output_modalities:
         return all(modality == "text" for modality in output_modalities)
     return None
+
+
+def _is_known_non_text(model: ModelInfo) -> bool:
+    text_capable = model.get("text_capable")
+    return text_capable is False or (
+        text_capable is None and is_non_text_model_id(model["id"])
+    )
 
 
 def select_default_model(
@@ -92,10 +101,7 @@ def select_default_model(
 
     priced = []
     for model in models:
-        text_capable = model.get("text_capable")
-        if text_capable is False or (
-            text_capable is None and is_non_text_model_id(model["id"])
-        ):
+        if _is_known_non_text(model):
             continue
         input_price = model.get("input_price_per_1k")
         output_price = model.get("output_price_per_1k")
@@ -109,11 +115,14 @@ def select_default_model(
         best = min(priced, key=lambda item: (item[0], item[1]))
         return best[2]["id"], "price"
     for model in models:
-        if model.get("default") is True:
+        if model.get("default") is True and not _is_known_non_text(model):
             return model["id"], "recommended"
     for model in models:
         if model.get("text_capable") is True:
             return model["id"], "first-text"
+    for model in models:
+        if not _is_known_non_text(model):
+            return model["id"], "first"
     return models[0]["id"], "first"
 
 

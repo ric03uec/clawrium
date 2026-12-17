@@ -9,7 +9,7 @@ import socket
 import tempfile
 from contextlib import contextmanager
 from typing import Callable
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 import requests
 
@@ -485,12 +485,17 @@ def _model_info(model_id: str, lab: str, **metadata) -> ModelInfo:
 
 
 def _redact_response(text: str, credential: str) -> str:
-    """Remove literal and JSON-escaped representations of a credential."""
+    """Remove literal, JSON-escaped and percent-encoded forms of a credential."""
     if not credential:
         return text
     parts = []
     for char in credential:
-        variants = {char, json.dumps(char, ensure_ascii=True)[1:-1]}
+        variants = {
+            char,
+            json.dumps(char, ensure_ascii=True)[1:-1],
+            quote(char, safe=""),
+            "".join(f"%{byte:02X}" for byte in char.encode()),
+        }
         if ord(char) <= 0xFFFF:
             variants.add(f"\\u{ord(char):04x}")
         if char == "/":
@@ -564,6 +569,12 @@ def _entries(data: dict, key: str) -> list[dict]:
     return entries
 
 
+def _positive_int(value: object) -> int | None:
+    if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+        return value
+    return None
+
+
 def _catalog_models(entries: list[dict], provider: str, data: dict) -> list[ModelInfo]:
     catalog = {m["id"]: m for m in get_models_for_provider(provider)}
     result = []
@@ -572,8 +583,8 @@ def _catalog_models(entries: list[dict], provider: str, data: dict) -> list[Mode
         if not isinstance(model_id, str) or not model_id:
             raise _invalid_response(data)
         model = _model_info(model_id, provider)
-        context = catalog.get(model_id, {}).get("context_window")
-        if isinstance(context, int) and not isinstance(context, bool) and context > 0:
+        context = _positive_int(catalog.get(model_id, {}).get("context_window"))
+        if context is not None:
             model["context_window"] = context
         for key in (
             "input_price_per_1k",
@@ -583,6 +594,10 @@ def _catalog_models(entries: list[dict], provider: str, data: dict) -> list[Mode
         ):
             if key in catalog.get(model_id, {}):
                 model[key] = catalog[model_id][key]
+        if "text_capable" not in model:
+            capability = classify_text_capability(model_id, None)
+            if capability is not None:
+                model["text_capable"] = capability
         result.append(model)
     return result
 
@@ -710,11 +725,11 @@ def fetch_openrouter_models(api_key: str, timeout: int = 10) -> list[ModelInfo]:
         if not isinstance(pricing, dict):
             raise _invalid_response(data)
         try:
-            has_extra_cost = any(
-                float(value) > 0
-                for key, value in pricing.items()
-                if key not in ("prompt", "completion") and value is not None
-            )
+            # A per-request fee makes per-token prices misleading. Other keys
+            # (cache, web_search, image, overrides lists) are optional extras.
+            # A negative fee marks variable pricing, so it is unknown too.
+            request_fee = pricing.get("request")
+            has_extra_cost = request_fee is not None and float(request_fee) != 0
         except (ValueError, TypeError):
             raise _invalid_response(data) from None
         for source, target in (
@@ -734,18 +749,21 @@ def fetch_openrouter_models(api_key: str, timeout: int = 10) -> list[ModelInfo]:
                 )
             except (ValueError, TypeError):
                 raise _invalid_response(data) from None
-        context = entry.get("context_length")
-        if isinstance(context, int) and not isinstance(context, bool) and context > 0:
+        context = _positive_int(entry.get("context_length"))
+        if context is not None:
             model["context_window"] = context
-        architecture = entry.get("architecture") or {}
-        output = (
-            architecture.get("output_modalities")
-            if isinstance(architecture, dict)
-            else None
-        )
-        capability = classify_text_capability(
-            model_id, output if isinstance(output, list) else None
-        )
+        architecture = entry.get("architecture")
+        if architecture is None:
+            architecture = {}
+        if not isinstance(architecture, dict):
+            raise _invalid_response(data)
+        output = architecture.get("output_modalities")
+        if output is not None and (
+            not isinstance(output, list)
+            or not all(isinstance(item, str) and item for item in output)
+        ):
+            raise _invalid_response(data)
+        capability = classify_text_capability(model_id, output)
         if capability is not None:
             model["text_capable"] = capability
         models.append(model)
@@ -775,8 +793,9 @@ def fetch_vllm_models(
         model = _model_info(
             model_id, "vllm", text_capable=not is_non_text_model_id(model_id)
         )
-        if entry.get("max_model_len") is not None:
-            model["context_window"] = entry["max_model_len"]
+        context = _positive_int(entry.get("max_model_len"))
+        if context is not None:
+            model["context_window"] = context
         models.append(model)
     return models
 

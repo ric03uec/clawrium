@@ -84,8 +84,22 @@ class TestSelectDefaultModel:
             [model("first"), model("chat", text_capable=True)]
         ) == ("chat", "first-text")
 
-    def test_first_tier_including_non_text(self):
-        assert select_default_model([model("text-embedding-3"), model("other")]) == (
+    def test_first_tier_skips_known_non_text(self):
+        assert select_default_model(
+            [
+                model("text-embedding-3"),
+                model("img", text_capable=False),
+                model("other"),
+            ]
+        ) == ("other", "first")
+
+    def test_recommended_tier_skips_known_non_text(self):
+        assert select_default_model(
+            [model("text-embedding-3", default=True), model("chat", text_capable=True)]
+        ) == ("chat", "first-text")
+
+    def test_first_tier_all_non_text_returns_first(self):
+        assert select_default_model([model("text-embedding-3")]) == (
             "text-embedding-3",
             "first",
         )
@@ -489,3 +503,24 @@ class TestCatalogSchema:
         for provider, data in catalog["providers"].items():
             ids = [m["id"] for m in data["models"]]
             assert len(ids) == len(set(ids)), f"Duplicate IDs in {provider}"
+
+
+@pytest.mark.parametrize(
+    "model_id,outputs,expected",
+    [
+        ("chat", ["text"], True),
+        ("chat", ["text", "image"], False),
+        ("chat", ["audio"], False),
+        ("chat", [], None),
+        ("chat", None, None),
+        ("text-embedding-3", ["text"], False),
+        ("text-embedding-3", None, False),
+        ("rerank-v4", None, False),
+        ("omni-moderation-latest", ["text"], False),
+        ("BAAI/bge-large", None, False),
+    ],
+)
+def test_classify_text_capability(model_id, outputs, expected):
+    from clawrium.core.providers.models import classify_text_capability
+
+    assert classify_text_capability(model_id, outputs) is expected

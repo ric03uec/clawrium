@@ -125,7 +125,11 @@ def test_openrouter_pricing_and_endpoint(monkeypatch):
     )
     monkeypatch.setattr(storage.requests, "get", get)
     model = storage.fetch_openrouter_models("dummy-test-key")[0]
+    get.assert_called_once()
     assert get.call_args.args[0] == "https://openrouter.ai/api/v1/models/user"
+    assert get.call_args.kwargs["headers"]["Authorization"] == "Bearer dummy-test-key"
+    assert get.call_args.kwargs["allow_redirects"] is False
+    assert get.call_args.kwargs["timeout"] == 10
     assert model["input_price_per_1k"] == 0.002
     assert model["output_price_per_1k"] is None
 
@@ -165,36 +169,33 @@ def test_openrouter_default_excludes_multimodal_and_extra_cost(monkeypatch):
 
 @pytest.mark.parametrize(
     "component",
-    [
-        "request",
-        "image",
-        "audio",
-        "web_search",
-        "internal_reasoning",
-        "future_component",
-    ],
+    ["image", "audio", "web_search", "internal_reasoning", "input_cache_read"],
 )
-def test_openrouter_extra_pricing_components(monkeypatch, component):
-    entries = [
-        {
-            "id": "priced",
-            "pricing": {"prompt": "0", "completion": "0", component: "0.1"},
+def test_openrouter_optional_pricing_keeps_token_prices(monkeypatch, component):
+    entry = {
+        "id": "chat",
+        "pricing": {
+            "prompt": "0.000001",
+            "completion": "0.000002",
+            component: "0.1",
+            "overrides": [{"min_prompt_tokens": 200000, "prompt": "0.000002"}],
         },
-        {"id": "free", "pricing": {"prompt": "0", "completion": "0", component: "0"}},
-        {"id": "missing", "pricing": {"prompt": "0", "completion": "0"}},
-    ]
+    }
     monkeypatch.setattr(
-        storage.requests, "get", Mock(return_value=response({"data": entries}))
+        storage.requests, "get", Mock(return_value=response({"data": [entry]}))
     )
-    priced, free, missing = storage.fetch_openrouter_models("dummy-test-key")
-    assert (
-        priced["input_price_per_1k"] is None and priced["output_price_per_1k"] is None
+    model = storage.fetch_openrouter_models("dummy-test-key")[0]
+    assert model["input_price_per_1k"] == pytest.approx(0.001)
+    assert model["output_price_per_1k"] == pytest.approx(0.002)
+
+
+def test_openrouter_malformed_request_fee_is_invalid(monkeypatch):
+    entry = {"id": "x", "pricing": {"prompt": "0", "completion": "0", "request": "n/a"}}
+    monkeypatch.setattr(
+        storage.requests, "get", Mock(return_value=response({"data": [entry]}))
     )
-    assert all(
-        model["input_price_per_1k"] == model["output_price_per_1k"] == 0
-        for model in (free, missing)
-    )
-    assert select_default_model([priced, free]) == ("free", "price")
+    with pytest.raises(storage.ProviderValidationError):
+        storage.fetch_openrouter_models("dummy-test-key")
 
 
 @pytest.mark.parametrize("context", [None, 0, -1, 1.5, "1024", True])
@@ -224,7 +225,9 @@ def test_openrouter_invalid_context_and_id_classifier(monkeypatch, context):
         ("embedding", None),
     ],
 )
-def test_openrouter_and_catalog_share_text_classification(monkeypatch, model_id, output):
+def test_openrouter_and_catalog_share_text_classification(
+    monkeypatch, model_id, output
+):
     from scripts.refresh_model_catalog import transform_model
 
     entry = {"id": model_id, "architecture": {"output_modalities": output}}
@@ -232,7 +235,9 @@ def test_openrouter_and_catalog_share_text_classification(monkeypatch, model_id,
         storage.requests, "get", Mock(return_value=response({"data": [entry]}))
     )
     live = storage.fetch_openrouter_models("dummy-test-key")[0]
-    catalog = transform_model({"id": model_id, "modalities": {"output": output}}, "openrouter")
+    catalog = transform_model(
+        {"id": model_id, "modalities": {"output": output}}, "openrouter"
+    )
     assert live.get("text_capable") == catalog.get("text_capable")
 
 
@@ -318,12 +323,27 @@ def bedrock_summary(model_id, status="ACTIVE", output=None, inference=None):
 
 
 @pytest.mark.parametrize("provider", ["openai", "anthropic", "bedrock"])
-@pytest.mark.parametrize("context,expected", [(8192, 8192), (0, 0), (-1, 0), (True, 0), ("8192", 0), (None, 0)])
-def test_catalog_fetchers_preserve_valid_context(provider, context, expected, bedrock_session, monkeypatch):
+@pytest.mark.parametrize(
+    "context,expected",
+    [(8192, 8192), (0, 0), (-1, 0), (True, 0), ("8192", 0), (None, 0)],
+)
+def test_catalog_fetchers_preserve_valid_context(
+    provider, context, expected, bedrock_session, monkeypatch
+):
     _, client = bedrock_session
-    client.list_foundation_models.return_value = {"modelSummaries": [bedrock_summary("known")]}
-    monkeypatch.setattr(storage.requests, "get", Mock(return_value=response({"data": [{"id": "known"}]})))
-    monkeypatch.setattr(storage, "get_models_for_provider", lambda _: [{"id": "known", "context_window": context}])
+    client.list_foundation_models.return_value = {
+        "modelSummaries": [bedrock_summary("known")]
+    }
+    monkeypatch.setattr(
+        storage.requests,
+        "get",
+        Mock(return_value=response({"data": [{"id": "known"}]})),
+    )
+    monkeypatch.setattr(
+        storage,
+        "get_models_for_provider",
+        lambda _: [{"id": "known", "context_window": context}],
+    )
     if provider == "bedrock":
         models = storage.fetch_bedrock_models("us-east-1", profile_name="test")
     else:
@@ -334,8 +354,20 @@ def test_catalog_fetchers_preserve_valid_context(provider, context, expected, be
 @pytest.mark.parametrize("model_id", ["bge-m3", "vendor/e5-large-v2", "gte-large"])
 @pytest.mark.parametrize("provider", ["ollama", "vllm"])
 def test_dynamic_fetchers_skip_embedding_families(model_id, provider, monkeypatch):
-    entries = [{"name": model_id}, {"name": "chat"}] if provider == "ollama" else [{"id": model_id}, {"id": "chat"}]
-    monkeypatch.setattr(storage.requests, "get", Mock(return_value=response({"models" if provider == "ollama" else "data": entries})))
+    entries = (
+        [{"name": model_id}, {"name": "chat"}]
+        if provider == "ollama"
+        else [{"id": model_id}, {"id": "chat"}]
+    )
+    monkeypatch.setattr(
+        storage.requests,
+        "get",
+        Mock(
+            return_value=response(
+                {"models" if provider == "ollama" else "data": entries}
+            )
+        ),
+    )
     if provider == "ollama":
         models = storage.fetch_ollama_models("http://localhost")
     else:
@@ -506,6 +538,28 @@ def test_openai_catalog_join_and_vllm_context(monkeypatch):
     )
 
 
+def test_uncatalogued_live_embedding_is_not_default(monkeypatch):
+    monkeypatch.setattr(storage, "get_models_for_provider", lambda _: [])
+    get = Mock(
+        return_value=response(
+            {"data": [{"id": "text-embedding-9-small"}, {"id": "gpt-new-chat"}]}
+        )
+    )
+    monkeypatch.setattr(storage.requests, "get", get)
+    models = storage.fetch_openai_models("dummy-test-key")
+    assert models[0]["text_capable"] is False
+    assert "text_capable" not in models[1]
+    assert select_default_model(models)[0] == "gpt-new-chat"
+
+
+@pytest.mark.parametrize("value", [True, "4096", 4096.0, 0, -1, None])
+def test_vllm_context_window_requires_positive_int(monkeypatch, value):
+    get = Mock(return_value=response({"data": [{"id": "x", "max_model_len": value}]}))
+    monkeypatch.setattr(storage.requests, "get", get)
+    model = storage.fetch_vllm_models("http://localhost", "dummy-test-key")[0]
+    assert model["context_window"] == 0
+
+
 @pytest.fixture
 def provider_home(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
@@ -620,3 +674,84 @@ def test_create_provider_rollback_failure_notes_original(
     assert "set them again" in note
     assert all(text not in note for text in ("old-api", "new-api", "rollback detail"))
     assert (path.read_bytes() if path.exists() else None) == before
+
+
+@pytest.mark.parametrize("fetch,args,key", FETCHERS[:4])
+def test_percent_encoded_credential_is_redacted(fetch, args, key, monkeypatch):
+    from urllib.parse import quote
+
+    secret = "dummy/te+st=key"
+    args = tuple(secret if a == "dummy-test-key" else a for a in args)
+    http_response = requests.Response()
+    http_response.status_code = 401
+    http_response._content = f"bad key {quote(secret, safe='')}".encode()
+    upstream = response({})
+    upstream.raise_for_status.side_effect = requests.HTTPError(response=http_response)
+    monkeypatch.setattr(storage.requests, "get", Mock(return_value=upstream))
+    with pytest.raises(storage.ProviderValidationError) as exc:
+        fetch(*args)
+    message = str(exc.value)
+    assert "bad key" in message
+    assert secret not in message
+    assert quote(secret, safe="") not in message
+    assert quote(secret, safe="").lower() not in message
+
+
+def test_openrouter_negative_request_fee_is_variable(monkeypatch):
+    entry = {
+        "id": "variable",
+        "pricing": {"prompt": "0.000001", "completion": "0.000002", "request": "-1"},
+    }
+    monkeypatch.setattr(
+        storage.requests, "get", Mock(return_value=response({"data": [entry]}))
+    )
+    model = storage.fetch_openrouter_models("dummy-test-key")[0]
+    assert model["input_price_per_1k"] is None
+    assert model["output_price_per_1k"] is None
+
+
+@pytest.mark.parametrize(
+    "architecture",
+    [
+        "text->text",
+        {"output_modalities": "text"},
+        {"output_modalities": ["text", 1]},
+        {"output_modalities": [""]},
+    ],
+)
+def test_openrouter_malformed_architecture_is_invalid(monkeypatch, architecture):
+    entry = {"id": "x", "architecture": architecture}
+    monkeypatch.setattr(
+        storage.requests, "get", Mock(return_value=response({"data": [entry]}))
+    )
+    with pytest.raises(storage.ProviderValidationError):
+        storage.fetch_openrouter_models("dummy-test-key")
+
+
+def test_fully_percent_encoded_credential_is_redacted():
+    secret = "ab/+="
+    encoded = "".join(f"%{ord(c):02X}" for c in secret)
+    for text in (encoded, encoded.lower(), "a%62/%2B="):
+        redacted = storage._redact_response(f"x {text} y", secret)
+        assert text not in redacted and secret not in redacted
+
+
+@pytest.mark.parametrize("fetch,args,key", FETCHERS[:4])
+def test_fully_percent_encoded_credential_in_upstream_error(
+    fetch, args, key, monkeypatch
+):
+    secret = "sk-live-Ab9/+="
+    args = tuple(secret if a == "dummy-test-key" else a for a in args)
+    encoded = "".join(f"%{ord(c):02X}" for c in secret)
+    http_response = requests.Response()
+    http_response.status_code = 401
+    http_response._content = f"bad key {encoded} / {encoded.lower()}".encode()
+    upstream = response({})
+    upstream.raise_for_status.side_effect = requests.HTTPError(response=http_response)
+    monkeypatch.setattr(storage.requests, "get", Mock(return_value=upstream))
+    with pytest.raises(storage.ProviderValidationError) as exc:
+        fetch(*args)
+    message = str(exc.value)
+    assert "bad key" in message
+    assert secret not in message
+    assert encoded not in message and encoded.lower() not in message
