@@ -1,0 +1,115 @@
+schema_version: 0.1.3
+id: 1083-pr-a-3
+name: '#1083 PR A (finish): create_provider failure contract and full checks'
+description: 'Finishes #1083 PR A on top of the work from 1083-pr-a-2. Tasks 1-4 of that run are committed
+  and reviewed; its task 5 code is the base commit here but has not been reviewed.'
+repository:
+  path: .
+  base_ref: 974986d64020940a1ac1afc6eb174816cb2cbd1a
+execution:
+  runtime:
+    backend: herdr
+    harness: pi
+    timeoutsecs: 3600
+    retry_count: 3
+  tools:
+    cli:
+    - read
+    - bash
+    - edit
+    - write
+    - grep
+    - find
+    - ls
+    mcp: []
+  model:
+    id: gpt-6.1-terra
+    provider: my-codex
+    thinking: medium
+    num_turns: 90
+  judge:
+    id: gpt-6.2-sol
+    provider: my-codex
+    thinking: medium
+    num_turns: 20
+  envs: []
+tasks:
+- id: finish-create-provider
+  runtime:
+    retry_count: 3
+  pre_exec:
+    instructions: State the task scope, expected result, and how you will verify it. Do not modify files
+      in this phase.
+  exec:
+    instructions: |-
+      Read .itx/1083/00_PLAN.md first (sections "Design" and "PR A"). This is PR A
+      only: do not rename, add or remove provider type ids, and do not start any
+      PR B step.
+
+      Follow AGENTS.md. Never print, log or commit a credential. Tests must mock
+      all network calls.
+
+      Context: create_provider, its tests and its changelog entry are already in
+      the base commit, from an earlier run. Keep that work; change only what the
+      steps below or a valid review finding require.
+
+      1. create_provider in src/clawrium/core/providers/storage.py already restores
+         the previous secrets when one step fails. Keep that. Now define the double
+         failure, where the rollback write itself also fails. A restore cannot be
+         guaranteed then, because the secrets and the record are separate files.
+         Required behaviour in that case: re-raise the original error object,
+         leave providers.json untouched, and make the problem visible by attaching
+         a note to the original error (BaseException.add_note) that names the
+         provider, says its stored credentials may have changed, and tells the
+         operator to set them again. The note must not contain a credential value
+         or the text of the rollback error.
+      2. State that contract in one or two lines in the create_provider docstring.
+      3. Add a test in tests/test_core_providers_validation.py: the record write
+         fails and then the rollback write fails. Assert the same original error
+         object is raised, the note is present, no old or new credential value
+         appears in it, and providers.json is byte-identical or still absent. Also
+         assert that a single failure with a successful rollback adds no note.
+      4. The Bedrock fetcher from the earlier run raises raw Python exceptions when
+         nested fields in the AWS response are malformed (wrong type or missing).
+         Make it raise the same provider error the other fetchers use for a
+         malformed response, without credentials in the message. Add a mocked test.
+
+      Verify: run `make build-ui` first (six GUI route tests fail without a built
+      frontend; its output is gitignored, never commit it). Then run the targeted
+      tests, `make lint` and the full `make test`. Report exact pass, fail and skip
+      counts. Real-host checks of the fetchers are run by the operator before the
+      PR; list them as not done.
+    on_blocked: |-
+      Stop and report the exact blocker, what you tried, and the decision or
+      input you need. Do not widen the scope, weaken or delete a test, or invent a
+      substitute. If make test fails outside the files changed by this workorder, report the failing tests and whether they also fail at the workorder base; do not fix unrelated code. If it cannot finish in the task time limit, report that as incomplete, not passed.
+  on_complete:
+    instructions: Report what changed and the exact make commands run, including any failed or skipped
+      checks.
+  on_success:
+    instructions: |-
+      Request an ATX review of the full PR A diff: every change since
+      0f2f37a0, committed and uncommitted. State that PR B in the plan is a
+      separate later PR, so its absence is not a finding.
+
+      Try the ATX MCP review tool first if exposed. If unavailable, failed, or
+      timed out, use the stateless `atx review request` CLI. Allow it 15 minutes.
+      Do not tell the reviewer what rating to give.
+
+      If the review does not rate above 3/5, or reports a blocking issue, fix every valid
+      finding, rerun the task's checks, and request another review, up to three
+      reviews in total. If you reject a finding as wrong or out of scope, give the
+      reason in the next request and in your report. Never misreport a rating.
+
+      Commit the reviewed changes only after a completed review rates them above
+      3/5 with no blocking issue, as AGENTS.md requires. If the rating in the
+      review text and the one in the JSON envelope differ, use the review text. If three reviews do not reach that, stop, preserve the changes
+      and report every finding.
+
+      .itx/1083-pr-a-3/itx.yaml is managed by ITX. Leave it as you find it, staged
+      or not; it is not part of the reviewed change.
+
+      Report each review's rating and findings, the test results, and the commit
+      SHA. Do not push or open a PR.
+  on_failure:
+    instructions: Report the specific failure, preserve partial changes, and state what is needed to continue.
