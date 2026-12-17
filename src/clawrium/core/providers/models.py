@@ -5,6 +5,7 @@ from the JSON model catalog.
 """
 
 import json
+import re
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal, NotRequired, TypedDict
@@ -68,7 +69,18 @@ class NoModelsAvailableError(Exception):
 def is_non_text_model_id(model_id: str) -> bool:
     """Identify common embedding, reranking, and moderation model IDs."""
     model_id = model_id.lower()
-    return any(term in model_id for term in ("embed", "rerank", "moderation"))
+    return any(term in model_id for term in ("embed", "rerank", "moderation")) or bool(
+        re.search(r"(?:^|/)(?:bge|e5|gte)(?=$|[-_.:])", model_id)
+    )
+
+
+def classify_text_capability(model_id: str, output_modalities: list | None) -> bool | None:
+    """Classify output capability consistently for live and catalog models."""
+    if is_non_text_model_id(model_id):
+        return False
+    if output_modalities:
+        return all(modality == "text" for modality in output_modalities)
+    return None
 
 
 def select_default_model(

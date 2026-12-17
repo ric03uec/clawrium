@@ -16,6 +16,7 @@ import requests
 from clawrium.core.config import get_config_dir, init_config_dir
 from clawrium.core.providers.models import (
     ModelInfo,
+    classify_text_capability,
     get_models_for_provider,
     is_non_text_model_id,
 )
@@ -571,6 +572,9 @@ def _catalog_models(entries: list[dict], provider: str, data: dict) -> list[Mode
         if not isinstance(model_id, str) or not model_id:
             raise _invalid_response(data)
         model = _model_info(model_id, provider)
+        context = catalog.get(model_id, {}).get("context_window")
+        if isinstance(context, int) and not isinstance(context, bool) and context > 0:
+            model["context_window"] = context
         for key in (
             "input_price_per_1k",
             "output_price_per_1k",
@@ -705,6 +709,14 @@ def fetch_openrouter_models(api_key: str, timeout: int = 10) -> list[ModelInfo]:
         pricing = entry.get("pricing") or {}
         if not isinstance(pricing, dict):
             raise _invalid_response(data)
+        try:
+            has_extra_cost = any(
+                float(value) > 0
+                for key, value in pricing.items()
+                if key not in ("prompt", "completion") and value is not None
+            )
+        except (ValueError, TypeError):
+            raise _invalid_response(data) from None
         for source, target in (
             ("prompt", "input_price_per_1k"),
             ("completion", "output_price_per_1k"),
@@ -715,18 +727,27 @@ def fetch_openrouter_models(api_key: str, timeout: int = 10) -> list[ModelInfo]:
                 )
                 model[target] = (
                     value * 1000
-                    if value is not None and 0 <= value < float("inf")
+                    if not has_extra_cost
+                    and value is not None
+                    and 0 <= value < float("inf")
                     else None
                 )
             except (ValueError, TypeError):
                 raise _invalid_response(data) from None
+        context = entry.get("context_length")
+        if isinstance(context, int) and not isinstance(context, bool) and context > 0:
+            model["context_window"] = context
         architecture = entry.get("architecture") or {}
-        if isinstance(architecture, dict) and isinstance(
-            architecture.get("output_modalities"), list
-        ):
-            model["text_capable"] = "text" in architecture[
-                "output_modalities"
-            ] and not is_non_text_model_id(model_id)
+        output = (
+            architecture.get("output_modalities")
+            if isinstance(architecture, dict)
+            else None
+        )
+        capability = classify_text_capability(
+            model_id, output if isinstance(output, list) else None
+        )
+        if capability is not None:
+            model["text_capable"] = capability
         models.append(model)
     return models
 

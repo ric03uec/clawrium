@@ -18,7 +18,7 @@ from pathlib import Path
 from urllib.request import urlopen, Request
 from urllib.error import URLError
 
-from clawrium.core.providers.models import is_non_text_model_id
+from clawrium.core.providers.models import classify_text_capability
 
 MODELS_DEV_API = "https://models.dev/api.json"
 OUTPUT_PATH = Path(__file__).parent.parent / "src/clawrium/core/providers/models.json"
@@ -105,11 +105,9 @@ def transform_model(model: dict, provider_id: str) -> dict:
             if math.isfinite(price) and price >= 0:
                 result[target] = price / 1000
 
-    output_mods = modalities.get("output")
-    if is_non_text_model_id(result["id"]):
-        result["text_capable"] = False
-    elif output_mods:
-        result["text_capable"] = all(modality == "text" for modality in output_mods)
+    capability = classify_text_capability(result["id"], modalities.get("output"))
+    if capability is not None:
+        result["text_capable"] = capability
     if "status" in model:
         result["deprecated"] = model["status"] == "deprecated"
     return result

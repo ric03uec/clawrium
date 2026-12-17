@@ -14,11 +14,13 @@ def test_transform_metadata():
         {
             "id": "chat",
             "cost": {"input": 2.5, "output": 10},
+            "limit": {"context": 1048576},
             "modalities": {"output": ["text"]},
             "status": "deprecated",
         },
         "openai",
     )
+    assert chat["context_window"] == 1048576
     assert chat["input_price_per_1k"] == 0.0025
     assert chat["output_price_per_1k"] == 0.01
     assert chat["text_capable"] is True
@@ -27,6 +29,7 @@ def test_transform_metadata():
     assert active["deprecated"] is False
 
     unknown = transform_model({"id": "unknown", "cost": {"input": 0}}, "openai")
+    assert unknown["context_window"] == 0
     assert unknown["input_price_per_1k"] == 0
     assert "output_price_per_1k" not in unknown
     assert "text_capable" not in unknown
@@ -56,7 +59,7 @@ def test_main_fetches_and_writes_preserving_buckets(tmp_path, monkeypatch):
     }
     path.write_text(json.dumps({"providers": buckets}))
     source = {"openai": {"models": {"chat": {
-        "id": "chat", "cost": {"input": 2, "output": 4},
+        "id": "chat", "cost": {"input": 2, "output": 4}, "limit": {"context": 32768},
         "modalities": {"output": ["text"]}, "status": "deprecated",
     }}}}
     monkeypatch.setattr(refresh_model_catalog, "OUTPUT_PATH", path)
@@ -69,6 +72,7 @@ def test_main_fetches_and_writes_preserving_buckets(tmp_path, monkeypatch):
     for name, bucket in buckets.items():
         assert result[name] == bucket
     model = result["openai"]["models"][0]
+    assert model["context_window"] == 32768
     assert model["input_price_per_1k"] == 0.002
     assert model["output_price_per_1k"] == 0.004
     assert model["text_capable"] is True

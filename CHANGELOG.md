@@ -86,6 +86,8 @@ cut. The `itx-release` skill archives this section into a new
 
 ### Fixed
 
+- Correct default model eligibility for OpenRouter and common embedding families, and preserve discovered context windows (#1083).
+
 - Report provider credential rollback failures with recovery guidance and reject malformed Bedrock model responses safely (#1083).
 
 - Complete the GUI design-system accessibility contracts with stable table identities, real row actions, keyboard tabs, AA text colors, a skip link, a reachable mobile sidebar toggle, official branding for every supported agent type, and the restored app-footer version. The Agents surface now removes the empty status column and restores List/Graph tabs using the shared topology view (#1075).

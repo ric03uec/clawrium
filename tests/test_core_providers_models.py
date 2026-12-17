@@ -116,6 +116,10 @@ class TestSelectDefaultModel:
         assert is_non_text_model_id(model_id)
         assert select_default_model(models) == ("chat", "price")
 
+    @pytest.mark.parametrize("model_id", ["bgechat", "vendor/e50-chat", "gteway"])
+    def test_embedding_family_prefix_does_not_match_chat_ids(self, model_id):
+        assert not is_non_text_model_id(model_id)
+
     def test_free_model_is_eligible(self):
         models = [
             model("paid", input_price_per_1k=1, output_price_per_1k=1),

@@ -8,6 +8,7 @@ import pytest
 import requests
 
 from clawrium.core.providers import storage
+from clawrium.core.providers.models import select_default_model
 
 
 @pytest.fixture(autouse=True)
@@ -129,6 +130,112 @@ def test_openrouter_pricing_and_endpoint(monkeypatch):
     assert model["output_price_per_1k"] is None
 
 
+def test_openrouter_default_excludes_multimodal_and_extra_cost(monkeypatch):
+    entries = [
+        {
+            "id": "google/lyria-4",
+            "architecture": {"output_modalities": ["text", "audio"]},
+            "pricing": {"prompt": "0", "completion": "0", "request": "0.1"},
+            "context_length": 1048576,
+        },
+        {
+            "id": "request-priced",
+            "architecture": {"output_modalities": ["text"]},
+            "pricing": {"prompt": "0", "completion": "0", "request": "0.01"},
+        },
+        {
+            "id": "free-text",
+            "architecture": {"output_modalities": ["text"]},
+            "pricing": {"prompt": "0", "completion": "0", "request": "0"},
+        },
+    ]
+    monkeypatch.setattr(
+        storage.requests, "get", Mock(return_value=response({"data": entries}))
+    )
+    lyria, request_priced, free = storage.fetch_openrouter_models("dummy-test-key")
+    assert lyria["text_capable"] is False
+    assert lyria["context_window"] == 1048576
+    for model in (lyria, request_priced):
+        assert model.get("input_price_per_1k") is None
+        assert model.get("output_price_per_1k") is None
+    assert free["input_price_per_1k"] == free["output_price_per_1k"] == 0
+    assert select_default_model([lyria, request_priced, free]) == ("free-text", "price")
+    assert select_default_model([request_priced, free]) == ("free-text", "price")
+
+
+@pytest.mark.parametrize(
+    "component",
+    [
+        "request",
+        "image",
+        "audio",
+        "web_search",
+        "internal_reasoning",
+        "future_component",
+    ],
+)
+def test_openrouter_extra_pricing_components(monkeypatch, component):
+    entries = [
+        {
+            "id": "priced",
+            "pricing": {"prompt": "0", "completion": "0", component: "0.1"},
+        },
+        {"id": "free", "pricing": {"prompt": "0", "completion": "0", component: "0"}},
+        {"id": "missing", "pricing": {"prompt": "0", "completion": "0"}},
+    ]
+    monkeypatch.setattr(
+        storage.requests, "get", Mock(return_value=response({"data": entries}))
+    )
+    priced, free, missing = storage.fetch_openrouter_models("dummy-test-key")
+    assert (
+        priced["input_price_per_1k"] is None and priced["output_price_per_1k"] is None
+    )
+    assert all(
+        model["input_price_per_1k"] == model["output_price_per_1k"] == 0
+        for model in (free, missing)
+    )
+    assert select_default_model([priced, free]) == ("free", "price")
+
+
+@pytest.mark.parametrize("context", [None, 0, -1, 1.5, "1024", True])
+def test_openrouter_invalid_context_and_id_classifier(monkeypatch, context):
+    entry = {
+        "id": "example/embedding",
+        "context_length": context,
+        "architecture": {"output_modalities": ["text"]},
+    }
+    monkeypatch.setattr(
+        storage.requests, "get", Mock(return_value=response({"data": [entry]}))
+    )
+    model = storage.fetch_openrouter_models("dummy-test-key")[0]
+    assert model["text_capable"] is False
+    assert model["context_window"] == 0
+
+
+@pytest.mark.parametrize(
+    "model_id,output",
+    [
+        ("chat", ["text"]),
+        ("chat", ["text", "audio"]),
+        ("chat", ["video"]),
+        ("chat", []),
+        ("chat", None),
+        ("embedding", ["text"]),
+        ("embedding", None),
+    ],
+)
+def test_openrouter_and_catalog_share_text_classification(monkeypatch, model_id, output):
+    from scripts.refresh_model_catalog import transform_model
+
+    entry = {"id": model_id, "architecture": {"output_modalities": output}}
+    monkeypatch.setattr(
+        storage.requests, "get", Mock(return_value=response({"data": [entry]}))
+    )
+    live = storage.fetch_openrouter_models("dummy-test-key")[0]
+    catalog = transform_model({"id": model_id, "modalities": {"output": output}}, "openrouter")
+    assert live.get("text_capable") == catalog.get("text_capable")
+
+
 def test_anthropic_invalid_first_page_reports_that_page(monkeypatch):
     first = response({"data": [{}], "has_more": True, "last_id": "next"})
     first.text = "first-page detail dummy-test-key"
@@ -204,8 +311,37 @@ def bedrock_summary(model_id, status="ACTIVE", output=None, inference=None):
         "modelId": model_id,
         "modelLifecycle": {"status": status},
         "outputModalities": output if output is not None else ["TEXT"],
-        "inferenceTypesSupported": inference if inference is not None else ["ON_DEMAND"],
+        "inferenceTypesSupported": inference
+        if inference is not None
+        else ["ON_DEMAND"],
     }
+
+
+@pytest.mark.parametrize("provider", ["openai", "anthropic", "bedrock"])
+@pytest.mark.parametrize("context,expected", [(8192, 8192), (0, 0), (-1, 0), (True, 0), ("8192", 0), (None, 0)])
+def test_catalog_fetchers_preserve_valid_context(provider, context, expected, bedrock_session, monkeypatch):
+    _, client = bedrock_session
+    client.list_foundation_models.return_value = {"modelSummaries": [bedrock_summary("known")]}
+    monkeypatch.setattr(storage.requests, "get", Mock(return_value=response({"data": [{"id": "known"}]})))
+    monkeypatch.setattr(storage, "get_models_for_provider", lambda _: [{"id": "known", "context_window": context}])
+    if provider == "bedrock":
+        models = storage.fetch_bedrock_models("us-east-1", profile_name="test")
+    else:
+        models = getattr(storage, f"fetch_{provider}_models")("dummy-test-key")
+    assert models[0]["context_window"] == expected
+
+
+@pytest.mark.parametrize("model_id", ["bge-m3", "vendor/e5-large-v2", "gte-large"])
+@pytest.mark.parametrize("provider", ["ollama", "vllm"])
+def test_dynamic_fetchers_skip_embedding_families(model_id, provider, monkeypatch):
+    entries = [{"name": model_id}, {"name": "chat"}] if provider == "ollama" else [{"id": model_id}, {"id": "chat"}]
+    monkeypatch.setattr(storage.requests, "get", Mock(return_value=response({"models" if provider == "ollama" else "data": entries})))
+    if provider == "ollama":
+        models = storage.fetch_ollama_models("http://localhost")
+    else:
+        models = storage.fetch_vllm_models("http://localhost", "dummy-test-key")
+    assert models[0]["text_capable"] is False
+    assert select_default_model(models) == ("chat", "first-text")
 
 
 def test_bedrock_static_filter_and_catalog(bedrock_session, monkeypatch):
@@ -219,9 +355,11 @@ def test_bedrock_static_filter_and_catalog(bedrock_session, monkeypatch):
             bedrock_summary("provisioned", inference=["PROVISIONED"]),
         ]
     }
-    catalog = Mock(return_value=[{
-        "id": "known", "input_price_per_1k": 0.1, "output_price_per_1k": 0.2
-    }])
+    catalog = Mock(
+        return_value=[
+            {"id": "known", "input_price_per_1k": 0.1, "output_price_per_1k": 0.2}
+        ]
+    )
     monkeypatch.setattr(storage, "get_models_for_provider", catalog)
     known, unknown = storage.fetch_bedrock_models(
         "us-east-1", access_key="fake-access", secret_key="fake-secret", timeout=7
@@ -232,7 +370,9 @@ def test_bedrock_static_filter_and_catalog(bedrock_session, monkeypatch):
     assert "input_price_per_1k" not in unknown
     catalog.assert_called_once_with("bedrock")
     factory.assert_called_once_with(
-        region_name="us-east-1", aws_access_key_id="fake-access", aws_secret_access_key="fake-secret"
+        region_name="us-east-1",
+        aws_access_key_id="fake-access",
+        aws_secret_access_key="fake-secret",
     )
     args, kwargs = factory.return_value.client.call_args
     assert args == ("bedrock",)
@@ -240,21 +380,26 @@ def test_bedrock_static_filter_and_catalog(bedrock_session, monkeypatch):
     client.list_foundation_models.assert_called_once_with()
 
 
-@pytest.mark.parametrize("field,value", [
-    ("modelLifecycle", None),
-    ("modelLifecycle", {}),
-    ("outputModalities", None),
-    ("outputModalities", "TEXT"),
-    ("inferenceTypesSupported", None),
-    ("inferenceTypesSupported", [None]),
-    ("modelId", None),
-])
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("modelLifecycle", None),
+        ("modelLifecycle", {}),
+        ("outputModalities", None),
+        ("outputModalities", "TEXT"),
+        ("inferenceTypesSupported", None),
+        ("inferenceTypesSupported", [None]),
+        ("modelId", None),
+    ],
+)
 def test_bedrock_malformed_nested_fields(bedrock_session, field, value):
     _, client = bedrock_session
     summary = bedrock_summary("model")
     summary[field] = value
     client.list_foundation_models.return_value = {"modelSummaries": [summary]}
-    with pytest.raises(storage.ProviderValidationError, match="Invalid provider response") as exc:
+    with pytest.raises(
+        storage.ProviderValidationError, match="Invalid provider response"
+    ) as exc:
         storage.fetch_bedrock_models(
             "us-east-1", access_key="fake-access", secret_key="fake-secret"
         )
@@ -269,12 +414,21 @@ def test_bedrock_profile(bedrock_session):
     factory.assert_called_once_with(profile_name="work", region_name="us-west-2")
 
 
-@pytest.mark.parametrize("kwargs", [
-    {}, {"access_key": "fake-access"}, {"secret_key": "fake-secret"},
-    {"profile_name": "work", "access_key": "fake-access"},
-    {"profile_name": "work", "secret_key": "fake-secret"},
-    {"profile_name": "work", "access_key": "fake-access", "secret_key": "fake-secret"},
-])
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {},
+        {"access_key": "fake-access"},
+        {"secret_key": "fake-secret"},
+        {"profile_name": "work", "access_key": "fake-access"},
+        {"profile_name": "work", "secret_key": "fake-secret"},
+        {
+            "profile_name": "work",
+            "access_key": "fake-access",
+            "secret_key": "fake-secret",
+        },
+    ],
+)
 def test_bedrock_invalid_auth(bedrock_session, kwargs):
     factory, _ = bedrock_session
     with pytest.raises(storage.ProviderValidationError):
@@ -287,11 +441,18 @@ def test_bedrock_access_denied_redacts_keys(bedrock_session):
 
     _, client = bedrock_session
     client.list_foundation_models.side_effect = ClientError(
-        {"Error": {"Code": "AccessDeniedException", "Message": "Denied fake-access fake-secret"}},
+        {
+            "Error": {
+                "Code": "AccessDeniedException",
+                "Message": "Denied fake-access fake-secret",
+            }
+        },
         "ListFoundationModels",
     )
     with pytest.raises(storage.ProviderValidationError) as exc:
-        storage.fetch_bedrock_models("us-east-1", access_key="fake-access", secret_key="fake-secret")
+        storage.fetch_bedrock_models(
+            "us-east-1", access_key="fake-access", secret_key="fake-secret"
+        )
     assert "Denied" in str(exc.value)
     assert "fake-access" not in str(exc.value) and "fake-secret" not in str(exc.value)
     assert exc.value.__cause__ is None and exc.value.__suppress_context__
@@ -301,7 +462,9 @@ def test_bedrock_expired_sso(bedrock_session):
     from botocore.exceptions import SSOTokenLoadError
 
     _, client = bedrock_session
-    client.list_foundation_models.side_effect = SSOTokenLoadError(error_msg="SSO session expired")
+    client.list_foundation_models.side_effect = SSOTokenLoadError(
+        error_msg="SSO session expired"
+    )
     with pytest.raises(storage.ProviderValidationError, match="SSO session expired"):
         storage.fetch_bedrock_models("us-east-1", profile_name="work")
 
@@ -317,7 +480,11 @@ def test_bedrock_missing_sso_session(bedrock_session):
 
 def test_provider_import_does_not_load_boto3():
     subprocess.run(
-        [sys.executable, "-c", "import sys; import clawrium.core.providers; assert 'boto3' not in sys.modules"],
+        [
+            sys.executable,
+            "-c",
+            "import sys; import clawrium.core.providers; assert 'boto3' not in sys.modules",
+        ],
         check=True,
     )
 
@@ -351,8 +518,11 @@ def test_create_provider_api_key_and_metadata(provider_home):
     from clawrium.core.providers import create_provider
 
     record = {
-        "name": "example", "type": "openai", "available_models": [{"id": "m"}],
-        "available_models_cached_at": "today", "selected_via": "price",
+        "name": "example",
+        "type": "openai",
+        "available_models": [{"id": "m"}],
+        "available_models_cached_at": "today",
+        "selected_via": "price",
     }
     create_provider(record, api_key="dummy-key")
     assert storage.get_provider("example") == record
@@ -366,7 +536,8 @@ def test_create_provider_aws(provider_home):
     )
     assert storage.get_provider("example")["type"] == "bedrock"
     assert storage.get_provider_aws_credentials("example") == (
-        "dummy-access", "dummy-secret"
+        "dummy-access",
+        "dummy-secret",
     )
 
 
@@ -402,7 +573,9 @@ def test_create_provider_failure_restores_state(
         monkeypatch.setattr(secrets, "set_instance_secret", fail_second)
     elif failure == "record":
         monkeypatch.setattr(storage, "_save_providers_atomic", Mock(side_effect=error))
-    expected = storage.DuplicateProviderError if failure == "duplicate" else RuntimeError
+    expected = (
+        storage.DuplicateProviderError if failure == "duplicate" else RuntimeError
+    )
     with pytest.raises(expected) as exc:
         storage.create_provider({"name": "example", "type": "openai"}, **kwargs)
     if failure != "duplicate":
@@ -413,7 +586,9 @@ def test_create_provider_failure_restores_state(
 
 
 @pytest.mark.parametrize("existing_file", [False, True])
-def test_create_provider_rollback_failure_notes_original(provider_home, monkeypatch, existing_file):
+def test_create_provider_rollback_failure_notes_original(
+    provider_home, monkeypatch, existing_file
+):
     from clawrium.core import secrets
 
     if existing_file:
@@ -435,10 +610,12 @@ def test_create_provider_rollback_failure_notes_original(provider_home, monkeypa
 
     monkeypatch.setattr(secrets, "_save_secrets_atomic", fail_rollback)
     with pytest.raises(RuntimeError) as exc:
-        storage.create_provider({"name": "example", "type": "openai"}, api_key="new-api")
+        storage.create_provider(
+            {"name": "example", "type": "openai"}, api_key="new-api"
+        )
     assert exc.value is original
     assert calls == 2
-    note, = exc.value.__notes__
+    (note,) = exc.value.__notes__
     assert "example" in note and "stored credentials may have changed" in note
     assert "set them again" in note
     assert all(text not in note for text in ("old-api", "new-api", "rollback detail"))
