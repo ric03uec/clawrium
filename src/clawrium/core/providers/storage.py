@@ -29,6 +29,7 @@ __all__ = [
     "load_providers",
     "save_providers",
     "add_provider",
+    "create_provider",
     "get_provider",
     "update_provider",
     "remove_provider",
@@ -1132,6 +1133,58 @@ def add_provider(provider: dict) -> None:
         # Save without re-acquiring lock
         config_dir = init_config_dir()
         _save_providers_atomic(providers, config_dir)
+
+
+def create_provider(
+    record: dict,
+    *,
+    api_key: str | None = None,
+    aws_credentials: tuple[str, str] | None = None,
+) -> None:
+    """Create a provider and its credentials, restoring prior secrets on failure."""
+    from clawrium.core import secrets
+
+    name = record.get("name")
+    validate_provider_name(name)
+    with _providers_lock():
+        providers = load_providers()
+        if any(existing.get("name") == name for existing in providers):
+            raise DuplicateProviderError(f"Provider '{name}' already exists")
+
+        instance = get_provider_instance_key(name)
+        keys = []
+        if api_key is not None:
+            keys.append("API_KEY")
+        if aws_credentials is not None:
+            keys.extend(("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"))
+        previous = secrets.get_instance_secrets(instance)
+        previous = {key: previous[key] for key in keys if key in previous}
+        try:
+            if api_key is not None:
+                set_provider_api_key(name, api_key)
+            if aws_credentials is not None:
+                set_provider_aws_credentials(name, *aws_credentials)
+            _save_providers_atomic([*providers, record], init_config_dir())
+        except Exception as original:
+            try:
+                if keys:
+                    with secrets._secrets_lock():
+                        current = secrets.load_secrets()
+                        entries = current.get(instance, {})
+                        if any(entries.get(key) != previous.get(key) for key in keys):
+                            for key in keys:
+                                if key in previous:
+                                    entries[key] = previous[key]
+                                else:
+                                    entries.pop(key, None)
+                            if entries:
+                                current[instance] = entries
+                            else:
+                                current.pop(instance, None)
+                            secrets._save_secrets_atomic(current, init_config_dir())
+            except Exception:
+                raise original from None
+            raise
 
 
 def get_provider(name: str) -> dict | None:

@@ -315,3 +315,75 @@ def test_openai_catalog_join_and_vllm_context(monkeypatch):
         ]
         == 1234
     )
+
+
+@pytest.fixture
+def provider_home(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    from clawrium.core.config import get_config_dir
+
+    return get_config_dir()
+
+
+def test_create_provider_api_key_and_metadata(provider_home):
+    from clawrium.core.providers import create_provider
+
+    record = {
+        "name": "example", "type": "openai", "available_models": [{"id": "m"}],
+        "available_models_cached_at": "today", "selected_via": "price",
+    }
+    create_provider(record, api_key="dummy-key")
+    assert storage.get_provider("example") == record
+    assert storage.get_provider_api_key("example") == "dummy-key"
+
+
+def test_create_provider_aws(provider_home):
+    storage.create_provider(
+        {"name": "example", "type": "bedrock"},
+        aws_credentials=("dummy-access", "dummy-secret"),
+    )
+    assert storage.get_provider("example")["type"] == "bedrock"
+    assert storage.get_provider_aws_credentials("example") == (
+        "dummy-access", "dummy-secret"
+    )
+
+
+@pytest.mark.parametrize("failure", ["duplicate", "api", "aws", "record"])
+@pytest.mark.parametrize("existing_file", [False, True])
+@pytest.mark.parametrize("existing_secrets", [False, True])
+def test_create_provider_failure_restores_state(
+    provider_home, monkeypatch, failure, existing_file, existing_secrets
+):
+    from clawrium.core import secrets
+
+    if existing_file or failure == "duplicate":
+        storage.add_provider({"name": "example" if failure == "duplicate" else "other"})
+    if existing_secrets:
+        storage.set_provider_api_key("example", "old-api")
+        storage.set_provider_aws_credentials("example", "old-access", "old-secret")
+    before = secrets.load_secrets()
+    path = provider_home / storage.PROVIDERS_FILE
+    original = path.read_bytes() if path.exists() else None
+    error = RuntimeError("simulated failure")
+    kwargs = {"api_key": "new-api"}
+    if failure == "api":
+        monkeypatch.setattr(storage, "set_provider_api_key", Mock(side_effect=error))
+    elif failure == "aws":
+        kwargs = {"aws_credentials": ("new-access", "new-secret")}
+        setter = secrets.set_instance_secret
+
+        def fail_second(instance, key, value, description=""):
+            if key == "AWS_SECRET_ACCESS_KEY":
+                raise error
+            return setter(instance, key, value, description)
+
+        monkeypatch.setattr(secrets, "set_instance_secret", fail_second)
+    elif failure == "record":
+        monkeypatch.setattr(storage, "_save_providers_atomic", Mock(side_effect=error))
+    expected = storage.DuplicateProviderError if failure == "duplicate" else RuntimeError
+    with pytest.raises(expected) as exc:
+        storage.create_provider({"name": "example", "type": "openai"}, **kwargs)
+    if failure != "duplicate":
+        assert exc.value is error
+    assert (path.read_bytes() if path.exists() else None) == original
+    assert secrets.load_secrets() == before

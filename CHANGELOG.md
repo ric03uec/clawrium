@@ -48,6 +48,8 @@ cut. The `itx-release` skill archives this section into a new
 
 ### Added
 
+- Add a core helper to create providers with their credentials and roll back secrets on failure (#1083).
+
 - Discover available Amazon Bedrock text models using AWS access keys or an SSO profile, with catalog pricing where available (#1083).
 
 - Added live model discovery for OpenAI, Anthropic, OpenRouter, and vLLM, with catalog pricing metadata where available (#1083).
