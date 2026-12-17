@@ -1,5 +1,7 @@
 """Mocked live-provider discovery tests."""
 
+import subprocess
+import sys
 from unittest.mock import Mock
 
 import pytest
@@ -185,6 +187,117 @@ def test_metadata_endpoint_rejected(fetch, args, monkeypatch):
     ):
         fetch(*args)
     get.assert_not_called()
+
+
+@pytest.fixture
+def bedrock_session(monkeypatch):
+    import boto3
+
+    session = Mock()
+    factory = Mock(return_value=session)
+    monkeypatch.setattr(boto3, "Session", factory)
+    return factory, session.client.return_value
+
+
+def bedrock_summary(model_id, status="ACTIVE", output=None, inference=None):
+    return {
+        "modelId": model_id,
+        "modelLifecycle": {"status": status},
+        "outputModalities": output if output is not None else ["TEXT"],
+        "inferenceTypesSupported": inference if inference is not None else ["ON_DEMAND"],
+    }
+
+
+def test_bedrock_static_filter_and_catalog(bedrock_session, monkeypatch):
+    factory, client = bedrock_session
+    client.list_foundation_models.return_value = {
+        "modelSummaries": [
+            bedrock_summary("known"),
+            bedrock_summary("unknown"),
+            bedrock_summary("inactive", status="LEGACY"),
+            bedrock_summary("image", output=["IMAGE"]),
+            bedrock_summary("provisioned", inference=["PROVISIONED"]),
+        ]
+    }
+    catalog = Mock(return_value=[{
+        "id": "known", "input_price_per_1k": 0.1, "output_price_per_1k": 0.2
+    }])
+    monkeypatch.setattr(storage, "get_models_for_provider", catalog)
+    known, unknown = storage.fetch_bedrock_models(
+        "us-east-1", access_key="fake-access", secret_key="fake-secret", timeout=7
+    )
+    assert [known["id"], unknown["id"]] == ["known", "unknown"]
+    assert known["input_price_per_1k"] == 0.1
+    assert known["output_price_per_1k"] == 0.2
+    assert "input_price_per_1k" not in unknown
+    catalog.assert_called_once_with("bedrock")
+    factory.assert_called_once_with(
+        region_name="us-east-1", aws_access_key_id="fake-access", aws_secret_access_key="fake-secret"
+    )
+    args, kwargs = factory.return_value.client.call_args
+    assert args == ("bedrock",)
+    assert kwargs["config"].connect_timeout == kwargs["config"].read_timeout == 7
+    client.list_foundation_models.assert_called_once_with()
+
+
+def test_bedrock_profile(bedrock_session):
+    factory, client = bedrock_session
+    client.list_foundation_models.return_value = {"modelSummaries": []}
+    assert storage.fetch_bedrock_models("us-west-2", profile_name="work") == []
+    factory.assert_called_once_with(profile_name="work", region_name="us-west-2")
+
+
+@pytest.mark.parametrize("kwargs", [
+    {}, {"access_key": "fake-access"}, {"secret_key": "fake-secret"},
+    {"profile_name": "work", "access_key": "fake-access"},
+    {"profile_name": "work", "secret_key": "fake-secret"},
+    {"profile_name": "work", "access_key": "fake-access", "secret_key": "fake-secret"},
+])
+def test_bedrock_invalid_auth(bedrock_session, kwargs):
+    factory, _ = bedrock_session
+    with pytest.raises(storage.ProviderValidationError):
+        storage.fetch_bedrock_models("us-east-1", **kwargs)
+    factory.assert_not_called()
+
+
+def test_bedrock_access_denied_redacts_keys(bedrock_session):
+    from botocore.exceptions import ClientError
+
+    _, client = bedrock_session
+    client.list_foundation_models.side_effect = ClientError(
+        {"Error": {"Code": "AccessDeniedException", "Message": "Denied fake-access fake-secret"}},
+        "ListFoundationModels",
+    )
+    with pytest.raises(storage.ProviderValidationError) as exc:
+        storage.fetch_bedrock_models("us-east-1", access_key="fake-access", secret_key="fake-secret")
+    assert "Denied" in str(exc.value)
+    assert "fake-access" not in str(exc.value) and "fake-secret" not in str(exc.value)
+    assert exc.value.__cause__ is None and exc.value.__suppress_context__
+
+
+def test_bedrock_expired_sso(bedrock_session):
+    from botocore.exceptions import SSOTokenLoadError
+
+    _, client = bedrock_session
+    client.list_foundation_models.side_effect = SSOTokenLoadError(error_msg="SSO session expired")
+    with pytest.raises(storage.ProviderValidationError, match="SSO session expired"):
+        storage.fetch_bedrock_models("us-east-1", profile_name="work")
+
+
+def test_bedrock_missing_sso_session(bedrock_session):
+    from botocore.exceptions import SSOTokenLoadError
+
+    factory, _ = bedrock_session
+    factory.side_effect = SSOTokenLoadError(error_msg="SSO session missing")
+    with pytest.raises(storage.ProviderValidationError, match="SSO session missing"):
+        storage.fetch_bedrock_models("us-east-1", profile_name="work")
+
+
+def test_provider_import_does_not_load_boto3():
+    subprocess.run(
+        [sys.executable, "-c", "import sys; import clawrium.core.providers; assert 'boto3' not in sys.modules"],
+        check=True,
+    )
 
 
 def test_openai_catalog_join_and_vllm_context(monkeypatch):

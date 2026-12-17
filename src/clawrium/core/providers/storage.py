@@ -39,6 +39,7 @@ __all__ = [
     "get_models_for_type",
     "fetch_ollama_models",
     "fetch_litellm_models",
+    "fetch_bedrock_models",
     "fetch_openai_models",
     "fetch_anthropic_models",
     "fetch_openrouter_models",
@@ -579,6 +580,61 @@ def _catalog_models(entries: list[dict], provider: str, data: dict) -> list[Mode
                 model[key] = catalog[model_id][key]
         result.append(model)
     return result
+
+
+def fetch_bedrock_models(
+    region: str,
+    access_key: str | None = None,
+    secret_key: str | None = None,
+    profile_name: str | None = None,
+    timeout: int = 10,
+) -> list[ModelInfo]:
+    """List callable Bedrock text models using static keys or an AWS profile."""
+    if not region or not (
+        (bool(access_key) and bool(secret_key) and not profile_name)
+        or (bool(profile_name) and not access_key and not secret_key)
+    ):
+        raise ProviderValidationError(
+            "A region and either both AWS keys or a profile name are required"
+        )
+
+    import boto3
+    from botocore.config import Config
+    from botocore.exceptions import BotoCoreError, ClientError
+
+    try:
+        if profile_name:
+            session = boto3.Session(profile_name=profile_name, region_name=region)
+        else:
+            session = boto3.Session(
+                aws_access_key_id=access_key,
+                aws_secret_access_key=secret_key,
+                region_name=region,
+            )
+        client = session.client(
+            "bedrock", config=Config(connect_timeout=timeout, read_timeout=timeout)
+        )
+        data = client.list_foundation_models()
+    except (BotoCoreError, ClientError) as exc:
+        message = str(exc)
+        for credential in (access_key, secret_key):
+            if credential:
+                message = _redact_response(message, credential)
+        raise ProviderValidationError(message) from None
+
+    entries = _entries(data, "modelSummaries")
+    eligible = [
+        {"id": entry.get("modelId")}
+        for entry in entries
+        if entry.get("modelLifecycle", {}).get("status") == "ACTIVE"
+        and "TEXT" in entry.get("outputModalities", [])
+        and "ON_DEMAND" in entry.get("inferenceTypesSupported", [])
+    ]
+    models = _catalog_models(eligible, "bedrock", data)
+    for model in models:
+        if "text_capable" not in model:
+            model["text_capable"] = not is_non_text_model_id(model["id"])
+    return models
 
 
 def fetch_openai_models(api_key: str, timeout: int = 10) -> list[ModelInfo]:

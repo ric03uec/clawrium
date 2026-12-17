@@ -48,6 +48,8 @@ cut. The `itx-release` skill archives this section into a new
 
 ### Added
 
+- Discover available Amazon Bedrock text models using AWS access keys or an SSO profile, with catalog pricing where available (#1083).
+
 - Added live model discovery for OpenAI, Anthropic, OpenRouter, and vLLM, with catalog pricing metadata where available (#1083).
 
 - Include available model prices, output capability, and deprecation metadata in the bundled catalog (#1083).
