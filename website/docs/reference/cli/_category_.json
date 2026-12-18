@@ -1,8 +1,0 @@
-{
-  "label": "CLI Commands",
-  "position": 1,
-  "link": {
-    "type": "doc",
-    "id": "reference/cli/index"
-  }
-}
