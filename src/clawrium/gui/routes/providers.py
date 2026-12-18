@@ -20,17 +20,21 @@ from clawrium.core.providers.models import (
 from clawrium.core.providers.storage import (
     PROVIDER_MODELS,
     DuplicateProviderError,
+    InvalidLiteLLMUrlError,
     InvalidOllamaUrlError,
-    InvalidOpenCodeUrlError,
     InvalidProviderNameError,
     InvalidProviderTypeError,
-    add_provider,
+    ProviderValidationError,
+    create_provider as create_provider_record,
+    is_legacy_provider_type,
+    legacy_provider_message,
+    provider_family,
     get_provider,
     load_providers,
     remove_provider,
     update_provider,
+    validate_litellm_url,
     validate_ollama_url,
-    validate_opencode_url,
     validate_provider_name,
     validate_provider_type,
     get_provider_api_key,
@@ -96,7 +100,7 @@ def _serialize_provider(p: dict) -> dict:
         logger.warning("get_provider_api_key failed for %s", name, exc_info=True)
 
     has_aws = False
-    if p.get("type") == "bedrock":
+    if p.get("type") in ("bedrock-access-keys", "bedrock"):
         try:
             access, secret = get_provider_aws_credentials(name)
             has_aws = access is not None and secret is not None
@@ -218,16 +222,16 @@ async def provider_types():
         if ptype == "ollama":
             models: list[dict] = []
         else:
-            models = list(catalog["providers"].get(ptype, {}).get("models", []))
-        is_bedrock = ptype == "bedrock"
+            # Catalog buckets are keyed by family (both Bedrock ids share one).
+            family = provider_family(ptype)
+            models = list(catalog["providers"].get(family, {}).get("models", []))
+        is_bedrock = info["family"] == "bedrock"
         types[ptype] = {
             "endpoint": info.get("endpoint"),
             "models": models,
-            "requires_api_key": (
-                False if is_bedrock else info.get("requires_api_key", ptype != "ollama")
-            ),
-            "requires_endpoint": info.get("requires_endpoint", ptype == "ollama"),
-            "requires_aws_credentials": is_bedrock,
+            "requires_api_key": False if is_bedrock else info["requires_api_key"],
+            "requires_endpoint": info["requires_endpoint"],
+            "requires_aws_credentials": ptype == "bedrock-access-keys",
             "default_region": DEFAULT_BEDROCK_REGION if is_bedrock else None,
         }
     return {"types": types}
@@ -288,6 +292,20 @@ async def get_provider_detail(name: str):
     return _serialize_provider(provider)
 
 
+def _validate_endpoint(ptype: str, endpoint: str | None) -> str | None:
+    """SSRF-guard an operator-supplied endpoint for URL-based provider types."""
+    if not endpoint:
+        return endpoint
+    try:
+        if ptype in LOCAL_INFERENCE_TYPES:
+            return validate_ollama_url(endpoint)
+        if ptype == "vllm":
+            return validate_litellm_url(endpoint)
+    except (InvalidOllamaUrlError, InvalidLiteLLMUrlError) as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return endpoint
+
+
 @router.post("")
 async def create_provider(body: ProviderCreate):
     """Create a new provider."""
@@ -303,20 +321,18 @@ async def create_provider(body: ProviderCreate):
     if not endpoint and body.type in PROVIDER_MODELS:
         endpoint = PROVIDER_MODELS[body.type].get("endpoint")
 
+    if body.type == "bedrock-sso":
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "bedrock-sso providers need AWS Identity Center settings; "
+                "create them with `clawctl provider registry create --type bedrock-sso`."
+            ),
+        )
+
     # Apply SSRF guards for any provider type that accepts a user-supplied
-    # endpoint. Local-inference providers use the Ollama validator (http(s)
-    # allowed, metadata IPs blocked). OpenCode is a hosted service, so
-    # overrides must be https-only and also avoid metadata endpoints.
-    if body.type in LOCAL_INFERENCE_TYPES and endpoint:
-        try:
-            endpoint = validate_ollama_url(endpoint)
-        except InvalidOllamaUrlError as e:
-            raise HTTPException(status_code=400, detail=str(e))
-    elif body.type in ("opencode", "opencode-go") and endpoint:
-        try:
-            endpoint = validate_opencode_url(endpoint)
-        except InvalidOpenCodeUrlError as e:
-            raise HTTPException(status_code=400, detail=str(e))
+    # endpoint (http(s) allowed, metadata IPs blocked).
+    endpoint = _validate_endpoint(body.type, endpoint)
 
     # Reject mismatched credential families up front rather than silently
     # discarding them.
@@ -325,13 +341,18 @@ async def create_provider(body: ProviderCreate):
         or body.aws_secret_access_key is not None
         or body.region is not None
     )
-    if body.type == "bedrock":
+    existing = await asyncio.to_thread(get_provider, body.name)
+    replacing = existing is not None and is_legacy_provider_type(existing.get("type"))
+    if body.type == "bedrock-access-keys":
         if body.api_key:
             raise HTTPException(
                 status_code=400,
                 detail="Bedrock uses AWS credentials, not an API key.",
             )
-        if not body.aws_access_key_id or not body.aws_secret_access_key:
+        # A same-name re-registration may reuse the stored AWS keys.
+        if (body.aws_access_key_id or body.aws_secret_access_key or not replacing) and (
+            not body.aws_access_key_id or not body.aws_secret_access_key
+        ):
             raise HTTPException(
                 status_code=400,
                 detail=(
@@ -360,36 +381,39 @@ async def create_provider(body: ProviderCreate):
         provider_record["accelerator_vendor"] = (
             body.accelerator_vendor or DEFAULT_ACCELERATOR_VENDOR
         )
-    if body.type == "bedrock":
-        provider_record["region"] = _validate_region(
-            body.region or DEFAULT_BEDROCK_REGION
-        )
+    if body.type == "bedrock-access-keys":
+        # A re-registration without a region keeps the stored one.
+        region = body.region or (None if replacing else DEFAULT_BEDROCK_REGION)
+        if region is not None:
+            provider_record["region"] = _validate_region(region)
 
+    # create_provider writes credentials and the record together and rolls
+    # the secrets back on failure. A same-name record whose type was
+    # removed by #1083 is replaced in place, reusing its stored credentials
+    # and settings when the request omits them.
+    credentials: dict[str, Any] = {}
+    if body.type == "bedrock-access-keys":
+        if body.aws_access_key_id and body.aws_secret_access_key:
+            credentials["aws_credentials"] = (
+                body.aws_access_key_id,
+                body.aws_secret_access_key,
+            )
+    elif body.api_key:
+        credentials["api_key"] = body.api_key
     try:
-        await asyncio.to_thread(add_provider, provider_record)
+        await asyncio.to_thread(
+            create_provider_record,
+            {k: v for k, v in provider_record.items() if v is not None},
+            **credentials,
+        )
     except DuplicateProviderError:
         raise HTTPException(
             status_code=409, detail=f"Provider '{body.name}' already exists"
         )
-
-    # Store credentials. Bedrock writes AWS creds; everything else writes
-    # the api_key (silently ignored for ollama which has neither).
-    # Failures here are fatal — a provider record without its credentials
-    # is broken on every downstream call. Roll back the record and
-    # surface a 500 with a generic message.
-    try:
-        if body.type == "bedrock":
-            set_provider_aws_credentials(
-                body.name, body.aws_access_key_id, body.aws_secret_access_key
-            )
-        elif body.api_key:
-            set_provider_api_key(body.name, body.api_key)
+    except ProviderValidationError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     except Exception:
-        logger.exception("Failed to store credentials for %s", body.name)
-        try:
-            await asyncio.to_thread(remove_provider, body.name)
-        except Exception:
-            logger.exception("Rollback also failed for %s", body.name)
+        logger.exception("Failed to create provider %s", body.name)
         raise HTTPException(
             status_code=500, detail="Failed to store provider credentials."
         )
@@ -407,14 +431,16 @@ async def update_provider_endpoint(name: str, body: ProviderUpdate):
     # All schema validation runs before any write so a 400 on cross-field
     # checks cannot leave the provider record half-mutated.
     ptype = provider.get("type")
+    if is_legacy_provider_type(ptype):
+        raise HTTPException(status_code=409, detail=legacy_provider_message(provider))
     _validate_default_model(body.default_model)
 
     # AWS fields are bedrock-only; reject up-front rather than silently
     # dropping them on a non-bedrock provider.
-    if ptype != "bedrock" and (
+    if ptype != "bedrock-access-keys" and (
         body.aws_access_key_id is not None
         or body.aws_secret_access_key is not None
-        or body.region is not None
+        or (body.region is not None and ptype != "bedrock-sso")
     ):
         raise HTTPException(
             status_code=400,
@@ -441,14 +467,14 @@ async def update_provider_endpoint(name: str, body: ProviderUpdate):
     # Bedrock endpoint is derived from `region`; an endpoint override on
     # a bedrock provider would silently diverge from the credentials and
     # is rejected.
-    if ptype == "bedrock" and body.endpoint is not None:
+    if ptype in ("bedrock-access-keys", "bedrock-sso") and body.endpoint is not None:
         raise HTTPException(
             status_code=400,
             detail="Bedrock endpoint is derived from `region`; pass `region` instead.",
         )
     # api_key is rejected on bedrock here (before write) so the same 400
     # doesn't fire after the non-credential updates have already landed.
-    if ptype == "bedrock" and body.api_key is not None:
+    if ptype in ("bedrock-access-keys", "bedrock-sso") and body.api_key is not None:
         raise HTTPException(
             status_code=400,
             detail="Bedrock uses AWS credentials, not an API key.",
@@ -464,23 +490,13 @@ async def update_provider_endpoint(name: str, body: ProviderUpdate):
         # additional validation because the broader cloud-endpoint
         # validation is out of scope for this PR; we only enforce the
         # documented invariant for local-inference endpoints.
-        if provider.get("type") in LOCAL_INFERENCE_TYPES and endpoint_value:
-            try:
-                endpoint_value = validate_ollama_url(endpoint_value)
-            except InvalidOllamaUrlError as e:
-                raise HTTPException(status_code=400, detail=str(e))
-        elif provider.get("type") in ("opencode", "opencode-go") and endpoint_value:
-            try:
-                endpoint_value = validate_opencode_url(endpoint_value)
-            except InvalidOpenCodeUrlError as e:
-                raise HTTPException(status_code=400, detail=str(e))
-        updates["endpoint"] = endpoint_value
+        updates["endpoint"] = _validate_endpoint(ptype, endpoint_value)
     if (
         body.accelerator_vendor is not None
         and provider.get("type") in LOCAL_INFERENCE_TYPES
     ):
         updates["accelerator_vendor"] = body.accelerator_vendor
-    if body.region is not None and provider.get("type") == "bedrock":
+    if body.region is not None and ptype in ("bedrock-access-keys", "bedrock-sso"):
         updates["region"] = _validate_region(body.region)
 
     if updates:
@@ -494,7 +510,7 @@ async def update_provider_endpoint(name: str, body: ProviderUpdate):
     # independently (paired with the existing counterpart); api_key on
     # bedrock and AWS fields on non-bedrock were already rejected above
     # before any write happened.
-    if ptype == "bedrock":
+    if ptype == "bedrock-access-keys":
         if body.aws_access_key_id or body.aws_secret_access_key:
             try:
                 existing_access, existing_secret = get_provider_aws_credentials(
@@ -526,7 +542,7 @@ async def update_provider_endpoint(name: str, body: ProviderUpdate):
                     status_code=500,
                     detail="Failed to store AWS credentials.",
                 )
-    else:
+    elif ptype != "bedrock-sso":
         if body.api_key is not None:
             try:
                 if body.api_key == "":

@@ -68,7 +68,7 @@ def test_pi_configure_attaches_openrouter_then_canonical_syncs(fleet_dir, monkey
         "clawrium.cli.clawctl.agent.configure.get_provider",
         lambda _name: {
             "name": "router",
-            "type": "openrouter",
+            "type": "openrouter-api-key",
             "default_model": "openai/gpt-4o",
         },
     )
@@ -104,7 +104,7 @@ def test_pi_configure_surfaces_canonical_sync_failure(fleet_dir, monkeypatch):
         "clawrium.cli.clawctl.agent.configure.get_provider",
         lambda _name: {
             "name": "router",
-            "type": "openrouter",
+            "type": "openrouter-api-key",
             "default_model": "openai/gpt-4o",
         },
     )
@@ -144,7 +144,7 @@ def test_pi_configure_rolls_back_attachment_when_sync_raises(fleet_dir, monkeypa
         "clawrium.cli.clawctl.agent.configure.get_provider",
         lambda _: {
             "name": "router",
-            "type": "openrouter",
+            "type": "openrouter-api-key",
             "default_model": "openai/gpt-4o",
         },
     )
@@ -181,7 +181,7 @@ def test_pi_configure_reports_compensation_write_failure(fleet_dir, monkeypatch)
         "clawrium.cli.clawctl.agent.configure.get_provider",
         lambda _: {
             "name": "router",
-            "type": "openrouter",
+            "type": "openrouter-api-key",
             "default_model": "openai/gpt-4o",
         },
     )
@@ -234,7 +234,7 @@ def test_pi_configure_post_write_failure_revokes_before_disk_rollback(
         "clawrium.cli.clawctl.agent.configure.get_provider",
         lambda _: {
             "name": "router",
-            "type": "openrouter",
+            "type": "openrouter-api-key",
             "default_model": "openai/gpt-4o",
         },
     )
@@ -279,7 +279,7 @@ def test_pi_configure_failed_revoke_retains_attachment(fleet_dir, monkeypatch):
         "clawrium.cli.clawctl.agent.configure.get_provider",
         lambda _: {
             "name": "router",
-            "type": "openrouter",
+            "type": "openrouter-api-key",
             "default_model": "openai/gpt-4o",
         },
     )
@@ -330,7 +330,7 @@ def test_pi_reconfigure_failure_retains_new_attachment_for_recovery(
         "clawrium.cli.clawctl.agent.configure.get_provider",
         lambda _: {
             "name": "router",
-            "type": "openrouter",
+            "type": "openrouter-api-key",
             "default_model": "openai/gpt-4o",
         },
     )
@@ -432,7 +432,7 @@ def test_pi_provider_attach_rejects_missing_or_unsupported_model_before_metadata
     add_pi(fleet_dir)
     monkeypatch.setattr(
         "clawrium.cli.clawctl.agent.provider._safe_get_provider",
-        lambda _name: {"type": "openrouter"},
+        lambda _name: {"type": "openrouter-api-key"},
     )
     monkeypatch.setattr("clawrium.cli.clawctl.agent.provider._get_attachments", boom)
     r = runner.invoke(
@@ -460,3 +460,111 @@ def test_pi_port_forward_rejects_before_tunnel(fleet_dir, monkeypatch):
     monkeypatch.setattr("clawrium.core.web_ui_tunnel.ensure", boom)
     r = runner.invoke(app, ["agent", "port-forward", "pi-test", "22"])
     assert r.exit_code != 0 and "daemonless install-only agent" in r.output
+
+
+_PI_CODEX_RECORD = {
+    "name": "codex",
+    "type": "codex-oauth",
+    "default_model": "gpt-5.1-codex-mini",
+}
+_PI_BEDROCK_SSO_RECORD = {
+    "name": "bedrock",
+    "type": "bedrock-sso",
+    "default_model": "anthropic.claude-3-haiku-20240307-v1:0",
+    "aws_profile": "clawrium",
+    "region": "us-east-1",
+    "sso_start_url": "https://example.awsapps.com/start",
+    "sso_region": "us-east-1",
+    "sso_account_id": "123456789012",
+    "sso_role_name": "BedrockRole",
+}
+
+
+def _pi_attachment(fleet_dir):
+    hosts = json.loads((fleet_dir / "hosts.json").read_text())
+    return hosts[0]["agents"]["pi-test"].get("providers")
+
+
+def test_pi_codex_oauth_record_attaches_configures_and_runs_as_openai_codex(
+    fleet_dir, monkeypatch
+):
+    """D1 (#1083): a `codex-oauth` record drives Pi's own `openai-codex` CLI provider."""
+    import uuid
+
+    from clawrium.core.lifecycle_canonical import CanonicalSyncResult
+    from clawrium.core.pi import pi_chat_argv, validate_pi_provider
+
+    add_pi(fleet_dir)
+    monkeypatch.setattr(
+        "clawrium.cli.clawctl.agent.provider._safe_get_provider",
+        lambda _name: dict(_PI_CODEX_RECORD),
+    )
+    attached = runner.invoke(
+        app, ["agent", "provider", "attach", "codex", "--agent", "pi-test"]
+    )
+    assert attached.exit_code == 0, attached.output
+    assert _pi_attachment(fleet_dir) == ["codex"]
+
+    monkeypatch.setattr(
+        "clawrium.cli.clawctl.agent.configure.get_provider",
+        lambda _name: dict(_PI_CODEX_RECORD),
+    )
+    calls = []
+
+    def sync(agent_name, **kwargs):
+        calls.append(agent_name)
+        return CanonicalSyncResult(True, agent_name, "host", (), (), ())
+
+    monkeypatch.setattr("clawrium.core.lifecycle_canonical.sync_agent_canonical", sync)
+    configured = runner.invoke(
+        app,
+        [
+            "agent",
+            "configure",
+            "pi-test",
+            "--stage",
+            "providers",
+            "--provider",
+            "codex",
+        ],
+    )
+    assert configured.exit_code == 0, configured.output
+    assert calls == ["pi-test"]
+    assert _pi_attachment(fleet_dir) == ["codex"]
+
+    selection = validate_pi_provider(dict(_PI_CODEX_RECORD))
+    argv = pi_chat_argv(
+        selection.model, str(uuid.uuid4()), resume=False, provider=selection.provider
+    )
+    assert argv[:4] == ["--provider", "openai-codex", "--model", "gpt-5.1-codex-mini"]
+
+
+def test_pi_provider_attach_rejects_bedrock_access_keys_and_accepts_bedrock_sso(
+    fleet_dir, monkeypatch
+):
+    add_pi(fleet_dir)
+    monkeypatch.setattr(
+        "clawrium.cli.clawctl.agent.provider._safe_get_provider",
+        lambda _name: {
+            "name": "static",
+            "type": "bedrock-access-keys",
+            "default_model": "anthropic.claude-3-haiku-20240307-v1:0",
+            "region": "us-east-1",
+        },
+    )
+    rejected = runner.invoke(
+        app, ["agent", "provider", "attach", "static", "--agent", "pi-test"]
+    )
+    assert rejected.exit_code != 0
+    assert "requires a registered bedrock-sso provider" in rejected.output
+    assert _pi_attachment(fleet_dir) is None
+
+    monkeypatch.setattr(
+        "clawrium.cli.clawctl.agent.provider._safe_get_provider",
+        lambda _name: dict(_PI_BEDROCK_SSO_RECORD),
+    )
+    accepted = runner.invoke(
+        app, ["agent", "provider", "attach", "bedrock", "--agent", "pi-test"]
+    )
+    assert accepted.exit_code == 0, accepted.output
+    assert _pi_attachment(fleet_dir) == ["bedrock"]

@@ -36,7 +36,7 @@ def _create_provider(name: str = "p1") -> None:
             "create",
             name,
             "--type",
-            "anthropic",
+            "anthropic-api-key",
             "--api-key",
             "k",
         ],

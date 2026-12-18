@@ -53,10 +53,7 @@ def test_invalid_prices_are_omitted(price):
 
 def test_main_fetches_and_writes_preserving_buckets(tmp_path, monkeypatch):
     path = tmp_path / "models.json"
-    buckets = {
-        name: {"models": [{"id": name}]}
-        for name in ("opencode", "opencode-go", "claude-oauth", "ollama")
-    }
+    buckets = {name: {"models": [{"id": name}]} for name in ("claude-code", "ollama")}
     path.write_text(json.dumps({"providers": buckets}))
     source = {
         "openai": {
@@ -89,58 +86,49 @@ def test_main_fetches_and_writes_preserving_buckets(tmp_path, monkeypatch):
     assert model["deprecated"] is True
 
 
-def test_transition_aliases_and_free_models():
+def test_free_models_stay_eligible():
     from clawrium.core.providers.models import select_default_model
 
-    existing = {
-        "providers": {
-            "claude-oauth": {"models": [{"id": "claude"}]},
-            "opencode": {"models": []},
-        }
-    }
     source = {
-        provider: {
+        "openai": {
             "models": {"free": {"id": "free", "cost": {"input": 0, "output": 0}}}
         }
-        for provider in ("openai", "anthropic", "openrouter")
     }
-    providers = transform_catalog(source, existing)["providers"]
-    for old, new in (
-        ("openai", "openai-api-key"),
-        ("anthropic", "anthropic-api-key"),
-        ("openrouter", "openrouter-api-key"),
-        ("litellm", "vllm"),
-        ("claude-oauth", "claude-code-oauth"),
-        ("claude-oauth", "claude-code-api-key"),
-    ):
-        assert providers[new] == providers[old]
-    assert providers["litellm"] == {"models": []}
-    assert providers["opencode"] == existing["providers"]["opencode"]
-    free = providers["openai-api-key"]["models"][0]
+    providers = transform_catalog(source, {"providers": {}})["providers"]
+    free = providers["openai"]["models"][0]
     assert free["input_price_per_1k"] == free["output_price_per_1k"] == 0
     assert select_default_model([free]) == ("free", "price")
 
 
-def test_transition_alias_with_missing_source_is_omitted(capsys):
-    existing = {"providers": {"claude-code-oauth": {"models": [{"id": "stale"}]}}}
-    source = {"openai": {"models": {"m": {"id": "m"}}}}
-    providers = transform_catalog(source, existing)["providers"]
-    assert providers["openai-api-key"] == providers["openai"]
-    for alias in ("anthropic-api-key", "claude-code-oauth", "claude-code-api-key"):
-        assert alias not in providers
-    assert providers["vllm"] == {"models": []}
-    assert "skipping 'claude-code-oauth'" in capsys.readouterr().out
-
-
-def test_preserves_unsourced_and_missing_buckets():
+def test_buckets_are_keyed_by_family_and_removed_types_dropped():
     existing = {
         "providers": {
             name: {"models": [{"id": name}]}
-            for name in ("opencode", "opencode-go", "claude-oauth", "ollama", "zai")
+            for name in (
+                "opencode",
+                "opencode-go",
+                "zai",
+                "vertex",
+                "claude-oauth",
+                "litellm",
+                "openai-api-key",
+                "claude-code",
+                "ollama",
+            )
         }
     }
     data = {"openai": {"models": {"chat": {"id": "chat"}}}}
-    result = transform_catalog(data, existing)
-    for name, bucket in existing["providers"].items():
-        assert result["providers"][name] == bucket
-    assert result["providers"]["openai"]["models"][0]["id"] == "chat"
+    result = transform_catalog(data, existing)["providers"]
+    assert set(result) == {"openai", "claude-code", "ollama", "vllm"}
+    # Unsourced family buckets are preserved; missing ones start empty.
+    assert result["claude-code"] == existing["providers"]["claude-code"]
+    assert result["ollama"] == existing["providers"]["ollama"]
+    assert result["vllm"] == {"models": []}
+    assert result["openai"]["models"][0]["id"] == "chat"
+
+
+def test_missing_upstream_provider_keeps_existing_bucket():
+    existing = {"providers": {"anthropic": {"models": [{"id": "kept"}]}}}
+    data = {"openai": {"models": {"chat": {"id": "chat"}}}}
+    result = transform_catalog(data, existing)["providers"]
+    assert result["anthropic"] == existing["providers"]["anthropic"]

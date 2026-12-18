@@ -31,7 +31,7 @@ const fleet: FleetResponse = {
       uptime: "",
       gateway_url: null,
       provider: "openai",
-      provider_type: "openai",
+      provider_type: "openai-api-key",
     },
   ],
   summary: { total: 1, running: 1, provisioning: 0, hosts: 1 },

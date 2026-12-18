@@ -327,7 +327,10 @@ def _prerender_openclaw_install_stub(
     model_id = ""
     if provider_record and provider_api_key:
         default_model = provider_record.get("default_model", "") or ""
-        p_type = provider_record.get("type", "") or ""
+        from clawrium.core.providers import provider_family
+
+        # Renderers branch on the provider family, not the registry id.
+        p_type = provider_family(provider_record.get("type", "") or "")
         # openrouter models must be prefixed `openrouter/` in the
         # OPENCLAW_DEFAULT_MODEL string per openclaw's model dispatch
         # convention. Mirrors the .env.j2 legacy template's rule so a

@@ -113,7 +113,7 @@ def test_successful_run_exercises_normal_provider_flow_and_cleanup(monkeypatch) 
         if arguments[:3] == ["provider", "registry", "create"]:
             provider = {
                 "name": _e2e.OAUTH_PROVIDER,
-                "type": "claude-oauth",
+                "type": "claude-code-oauth",
             }
             return SimpleNamespace(returncode=0, stdout="", stderr="")
         if arguments[:3] == ["agent", "provider", "attach"]:
@@ -166,7 +166,7 @@ def test_successful_run_exercises_normal_provider_flow_and_cleanup(monkeypatch) 
             "create",
             _e2e.OAUTH_PROVIDER,
             "--type",
-            "claude-oauth",
+            "claude-code-oauth",
         ],
         [
             "agent",

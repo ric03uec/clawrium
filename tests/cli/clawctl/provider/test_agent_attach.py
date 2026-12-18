@@ -20,7 +20,7 @@ def _create_provider(name: str = "anth"):
             "create",
             name,
             "--type",
-            "anthropic",
+            "anthropic-api-key",
             "--api-key",
             "k",
         ],

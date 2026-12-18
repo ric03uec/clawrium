@@ -52,7 +52,7 @@ export function AddProviderModal({
   const typeInfo = type ? providerTypes[type] : null;
   const availableModels = typeInfo?.models || [];
   const autoEndpoint = typeInfo?.endpoint || "";
-  const isBedrock = type === "bedrock";
+  const isBedrock = type === "bedrock-access-keys";
   const defaultRegion = typeInfo?.default_region || "us-east-1";
 
   function handleTypeChange(newType: string) {
@@ -64,7 +64,7 @@ export function AddProviderModal({
     } else {
       setEndpoint("");
     }
-    if (newType === "bedrock") {
+    if (newType === "bedrock-access-keys") {
       setRegion(info?.default_region || "us-east-1");
       setApiKey("");
     } else {
@@ -210,13 +210,17 @@ export function AddProviderModal({
               value={model}
               onChange={setModel}
               options={availableModels}
-              groupByLab={type === "openrouter" || type === "bedrock" || type === "vertex"}
+              groupByLab={
+                type === "openrouter-api-key" ||
+                type === "bedrock-access-keys" ||
+                type === "bedrock-sso"
+              }
               placeholder="Search models by id, name, lab, or tag..."
             />
           </div>
         )}
 
-        {/* AWS credentials (bedrock) */}
+        {/* AWS credentials (bedrock-access-keys) */}
         {isBedrock && (
           <>
             <div>

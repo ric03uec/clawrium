@@ -1,5 +1,7 @@
 """Mocked live-provider discovery tests."""
 
+import json
+import stat
 import subprocess
 import sys
 from unittest.mock import Mock
@@ -573,7 +575,7 @@ def test_create_provider_api_key_and_metadata(provider_home):
 
     record = {
         "name": "example",
-        "type": "openai",
+        "type": "openai-api-key",
         "available_models": [{"id": "m"}],
         "available_models_cached_at": "today",
         "selected_via": "price",
@@ -585,10 +587,10 @@ def test_create_provider_api_key_and_metadata(provider_home):
 
 def test_create_provider_aws(provider_home):
     storage.create_provider(
-        {"name": "example", "type": "bedrock"},
+        {"name": "example", "type": "bedrock-access-keys"},
         aws_credentials=("dummy-access", "dummy-secret"),
     )
-    assert storage.get_provider("example")["type"] == "bedrock"
+    assert storage.get_provider("example")["type"] == "bedrock-access-keys"
     assert storage.get_provider_aws_credentials("example") == (
         "dummy-access",
         "dummy-secret",
@@ -630,8 +632,9 @@ def test_create_provider_failure_restores_state(
     expected = (
         storage.DuplicateProviderError if failure == "duplicate" else RuntimeError
     )
+    ptype = "bedrock-access-keys" if failure == "aws" else "openai-api-key"
     with pytest.raises(expected) as exc:
-        storage.create_provider({"name": "example", "type": "openai"}, **kwargs)
+        storage.create_provider({"name": "example", "type": ptype}, **kwargs)
     if failure != "duplicate":
         assert exc.value is error
         assert not getattr(exc.value, "__notes__", [])
@@ -665,7 +668,7 @@ def test_create_provider_rollback_failure_notes_original(
     monkeypatch.setattr(secrets, "_save_secrets_atomic", fail_rollback)
     with pytest.raises(RuntimeError) as exc:
         storage.create_provider(
-            {"name": "example", "type": "openai"}, api_key="new-api"
+            {"name": "example", "type": "openai-api-key"}, api_key="new-api"
         )
     assert exc.value is original
     assert calls == 2
@@ -755,3 +758,179 @@ def test_fully_percent_encoded_credential_in_upstream_error(
     assert "bad key" in message
     assert secret not in message
     assert encoded not in message and encoded.lower() not in message
+
+
+# --- #1083 PR B: same-name re-registration over a removed provider type ---
+
+
+def _legacy(provider_home, *records):
+    provider_home.mkdir(parents=True, exist_ok=True)
+    path = provider_home / storage.PROVIDERS_FILE
+    path.write_text(json.dumps(list(records)))
+    return path
+
+
+def _stored_records(provider_home):
+    return json.loads((provider_home / storage.PROVIDERS_FILE).read_text())
+
+
+def test_reregister_reuses_stored_api_key_and_backs_up_once(provider_home):
+    from clawrium.core import secrets
+
+    path = _legacy(
+        provider_home,
+        {"name": "first", "type": "ollama", "endpoint": "http://h:11434"},
+        {
+            "name": "router",
+            "type": "openrouter",
+            "default_model": "m",
+            "created_at": "t0",
+        },
+    )
+    storage.set_provider_api_key("router", "stored-key")
+    original = path.read_bytes()
+    secrets_before = secrets.load_secrets()
+
+    storage.create_provider({"name": "router", "type": "openrouter-api-key"})
+
+    records = _stored_records(provider_home)
+    assert [r["name"] for r in records] == ["first", "router"]
+    assert records[1]["type"] == "openrouter-api-key"
+    assert records[1]["default_model"] == "m"
+    assert records[1]["created_at"] == "t0"
+    assert storage.get_provider_api_key("router") == "stored-key"
+    assert secrets.load_secrets() == secrets_before
+    backup = provider_home / "providers.json.pre-1070.bak"
+    assert backup.read_bytes() == original
+    assert stat.S_IMODE(backup.stat().st_mode) == 0o600
+
+    # A second replacement never overwrites the first backup.
+    _legacy(provider_home, *records, {"name": "other", "type": "anthropic"})
+    storage.set_provider_api_key("other", "other-key")
+    storage.create_provider({"name": "other", "type": "anthropic-api-key"})
+    assert backup.read_bytes() == original
+
+
+def test_reregister_litellm_as_vllm_reuses_endpoint_and_settings(provider_home):
+    _legacy(
+        provider_home,
+        {
+            "name": "proxy",
+            "type": "litellm",
+            "endpoint": "http://proxy:4000",
+            "default_model": "qwen",
+            "context_window": 131072,
+        },
+    )
+    storage.set_provider_api_key("proxy", "proxy-key")
+    storage.create_provider({"name": "proxy", "type": "vllm"})
+    record = storage.get_provider("proxy")
+    assert record["type"] == "vllm"
+    assert record["endpoint"] == "http://proxy:4000"
+    assert record["default_model"] == "qwen"
+    assert record["context_window"] == 131072
+    assert storage.get_provider_api_key("proxy") == "proxy-key"
+
+
+def test_reregister_bedrock_reuses_static_keys_and_region(provider_home):
+    _legacy(provider_home, {"name": "aws", "type": "bedrock", "region": "eu-west-1"})
+    storage.set_provider_aws_credentials("aws", "stored-access", "stored-secret")
+    storage.create_provider({"name": "aws", "type": "bedrock-access-keys"})
+    record = storage.get_provider("aws")
+    assert record["type"] == "bedrock-access-keys"
+    assert record["region"] == "eu-west-1"
+    assert storage.get_provider_aws_credentials("aws") == (
+        "stored-access",
+        "stored-secret",
+    )
+
+
+def test_reregister_bedrock_sso_reuses_profile_settings(provider_home):
+    sso = {
+        "aws_profile": "p",
+        "region": "us-east-1",
+        "sso_start_url": "https://example.awsapps.com/start",
+        "sso_region": "us-east-1",
+        "sso_account_id": "123456789012",
+        "sso_role_name": "Role",
+    }
+    _legacy(
+        provider_home,
+        {"name": "sso", "type": "bedrock", "credential_source": "aws-sso", **sso},
+    )
+    storage.create_provider({"name": "sso", "type": "bedrock-sso"})
+    record = storage.get_provider("sso")
+    assert record["type"] == "bedrock-sso"
+    assert {key: record[key] for key in sso} == sso
+
+
+def test_create_over_current_type_is_still_duplicate(provider_home):
+    _legacy(provider_home, {"name": "router", "type": "openrouter-api-key"})
+    storage.set_provider_api_key("router", "stored-key")
+    with pytest.raises(storage.DuplicateProviderError):
+        storage.create_provider({"name": "router", "type": "openrouter-api-key"})
+    assert not (provider_home / "providers.json.pre-1070.bak").exists()
+
+
+def test_reregister_without_any_credential_is_rejected(provider_home):
+    path = _legacy(provider_home, {"name": "router", "type": "openrouter"})
+    original = path.read_bytes()
+    with pytest.raises(storage.ProviderValidationError, match="API key"):
+        storage.create_provider({"name": "router", "type": "openrouter-api-key"})
+    assert path.read_bytes() == original
+
+
+def test_failed_reregister_restores_old_record_and_secrets(provider_home, monkeypatch):
+    from clawrium.core import secrets
+
+    path = _legacy(provider_home, {"name": "router", "type": "openrouter"})
+    storage.set_provider_api_key("router", "old-key")
+    original = path.read_bytes()
+    before = secrets.load_secrets()
+    error = RuntimeError("record write failed")
+    monkeypatch.setattr(storage, "_save_providers_atomic", Mock(side_effect=error))
+    with pytest.raises(RuntimeError) as exc:
+        storage.create_provider(
+            {"name": "router", "type": "openrouter-api-key"}, api_key="new-key"
+        )
+    assert exc.value is error
+    assert path.read_bytes() == original
+    assert secrets.load_secrets() == before
+
+
+@pytest.mark.parametrize(
+    "record,expected",
+    [
+        ({"type": "openai"}, "openai-api-key"),
+        ({"type": "anthropic"}, "anthropic-api-key"),
+        ({"type": "openrouter"}, "openrouter-api-key"),
+        ({"type": "litellm"}, "vllm"),
+        ({"type": "claude-oauth"}, "claude-code-oauth"),
+        ({"type": "openai-codex"}, "codex-oauth"),
+        ({"type": "bedrock", "credential_source": "aws-sso"}, "bedrock-sso"),
+        ({"type": "zai"}, None),
+        ({"type": "vertex"}, None),
+        ({"type": "opencode"}, None),
+        ({"type": "opencode-go"}, None),
+    ],
+)
+def test_legacy_provider_message_names_the_replacement(record, expected):
+    record = {"name": "p", **record}
+    assert storage.is_legacy_provider_type(record["type"])
+    message = storage.legacy_provider_message(record)
+    if expected is None:
+        assert "no longer supported" in message
+    else:
+        assert f"{expected!r}" in message and "same name" in message
+
+
+def test_legacy_bedrock_without_keys_suggests_both_new_types(provider_home):
+    message = storage.legacy_provider_message({"name": "aws", "type": "bedrock"})
+    assert "bedrock-access-keys" in message and "bedrock-sso" in message
+
+
+def test_legacy_record_still_loads_and_deletes(provider_home):
+    _legacy(provider_home, {"name": "z", "type": "zai"})
+    assert storage.get_provider("z") == {"name": "z", "type": "zai"}
+    assert storage.remove_provider("z") is True
+    assert storage.get_provider("z") is None

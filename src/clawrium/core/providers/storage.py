@@ -38,6 +38,8 @@ __all__ = [
     "validate_provider_type",
     "provider_family",
     "replacement_type",
+    "is_legacy_provider_type",
+    "legacy_provider_message",
     "validate_ollama_url",
     "validate_litellm_url",
     "get_models_for_type",
@@ -67,93 +69,18 @@ __all__ = [
 ]
 
 PROVIDERS_FILE = "providers.json"
-CLAUDE_OAUTH_PROVIDER_TYPE = "claude-oauth"
-# Pi owns this OAuth only in the selected dedicated account; no provider secret.
-PI_CODEX_OAUTH_PROVIDER_TYPE = "openai-codex"
-# The separate Codex agent preserves its existing agent-scoped OAuth contract.
+# Claude Code OAuth is imported into the selected agent's secret scope, never
+# into provider metadata or provider-scoped secrets.
+CLAUDE_OAUTH_PROVIDER_TYPE = "claude-code-oauth"
+# Codex OAuth serves both the native Codex agent (agent-scoped OAuth document)
+# and Pi (account-scoped login; Pi's own CLI still calls it "openai-codex").
 CODEX_OAUTH_PROVIDER_TYPE = "codex-oauth"
+PI_CODEX_OAUTH_PROVIDER_TYPE = CODEX_OAUTH_PROVIDER_TYPE
 
 # Provider name pattern: starts with letter, alphanumeric/underscore/hyphen, 1-64 chars
 PROVIDER_NAME_PATTERN = re.compile(r"^[a-zA-Z][a-zA-Z0-9_-]{0,63}$")
 
-# Provider type registry: endpoint defaults and auth requirements.
-# Model lists are sourced from the catalog at src/clawrium/core/providers/models.json
-# via clawrium.core.providers.models. Do not hardcode model IDs here.
-PROVIDER_MODELS: dict[str, dict] = {
-    "openai": {
-        "endpoint": "https://api.openai.com/v1",
-        "requires_api_key": True,
-        "requires_endpoint": False,
-    },
-    "anthropic": {
-        "endpoint": "https://api.anthropic.com",
-        "requires_api_key": True,
-        "requires_endpoint": False,
-    },
-    "openrouter": {
-        "endpoint": "https://openrouter.ai/api/v1",
-        "requires_api_key": True,
-        "requires_endpoint": False,
-    },
-    "bedrock": {
-        "endpoint": None,  # Uses AWS SDK
-        "requires_api_key": True,
-        "requires_endpoint": False,
-    },
-    "vertex": {
-        "endpoint": None,  # Uses Google SDK, requires project_id
-        "requires_api_key": True,
-        "requires_endpoint": False,
-    },
-    "zai": {
-        "endpoint": "https://open.bigmodel.cn/api/paas/v4",
-        "requires_api_key": True,
-        "requires_endpoint": False,
-    },
-    "opencode": {
-        "endpoint": "https://opencode.ai/zen/v1",
-        "requires_api_key": True,
-        "requires_endpoint": False,
-    },
-    "opencode-go": {
-        "endpoint": "https://opencode.ai/zen/go/v1",
-        "requires_api_key": True,
-        "requires_endpoint": False,
-    },
-    "ollama": {
-        "endpoint": None,  # User-provided
-        "requires_api_key": False,
-        "requires_endpoint": True,
-    },
-    "litellm": {
-        "endpoint": None,  # User-provided (OpenAI-compatible proxy)
-        "requires_api_key": True,
-        "requires_endpoint": True,
-    },
-    # A selection-only provider for dedicated Claude Code agents. Its OAuth
-    # credential is imported into the selected agent's per-instance secret
-    # scope, never into provider metadata or provider-scoped secrets.
-    CLAUDE_OAUTH_PROVIDER_TYPE: {
-        "endpoint": None,
-        "requires_api_key": False,
-        "requires_endpoint": False,
-    },
-    PI_CODEX_OAUTH_PROVIDER_TYPE: {
-        "endpoint": None,
-        "requires_api_key": False,
-        "requires_endpoint": False,
-    },
-    # The native Codex agent stores its complete OAuth document per instance.
-    CODEX_OAUTH_PROVIDER_TYPE: {
-        "endpoint": None,
-        "requires_api_key": False,
-        "requires_endpoint": False,
-    },
-}
 
-
-# Additive registry during the staged transition; the two unchanged IDs retain
-# their existing entries while gaining the same metadata as the new types.
 def _provider_metadata(auth_method: str, family: str, endpoint: str | None) -> dict:
     return {
         "auth_method": auth_method,
@@ -165,25 +92,42 @@ def _provider_metadata(auth_method: str, family: str, endpoint: str | None) -> d
     }
 
 
-for _id, _auth, _family, _endpoint in (
-    ("openai-api-key", "api-key", "openai", "https://api.openai.com/v1"),
-    ("anthropic-api-key", "api-key", "anthropic", "https://api.anthropic.com"),
-    ("openrouter-api-key", "api-key", "openrouter", "https://openrouter.ai/api/v1"),
-    ("ollama", "url", "ollama", None),
-    ("vllm", "url+api-key", "vllm", None),
-    ("claude-code-oauth", "oauth-import", "claude-code", None),
-    ("claude-code-api-key", "api-key", "claude-code", "https://api.anthropic.com"),
-    ("codex-oauth", "oauth-import", "codex", None),
-    ("bedrock-sso", "aws-sso", "bedrock", None),
-    ("bedrock-access-keys", "aws-static-keys", "bedrock", None),
-):
-    PROVIDER_MODELS[_id] = _provider_metadata(_auth, _family, _endpoint)
+# Provider type registry, in display order. The registry id is what
+# providers.json stores and what the per-agent support tables check; the
+# family is what renderers, templates and playbooks branch on. Model lists
+# come from the catalog at src/clawrium/core/providers/models.json via
+# clawrium.core.providers.models. Do not hardcode model IDs here.
+PROVIDER_MODELS: dict[str, dict] = {
+    _id: _provider_metadata(_auth, _family, _endpoint)
+    for _id, _auth, _family, _endpoint in (
+        ("anthropic-api-key", "api-key", "anthropic", "https://api.anthropic.com"),
+        ("openai-api-key", "api-key", "openai", "https://api.openai.com/v1"),
+        ("openrouter-api-key", "api-key", "openrouter", "https://openrouter.ai/api/v1"),
+        ("ollama", "url", "ollama", None),
+        ("vllm", "url+api-key", "vllm", None),
+        ("claude-code-oauth", "oauth-import", "claude-code", None),
+        ("claude-code-api-key", "api-key", "claude-code", "https://api.anthropic.com"),
+        ("codex-oauth", "oauth-import", "codex", None),
+        ("bedrock-sso", "aws-sso", "bedrock", None),
+        ("bedrock-access-keys", "aws-static-keys", "bedrock", None),
+    )
+}
 
-
+# Provider types removed by #1083. Records that still carry one load, list,
+# get and delete normally, but never render: the operator re-registers them
+# under the same name (see create_provider), which reuses the stored key.
 _LEGACY_FAMILIES = {
+    "openai": "openai",
+    "anthropic": "anthropic",
+    "openrouter": "openrouter",
+    "bedrock": "bedrock",
     "litellm": "vllm",
     "claude-oauth": "claude-code",
     "openai-codex": "codex",
+    "vertex": "vertex",
+    "zai": "zai",
+    "opencode": "opencode",
+    "opencode-go": "opencode-go",
 }
 _REPLACEMENTS = {
     "openai": "openai-api-key",
@@ -192,9 +136,12 @@ _REPLACEMENTS = {
     "litellm": "vllm",
     "claude-oauth": "claude-code-oauth",
     "openai-codex": "codex-oauth",
-    "ollama": "ollama",
-    "codex-oauth": "codex-oauth",
 }
+
+
+def is_legacy_provider_type(provider_type: object) -> bool:
+    """Return True for a provider type removed by #1083."""
+    return isinstance(provider_type, str) and provider_type in _LEGACY_FAMILIES
 
 
 def provider_family(provider_type: str) -> str:
@@ -205,8 +152,13 @@ def provider_family(provider_type: str) -> str:
 
 
 def replacement_type(record: dict) -> str | None:
-    """Return a legacy record's replacement, checking stored Bedrock keys."""
+    """Return the type a record should use now, or None if it has none.
+
+    A record that already has a current type maps to itself.
+    """
     provider_type = record.get("type")
+    if provider_type in PROVIDER_MODELS:
+        return provider_type
     if provider_type == "bedrock":
         source = record.get("credential_source")
         if source == "aws-sso":
@@ -218,6 +170,31 @@ def replacement_type(record: dict) -> str | None:
                 return "bedrock-access-keys"
         return None
     return _REPLACEMENTS.get(provider_type)
+
+
+def legacy_provider_message(record: dict) -> str:
+    """Explain how to re-register a provider whose type was removed."""
+    name = record.get("name") or "<name>"
+    old = record.get("type")
+    new = replacement_type(record)
+    if new is None and old == "bedrock":
+        return (
+            f"provider {name!r} has type 'bedrock', which was split into "
+            f"'bedrock-access-keys' and 'bedrock-sso'. Re-register it under the "
+            f"same name with one of them: "
+            f"clawctl provider registry create {name} --type bedrock-access-keys"
+        )
+    if new is None:
+        return (
+            f"provider {name!r} has type {old!r}, which is no longer supported "
+            f"and has no direct replacement. Register a supported provider "
+            f"type and attach it instead."
+        )
+    return (
+        f"provider {name!r} has type {old!r}, which was renamed to {new!r}. "
+        f"Re-register it under the same name to keep its stored credentials: "
+        f"clawctl provider registry create {name} --type {new}"
+    )
 
 
 class ProvidersFileCorruptedError(Exception):
@@ -272,12 +249,6 @@ class InvalidLiteLLMUrlError(Exception):
     pass
 
 
-class InvalidOpenCodeUrlError(Exception):
-    """Raised when an OpenCode endpoint override is invalid or unsafe."""
-
-    pass
-
-
 def validate_provider_name(name: str | None) -> None:
     """Validate provider name format.
 
@@ -308,7 +279,7 @@ def validate_provider_type(provider_type: str) -> None:
         InvalidProviderTypeError: If type is not in PROVIDER_MODELS.
     """
     if provider_type not in PROVIDER_MODELS:
-        valid_types = ", ".join(sorted(PROVIDER_MODELS.keys()))
+        valid_types = ", ".join(PROVIDER_MODELS)
         raise InvalidProviderTypeError(
             f"Invalid provider type '{provider_type}'. Valid types: {valid_types}"
         )
@@ -456,65 +427,6 @@ def validate_litellm_url(url: str) -> str:
         raise InvalidLiteLLMUrlError(str(e))
 
 
-def validate_opencode_url(url: str) -> str:
-    """Validate an OpenCode endpoint override.
-
-    OpenCode is a hosted service; overrides must use HTTPS and must not
-    target cloud metadata endpoints. The same quote/backslash/whitespace
-    block used for Ollama URLs is applied as defense-in-depth for template
-    rendering.
-
-    Args:
-        url: URL to validate.
-
-    Returns:
-        Normalized URL (trailing slash removed).
-
-    Raises:
-        InvalidOpenCodeUrlError: If URL is invalid or points to a restricted address.
-    """
-    url = url.strip().rstrip("/")
-
-    if any(ch in url for ch in ('"', "\\", "\n", "\r", "\t")):
-        raise InvalidOpenCodeUrlError(
-            "URL must not contain quote, backslash, or whitespace characters"
-        )
-
-    try:
-        parsed = urlparse(url)
-    except Exception as e:
-        raise InvalidOpenCodeUrlError(f"Invalid URL format: {e}")
-
-    if parsed.scheme != "https":
-        raise InvalidOpenCodeUrlError(
-            f"Invalid URL scheme '{parsed.scheme}'. OpenCode endpoints must use https."
-        )
-
-    hostname = parsed.hostname
-    if not hostname:
-        raise InvalidOpenCodeUrlError("URL must include a hostname")
-
-    try:
-        addr_info = socket.getaddrinfo(
-            hostname, None, socket.AF_UNSPEC, socket.SOCK_STREAM
-        )
-        for family, _, _, _, sockaddr in addr_info:
-            ip_str = sockaddr[0]
-            if _is_metadata_endpoint(ip_str):
-                raise InvalidOpenCodeUrlError(
-                    f"URL resolves to a cloud metadata endpoint '{ip_str}'. "
-                    "This address is not allowed for security."
-                )
-    except socket.gaierror:
-        pass
-    except InvalidOpenCodeUrlError:
-        raise
-    except Exception:
-        pass
-
-    return url
-
-
 def get_models_for_type(provider_type: str) -> list[str] | None:
     """Get available model IDs for a provider type.
 
@@ -529,7 +441,7 @@ def get_models_for_type(provider_type: str) -> list[str] | None:
         InvalidProviderTypeError: If type is not valid.
     """
     validate_provider_type(provider_type)
-    if provider_type in ("ollama", "litellm"):
+    if provider_type in ("ollama", "vllm"):
         return None
     from clawrium.core.providers.models import (
         ProviderNotFoundError,
@@ -1263,6 +1175,63 @@ def add_provider(provider: dict) -> None:
         _save_providers_atomic(providers, config_dir)
 
 
+# Settings a same-name re-registration carries over from a legacy record when
+# the new record leaves them unset.
+_REUSED_FIELDS = (
+    "endpoint",
+    "region",
+    "default_model",
+    "context_window",
+    "max_tokens",
+    "aws_profile",
+    "sso_start_url",
+    "sso_region",
+    "sso_account_id",
+    "sso_role_name",
+    "created_at",
+)
+_BACKUP_FILE = "providers.json.pre-1070.bak"
+
+
+def _reuse_legacy_settings(existing: dict, record: dict) -> dict:
+    merged = dict(record)
+    for key in _REUSED_FIELDS:
+        if merged.get(key) is None and existing.get(key) is not None:
+            merged[key] = existing[key]
+    return merged
+
+
+def _require_credentials(
+    record: dict, api_key: str | None, aws_credentials: tuple[str, str] | None
+) -> None:
+    """Reject a create that has neither a new nor a stored credential."""
+    name = record["name"]
+    auth = PROVIDER_MODELS[record["type"]]["auth_method"]
+    if auth in ("api-key", "url+api-key") and api_key is None:
+        if not get_provider_api_key(name):
+            raise ProviderValidationError(
+                f"Provider '{name}' needs an API key and none is stored"
+            )
+    if auth == "aws-static-keys" and aws_credentials is None:
+        if not all(get_provider_aws_credentials(name)):
+            raise ProviderValidationError(
+                f"Provider '{name}' needs AWS access keys and none are stored"
+            )
+
+
+def _backup_providers_once() -> None:
+    """Copy providers.json to the pre-#1070 backup unless one exists."""
+    config_dir = init_config_dir()
+    source = config_dir / PROVIDERS_FILE
+    target = config_dir / _BACKUP_FILE
+    if target.exists() or not source.exists():
+        return
+    data = source.read_bytes()
+    fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "wb") as handle:
+        handle.write(data)
+
+
 def create_provider(
     record: dict,
     *,
@@ -1271,6 +1240,11 @@ def create_provider(
 ) -> None:
     """Create a provider and restore prior secrets on failure when possible.
 
+    A same-name record whose type was removed by #1083 is replaced in place.
+    Credentials not passed are reused from the stored secrets, and unset
+    settings (endpoint, region, SSO profile, ...) from the old record.
+    providers.json is copied once to providers.json.pre-1070.bak first.
+
     If rollback fails, providers.json is untouched and the same original error is
     re-raised with a note warning that credentials may have changed and must be reset.
     """
@@ -1278,10 +1252,20 @@ def create_provider(
 
     name = record.get("name")
     validate_provider_name(name)
+    validate_provider_type(record.get("type"))
     with _providers_lock():
         providers = load_providers()
-        if any(existing.get("name") == name for existing in providers):
+        existing = next((p for p in providers if p.get("name") == name), None)
+        if existing is not None and not is_legacy_provider_type(existing.get("type")):
             raise DuplicateProviderError(f"Provider '{name}' already exists")
+        if existing is not None:
+            record = _reuse_legacy_settings(existing, record)
+        _require_credentials(record, api_key, aws_credentials)
+        if existing is None:
+            updated = [*providers, record]
+        else:
+            updated = [record if p is existing else p for p in providers]
+            _backup_providers_once()
 
         instance = get_provider_instance_key(name)
         keys = []
@@ -1296,7 +1280,7 @@ def create_provider(
                 set_provider_api_key(name, api_key)
             if aws_credentials is not None:
                 set_provider_aws_credentials(name, *aws_credentials)
-            _save_providers_atomic([*providers, record], init_config_dir())
+            _save_providers_atomic(updated, init_config_dir())
         except Exception as original:
             try:
                 if keys:

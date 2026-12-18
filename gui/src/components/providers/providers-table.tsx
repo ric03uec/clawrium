@@ -172,6 +172,8 @@ function ProviderDetails({ id, provider, usedBy }: ProviderDetailsProps) {
     provider.accelerator_vendor,
     null,
   );
+  const isBedrock =
+    provider.type === "bedrock-access-keys" || provider.type === "bedrock-sso";
 
   return (
     <dl
@@ -186,17 +188,21 @@ function ProviderDetails({ id, provider, usedBy }: ProviderDetailsProps) {
           </dd>
         </>
       )}
-      {provider.type === "bedrock" && (
+      {isBedrock && (
         <>
           <dt className="text-muted">Region</dt>
           <dd className="font-mono text-secondary">{provider.region || "—"}</dd>
+        </>
+      )}
+      {provider.type === "bedrock-access-keys" && (
+        <>
           <dt className="text-muted">AWS credentials</dt>
           <dd className="text-secondary">
             {provider.has_aws_credentials ? "configured" : "missing"}
           </dd>
         </>
       )}
-      {provider.type !== "bedrock" && provider.type !== "ollama" && (
+      {!isBedrock && provider.type !== "ollama" && (
         <>
           <dt className="text-muted">API key</dt>
           <dd className="text-secondary">

@@ -100,7 +100,7 @@ def test_sync_carries_optional_provider_fields():
     host = _host_with_agent(state="ready", providers_attached=["maurice"])
     rec = {
         "name": "maurice",
-        "type": "openrouter",
+        "type": "openrouter-api-key",
         "endpoint": "https://openrouter.ai/api/v1",
         "default_model": "z-ai/glm-4.5-air",
         "context_window": 128000,
@@ -128,6 +128,8 @@ def test_sync_carries_optional_provider_fields():
 
     assert result["success"] is True
     provider = captured["config_data"]["provider"]
+    # The overlay carries the renderer family, not the registry id (#1083).
+    assert provider["type"] == "openrouter"
     assert provider["context_window"] == 128000
     assert provider["max_tokens"] == 4096
 

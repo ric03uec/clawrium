@@ -139,7 +139,7 @@ def render_stores(monkeypatch):
     return state
 
 
-def _seed_ethos_agent(render_stores, env, *, ptype="openrouter"):
+def _seed_ethos_agent(render_stores, env, *, ptype="openrouter-api-key"):
     attachments = [{"name": "prov", "role": "primary", "model": ""}]
     render_stores["agent"] = (
         {"hostname": "host-1"},
@@ -161,7 +161,7 @@ def _seed_ethos_agent(render_stores, env, *, ptype="openrouter"):
         "type": ptype,
         "default_model": "anthropic/claude-opus-4.7",
     }
-    if ptype != "codex":
+    if ptype != "codex-oauth":
         render_stores["provider_api_keys"]["prov"] = "sk-test-1"
     env.host["agents"]["kevin"]["providers"] = attachments
 
@@ -246,7 +246,9 @@ def test_configure_agent_ethos_render_error_surfaces_cleanly(
     """AgentConfigError from render_ethos must surface as a clean
     (False, error_message) return — nothing pushed to the host. Trigger
     via an unsupported provider type (bedrock)."""
-    _seed_ethos_agent(render_stores, ethos_configure_env, ptype="bedrock")
+    _seed_ethos_agent(
+        render_stores, ethos_configure_env, ptype="bedrock-access-keys"
+    )
     render_stores["provider_aws"]["prov"] = ("AKIA-1", "secret-1")
 
     ok, err = _invoke_configure(ethos_configure_env)

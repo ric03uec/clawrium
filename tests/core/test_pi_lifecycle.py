@@ -68,7 +68,7 @@ def test_canonical_pi_sync_writes_only_account_private_environment(monkeypatch):
     )
     monkeypatch.setattr(
         "clawrium.core.providers.storage.get_provider",
-        lambda _: {"type": "openrouter", "default_model": "openai/gpt-4o"},
+        lambda _: {"type": "openrouter-api-key", "default_model": "openai/gpt-4o"},
     )
     monkeypatch.setattr(
         "clawrium.core.providers.get_provider_api_key", lambda _: "private-key"
@@ -111,7 +111,7 @@ def test_bedrock_to_codex_sync_clears_aws_state_before_codex_activation(monkeypa
     monkeypatch.setattr("clawrium.core.lifecycle_canonical._open_ssh", lambda _: client)
     monkeypatch.setattr(
         "clawrium.core.providers.storage.get_provider",
-        lambda _: {"type": "openai-codex", "default_model": "gpt-5.1-codex-mini"},
+        lambda _: {"type": "codex-oauth", "default_model": "gpt-5.1-codex-mini"},
     )
     monkeypatch.setattr(
         "clawrium.core.providers.get_provider_api_key",
@@ -157,7 +157,7 @@ def test_bedrock_to_codex_cache_cleanup_failure_prevents_activation(monkeypatch)
     monkeypatch.setattr("clawrium.core.lifecycle_canonical._open_ssh", lambda _: client)
     monkeypatch.setattr(
         "clawrium.core.providers.storage.get_provider",
-        lambda _: {"type": "openai-codex", "default_model": "gpt-5.1-codex-mini"},
+        lambda _: {"type": "codex-oauth", "default_model": "gpt-5.1-codex-mini"},
     )
     monkeypatch.setattr(
         "clawrium.core.lifecycle_canonical._clear_pi_bedrock_aws_caches",
@@ -189,7 +189,7 @@ def test_canonical_pi_sync_stops_before_activation_when_aws_removal_fails(monkey
     monkeypatch.setattr("clawrium.core.lifecycle_canonical._open_ssh", lambda _: client)
     monkeypatch.setattr(
         "clawrium.core.providers.storage.get_provider",
-        lambda _: {"type": "openrouter", "default_model": "openai/gpt-4o"},
+        lambda _: {"type": "openrouter-api-key", "default_model": "openai/gpt-4o"},
     )
     monkeypatch.setattr(
         "clawrium.core.providers.get_provider_api_key", lambda _: "private-key"
@@ -230,7 +230,7 @@ def test_canonical_pi_sync_refuses_remote_ownership_validation_failure(monkeypat
     monkeypatch.setattr("clawrium.core.lifecycle_canonical._open_ssh", lambda _: client)
     monkeypatch.setattr(
         "clawrium.core.providers.storage.get_provider",
-        lambda _: {"type": "openrouter", "default_model": "openai/gpt-4o"},
+        lambda _: {"type": "openrouter-api-key", "default_model": "openai/gpt-4o"},
     )
     monkeypatch.setattr(
         "clawrium.core.providers.get_provider_api_key", lambda _: "private-key"
@@ -372,7 +372,7 @@ def test_canonical_pi_sync_provisions_only_agent_scoped_sso_configuration(
     client = _Client()
     events = []
     provider = {
-        "type": "bedrock", "credential_source": "aws-sso",
+        "type": "bedrock-sso",
         "default_model": "anthropic.claude-3-haiku-20240307-v1:0",
         "aws_profile": "pi-bedrock", "region": "us-east-1",
         "sso_start_url": "https://company.awsapps.com/start", "sso_region": "us-east-1",
@@ -455,7 +455,7 @@ def test_canonical_pi_sync_provisions_only_agent_scoped_sso_configuration(
 def test_canonical_pi_sync_propagates_bedrock_sso_readiness_failure(monkeypatch):
     client = _Client()
     provider = {
-        "type": "bedrock", "credential_source": "aws-sso",
+        "type": "bedrock-sso",
         "default_model": "anthropic.claude-3-haiku-20240307-v1:0",
         "aws_profile": "pi-bedrock", "region": "us-east-1",
         "sso_start_url": "https://company.awsapps.com/start", "sso_region": "us-east-1",

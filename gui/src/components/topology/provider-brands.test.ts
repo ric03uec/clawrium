@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 
+import { AnthropicIcon } from "@/components/icons/anthropic";
+import { AwsIcon } from "@/components/icons/aws";
 import { OpenAiIcon } from "@/components/icons/openai";
+import { OpenRouterIcon } from "@/components/icons/openrouter";
 
 import {
   AMD_BRAND,
@@ -18,19 +21,50 @@ describe("getProviderBrand", () => {
     expect(brand.isLocal).toBe(true);
   });
 
-  it("returns the AWS Bedrock brand for bedrock", () => {
-    const brand = getProviderBrand("bedrock");
-    expect(brand.label).toBe("AWS Bedrock");
-    expect(brand.accentColor).toBe("#FF9900");
+  it.each(["bedrock-sso", "bedrock-access-keys"])(
+    "returns the AWS Bedrock brand for %s",
+    (providerType) => {
+      const brand = getProviderBrand(providerType);
+      expect(brand.label).toBe("AWS Bedrock");
+      expect(brand.Icon).toBe(AwsIcon);
+      expect(brand.accentColor).toBe("#FF9900");
+      expect(brand.isLocal).toBe(false);
+    },
+  );
+
+  it.each([
+    ["anthropic-api-key", "Anthropic", AnthropicIcon],
+    ["claude-code-oauth", "Claude Code", AnthropicIcon],
+    ["claude-code-api-key", "Claude Code", AnthropicIcon],
+    ["openai-api-key", "OpenAI", OpenAiIcon],
+    ["codex-oauth", "OpenAI Codex", OpenAiIcon],
+    ["openrouter-api-key", "OpenRouter", OpenRouterIcon],
+  ])("returns the %s brand", (providerType, label, Icon) => {
+    const brand = getProviderBrand(providerType);
+    expect(brand.label).toBe(label);
+    expect(brand.Icon).toBe(Icon);
     expect(brand.isLocal).toBe(false);
   });
 
-  it("returns the OpenCode brand entry with the OpenAI icon", () => {
-    const brand = getProviderBrand("opencode");
-    expect(brand.label).toBe("OpenCode");
-    expect(brand.Icon).toBe(OpenAiIcon);
-    expect(brand.accentColor).toBe("#0F766E");
+  it("uses the generic fallback for vllm, as litellm did", () => {
+    const brand = getProviderBrand("vllm");
+    expect(brand.label).toBe("vllm");
+    expect(brand.accentColor).toBe("#94A3B8");
     expect(brand.isLocal).toBe(false);
+  });
+
+  it.each([
+    "anthropic",
+    "openai",
+    "openrouter",
+    "bedrock",
+    "vertex",
+    "zai",
+    "opencode",
+    "litellm",
+    "claude-oauth",
+  ])("has no brand entry for removed id %s", (providerType) => {
+    expect(getProviderBrand(providerType).label).toBe(providerType);
   });
 
   it("returns a generic 'Provider' fallback for null providerType", () => {
@@ -78,8 +112,8 @@ describe("AMD_BRAND", () => {
 
 describe("getAcceleratorBadge", () => {
   it("returns null for non-ollama providers", () => {
-    expect(getAcceleratorBadge("openai", "nvidia", "nvidia")).toBeNull();
-    expect(getAcceleratorBadge("bedrock", "amd", null)).toBeNull();
+    expect(getAcceleratorBadge("openai-api-key", "nvidia", "nvidia")).toBeNull();
+    expect(getAcceleratorBadge("bedrock-access-keys", "amd", null)).toBeNull();
   });
 
   it("returns null when providerType is null", () => {
@@ -123,8 +157,8 @@ describe("isNvidiaLocalInference", () => {
   });
 
   it("is false for non-ollama providers even with NVIDIA GPU", () => {
-    expect(isNvidiaLocalInference("bedrock", "nvidia")).toBe(false);
-    expect(isNvidiaLocalInference("openai", "nvidia")).toBe(false);
+    expect(isNvidiaLocalInference("bedrock-access-keys", "nvidia")).toBe(false);
+    expect(isNvidiaLocalInference("openai-api-key", "nvidia")).toBe(false);
   });
 
   it("is false for ollama with non-nvidia GPU", () => {

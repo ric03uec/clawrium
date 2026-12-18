@@ -82,7 +82,7 @@ from clawrium.core.providers.storage import (
     get_provider,
 )
 from clawrium.core.pi import (
-    PI_CODEX_PROVIDER_TYPE,
+    PI_CODEX_RECORD_TYPE,
     PiProvisioningError,
     pi_credential_lock,
     validate_pi_provider,
@@ -231,8 +231,8 @@ def _attach_claude_oauth_provider(
     """
     if provider_record.get("type") != CLAUDE_OAUTH_PROVIDER_TYPE:
         emit_error(
-            "Claude agents require a claude-oauth provider",
-            hint="create a claude-oauth provider and attach it to the agent",
+            "Claude agents require a claude-code-oauth provider",
+            hint="create a claude-code-oauth provider and attach it to the agent",
         )
 
     provider_name = str(provider_record.get("name") or "")
@@ -606,15 +606,15 @@ def attach(
         and agent_type != "claude"
     ):
         emit_error(
-            "claude-oauth providers can only be attached to Claude agents",
+            "claude-code-oauth providers can only be attached to Claude agents",
             hint="select a provider type supported by this agent",
         )
     if (
         provider_record.get("type") == CODEX_OAUTH_PROVIDER_TYPE
-        and agent_type != "codex"
+        and agent_type not in {"codex", "pi"}
     ):
         emit_error(
-            "codex-oauth providers can only be attached to Codex agents",
+            "codex-oauth providers can only be attached to Codex or Pi agents",
             hint="select a provider type supported by this agent",
         )
     if agent_type in {"claude", "codex"}:
@@ -879,7 +879,7 @@ def _clear_pi_codex_auth_recovery_after_login(
             return False
         if _get_attachments(host, agent_key, "pi") != [provider_name]:
             return False
-        if _safe_get_provider(provider_name).get("type") != PI_CODEX_PROVIDER_TYPE:
+        if _safe_get_provider(provider_name).get("type") != PI_CODEX_RECORD_TYPE:
             return False
         if claw.get("pi_codex_auth_recovery") is not True:
             return True
@@ -920,8 +920,8 @@ def _login_pi_codex_locked(*, safe_name: str, safe_agent: str) -> None:
     """Run the complete native-login transaction while its Pi lock is held."""
     record = _safe_get_provider(safe_name)
     host, _unused, claw = safe_resolve_agent(safe_agent)
-    if _agent_type(claw) != "pi" or record.get("type") != PI_CODEX_PROVIDER_TYPE:
-        emit_error("Pi native login is available only for an attached openai-codex provider")
+    if _agent_type(claw) != "pi" or record.get("type") != PI_CODEX_RECORD_TYPE:
+        emit_error("Pi native login is available only for an attached codex-oauth provider")
     agent_key = resolve_agent_key(host, safe_agent)
     if safe_name not in _get_attachments(host, agent_key, "pi"):
         emit_error(f"provider {safe_name!r} is not attached to agent {safe_agent!r}")
@@ -1099,7 +1099,7 @@ def detach(
             if not remaining:
                 try:
                     detached = _safe_get_provider(name)
-                    if detached.get("type") == PI_CODEX_PROVIDER_TYPE:
+                    if detached.get("type") == PI_CODEX_RECORD_TYPE:
                         revoke_pi_codex(agent_name=agent, host=host)
                     else:
                         revoke_pi_openrouter(agent_name=agent, host=host)

@@ -58,47 +58,56 @@ __all__ = [
 ]
 
 
-# Provider types whose API key is stored as a single bearer secret in
-# secrets.json. Each one MUST also appear in the per-renderer support
-# table below so a successful `build_render_inputs` cannot hand the
-# renderer a provider it does not know how to emit. The renderers
-# enforce this with explicit raises.
-#
-# `vertex` is intentionally absent: GCP service-account auth uses a
-# filesystem path (`GOOGLE_APPLICATION_CREDENTIALS=/path/to.json`),
-# not a bearer string. Conflating the two would silently produce a
-# broken on-host config. Vertex support belongs in a follow-up that
-# extends the schema with a credential-kind field.
-_BEARER_API_KEY_TYPES = frozenset({"openrouter", "anthropic", "openai", "zai", "opencode", "opencode-go"})
+# Provider families whose API key is stored as a single bearer secret in
+# secrets.json. Renderers and templates branch on the family
+# (`provider_family(type)`), never on the registry id, so e.g. both Bedrock
+# registry ids render the same way.
+_BEARER_API_KEY_TYPES = frozenset({"openrouter", "anthropic", "openai"})
 _LOCAL_ENDPOINT_TYPES = frozenset({"ollama"})
-# Providers that require BOTH a free-form endpoint AND a bearer API key.
-# LiteLLM is the canonical case: an OpenAI-compatible proxy whose URL is
-# operator-supplied (like ollama) and whose master key is required for
-# every /v1 call (like openrouter/openai). Keeping these distinct from
-# `_BEARER_API_KEY_TYPES` lets `build_render_inputs` raise on both a
-# missing key and a missing endpoint with a single targeted message.
-_BEARER_API_KEY_WITH_ENDPOINT_TYPES = frozenset({"litellm"})
-# Providers that use device-code or out-of-band auth — no API key or
+# Families that require BOTH a free-form endpoint AND a bearer API key.
+# vllm is the canonical case: an OpenAI-compatible server (vLLM itself or a
+# LiteLLM proxy) whose URL is operator-supplied (like ollama) and whose key
+# is required for every /v1 call (like openrouter/openai). Keeping these
+# distinct from `_BEARER_API_KEY_TYPES` lets `build_render_inputs` raise on
+# both a missing key and a missing endpoint with a single targeted message.
+_BEARER_API_KEY_WITH_ENDPOINT_TYPES = frozenset({"vllm"})
+# Families that use device-code or out-of-band auth — no API key or
 # endpoint is stored in clawctl's secrets/providers stores. The agent
 # daemon handles credential acquisition itself (e.g. `codex login` on
 # the host). `build_render_inputs` passes these through without a
 # credential-fetch, and the per-agent template emits only a comment.
 _DEVICE_AUTH_TYPES = frozenset({"codex"})
 
-# Per-agent-type supported provider sets. `build_render_inputs` checks
-# this so a hermes agent attached to a zai-only provider fails up-front
-# instead of crashing later inside `render_hermes`. The membership
-# matches the renderer dispatch tables further below.
+# Per-agent-type supported provider registry ids. `build_render_inputs`
+# checks this so an agent attached to a provider its renderer cannot emit
+# fails up-front instead of crashing later inside the renderer. Bedrock is
+# rendered from static AWS keys only (Pi's SSO path does not render here).
 _AGENT_TYPE_PROVIDER_SUPPORT: dict[str, frozenset[str]] = {
-    "ethos": frozenset({"openrouter", "anthropic", "openai", "codex"}),
+    "ethos": frozenset(
+        {"openrouter-api-key", "anthropic-api-key", "openai-api-key", "codex-oauth"}
+    ),
     "hermes": frozenset(
-        {"openrouter", "anthropic", "openai", "bedrock", "ollama", "litellm", "opencode", "opencode-go"}
+        {
+            "openrouter-api-key",
+            "anthropic-api-key",
+            "openai-api-key",
+            "bedrock-access-keys",
+            "ollama",
+            "vllm",
+        }
     ),
     "zeroclaw": frozenset(
-        {"openrouter", "anthropic", "openai", "ollama", "litellm", "opencode", "opencode-go"}
+        {"openrouter-api-key", "anthropic-api-key", "openai-api-key", "ollama", "vllm"}
     ),
     "openclaw": frozenset(
-        {"openrouter", "anthropic", "openai", "bedrock", "ollama", "zai", "litellm", "opencode", "opencode-go"}
+        {
+            "openrouter-api-key",
+            "anthropic-api-key",
+            "openai-api-key",
+            "bedrock-access-keys",
+            "ollama",
+            "vllm",
+        }
     ),
 }
 
@@ -148,7 +157,7 @@ class ProviderInputs:
     api_key: str = field(default="", repr=False)
     aws_access_key: str = field(default="", repr=False)
     aws_secret_key: str = field(default="", repr=False)
-    # Optional model-shape overrides used by the litellm branch of
+    # Optional model-shape overrides used by the vllm branch of
     # `_render_openclaw_json` (#723 ATX W2). Operator-supplied via
     # provider record (`context_window` / `max_tokens` fields in
     # providers.json). 0 means "renderer picks default". LiteLLM proxies
@@ -166,11 +175,11 @@ class AttachedProviderInputs:
     Carries the per-attachment role + model so the canonical template can
     iterate a uniform list across primary and auxiliary slots.
 
-    `api_key` and `base_url` are populated for `litellm` aux attachments
-    (every litellm proxy can have a distinct URL + key, so per-type
+    `api_key` and `base_url` are populated for `vllm` aux attachments
+    (every vllm proxy can have a distinct URL + key, so per-type
     dedup as used for openrouter/anthropic/openai/zai doesn't fit).
     Both stay empty for every other type — the template branches on
-    `entry.type` and only reads them in the litellm branch.
+    `entry.type` and only reads them in the vllm branch.
     """
 
     name: str
@@ -182,12 +191,12 @@ class AttachedProviderInputs:
     # See ProviderInputs.api_key — same repr-leak rationale.
     api_key: str = field(default="", repr=False)
     base_url: str = ""
-    # Optional context-window override for litellm aux attachments
+    # Optional context-window override for vllm aux attachments
     # (#831). Mirrors `ProviderInputs.context_window` semantics: 0
     # means "renderer omits the key entirely" (the hermes template
     # only emits `context_length:` when this is truthy). Stays 0 for
-    # every non-litellm aux type — the template only reads it inside
-    # the `entry.type == 'litellm'` branch of the aux loop.
+    # every non-vllm aux type — the template only reads it inside
+    # the `entry.type == 'vllm'` branch of the aux loop.
     context_window: int = 0
 
 
@@ -634,6 +643,9 @@ def build_render_inputs(agent_name: str) -> RenderInputs:
         get_provider,
         get_provider_api_key,
         get_provider_aws_credentials,
+        is_legacy_provider_type,
+        legacy_provider_message,
+        provider_family,
     )
 
     resolved = get_agent_by_name(agent_name)
@@ -682,22 +694,26 @@ def build_render_inputs(agent_name: str) -> RenderInputs:
             f"is not registered in providers.json"
         )
     raw_type = provider_record.get("type")
-    provider_type = (raw_type or "").strip() if isinstance(raw_type, str) else ""
-    if not provider_type:
+    registry_type = (raw_type or "").strip() if isinstance(raw_type, str) else ""
+    if not registry_type:
         raise AgentConfigError(
             f"provider {primary_name!r} has no type field"
         )
+    if is_legacy_provider_type(registry_type):
+        raise AgentConfigError(legacy_provider_message(provider_record))
 
     # Per-agent-type provider compatibility gate. Catches misconfigurations
     # like a hermes agent attached to a zai provider (which only openclaw
     # renders) BEFORE the renderer fails with a less-actionable message.
     supported = _AGENT_TYPE_PROVIDER_SUPPORT.get(agent_type, frozenset())
-    if provider_type not in supported:
+    if registry_type not in supported:
         raise AgentConfigError(
             f"agent {agent_name!r} (type {agent_type}) does not support "
-            f"provider type {provider_type!r}. "
+            f"provider type {registry_type!r}. "
             f"Supported types for {agent_type}: {sorted(supported)}"
         )
+    # Everything below branches on the family, not the registry id.
+    provider_type = provider_family(registry_type)
 
     api_key = ""
     aws_access_key = ""
@@ -722,7 +738,7 @@ def build_render_inputs(agent_name: str) -> RenderInputs:
             )
         api_key = key
     elif provider_type in _BEARER_API_KEY_WITH_ENDPOINT_TYPES:
-        # litellm: free-form proxy URL + bearer master key. Both are
+        # vllm: free-form server URL + bearer key. Both are
         # required; neither has a sensible default.
         if not provider_record.get("endpoint"):
             raise AgentConfigError(
@@ -770,7 +786,7 @@ def build_render_inputs(agent_name: str) -> RenderInputs:
         aws_access_key=aws_access_key,
         aws_secret_key=aws_secret_key,
         # Optional model-shape overrides (#723 ATX W2). Surfaced through
-        # ProviderInputs so `_render_openclaw_json`'s litellm branch can
+        # ProviderInputs so `_render_openclaw_json`'s vllm branch can
         # honor them (writes `contextWindow` / `maxTokens` on the
         # `models.providers.<name>.models[]` entry).
         context_window=int(provider_record.get("context_window") or 0),
@@ -974,12 +990,15 @@ def build_render_inputs(agent_name: str) -> RenderInputs:
                 if isinstance(entry_type_raw, str)
                 else ""
             )
+            if is_legacy_provider_type(entry_type):
+                raise AgentConfigError(legacy_provider_message(entry_record))
             if entry_type not in supported:
                 raise AgentConfigError(
                     f"agent {agent_name!r} (type {agent_type}) does not "
                     f"support provider type {entry_type!r} (attachment "
                     f"{entry_name!r}). Supported: {sorted(supported)}"
                 )
+            entry_type = provider_family(entry_type)
             entry_role = entry.get("role") or ""
             entry_model = (
                 entry.get("model")
@@ -1040,8 +1059,8 @@ def build_render_inputs(agent_name: str) -> RenderInputs:
                     )
                 api_keys[entry_type] = key
             elif entry_type in _BEARER_API_KEY_WITH_ENDPOINT_TYPES:
-                # litellm aux: per-attachment URL AND per-attachment key.
-                # Two litellm providers attached at different roles can
+                # vllm aux: per-attachment URL AND per-attachment key.
+                # Two vllm providers attached at different roles can
                 # point at different proxies, so dedup-by-type would lose
                 # information. The per-attachment api_key rides on
                 # `AttachedProviderInputs.api_key` and is emitted as
@@ -1079,15 +1098,15 @@ def build_render_inputs(agent_name: str) -> RenderInputs:
                     f"no credential fetch wired in build_render_inputs"
                 )
             # #831: pull the operator-set context_window override off
-            # the providers.json record for litellm aux slots. Mirrors
+            # the providers.json record for vllm aux slots. Mirrors
             # the same field that ProviderInputs.context_window reads
             # for the primary slot — single source of truth on the
-            # provider record. Stays 0 for every non-litellm type;
-            # the hermes template only reads it inside the litellm
+            # provider record. Stays 0 for every non-vllm type;
+            # the hermes template only reads it inside the vllm
             # branch of the aux loop.
             entry_context_window = (
                 int(entry_record.get("context_window") or 0)
-                if entry_type == "litellm"
+                if entry_type == "vllm"
                 else 0
             )
             attached.append(
@@ -1244,7 +1263,7 @@ _SLACK_MCP_SLUG = "slack"
 
 
 _HERMES_SUPPORTED_PROVIDERS = frozenset(
-    {"openrouter", "anthropic", "openai", "bedrock", "ollama", "litellm", "opencode", "opencode-go"}
+    {"openrouter", "anthropic", "openai", "bedrock", "ollama", "vllm"}
 )
 _HERMES_SUPPORTED_INTEGRATIONS = frozenset(
     {
@@ -1496,26 +1515,17 @@ def render_hermes(
             endpoint = endpoint + "/v1"
         ollama_base_url = endpoint
 
-    # LiteLLM uses the same hermes `provider: "custom"` render shape as
-    # ollama (OpenAI-compatible /v1 endpoint) but additionally carries a
-    # bearer API key. The base_url normalization is identical: ensure the
-    # trailing `/v1` so the daemon hits `/v1/chat/completions`.
-    litellm_base_url = ""
-    if ptype == "litellm":
+    # vllm (vLLM or a LiteLLM proxy) uses the same hermes
+    # `provider: "custom"` render shape as ollama (OpenAI-compatible /v1
+    # endpoint) but additionally carries a bearer API key. The base_url
+    # normalization is identical: ensure the trailing `/v1` so the daemon
+    # hits `/v1/chat/completions`.
+    vllm_base_url = ""
+    if ptype == "vllm":
         endpoint = inputs.provider.endpoint.rstrip("/")
         if not endpoint.endswith("/v1"):
             endpoint = endpoint + "/v1"
-        litellm_base_url = endpoint
-
-    # OpenCode (Zen / Go) is an OpenAI-compatible hosted gateway. The
-    # default endpoint already ends in `/v1`; normalize defensively so a
-    # user-supplied override still works.
-    opencode_base_url = ""
-    if ptype in ("opencode", "opencode-go"):
-        endpoint = inputs.provider.endpoint.rstrip("/")
-        if not endpoint.endswith("/v1"):
-            endpoint = endpoint + "/v1"
-        opencode_base_url = endpoint
+        vllm_base_url = endpoint
 
     # Issue #621: hermes multi-provider context. When the caller built
     # `RenderInputs` via `build_render_inputs`, `inputs.hermes` carries
@@ -1561,8 +1571,7 @@ def render_hermes(
         provider=inputs.provider,
         aux_attachments=aux_attachments,
         ollama_base_url=ollama_base_url,
-        litellm_base_url=litellm_base_url,
-        opencode_base_url=opencode_base_url,
+        vllm_base_url=vllm_base_url,
         atlassian_integrations=atlassian_views,
         mcp_atlassian_version=_HERMES_MCP_ATLASSIAN_VERSION,
         slack_integrations=slack_views,
@@ -1625,8 +1634,10 @@ def _render_hermes_template(template_name: str, **context) -> str:
 
 # Zeroclaw provider section table. Each entry: (kind_string,)
 _ZEROCLAW_PROVIDER_KINDS = frozenset(
-    {"anthropic", "openai", "ollama", "openrouter", "litellm", "opencode", "opencode-go"}
+    {"anthropic", "openai", "ollama", "openrouter", "vllm"}
 )
+# Provider kind names zeroclaw itself uses where they differ from the family.
+_ZEROCLAW_KIND_FOR_FAMILY = {"vllm": "litellm"}
 _ZEROCLAW_SUPPORTED_INTEGRATIONS = frozenset(
     {"github", "git", "brave", "slack-user", "slack-cookie"}
 )
@@ -1697,17 +1708,22 @@ def render_zeroclaw(
 
     # --- normalize provider endpoint for OpenAI-compatible gateways ------
     # zeroclaw's config.toml uses the endpoint verbatim as base_url. For
-    # opencode/opencode-go and litellm, ensure the trailing `/v1` is
+    # vllm, ensure the trailing `/v1` is
     # present so the daemon hits the correct OpenAI-compatible path.
     # ollama is intentionally excluded — its native chat API lives at the
     # bare base_url (no `/v1` suffix); the daemon appends `/api/chat`
     # itself.
     provider = inputs.provider
-    if provider.type in ("opencode", "opencode-go", "litellm"):
+    if provider.type == "vllm":
         endpoint = provider.endpoint.rstrip("/")
         if endpoint and not endpoint.endswith("/v1"):
             endpoint = endpoint + "/v1"
-        provider = replace(provider, endpoint=endpoint)
+        # The template writes the type as zeroclaw's own provider kind
+        # (`[providers.models.<kind>.<alias>]`); zeroclaw calls the
+        # OpenAI-compatible kind "litellm".
+        provider = replace(
+            provider, endpoint=endpoint, type=_ZEROCLAW_KIND_FOR_FAMILY["vllm"]
+        )
 
     # --- slack MCP subprocess views (#836) --------------------------------
     # Mirrors render_openclaw's slack view builder (render.py:1690). Every
@@ -1991,14 +2007,9 @@ def _render_zeroclaw_config_template(
     )
 
 
-# Openclaw provider env-var table. `vertex` is intentionally absent:
-# `GOOGLE_APPLICATION_CREDENTIALS` is a path to an ADC JSON file, not a
-# bearer string. Emitting `inputs.provider.api_key` into it would
-# silently produce a broken config — GCP client libs reject token
-# strings. Vertex support belongs in a follow-up that extends the
-# credential schema with a credential-kind field (path vs bearer).
+# Openclaw provider families.
 _OPENCLAW_SUPPORTED_PROVIDERS = frozenset(
-    {"openrouter", "anthropic", "openai", "bedrock", "ollama", "zai", "litellm", "opencode", "opencode-go"}
+    {"openrouter", "anthropic", "openai", "bedrock", "ollama", "vllm"}
 )
 # #1076: channels (discord, slack) are first-class integration types
 # supported only on openclaw. The attach-time gate in
@@ -2049,7 +2060,7 @@ def render_openclaw(
       - `channels.discord.guilds`    (nested reshape from allowed_guilds + allowed_channels)
       - `gateway.port` + `gateway.bind`
       - `agents.defaults.model.primary` (from inputs.provider.default_model + type prefix)
-      - `models.providers.<provider-name>` — litellm only (#723); writes a
+      - `models.providers.<provider-name>` — vllm only (#723); writes a
         custom OpenAI-compatible provider block so openclaw routes via the
         operator-supplied proxy (LiteLLM, vLLM, etc.).
       - `mcp.servers.<slug>` — one entry per attached `slack-user` /
@@ -2100,7 +2111,7 @@ def render_openclaw(
 
     # --- Build prefixed model id (used by both env + openclaw.json) -------
     # R1 (#756 ATX iter-2 W1): validate the RAW default_model BEFORE
-    # prefixing. For litellm, `model_id` becomes `"<provider-name>/"` after
+    # prefixing. For vllm, `model_id` becomes `"<provider-name>/"` after
     # prefixing an empty default_model, which is truthy and would bypass the
     # belt-and-suspenders guard in `_render_openclaw_json`. Whitespace-only
     # default_model has the same problem for every provider type (`not "   "`
@@ -2111,9 +2122,9 @@ def render_openclaw(
             f"or whitespace-only default_model"
         )
     model_id = inputs.provider.default_model
-    if ptype == "litellm":
-        # The litellm prefix is the clawctl provider name, not a static
-        # type-keyed string — every litellm proxy is its own custom
+    if ptype == "vllm":
+        # The vllm prefix is the clawctl provider name, not a static
+        # type-keyed string — every vllm server is its own custom
         # provider in `models.providers.<name>`, so the daemon picks the
         # right block via `<provider-name>/<model>`.
         prefix = f"{inputs.provider.name}/"
@@ -2366,14 +2377,14 @@ def _render_openclaw_json(
 
     Managed paths (listed in the order they are written below):
       1. `agents.defaults.model.primary` (when `provider` is not None)
-      2. `models.providers.<provider-name>` — litellm only (#723); a custom
+      2. `models.providers.<provider-name>` — vllm only (#723); a custom
          OpenAI-compatible provider block matching upstream openclaw's
          `models.providers` schema (see
          `docs.openclaw.ai/gateway/config-tools#custom-providers-and-base-urls`).
          The block sets `api: "openai-completions"`, `baseUrl` from the
          provider's `endpoint` (`/v1` appended if missing), `apiKey` from
          the provider's bearer, and one `models[]` entry built from
-         `default_model`. Non-litellm provider types do NOT write this
+         `default_model`. Non-vllm provider types do NOT write this
          path — for them, model selection flows through `OPENCLAW_DEFAULT_MODEL`
          in `.openclaw/env` only.
       3. `gateway.port`
@@ -2423,8 +2434,8 @@ def _render_openclaw_json(
         model = defaults.setdefault("model", {})
         model["primary"] = provider_default_model
 
-    # 2. models.providers.<provider-name> — litellm only.
-    if provider is not None and provider.type == "litellm":
+    # 2. models.providers.<provider-name> — vllm only.
+    if provider is not None and provider.type == "vllm":
         # W3 (#723 ATX): the provider name is used both as a JSON key in
         # `models.providers.<name>` AND as a routing prefix in
         # `<name>/<model>`. A name containing `/`, whitespace, control
@@ -2440,13 +2451,13 @@ def _render_openclaw_json(
         ]
         if bad_chars:
             raise AgentConfigError(
-                f"render_openclaw: litellm provider name "
+                f"render_openclaw: vllm provider name "
                 f"{provider.name!r} must not contain '/', '\\\\', "
                 f"whitespace, or control characters "
                 f"(used as a routing prefix in "
                 f"agents.defaults.model.primary). "
                 f"Recreate with `clawctl provider registry create "
-                f"<safe-name> --type litellm`."
+                f"<safe-name> --type vllm`."
             )
         # W1 + W4 (#723 ATX): normalization first, guard second. The
         # iter-2 fix added `.strip()` here to defend against newlines
@@ -2462,7 +2473,7 @@ def _render_openclaw_json(
         base_url = provider.endpoint.strip().rstrip("/")
         if not base_url:
             raise AgentConfigError(
-                f"render_openclaw: litellm provider {provider.name!r} "
+                f"render_openclaw: vllm provider {provider.name!r} "
                 f"requires a non-empty endpoint "
                 f"(got {provider.endpoint!r})"
             )
@@ -2664,7 +2675,12 @@ def render_ethos(inputs: RenderInputs) -> RenderedFiles:
     """
     _validate_agent_name(inputs.agent_name)
     ptype = inputs.provider.type
-    _supported = _AGENT_TYPE_PROVIDER_SUPPORT.get("ethos", frozenset())
+    # inputs.provider.type is the family; the support table holds registry ids.
+    from clawrium.core.providers.storage import provider_family
+
+    _supported = sorted(
+        {provider_family(t) for t in _AGENT_TYPE_PROVIDER_SUPPORT["ethos"]}
+    )
     if ptype not in _supported:
         raise AgentConfigError(
             f"render_ethos does not support provider type {ptype!r}. "

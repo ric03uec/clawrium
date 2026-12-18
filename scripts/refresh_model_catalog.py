@@ -29,9 +29,12 @@ PROVIDER_MAP = {
     "anthropic": "anthropic",
     "openrouter": "openrouter",
     "amazon-bedrock": "bedrock",
-    "google-vertex": "vertex",
-    "zhipuai": "zai",
 }
+# Buckets are keyed by provider family, so every provider type of a family
+# (e.g. bedrock-sso and bedrock-access-keys) shares one model list. These
+# families have no models.dev source and keep an empty bucket.
+UNSOURCED_FAMILIES = ("ollama", "vllm", "claude-code")
+KEPT_BUCKETS = frozenset(PROVIDER_MAP.values()) | frozenset(UNSOURCED_FAMILIES)
 
 
 def fetch_models_dev() -> dict:
@@ -123,7 +126,11 @@ def transform_catalog(data: dict, existing_catalog: dict) -> dict:
     catalog = {
         "version": "1.0.0",
         "source": "https://models.dev",
-        "providers": dict(existing_catalog["providers"]),
+        "providers": {
+            name: bucket
+            for name, bucket in existing_catalog["providers"].items()
+            if name in KEPT_BUCKETS
+        },
     }
 
     for source_id, target_id in PROVIDER_MAP.items():
@@ -146,23 +153,8 @@ def transform_catalog(data: dict, existing_catalog: dict) -> dict:
         catalog["providers"][target_id] = {"models": transformed_models}
         print(f"  {target_id}: {len(transformed_models)} models")
 
-    # LiteLLM discovers models dynamically and had no bundled bucket.
-    catalog["providers"].setdefault("litellm", {"models": []})
-    # Keep legacy buckets during the staged provider-type transition.
-    for target, source in {
-        "openai-api-key": "openai",
-        "anthropic-api-key": "anthropic",
-        "openrouter-api-key": "openrouter",
-        "vllm": "litellm",
-        "claude-code-oauth": "claude-oauth",
-        "claude-code-api-key": "claude-oauth",
-    }.items():
-        if source not in catalog["providers"]:
-            # Omit the alias so lookups fail loudly instead of returning [].
-            print(f"Warning: skipping '{target}': source bucket '{source}' is missing")
-            catalog["providers"].pop(target, None)
-            continue
-        catalog["providers"][target] = catalog["providers"][source]
+    for family in UNSOURCED_FAMILIES:
+        catalog["providers"].setdefault(family, {"models": []})
 
     return catalog
 

@@ -49,7 +49,7 @@ def _create_claude_oauth_provider() -> None:
             "create",
             "local-claude-oauth",
             "--type",
-            "claude-oauth",
+            "claude-code-oauth",
         ],
     )
     assert result.exit_code == 0, result.output
@@ -295,7 +295,7 @@ def test_claude_rejects_non_oauth_provider_without_invoking_reader(
             "create",
             "ordinary-anthropic",
             "--type",
-            "anthropic",
+            "anthropic-api-key",
             "--api-key",
             api_value,
         ],
@@ -323,6 +323,39 @@ def test_claude_rejects_non_oauth_provider_without_invoking_reader(
     )
 
     assert result.exit_code != 0
-    assert "require a claude-oauth provider" in result.output
+    assert "require a claude-code-oauth provider" in result.output
     assert api_value not in result.output
     assert get_instance_secrets(_instance_key()) == {}
+
+
+def test_claude_code_oauth_provider_cannot_attach_to_non_claude_agent(
+    fleet_dir, stdin_not_tty, monkeypatch
+) -> None:
+    hosts_path = fleet_dir / "hosts.json"
+    hosts = json.loads(hosts_path.read_text())
+    hosts[0]["agents"]["codex-cli"] = {
+        "type": "codex",
+        "agent_name": "codex-cli",
+        "version": "0.1.0",
+        "status": "installed",
+        "installed_at": "2026-10-03T00:00:00+00:00",
+        "config": {},
+    }
+    hosts_path.write_text(json.dumps(hosts, indent=2))
+    _create_claude_oauth_provider()
+
+    def unexpected_reader() -> str:
+        raise AssertionError("a non-Claude agent must fail before credential import")
+
+    monkeypatch.setattr(
+        claude_credentials, "read_local_claude_oauth_document", unexpected_reader
+    )
+    result = runner.invoke(
+        app,
+        ["agent", "provider", "attach", "local-claude-oauth", "--agent", "codex-cli"],
+    )
+
+    assert result.exit_code != 0
+    assert "can only be attached to Claude agents" in result.output
+    hosts = json.loads(hosts_path.read_text())
+    assert "providers" not in hosts[0]["agents"]["codex-cli"]

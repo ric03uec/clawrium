@@ -23,7 +23,7 @@ from clawrium.cli import app
 runner = CliRunner()
 
 
-def _create_provider(name: str, ptype: str = "anthropic") -> None:
+def _create_provider(name: str, ptype: str = "anthropic-api-key") -> None:
     result = runner.invoke(
         app,
         [
@@ -73,7 +73,7 @@ def test_hermes_attach_primary_succeeds(hermes_fleet_dir, stdin_not_tty) -> None
 
 def test_hermes_attach_aux_after_primary(hermes_fleet_dir, stdin_not_tty) -> None:
     _create_provider("anth")
-    _create_provider("openrt", ptype="openrouter")
+    _create_provider("openrt", ptype="openrouter-api-key")
     setup = runner.invoke(
         app,
         [
@@ -133,7 +133,7 @@ def test_hermes_attach_invalid_role(hermes_fleet_dir, stdin_not_tty) -> None:
 
 def test_hermes_attach_duplicate_primary_rejected(hermes_fleet_dir, stdin_not_tty) -> None:
     _create_provider("anth")
-    _create_provider("openrt", ptype="openrouter")
+    _create_provider("openrt", ptype="openrouter-api-key")
     setup = runner.invoke(
         app,
         [
@@ -265,7 +265,7 @@ def test_hermes_detach_primary_blocked_when_aux_present(
     hermes_fleet_dir, stdin_not_tty
 ) -> None:
     _create_provider("anth")
-    _create_provider("openrt", ptype="openrouter")
+    _create_provider("openrt", ptype="openrouter-api-key")
     p_setup = runner.invoke(
         app,
         [
@@ -330,7 +330,7 @@ def test_hermes_detach_primary_succeeds_when_alone(
 
 def test_hermes_detach_aux_then_primary(hermes_fleet_dir, stdin_not_tty) -> None:
     _create_provider("anth")
-    _create_provider("openrt", ptype="openrouter")
+    _create_provider("openrt", ptype="openrouter-api-key")
     for args in (
         ["anth", "--role", "primary"],
         ["openrt", "--role", "vision"],
@@ -390,7 +390,7 @@ def test_non_hermes_singleton_invariant_preserved(
     import pytest
 
     _create_provider("anth")
-    _create_provider("openrt", ptype="openrouter")
+    _create_provider("openrt", ptype="openrouter-api-key")
     first = runner.invoke(
         app,
         ["agent", "provider", "attach", "anth", "--agent", "wise-hypatia"],
@@ -443,7 +443,7 @@ def test_hermes_attach_duplicate_aux_slot_rejected(
     so the UX is testable independent of the CLI guard.
     """
     _create_provider("anth")
-    _create_provider("openrt", ptype="openrouter")
+    _create_provider("openrt", ptype="openrouter-api-key")
     primary = runner.invoke(
         app,
         [
@@ -473,7 +473,7 @@ def test_hermes_attach_duplicate_aux_slot_rejected(
     )
     assert aux_a.exit_code == 0, aux_a.output
     # Reuse the same vision slot with a third provider.
-    _create_provider("oai", ptype="openai")
+    _create_provider("oai", ptype="openai-api-key")
     result = runner.invoke(
         app,
         [

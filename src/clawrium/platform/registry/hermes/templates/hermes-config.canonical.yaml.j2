@@ -16,12 +16,12 @@ model:
 auxiliary:
 {% for entry in aux_attachments %}
   {{ entry.role }}:
-{% if entry.type == 'litellm' %}
+{% if entry.type == 'vllm' %}
     provider: "custom"
     base_url: {{ entry.base_url | yq }}
     api_key: {{ entry.api_key | yq }}
     model: {{ entry.model | yq }}
-{# #831 B1: litellm aux context_length — see anthropic branch below. #}
+{# #831 B1: vllm aux context_length — see anthropic branch below. #}
 {% if entry.context_window %}
     context_length: {{ entry.context_window }}
 {% endif %}
@@ -43,15 +43,15 @@ model:
 auxiliary:
 {% for entry in aux_attachments %}
   {{ entry.role }}:
-{% if entry.type == 'litellm' %}
+{% if entry.type == 'vllm' %}
     provider: "custom"
     base_url: {{ entry.base_url | yq }}
     api_key: {{ entry.api_key | yq }}
     model: {{ entry.model | yq }}
 {# #831: bare int is valid YAML — emit context_length unquoted so the
    daemon parses it as a number, not a string. Mirrors the primary
-   litellm branch below. Must be emitted in every primary-type aux
-   sub-branch (B1) so litellm aux slots fronting large-context models
+   vllm branch below. Must be emitted in every primary-type aux
+   sub-branch (B1) so vllm aux slots fronting large-context models
    pin the right window regardless of primary type. #}
 {% if entry.context_window %}
     context_length: {{ entry.context_window }}
@@ -74,12 +74,12 @@ model:
 auxiliary:
 {% for entry in aux_attachments %}
   {{ entry.role }}:
-{% if entry.type == 'litellm' %}
+{% if entry.type == 'vllm' %}
     provider: "custom"
     base_url: {{ entry.base_url | yq }}
     api_key: {{ entry.api_key | yq }}
     model: {{ entry.model | yq }}
-{# #831 B1: litellm aux context_length — see anthropic branch above. #}
+{# #831 B1: vllm aux context_length — see anthropic branch above. #}
 {% if entry.context_window %}
     context_length: {{ entry.context_window }}
 {% endif %}
@@ -104,12 +104,12 @@ bedrock:
 auxiliary:
 {% for entry in aux_attachments %}
   {{ entry.role }}:
-{% if entry.type == 'litellm' %}
+{% if entry.type == 'vllm' %}
     provider: "custom"
     base_url: {{ entry.base_url | yq }}
     api_key: {{ entry.api_key | yq }}
     model: {{ entry.model | yq }}
-{# #831 B1: litellm aux context_length — see anthropic branch above. #}
+{# #831 B1: vllm aux context_length — see anthropic branch above. #}
 {% if entry.context_window %}
     context_length: {{ entry.context_window }}
 {% endif %}
@@ -138,12 +138,12 @@ model:
 auxiliary:
 {% for entry in aux_attachments %}
   {{ entry.role }}:
-{% if entry.type == 'litellm' %}
+{% if entry.type == 'vllm' %}
     provider: "custom"
     base_url: {{ entry.base_url | yq }}
     api_key: {{ entry.api_key | yq }}
     model: {{ entry.model | yq }}
-{# #831 B1: litellm aux context_length — see anthropic branch above. #}
+{# #831 B1: vllm aux context_length — see anthropic branch above. #}
 {% if entry.context_window %}
     context_length: {{ entry.context_window }}
 {% endif %}
@@ -153,8 +153,8 @@ auxiliary:
 {% endif %}
 {% endfor %}
 {% endif %}
-{% elif provider.type == 'litellm' %}
-{# LiteLLM: OpenAI-compatible proxy. Same `provider: "custom"` shape as
+{% elif provider.type == 'vllm' %}
+{# vllm (vLLM or a LiteLLM proxy): OpenAI-compatible server. Same `provider: "custom"` shape as
    the ollama bypass plus an inline `api_key:` field — hermes' custom
    provider reads the bearer from the YAML, NOT from `<NAME>_API_KEY=`
    in `.env` (verified against the upstream docs:
@@ -172,7 +172,7 @@ auxiliary:
    number. Mirrored inside the aux loop below. #}
 model:
   provider: "custom"
-  base_url: {{ litellm_base_url | yq }}
+  base_url: {{ vllm_base_url | yq }}
   api_key: {{ provider.api_key | yq }}
   default: {{ provider.default_model | yq }}
 {% if provider.context_window %}
@@ -182,7 +182,7 @@ model:
 auxiliary:
 {% for entry in aux_attachments %}
   {{ entry.role }}:
-{% if entry.type == 'litellm' %}
+{% if entry.type == 'vllm' %}
     provider: "custom"
     base_url: {{ entry.base_url | yq }}
     api_key: {{ entry.api_key | yq }}
@@ -195,38 +195,6 @@ auxiliary:
     model: {{ entry.model | yq }}
 {% endif %}
 {% endfor %}
-{% endif %}
-{% elif provider.type == 'opencode' or provider.type == 'opencode-go' %}
-{# OpenCode (Zen / Go): OpenAI-compatible hosted gateway. Hermes' custom
-   provider reads the bearer inline in `model.api_key:` and the non-default
-   base_url in `model.base_url:`. No env var is emitted for the key. #}
-model:
-  provider: "custom"
-  base_url: {{ opencode_base_url | yq }}
-  api_key: {{ provider.api_key | yq }}
-  default: {{ provider.default_model | yq }}
-{% if aux_attachments %}
-auxiliary:
-{% for entry in aux_attachments %}
-  {{ entry.role }}:
-{% if entry.type == 'litellm' %}
-    provider: "custom"
-    base_url: {{ entry.base_url | yq }}
-    api_key: {{ entry.api_key | yq }}
-    model: {{ entry.model | yq }}
-{# #831 B1: litellm aux context_length — see anthropic branch above. #}
-{% if entry.context_window %}
-    context_length: {{ entry.context_window }}
-{% endif %}
-{% else %}
-    provider: "{{ entry.type }}"
-    model: {{ entry.model | yq }}
-{% endif %}
-{% endfor %}
-{% else %}
-auxiliary:
-  title_generation:
-    model: "openai/gpt-5-nano"
 {% endif %}
 {% endif %}
 {% if atlassian_integrations or slack_integrations %}

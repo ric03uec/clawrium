@@ -18,7 +18,7 @@ const providers: Provider[] = [
   },
   {
     name: "aws-prod",
-    type: "bedrock",
+    type: "bedrock-access-keys",
     endpoint: null,
     default_model: "anthropic.claude-sonnet-4-6",
     available_models: null,
@@ -112,5 +112,38 @@ describe("ProvidersTable", () => {
     expect(onRemove).toHaveBeenCalledTimes(1);
     expect(onRemove).toHaveBeenCalledWith(providers[0]);
     expect(onEdit).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows region but no static-key or API-key rows for bedrock-sso", async () => {
+    const user = userEvent.setup();
+    const ssoProvider: Provider = {
+      name: "aws-sso",
+      type: "bedrock-sso",
+      endpoint: null,
+      default_model: null,
+      available_models: null,
+      has_api_key: false,
+      accelerator_vendor: null,
+      region: "eu-west-1",
+      has_aws_credentials: false,
+      created_at: null,
+      updated_at: null,
+    };
+    render(
+      <ProvidersTable
+        providers={[ssoProvider]}
+        usage={{}}
+        onEdit={() => {}}
+        onRemove={() => {}}
+      />,
+    );
+
+    await user.click(
+      screen.getByRole("button", { name: "Expand details for aws-sso" }),
+    );
+
+    expect(screen.getByText("eu-west-1")).toBeInTheDocument();
+    expect(screen.queryByText("AWS credentials")).not.toBeInTheDocument();
+    expect(screen.queryByText("API key")).not.toBeInTheDocument();
   });
 });

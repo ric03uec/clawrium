@@ -62,7 +62,7 @@ def _setup(tmp_path, monkeypatch, calls):
         "_safe_get_provider",
         lambda _: {
             "name": "router",
-            "type": "openrouter",
+            "type": "openrouter-api-key",
             "default_model": "openai/gpt-4o",
         },
     )
@@ -169,7 +169,7 @@ def test_final_pi_codex_detach_revokes_only_native_auth_before_persisting(
         "_safe_get_provider",
         lambda _: {
             "name": "router",
-            "type": "openai-codex",
+            "type": "codex-oauth",
             "default_model": "gpt-5.1-codex-mini",
         },
     )
@@ -217,7 +217,7 @@ def test_pi_codex_login_opens_tty_only_for_attached_dedicated_agent(monkeypatch)
         "_safe_get_provider",
         lambda _: {
             "name": "codex",
-            "type": "openai-codex",
+            "type": "codex-oauth",
             "default_model": "gpt-5.1-codex-mini",
         },
     )
@@ -303,7 +303,7 @@ def test_pi_codex_login_uses_macos_marker_and_home(monkeypatch):
     host = {"hostname": "mac", "user": "xclm", "os_family": "darwin", "agents": {"pi": {"type": "pi", "agent_name": "pi-dedicated", "providers": ["codex"]}}}
     monkeypatch.setattr(provider_mod, "safe_resolve_agent", lambda _: (host, "pi", host["agents"]["pi"]))
     monkeypatch.setattr(provider_mod, "resolve_agent_key", lambda *_: "pi")
-    monkeypatch.setattr(provider_mod, "_safe_get_provider", lambda _: {"type": "openai-codex", "default_model": "gpt-5.1-codex-mini"})
+    monkeypatch.setattr(provider_mod, "_safe_get_provider", lambda _: {"type": "codex-oauth", "default_model": "gpt-5.1-codex-mini"})
     monkeypatch.setattr(provider_mod, "get_host_private_key", lambda _: "/key")
     calls = []
     monkeypatch.setattr(provider_mod.subprocess, "run", lambda args, check: (calls.append((args, check)) or type("R", (), {"returncode": 0})()))
@@ -353,7 +353,7 @@ def _setup_codex_recovery(tmp_path, monkeypatch, *, update=None):
 
     monkeypatch.setattr(provider_mod, "safe_resolve_agent", resolve)
     monkeypatch.setattr(provider_mod, "resolve_agent_key", lambda *_: "pi-key")
-    monkeypatch.setattr(provider_mod, "_safe_get_provider", lambda _: {"type": "openai-codex", "default_model": "gpt-5.1-codex-mini"})
+    monkeypatch.setattr(provider_mod, "_safe_get_provider", lambda _: {"type": "codex-oauth", "default_model": "gpt-5.1-codex-mini"})
     monkeypatch.setattr(provider_mod, "get_host_private_key", lambda _: "/private/key")
     monkeypatch.setattr(provider_mod, "update_host", update or persist)
     return path
@@ -494,7 +494,7 @@ def test_pi_codex_login_rejects_invalid_managed_account_before_ssh(monkeypatch):
     host = {"hostname": "host", "user": "xclm", "agents": {"pi": {"type": "pi", "agent_name": "bad/name", "providers": ["codex"]}}}
     monkeypatch.setattr(provider_mod, "safe_resolve_agent", lambda _: (host, "pi", host["agents"]["pi"]))
     monkeypatch.setattr(provider_mod, "resolve_agent_key", lambda *_: "pi")
-    monkeypatch.setattr(provider_mod, "_safe_get_provider", lambda _: {"type": "openai-codex", "default_model": "gpt-5.1-codex-mini"})
+    monkeypatch.setattr(provider_mod, "_safe_get_provider", lambda _: {"type": "codex-oauth", "default_model": "gpt-5.1-codex-mini"})
     monkeypatch.setattr(provider_mod, "get_host_private_key", lambda _: "/key")
     monkeypatch.setattr(provider_mod.subprocess, "run", lambda *_args, **_kwargs: pytest.fail("must not invoke SSH"))
 
@@ -527,7 +527,7 @@ def test_pi_codex_login_sanitizes_nonexistent_agent_before_lookup(monkeypatch):
     monkeypatch.setattr(
         provider_mod,
         "_safe_get_provider",
-        lambda _: {"type": "openai-codex", "default_model": "gpt-5.1-codex-mini"},
+        lambda _: {"type": "codex-oauth", "default_model": "gpt-5.1-codex-mini"},
     )
     monkeypatch.setattr(
         provider_mod.subprocess,
@@ -586,7 +586,7 @@ def test_pi_codex_login_rejects_unattached_provider_without_opening_ssh(monkeypa
     monkeypatch.setattr(
         provider_mod,
         "_safe_get_provider",
-        lambda _: {"type": "openai-codex", "default_model": "gpt-5.1-codex-mini"},
+        lambda _: {"type": "codex-oauth", "default_model": "gpt-5.1-codex-mini"},
     )
     monkeypatch.setattr(
         provider_mod.subprocess,
@@ -614,7 +614,7 @@ def test_pi_codex_login_reports_local_ssh_launch_failure(monkeypatch):
     }
     monkeypatch.setattr(provider_mod, "safe_resolve_agent", lambda _: (host, "pi-key", host["agents"]["pi-key"]))
     monkeypatch.setattr(provider_mod, "resolve_agent_key", lambda *_: "pi-key")
-    monkeypatch.setattr(provider_mod, "_safe_get_provider", lambda _: {"type": "openai-codex", "default_model": "gpt-5.1-codex-mini"})
+    monkeypatch.setattr(provider_mod, "_safe_get_provider", lambda _: {"type": "codex-oauth", "default_model": "gpt-5.1-codex-mini"})
     monkeypatch.setattr(provider_mod, "get_host_private_key", lambda _: "/private/key")
     monkeypatch.setattr(provider_mod.subprocess, "run", lambda *_args, **_kwargs: (_ for _ in ()).throw(FileNotFoundError("ssh missing")))
 
@@ -642,7 +642,7 @@ def test_pi_codex_login_passes_option_like_hostname_after_ssh_delimiter(monkeypa
     monkeypatch.setattr(
         provider_mod,
         "_safe_get_provider",
-        lambda _: {"type": "openai-codex", "default_model": "gpt-5.1-codex-mini"},
+        lambda _: {"type": "codex-oauth", "default_model": "gpt-5.1-codex-mini"},
     )
     monkeypatch.setattr(provider_mod, "get_host_private_key", lambda _: "/private/key")
     calls = []
@@ -676,7 +676,7 @@ def test_pi_codex_login_rejects_option_like_ssh_user_before_subprocess(monkeypat
     monkeypatch.setattr(
         provider_mod,
         "_safe_get_provider",
-        lambda _: {"type": "openai-codex", "default_model": "gpt-5.1-codex-mini"},
+        lambda _: {"type": "codex-oauth", "default_model": "gpt-5.1-codex-mini"},
     )
     monkeypatch.setattr(provider_mod, "get_host_private_key", lambda _: "/private/key")
     monkeypatch.setattr(
@@ -716,7 +716,7 @@ def test_pi_codex_login_propagates_interactive_ssh_failure(monkeypatch):
     monkeypatch.setattr(
         provider_mod,
         "_safe_get_provider",
-        lambda _: {"type": "openai-codex", "default_model": "gpt-5.1-codex-mini"},
+        lambda _: {"type": "codex-oauth", "default_model": "gpt-5.1-codex-mini"},
     )
     monkeypatch.setattr(provider_mod, "get_host_private_key", lambda _: "/private/key")
     monkeypatch.setattr(

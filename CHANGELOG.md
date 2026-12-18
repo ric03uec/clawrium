@@ -14,6 +14,31 @@ cut. The `itx-release` skill archives this section into a new
 
 ### BREAKING
 
+- **Provider types are replaced by 10 auth-specific ids (#1083).** Every provider except `ollama` and `codex-oauth` stops rendering until it is re-registered: attached agents keep running on their current config, but the next `clawctl agent sync` / `configure` fails with a message naming the new type. There is no automatic migration. Old and new ids:
+
+  | Old type | New type |
+  |---|---|
+  | `openai` | `openai-api-key` |
+  | `anthropic` | `anthropic-api-key` |
+  | `openrouter` | `openrouter-api-key` |
+  | `bedrock` (static AWS keys) | `bedrock-access-keys` |
+  | `bedrock` (AWS Identity Center SSO, Pi) | `bedrock-sso` |
+  | `litellm` | `vllm` (vLLM or any OpenAI-compatible proxy such as LiteLLM) |
+  | `claude-oauth` | `claude-code-oauth` |
+  | `openai-codex` (Pi Codex OAuth) | `codex-oauth` |
+  | `ollama`, `codex-oauth` | unchanged |
+  | `vertex`, `zai`, `opencode`, `opencode-go` | removed, no replacement |
+  | — | `claude-code-api-key` (new; registers, but cannot be attached yet) |
+
+  Re-register each provider **under the same name** with its new type. The stored API key or AWS keys, endpoint, region, default model, context window and SSO profile are reused, so no credential needs re-entering and agents stay attached:
+  ```bash
+  clawctl provider registry create <name> --type openrouter-api-key
+  clawctl provider registry create <name> --type bedrock-access-keys
+  clawctl provider registry create <name> --type vllm
+  clawctl agent sync <agent>
+  ```
+  **Do not run `clawctl provider registry delete` first**: delete removes the stored key, and you would have to enter it again. The first re-registration copies `~/.config/clawrium/providers.json` to `providers.json.pre-1070.bak` (mode 0600); it is never overwritten. `secrets.json`, `hosts.json` and agent-scoped OAuth documents (Claude, Codex, Pi) are not modified. Providers of the removed types (`vertex`, `zai`, `opencode`, `opencode-go`) still list and delete, but cannot be attached or rendered; register a supported type instead. `clawctl provider registry create --litellm-url` and `--context-window` now apply to `vllm`. Bundled model catalog buckets are keyed by provider family (`openai`, `anthropic`, `openrouter`, `bedrock`, `ollama`, `vllm`, `claude-code`). On-host rendered config is unchanged for every surviving provider.
+
 - The obsolete GUI `/topology` page now returns 404 because its graph has been replaced by the Agents graph tab. Update bookmarks to `/agents` and select Graph; agent details are available from its host cards. There is no automatic redirect or migration. The topology API remains available (#1073).
 
 - **Channels are folded into integrations and are now OpenClaw-only.** The `clawctl channel` and `clawctl agent channel` command groups are removed. Discord and Slack become first-class integration types (`discord`, `slack`) registered via `clawctl integration create --type {discord,slack} <name>` and attached per-agent with `clawctl agent integration attach`. Attaching either to a non-openclaw agent (hermes, zeroclaw, ethos) is rejected with a one-line "channels are OpenClaw-only" error (same posture as the web-UI tunnel gate from #1071). Zeroclaw's Discord support is gone — this is a real feature loss for anyone running a Discord-aware zeroclaw. Hermes' Discord / Slack env vars (`DISCORD_*`, `SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN`) and ethos' `channels_dict` emission are dropped. Legacy on-disk state (`~/.config/clawrium/channels.json`, the `channels[]` list on host records, the `channel:<name>` secret-key namespace) is ignored on upgrade — **there is no automatic migration**. Operators re-register their channels as integrations:
@@ -47,8 +72,6 @@ cut. The `itx-release` skill archives this section into a new
 - Config-directory initialization now refuses symlinked path components, config directories owned by another user, and group/world-writable config leaves or non-sticky ancestors to prevent path-redirection attacks. `sudo XDG_CONFIG_HOME=/home/user/.config clawctl` now fails: run as the intended non-root operator, or set `XDG_CONFIG_HOME` to a root-owned private real path; no automated migration is available (#1046).
 
 ### Added
-
-- Added provider type metadata and model catalog aliases for the staged provider type transition (#1083).
 
 - Add a core helper to create providers with their credentials and roll back secrets on failure (#1083).
 

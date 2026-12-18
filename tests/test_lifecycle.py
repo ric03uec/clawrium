@@ -4427,7 +4427,7 @@ class TestConfigureAgentDoesNotPersistOverlay:
 
         provider_record = {
             "name": "anth",
-            "type": "anthropic",
+            "type": "anthropic-api-key",
             "endpoint": "https://api.anthropic.example",
             "default_model": "claude-opus",
         }

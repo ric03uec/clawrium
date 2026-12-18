@@ -6,7 +6,7 @@ import type { CatalogModel, ProviderTypesMap } from "@/lib/types";
 const useModelCatalog = vi.fn();
 
 const providerTypes: ProviderTypesMap = {
-  anthropic: {
+  "anthropic-api-key": {
     endpoint: null,
     models: [
       {
@@ -26,7 +26,7 @@ const providerTypes: ProviderTypesMap = {
     requires_api_key: false,
     requires_endpoint: true,
   },
-  openai: {
+  "openai-api-key": {
     endpoint: null,
     models: [
       {
@@ -49,7 +49,7 @@ const allModels: CatalogModel[] = [
     lab: "OpenAI",
     context_window: 128000,
     tags: ["chat", "tools"],
-    provider_type: "openai",
+    provider_type: "openai-api-key",
   },
   {
     id: "claude-sonnet",
@@ -57,7 +57,7 @@ const allModels: CatalogModel[] = [
     lab: "Anthropic",
     context_window: 1000000,
     tags: ["chat"],
-    provider_type: "anthropic",
+    provider_type: "anthropic-api-key",
   },
 ];
 
@@ -71,8 +71,8 @@ import { ModelCatalog } from "./model-catalog";
 beforeEach(() => {
   useModelCatalog.mockImplementation((provider?: string) => ({
     data:
-      provider === "anthropic"
-        ? allModels.filter((model) => model.provider_type === "anthropic")
+      provider === "anthropic-api-key"
+        ? allModels.filter((model) => model.provider_type === "anthropic-api-key")
         : allModels,
     isLoading: false,
   }));
@@ -88,9 +88,9 @@ describe("ModelCatalog", () => {
     expect(screen.getByText("128K")).toBeInTheDocument();
     expect(screen.getByText("1.0M")).toBeInTheDocument();
     expect(screen.getByText("tools")).toBeInTheDocument();
-    expect(screen.getByRole("row", { name: /openai alpha-id/ })).toHaveAttribute(
+    expect(screen.getByRole("row", { name: /openai-api-key alpha-id/ })).toHaveAttribute(
       "data-row-id",
-      "openai:alpha-id",
+      "openai-api-key:alpha-id",
     );
 
     const search = screen.getByRole("searchbox", { name: "Search table" });
@@ -102,9 +102,9 @@ describe("ModelCatalog", () => {
     await user.type(search, "anthropic");
     expect(screen.getByText("No models found")).toBeInTheDocument();
 
-    await user.selectOptions(screen.getByRole("combobox", { name: "Model provider" }), "anthropic");
+    await user.selectOptions(screen.getByRole("combobox", { name: "Model provider" }), "anthropic-api-key");
 
-    expect(useModelCatalog).toHaveBeenLastCalledWith("anthropic", undefined, undefined);
+    expect(useModelCatalog).toHaveBeenLastCalledWith("anthropic-api-key", undefined, undefined);
     expect(screen.getByRole("searchbox", { name: "Search table" })).toHaveValue("");
     expect(screen.getByText("claude-sonnet")).toBeInTheDocument();
     expect(screen.queryByRole("columnheader", { name: "Provider" })).not.toBeInTheDocument();
@@ -113,15 +113,15 @@ describe("ModelCatalog", () => {
   it("keeps identical model IDs collision-free across providers", () => {
     useModelCatalog.mockReturnValue({
       data: [
-        { ...allModels[0], id: "shared-model", provider_type: "openai" },
-        { ...allModels[1], id: "shared-model", provider_type: "anthropic" },
+        { ...allModels[0], id: "shared-model", provider_type: "openai-api-key" },
+        { ...allModels[1], id: "shared-model", provider_type: "anthropic-api-key" },
       ],
       isLoading: false,
     });
 
     const { container } = render(<ModelCatalog />);
-    expect(container.querySelector('[data-row-id="openai:shared-model"]')).toBeInTheDocument();
-    expect(container.querySelector('[data-row-id="anthropic:shared-model"]')).toBeInTheDocument();
+    expect(container.querySelector('[data-row-id="openai-api-key:shared-model"]')).toBeInTheDocument();
+    expect(container.querySelector('[data-row-id="anthropic-api-key:shared-model"]')).toBeInTheDocument();
   });
 
   it("shows the host-specific Ollama message and provider counts", async () => {
@@ -152,7 +152,7 @@ describe("ModelCatalog", () => {
       lab: "Test",
       context_window: 8192,
       tags: [],
-      provider_type: "openai",
+      provider_type: "openai-api-key",
     }));
     useModelCatalog.mockReturnValue({ data: manyModels, isLoading: false });
 

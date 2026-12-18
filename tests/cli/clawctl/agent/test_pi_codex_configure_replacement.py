@@ -22,18 +22,17 @@ def _providers() -> list[dict[str, str]]:
     return [
         {
             "name": CODEX,
-            "type": "openai-codex",
+            "type": "codex-oauth",
             "default_model": "gpt-5.4",
         },
         {
             "name": ROUTER,
-            "type": "openrouter",
+            "type": "openrouter-api-key",
             "default_model": "openai/gpt-4o",
         },
         {
             "name": BEDROCK,
-            "type": "bedrock",
-            "credential_source": "aws-sso",
+            "type": "bedrock-sso",
             "default_model": "anthropic.claude-3-haiku-20240307-v1:0",
             "aws_profile": "clawrium",
             "region": "us-east-1",

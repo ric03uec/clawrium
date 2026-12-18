@@ -21,8 +21,7 @@ OPENROUTER = "router-b"
 def _provider(name: str, *, profile: str) -> dict[str, str]:
     return {
         "name": name,
-        "type": "bedrock",
-        "credential_source": "aws-sso",
+        "type": "bedrock-sso",
         "default_model": "anthropic.claude-3-haiku-20240307-v1:0",
         "aws_profile": profile,
         "region": "us-east-1",
@@ -36,7 +35,7 @@ def _provider(name: str, *, profile: str) -> dict[str, str]:
 def _openrouter_provider() -> dict[str, str]:
     return {
         "name": OPENROUTER,
-        "type": "openrouter",
+        "type": "openrouter-api-key",
         "default_model": "openai/gpt-4o",
     }
 

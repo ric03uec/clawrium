@@ -60,17 +60,11 @@ max_pending_codes = 3
 # sub-table key.
 [providers.models.{{ provider.type }}.{{ agent_alias }}]
 model = "{{ provider.default_model | toq }}"
-{# TODO: opencode/opencode-go emit `base_url` here, but zeroclaw v0.8.2's
-   OpenAI-compatible provider schema uses `uri` (verified live for litellm
-   in #976; see .itx/976/02_EXECUTE.md — `zeroclaw config list` on wolf-i
-   showed `providers.models.<type>.<alias>.uri`). `base_url` is silently
-   dropped by the daemon, which means opencode/opencode-go on zeroclaw may
-   have the same latent silent-fail. Deferred to a follow-up; verify on a
-   real opencode-on-zeroclaw agent before flipping. Cross-ref: #976 PR
-   [TODO-FOLLOWUP] callout. #}
+{# `litellm` is zeroclaw's name for the OpenAI-compatible provider kind;
+   render_zeroclaw maps clawctl's vllm family to it. Its schema uses `uri`
+   (verified live in #976 — `zeroclaw config list` on wolf-i showed
+   `providers.models.<type>.<alias>.uri`). #}
 {% if provider.type == "ollama" %}base_url = "{{ provider.endpoint | toq }}"
-{% elif provider.type in ("opencode", "opencode-go") %}base_url = "{{ provider.endpoint | toq }}"
-api_key = "{{ provider.api_key | toq }}"
 {% elif provider.type == "litellm" %}uri = "{{ provider.endpoint | toq }}"
 api_key = "{{ provider.api_key | toq }}"
 {% else %}api_key = "{{ provider.api_key | toq }}"{% endif %}

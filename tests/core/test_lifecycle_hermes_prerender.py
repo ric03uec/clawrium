@@ -172,7 +172,7 @@ def test_configure_agent_single_provider_byte_identical_to_render_hermes(
     )
     render_stores["providers"]["or"] = {
         "name": "or",
-        "type": "openrouter",
+        "type": "openrouter-api-key",
         "default_model": "model-x",
     }
     render_stores["provider_api_keys"]["or"] = "sk-or-1"
@@ -229,12 +229,12 @@ def test_configure_agent_multi_provider_emits_auxiliary_blocks(
     render_stores["agent"] = _hermes_agent_record(attachments)
     render_stores["providers"]["or"] = {
         "name": "or",
-        "type": "openrouter",
+        "type": "openrouter-api-key",
         "default_model": "primary-model",
     }
     render_stores["providers"]["br"] = {
         "name": "br",
-        "type": "bedrock",
+        "type": "bedrock-access-keys",
         "default_model": "bedrock-model",
         "region": "us-east-1",
     }
@@ -296,12 +296,12 @@ def test_configure_agent_hermes_render_error_surfaces_cleanly(
     render_stores["agent"] = _hermes_agent_record(attachments)
     render_stores["providers"]["or-a"] = {
         "name": "or-a",
-        "type": "openrouter",
+        "type": "openrouter-api-key",
         "default_model": "model-a",
     }
     render_stores["providers"]["or-b"] = {
         "name": "or-b",
-        "type": "openrouter",
+        "type": "openrouter-api-key",
         "default_model": "model-b",
     }
     render_stores["provider_api_keys"]["or-a"] = "sk-aaa"
@@ -348,7 +348,7 @@ def _seed_single_provider(render_stores, hermes_configure_env):
     render_stores["agent"] = _hermes_agent_record(attachments)
     render_stores["providers"]["or"] = {
         "name": "or",
-        "type": "openrouter",
+        "type": "openrouter-api-key",
         "default_model": "model-x",
     }
     render_stores["provider_api_keys"]["or"] = "sk-or-1"

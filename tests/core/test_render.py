@@ -161,7 +161,7 @@ def test_bearer_provider_missing_api_key_raises(stores):
     stores.agent = _agent_record(
         providers=[{"name": "or", "role": "primary", "model": ""}]
     )
-    stores.providers["or"] = {"name": "or", "type": "openrouter", "default_model": "x"}
+    stores.providers["or"] = {"name": "or", "type": "openrouter-api-key", "default_model": "x"}
     # No API key in secrets store.
     with pytest.raises(AgentConfigError, match="missing API key"):
         build_render_inputs("alpha")
@@ -171,7 +171,7 @@ def test_bedrock_provider_missing_aws_creds_raises(stores):
     stores.agent = _agent_record(
         providers=[{"name": "br", "role": "primary", "model": ""}]
     )
-    stores.providers["br"] = {"name": "br", "type": "bedrock", "default_model": "m"}
+    stores.providers["br"] = {"name": "br", "type": "bedrock-access-keys", "default_model": "m"}
     with pytest.raises(AgentConfigError, match="missing AWS credentials"):
         build_render_inputs("alpha")
 
@@ -194,7 +194,7 @@ def test_codex_device_auth_provider_passes_without_api_key(stores):
         "ethos",
         {"agent_name": "alpha", "providers": [{"name": "cx", "role": "primary", "model": ""}], "config": {}},
     )
-    stores.providers["cx"] = {"name": "cx", "type": "codex", "default_model": ""}
+    stores.providers["cx"] = {"name": "cx", "type": "codex-oauth", "default_model": ""}
     # No entry in stores.provider_api_keys — codex stores no bearer.
     inputs = build_render_inputs("alpha")
     assert inputs.provider.type == "codex"
@@ -221,15 +221,18 @@ def test_empty_or_null_provider_type_raises(stores, bad_type):
         build_render_inputs("alpha")
 
 
-def test_hermes_zai_provider_rejected_with_clear_message(stores):
-    """B1: hermes does not render zai. Reject upfront, not at render time."""
+def test_removed_provider_type_rejected_as_no_longer_supported(stores):
+    """#1083: zai was removed with no replacement. A stored zai record
+    must be refused up front with a 'no longer supported' message."""
     stores.agent = _agent_record(
         providers=[{"name": "z", "role": "primary", "model": ""}]
     )
     stores.providers["z"] = {"name": "z", "type": "zai", "default_model": "m"}
     stores.provider_api_keys["z"] = "zai-1"
-    with pytest.raises(AgentConfigError, match="does not support provider type"):
+    with pytest.raises(AgentConfigError, match="no longer supported") as exc:
         build_render_inputs("alpha")
+    assert "'z'" in str(exc.value)
+    assert "'zai'" in str(exc.value)
 
 
 @pytest.mark.parametrize("aws", [(None, None), ("AKIA-1", ""), ("", "secret")])
@@ -238,7 +241,7 @@ def test_bedrock_half_missing_aws_creds_raises(stores, aws):
     stores.agent = _agent_record(
         providers=[{"name": "br", "role": "primary", "model": ""}]
     )
-    stores.providers["br"] = {"name": "br", "type": "bedrock", "default_model": "m"}
+    stores.providers["br"] = {"name": "br", "type": "bedrock-access-keys", "default_model": "m"}
     stores.provider_aws["br"] = aws
     with pytest.raises(AgentConfigError, match="missing AWS credentials"):
         build_render_inputs("alpha")
@@ -249,7 +252,7 @@ def test_nul_only_api_key_is_treated_as_missing(stores):
     stores.agent = _agent_record(
         providers=[{"name": "or", "role": "primary", "model": ""}]
     )
-    stores.providers["or"] = {"name": "or", "type": "openrouter", "default_model": "m"}
+    stores.providers["or"] = {"name": "or", "type": "openrouter-api-key", "default_model": "m"}
     stores.provider_api_keys["or"] = "\x00\x00"
     with pytest.raises(AgentConfigError, match="missing API key"):
         build_render_inputs("alpha")
@@ -259,7 +262,7 @@ def test_integration_not_registered_raises(stores):
     stores.agent = _agent_record(
         providers=[{"name": "or", "role": "primary", "model": ""}]
     )
-    stores.providers["or"] = {"name": "or", "type": "openrouter", "default_model": "m"}
+    stores.providers["or"] = {"name": "or", "type": "openrouter-api-key", "default_model": "m"}
     stores.provider_api_keys["or"] = "sk-1"
     stores.agent_integrations = ["gh-1"]
     with pytest.raises(AgentConfigError, match="not registered in integrations.json"):
@@ -270,7 +273,7 @@ def test_integration_missing_required_credential_raises(stores):
     stores.agent = _agent_record(
         providers=[{"name": "or", "role": "primary", "model": ""}]
     )
-    stores.providers["or"] = {"name": "or", "type": "openrouter", "default_model": "m"}
+    stores.providers["or"] = {"name": "or", "type": "openrouter-api-key", "default_model": "m"}
     stores.provider_api_keys["or"] = "sk-1"
     stores.agent_integrations = ["gh-1"]
     stores.integrations["gh-1"] = {"name": "gh-1", "type": "github"}
@@ -291,7 +294,7 @@ def test_happy_path_assembles_full_bundle(stores):
     )
     stores.providers["or"] = {
         "name": "or",
-        "type": "openrouter",
+        "type": "openrouter-api-key",
         "default_model": "anthropic/claude-opus-4.7",
     }
     stores.provider_api_keys["or"] = "sk-or-1"
@@ -354,10 +357,10 @@ def _baseline_inputs(*, ptype: str = "openrouter") -> RenderInputs:
             default_model="llama3",
             endpoint="http://10.0.0.5:11434",
         )
-    elif ptype == "litellm":
+    elif ptype == "vllm":
         provider = ProviderInputs(
             name="lt",
-            type="litellm",
+            type="vllm",
             default_model="gemma4:31b",
             endpoint="http://10.0.0.5:4000",
             api_key="sk-master-1",
@@ -372,26 +375,6 @@ def _baseline_inputs(*, ptype: str = "openrouter") -> RenderInputs:
     elif ptype == "openai":
         provider = ProviderInputs(
             name="oa", type="openai", default_model="gpt-5", api_key="sk-oa-1"
-        )
-    elif ptype == "zai":
-        provider = ProviderInputs(
-            name="z", type="zai", default_model="glm-4.5", api_key="sk-zai-1"
-        )
-    elif ptype == "opencode":
-        provider = ProviderInputs(
-            name="oc",
-            type="opencode",
-            default_model="kimi-k2.5",
-            endpoint="https://opencode.ai/zen/v1",
-            api_key="sk-opencode-1",
-        )
-    elif ptype == "opencode-go":
-        provider = ProviderInputs(
-            name="ocg",
-            type="opencode-go",
-            default_model="kimi-k2.5",
-            endpoint="https://opencode.ai/zen/go/v1",
-            api_key="sk-opencode-go-1",
         )
     else:
         raise AssertionError(ptype)
@@ -453,25 +436,18 @@ def _ethos_inputs(*, ptype: str = "openrouter") -> RenderInputs:
         (render_hermes, "openai"),
         (render_hermes, "bedrock"),
         (render_hermes, "ollama"),
-        (render_hermes, "litellm"),
-        (render_hermes, "opencode"),
-        (render_hermes, "opencode-go"),
+        (render_hermes, "vllm"),
         (render_zeroclaw, "openrouter"),
         (render_zeroclaw, "anthropic"),
         (render_zeroclaw, "openai"),
         (render_zeroclaw, "ollama"),
-        (render_zeroclaw, "litellm"),
-        (render_zeroclaw, "opencode"),
-        (render_zeroclaw, "opencode-go"),
+        (render_zeroclaw, "vllm"),
         (render_openclaw, "openrouter"),
         (render_openclaw, "anthropic"),
         (render_openclaw, "openai"),
         (render_openclaw, "bedrock"),
         (render_openclaw, "ollama"),
-        (render_openclaw, "zai"),
-        (render_openclaw, "litellm"),
-        (render_openclaw, "opencode"),
-        (render_openclaw, "opencode-go"),
+        (render_openclaw, "vllm"),
         (render_ethos, "openrouter"),
         (render_ethos, "anthropic"),
         (render_ethos, "openai"),
@@ -532,7 +508,7 @@ def test_hermes_litellm_primary_renders_custom_provider_with_v1():
     the upstream docs at
     https://hermes-agent.nousresearch.com/docs/integrations/providers#litellm-proxy--multi-provider-gateway).
     """
-    inputs = _baseline_inputs(ptype="litellm")
+    inputs = _baseline_inputs(ptype="vllm")
     out = render_hermes(inputs)
     yaml = out.files[".hermes/config.yaml"]
     env = out.files[".hermes/.env"]
@@ -546,86 +522,9 @@ def test_hermes_litellm_primary_renders_custom_provider_with_v1():
     # consume one; the bearer lives in config.yaml exclusively.
     assert "LITELLM_API_KEY" not in env
 
-
-def test_hermes_opencode_renders_custom_provider_with_inline_key():
-    """OpenCode primary emits provider: custom + inline api_key in YAML."""
-    inputs = _baseline_inputs(ptype="opencode")
-    out = render_hermes(inputs)
-    yaml = out.files[".hermes/config.yaml"]
-    env = out.files[".hermes/.env"]
-
-    assert 'provider: "custom"' in yaml
-    assert "https://opencode.ai/zen/v1" in yaml
-    assert "kimi-k2.5" in yaml
-    assert "api_key: 'sk-opencode-1'" in yaml
-    assert "HERMES_INFERENCE_PROVIDER='custom'" in env
-    assert "OPENCODE_API_KEY" not in env
-
-
-def test_hermes_opencode_go_renders_custom_provider_with_inline_key():
-    """OpenCode Go primary emits provider: custom + inline api_key in YAML."""
-    inputs = _baseline_inputs(ptype="opencode-go")
-    out = render_hermes(inputs)
-    yaml = out.files[".hermes/config.yaml"]
-    env = out.files[".hermes/.env"]
-
-    assert 'provider: "custom"' in yaml
-    assert "https://opencode.ai/zen/go/v1" in yaml
-    assert "kimi-k2.5" in yaml
-    assert "api_key: 'sk-opencode-go-1'" in yaml
-    assert "HERMES_INFERENCE_PROVIDER='custom'" in env
-    assert "OPENCODE_API_KEY" not in env
-
-
-def test_hermes_opencode_endpoint_without_v1_gets_normalized():
-    """Endpoint missing trailing /v1 gets /v1 appended for OpenCode."""
-    base = _baseline_inputs(ptype="opencode")
-    provider = ProviderInputs(
-        name=base.provider.name,
-        type=base.provider.type,
-        default_model=base.provider.default_model,
-        endpoint="https://opencode.ai/zen",
-        api_key=base.provider.api_key,
-    )
-    inputs = RenderInputs(
-        agent_name=base.agent_name,
-        agent_type=base.agent_type,
-        provider=provider,
-        integrations=base.integrations,
-        api_server=base.api_server,
-        gateway=base.gateway,
-    )
-    yaml = render_hermes(inputs).files[".hermes/config.yaml"]
-    assert "https://opencode.ai/zen/v1" in yaml
-    assert "https://opencode.ai/zen/v1/v1" not in yaml
-
-
-def test_hermes_opencode_go_endpoint_without_v1_gets_normalized():
-    """Endpoint missing trailing /v1 gets /v1 appended for OpenCode Go."""
-    base = _baseline_inputs(ptype="opencode-go")
-    provider = ProviderInputs(
-        name=base.provider.name,
-        type=base.provider.type,
-        default_model=base.provider.default_model,
-        endpoint="https://opencode.ai/zen/go",
-        api_key=base.provider.api_key,
-    )
-    inputs = RenderInputs(
-        agent_name=base.agent_name,
-        agent_type=base.agent_type,
-        provider=provider,
-        integrations=base.integrations,
-        api_server=base.api_server,
-        gateway=base.gateway,
-    )
-    yaml = render_hermes(inputs).files[".hermes/config.yaml"]
-    assert "https://opencode.ai/zen/go/v1" in yaml
-    assert "https://opencode.ai/zen/go/v1/v1" not in yaml
-
-
 def test_hermes_litellm_endpoint_with_v1_suffix_not_double_appended():
     """Endpoint already ending in /v1 must not be double-suffixed."""
-    base = _baseline_inputs(ptype="litellm")
+    base = _baseline_inputs(ptype="vllm")
     provider = ProviderInputs(
         name=base.provider.name,
         type=base.provider.type,
@@ -666,7 +565,7 @@ def test_hermes_litellm_aux_attachment_emits_inline_api_key_in_yaml():
             ),
             AttachedProviderInputs(
                 name="inx-litellm",
-                type="litellm",
+                type="vllm",
                 role="curator",
                 model="gemma4:31b",
                 endpoint="http://192.168.1.17:4000",
@@ -703,7 +602,7 @@ def test_hermes_litellm_aux_attachment_emits_inline_api_key_in_yaml():
 
 def test_hermes_litellm_missing_endpoint_raises():
     """A litellm primary with no endpoint raises AgentConfigError-style failure."""
-    base = _baseline_inputs(ptype="litellm")
+    base = _baseline_inputs(ptype="vllm")
     provider = ProviderInputs(
         name=base.provider.name,
         type=base.provider.type,
@@ -743,7 +642,7 @@ def test_hermes_litellm_missing_endpoint_raises():
 
 def test_hermes_litellm_primary_no_context_window_omits_context_length():
     """LiteLLM primary with default (0) context_window omits the YAML key entirely."""
-    inputs = _baseline_inputs(ptype="litellm")
+    inputs = _baseline_inputs(ptype="vllm")
     # _baseline_inputs builds ProviderInputs without setting
     # context_window, so it defaults to 0.
     assert inputs.provider.context_window == 0
@@ -754,7 +653,7 @@ def test_hermes_litellm_primary_no_context_window_omits_context_length():
 
 def test_hermes_litellm_primary_with_context_window_emits_context_length():
     """LiteLLM primary with `context_window=131072` emits `context_length: 131072` after `default:`."""
-    base = _baseline_inputs(ptype="litellm")
+    base = _baseline_inputs(ptype="vllm")
     provider = ProviderInputs(
         name=base.provider.name,
         type=base.provider.type,
@@ -784,7 +683,7 @@ def test_hermes_litellm_primary_with_context_window_emits_context_length():
 
 def test_hermes_litellm_aux_with_context_window_emits_context_length():
     """LiteLLM primary + litellm aux, both with `context_window`, both emit the YAML key."""
-    base = _baseline_inputs(ptype="litellm")
+    base = _baseline_inputs(ptype="vllm")
     # Primary: context_window=200000.
     provider = ProviderInputs(
         name=base.provider.name,
@@ -799,13 +698,13 @@ def test_hermes_litellm_aux_with_context_window_emits_context_length():
         attachments=(
             AttachedProviderInputs(
                 name=base.provider.name,
-                type="litellm",
+                type="vllm",
                 role="primary",
                 model=base.provider.default_model,
             ),
             AttachedProviderInputs(
                 name="inx-litellm",
-                type="litellm",
+                type="vllm",
                 role="curator",
                 model="gemma4:31b",
                 endpoint="http://192.168.1.17:4000",
@@ -845,7 +744,7 @@ def test_hermes_litellm_aux_unset_context_window_omits_context_length():
     emitted `context_length: 0` (or `context_length: null`) for default
     aux slots would silently break operator setups.
     """
-    base = _baseline_inputs(ptype="litellm")
+    base = _baseline_inputs(ptype="vllm")
     provider = ProviderInputs(
         name=base.provider.name,
         type=base.provider.type,
@@ -858,13 +757,13 @@ def test_hermes_litellm_aux_unset_context_window_omits_context_length():
         attachments=(
             AttachedProviderInputs(
                 name=base.provider.name,
-                type="litellm",
+                type="vllm",
                 role="primary",
                 model=base.provider.default_model,
             ),
             AttachedProviderInputs(
                 name="inx-litellm",
-                type="litellm",
+                type="vllm",
                 role="curator",
                 model="gemma4:31b",
                 endpoint="http://192.168.1.17:4000",
@@ -912,7 +811,7 @@ def test_hermes_openrouter_primary_with_litellm_aux_emits_aux_context_length():
             ),
             AttachedProviderInputs(
                 name="inx-litellm",
-                type="litellm",
+                type="vllm",
                 role="curator",
                 model="writer",
                 endpoint="http://192.168.1.17:4000",
@@ -943,7 +842,7 @@ def test_hermes_openrouter_primary_with_litellm_aux_emits_aux_context_length():
 
 def test_hermes_litellm_primary_with_openrouter_aux_does_not_emit_aux_context_length():
     """Regression guard: openrouter aux never emits `context_length` even when primary does."""
-    base = _baseline_inputs(ptype="litellm")
+    base = _baseline_inputs(ptype="vllm")
     provider = ProviderInputs(
         name=base.provider.name,
         type=base.provider.type,
@@ -956,7 +855,7 @@ def test_hermes_litellm_primary_with_openrouter_aux_does_not_emit_aux_context_le
         attachments=(
             AttachedProviderInputs(
                 name=base.provider.name,
-                type="litellm",
+                type="vllm",
                 role="primary",
                 model=base.provider.default_model,
             ),
@@ -1003,7 +902,6 @@ def test_hermes_litellm_primary_with_openrouter_aux_does_not_emit_aux_context_le
         ("openai", (("openai", "sk-oa-p"),)),
         ("bedrock", ()),  # bedrock primary uses AWS creds, not bearer
         ("ollama", ()),  # ollama primary needs no env credential
-        ("opencode", ()),  # opencode reads bearer inline in YAML
     ],
 )
 def test_hermes_non_litellm_primary_with_litellm_aux_emits_aux_context_length(
@@ -1029,7 +927,7 @@ def test_hermes_non_litellm_primary_with_litellm_aux_emits_aux_context_length(
             ),
             AttachedProviderInputs(
                 name="inx-litellm-aux",
-                type="litellm",
+                type="vllm",
                 role="curator",
                 model="writer",
                 endpoint="http://192.168.1.17:4000",
@@ -1080,11 +978,11 @@ def test_831_build_render_inputs_threads_litellm_aux_context_window(stores):
             {"name": "litellm-aux", "role": "compression", "model": "writer"},
         ]
     )
-    _seed_provider(stores, name="anthropic-prod", ptype="anthropic")
+    _seed_provider(stores, name="anthropic-prod", ptype="anthropic-api-key")
     # Seed the litellm aux record with the operator-set context_window.
     stores.providers["litellm-aux"] = {
         "name": "litellm-aux",
-        "type": "litellm",
+        "type": "vllm",
         "default_model": "writer",
         "endpoint": "http://192.168.1.17:4000",
         "context_window": 131072,
@@ -1167,7 +1065,7 @@ def test_zeroclaw_sanitizes_alias_for_agents_and_provider_headers():
       `channels = []` on the `[agents.<alias>]` binding is the
       invariant.
     """
-    base = _zeroclaw_inputs(ptype="litellm")
+    base = _zeroclaw_inputs(ptype="vllm")
     inputs = RenderInputs(
         agent_name="clawrium-d01",
         agent_type=base.agent_type,
@@ -1238,7 +1136,7 @@ def test_zeroclaw_litellm_emits_three_level_provider_block():
     schema uses that key. Emitting `base_url` here silently leaves
     `uri = <unset>` and the daemon fails to route to the LiteLLM proxy.
     """
-    inputs = _zeroclaw_inputs(ptype="litellm")
+    inputs = _zeroclaw_inputs(ptype="vllm")
     out = render_zeroclaw(inputs)
     toml = out.files[".zeroclaw/config.toml"]
 
@@ -1274,7 +1172,7 @@ def test_zeroclaw_litellm_emits_three_level_provider_block():
 
 def test_zeroclaw_litellm_endpoint_with_v1_suffix_not_double_appended():
     """Endpoint already ending in /v1 must not be double-suffixed."""
-    base = _zeroclaw_inputs(ptype="litellm")
+    base = _zeroclaw_inputs(ptype="vllm")
     provider = ProviderInputs(
         name=base.provider.name,
         type=base.provider.type,
@@ -1296,7 +1194,7 @@ def test_zeroclaw_litellm_endpoint_with_v1_suffix_not_double_appended():
 
 def test_zeroclaw_litellm_endpoint_without_v1_gets_normalized():
     """Endpoint missing trailing /v1 gets /v1 appended."""
-    base = _zeroclaw_inputs(ptype="litellm")
+    base = _zeroclaw_inputs(ptype="vllm")
     provider = ProviderInputs(
         name=base.provider.name,
         type=base.provider.type,
@@ -1317,7 +1215,7 @@ def test_zeroclaw_litellm_endpoint_without_v1_gets_normalized():
 
 def test_zeroclaw_litellm_endpoint_trailing_slash_stripped():
     """Trailing slash on the endpoint gets stripped before /v1 is appended."""
-    base = _zeroclaw_inputs(ptype="litellm")
+    base = _zeroclaw_inputs(ptype="vllm")
     provider = ProviderInputs(
         name=base.provider.name,
         type=base.provider.type,
@@ -1341,7 +1239,7 @@ def test_zeroclaw_litellm_endpoint_trailing_slash_stripped():
 
 def test_zeroclaw_litellm_endpoint_trailing_slash_after_v1_stripped():
     """Trailing slash after /v1 gets stripped without double-suffixing."""
-    base = _zeroclaw_inputs(ptype="litellm")
+    base = _zeroclaw_inputs(ptype="vllm")
     provider = ProviderInputs(
         name=base.provider.name,
         type=base.provider.type,
@@ -1368,9 +1266,7 @@ def test_zeroclaw_litellm_endpoint_trailing_slash_after_v1_stripped():
         ("anthropic", "zeroclaw_config_anthropic.toml"),
         ("openai", "zeroclaw_config_openai.toml"),
         ("ollama", "zeroclaw_config_ollama.toml"),
-        ("opencode", "zeroclaw_config_opencode.toml"),
-        ("opencode-go", "zeroclaw_config_opencode_go.toml"),
-        ("litellm", "zeroclaw_config_litellm.toml"),
+        ("vllm", "zeroclaw_config_litellm.toml"),
     ],
 )
 def test_zeroclaw_render_is_byte_locked(ptype: str, fixture_name: str):
@@ -1534,83 +1430,6 @@ def test_openclaw_openrouter_prefixes_model():
     # Fix #1: openclaw sandbox needs the provider bearer or it can't chat.
     assert "OPENROUTER_API_KEY='sk-or-1'" in env
 
-
-def test_zeroclaw_opencode_renders_base_url_and_api_key():
-    inputs = _zeroclaw_inputs(ptype="opencode")
-    toml = render_zeroclaw(inputs).files[".zeroclaw/config.toml"]
-    # #817: three-level provider table (see the discord/mandatory test).
-    assert f'[providers.models.opencode.{inputs.agent_name}]' in toml
-    assert 'base_url = "https://opencode.ai/zen/v1"' in toml
-    assert 'api_key = "sk-opencode-1"' in toml
-
-
-def test_zeroclaw_opencode_go_renders_base_url_and_api_key():
-    inputs = _zeroclaw_inputs(ptype="opencode-go")
-    toml = render_zeroclaw(inputs).files[".zeroclaw/config.toml"]
-    # #817: three-level provider table.
-    assert f'[providers.models.opencode-go.{inputs.agent_name}]' in toml
-    assert 'base_url = "https://opencode.ai/zen/go/v1"' in toml
-    assert 'api_key = "sk-opencode-go-1"' in toml
-
-
-def test_zeroclaw_opencode_normalizes_endpoint_to_v1():
-    """W8: user-supplied endpoint without trailing /v1 gets normalized."""
-    base = _zeroclaw_inputs(ptype="opencode")
-    inputs = RenderInputs(
-        agent_name=base.agent_name,
-        agent_type=base.agent_type,
-        provider=ProviderInputs(
-            name="oc",
-            type="opencode",
-            default_model="kimi-k2.5",
-            endpoint="https://opencode.ai/zen",
-            api_key="sk-opencode-1",
-        ),
-        integrations=base.integrations,
-        gateway=base.gateway,
-    )
-    toml = render_zeroclaw(inputs).files[".zeroclaw/config.toml"]
-    assert 'base_url = "https://opencode.ai/zen/v1"' in toml
-
-
-def test_openclaw_opencode_emits_api_key_and_unprefixed_model():
-    inputs = _baseline_inputs(ptype="opencode")
-    inputs = RenderInputs(
-        agent_name=inputs.agent_name,
-        agent_type="openclaw",
-        provider=inputs.provider,
-        integrations=inputs.integrations,
-        gateway=GatewayInputs(host="0.0.0.0", port=40000, auth="tk", bind="lan"),
-    )
-    out = render_openclaw(inputs)
-    env = out.files[".openclaw/env"]
-    json_body = out.files[".openclaw/openclaw.json"]
-    # Phase 4 (#946): opencode bearer + base URL no longer land in env.
-    assert "OPENCODE_API_KEY" not in env
-    assert "OPENAI_BASE_URL" not in env
-    assert "OPENCLAW_DEFAULT_MODEL='kimi-k2.5'" in env
-    assert '"primary": "kimi-k2.5"' in json_body
-
-
-def test_openclaw_opencode_go_emits_api_key_and_unprefixed_model():
-    inputs = _baseline_inputs(ptype="opencode-go")
-    inputs = RenderInputs(
-        agent_name=inputs.agent_name,
-        agent_type="openclaw",
-        provider=inputs.provider,
-        integrations=inputs.integrations,
-        gateway=GatewayInputs(host="0.0.0.0", port=40000, auth="tk", bind="lan"),
-    )
-    out = render_openclaw(inputs)
-    env = out.files[".openclaw/env"]
-    json_body = out.files[".openclaw/openclaw.json"]
-    # Phase 4 (#946): opencode-go bearer + base URL no longer land in env.
-    assert "OPENCODE_API_KEY" not in env
-    assert "OPENAI_BASE_URL" not in env
-    assert "OPENCLAW_DEFAULT_MODEL='kimi-k2.5'" in env
-    assert '"primary": "kimi-k2.5"' in json_body
-
-
 def test_renderers_reject_unsupported_provider_type_defensively():
     bogus = RenderInputs(
         agent_name="x",
@@ -1729,7 +1548,7 @@ def test_gateway_host_defaults_to_wildcard_when_blank(stores, host_value):
             },
         },
     )
-    stores.providers["or"] = {"name": "or", "type": "openrouter", "default_model": "m"}
+    stores.providers["or"] = {"name": "or", "type": "openrouter-api-key", "default_model": "m"}
     stores.provider_api_keys["or"] = "sk-1"
     inputs = build_render_inputs("alpha")
     assert inputs.gateway is not None and inputs.gateway.host == "0.0.0.0"
@@ -1749,7 +1568,7 @@ def test_gateway_host_defaults_to_wildcard_when_key_missing(stores):
             },
         },
     )
-    stores.providers["or"] = {"name": "or", "type": "openrouter", "default_model": "m"}
+    stores.providers["or"] = {"name": "or", "type": "openrouter-api-key", "default_model": "m"}
     stores.provider_api_keys["or"] = "sk-1"
     inputs = build_render_inputs("alpha")
     assert inputs.gateway is not None and inputs.gateway.host == "0.0.0.0"
@@ -1783,7 +1602,7 @@ def test_gateway_host_default_round_trips_through_render_zeroclaw(
             },
         },
     )
-    stores.providers["or"] = {"name": "or", "type": "openrouter", "default_model": "m"}
+    stores.providers["or"] = {"name": "or", "type": "openrouter-api-key", "default_model": "m"}
     stores.provider_api_keys["or"] = "sk-1"
     inputs = build_render_inputs("alpha")
     rendered = render_zeroclaw(inputs)
@@ -1805,7 +1624,7 @@ def test_gateway_host_preserves_explicit_value(stores):
     operator value round-trips unchanged. Loopback and a LAN IP are
     both verified so the `or` path is not silently masking arbitrary
     non-empty input."""
-    stores.providers["or"] = {"name": "or", "type": "openrouter", "default_model": "m"}
+    stores.providers["or"] = {"name": "or", "type": "openrouter-api-key", "default_model": "m"}
     stores.provider_api_keys["or"] = "sk-1"
     for explicit in ("127.0.0.1", "192.168.1.5"):
         stores.agent = (
@@ -1848,7 +1667,7 @@ def test_hermes_render_ignores_gateway_host_default(stores):
             },
         },
     )
-    stores.providers["or"] = {"name": "or", "type": "openrouter", "default_model": "m"}
+    stores.providers["or"] = {"name": "or", "type": "openrouter-api-key", "default_model": "m"}
     stores.provider_api_keys["or"] = "sk-1"
     inputs = build_render_inputs("alpha")
     rendered = render_hermes(inputs)
@@ -1879,7 +1698,7 @@ def test_clean_secret_applied_to_gateway_auth_and_api_server_key(stores):
             },
         },
     )
-    stores.providers["or"] = {"name": "or", "type": "openrouter", "default_model": "m"}
+    stores.providers["or"] = {"name": "or", "type": "openrouter-api-key", "default_model": "m"}
     stores.provider_api_keys["or"] = "sk-1"
     inputs = build_render_inputs("alpha")
     assert inputs.api_server is not None and inputs.api_server.key == "key"
@@ -1907,7 +1726,7 @@ def _openclaw_stores_with_auth(stores, auth_value):
     )
     stores.providers["or"] = {
         "name": "or",
-        "type": "openrouter",
+        "type": "openrouter-api-key",
         "default_model": "m",
     }
     stores.provider_api_keys["or"] = "sk-1"
@@ -1981,7 +1800,7 @@ def test_gateway_auth_dict_shape_works_for_zeroclaw(stores):
             },
         },
     )
-    stores.providers["or"] = {"name": "or", "type": "openrouter", "default_model": "m"}
+    stores.providers["or"] = {"name": "or", "type": "openrouter-api-key", "default_model": "m"}
     stores.provider_api_keys["or"] = "sk-1"
     inputs = build_render_inputs("alpha")
     # The assembly-boundary normalization is agent-type-agnostic, so
@@ -2088,22 +1907,6 @@ def test_render_module_exports():
 # ---------------------------------------------------------------------------
 # Iter-3 ATX coverage gap closures
 # ---------------------------------------------------------------------------
-
-
-def test_openclaw_zai_emits_zai_api_key():
-    """Fix #1: openclaw's zai provider emits ZAI_API_KEY to the sandbox
-    env — Phase 4 stripped this prematurely and left every sandboxed
-    openclaw unable to chat. When §7.5's gateway-registration path
-    lands, this test reverts alongside the canonical template block."""
-    inputs = RenderInputs(
-        agent_name="alpha",
-        agent_type="openclaw",
-        provider=ProviderInputs(name="z", type="zai", default_model="glm-4.5", api_key="sk-zai-1"),
-        gateway=GatewayInputs(host="0.0.0.0", port=40000, auth="tk", bind="lan"),
-    )
-    env = render_openclaw(inputs).files[".openclaw/env"]
-    assert "ZAI_API_KEY='sk-zai-1'" in env
-
 
 def test_openclaw_atlassian_integration_emits_to_env():
     """Iter-3 B2: pin all six env vars on openclaw's atlassian branch."""
@@ -2297,7 +2100,7 @@ def test_string_style_provider_attachment_resolves(stores):
             "config": {},
         },
     )
-    stores.providers["or"] = {"name": "or", "type": "openrouter", "default_model": "m"}
+    stores.providers["or"] = {"name": "or", "type": "openrouter-api-key", "default_model": "m"}
     stores.provider_api_keys["or"] = "sk-1"
     inputs = build_render_inputs("alpha")
     assert inputs.provider.name == "or"
@@ -2942,19 +2745,6 @@ _OPENCLAW_ENV_OLLAMA = (
     "GITHUB_TOKEN='ghp_a'\n"
 )
 
-_OPENCLAW_ENV_ZAI = (
-    "# Managed by clawrium (clawctl). Re-render with `clawctl agent configure alpha`.\n"
-    "OPENCLAW_GATEWAY_BIND='lan'\n"
-    "OPENCLAW_GATEWAY_PORT=40000\n"
-    "OPENCLAW_GATEWAY_AUTH_MODE=token\n"
-    "OPENCLAW_GATEWAY_AUTH_TOKEN='tkn'\n"
-    "OPENCLAW_DEFAULT_MODEL='glm-4.5'\n"
-    "ZAI_API_KEY='sk-zai-1'\n"
-    "DISCORD_BOT_TOKEN='discord-bot'\n"
-    "GITHUB_TOKEN_GH_A='ghp_a'\n"
-    "GITHUB_TOKEN='ghp_a'\n"
-)
-
 # #723: litellm emits NO provider-specific env var — the bearer + base URL
 # live inline in `openclaw.json` under `models.providers.<name>`. The
 # only litellm-visible difference vs the openclaw + ollama baseline is
@@ -2980,8 +2770,7 @@ _OPENCLAW_ENV_LITELLM = (
         ("openai", _OPENCLAW_ENV_OPENAI),
         ("bedrock", _OPENCLAW_ENV_BEDROCK),
         ("ollama", _OPENCLAW_ENV_OLLAMA),
-        ("zai", _OPENCLAW_ENV_ZAI),
-        ("litellm", _OPENCLAW_ENV_LITELLM),
+        ("vllm", _OPENCLAW_ENV_LITELLM),
     ],
 )
 def test_openclaw_env_byte_lock(ptype, expected):
@@ -2998,7 +2787,6 @@ def test_openclaw_env_byte_lock(ptype, expected):
         ("openrouter", "OPENROUTER_API_KEY", "sk-or-1"),
         ("anthropic", "ANTHROPIC_API_KEY", "sk-ant-1"),
         ("openai", "OPENAI_API_KEY", "sk-oa-1"),
-        ("zai", "ZAI_API_KEY", "sk-zai-1"),
         ("ollama", "OPENCLAW_OLLAMA_URL", "http://10.0.0.5:11434"),
     ],
 )
@@ -3040,11 +2828,6 @@ def test_openclaw_provider_credentials_present_in_sandbox_env(
         # and add a positive-presence entry above.
         ("bedrock", "AWS_ACCESS_KEY_ID"),
         ("bedrock", "AWS_SECRET_ACCESS_KEY"),
-        # opencode / opencode-go / vertex still route through the legacy
-        # .env.j2 configure template, not the canonical F3 template.
-        # Same deferral rationale as bedrock.
-        ("opencode", "OPENCODE_API_KEY"),
-        ("opencode-go", "OPENCODE_API_KEY"),
     ],
 )
 def test_openclaw_unsupported_provider_types_stay_absent_from_sandbox_env(
@@ -3073,7 +2856,7 @@ def test_openclaw_litellm_env_has_no_litellm_specific_vars():
     `models.providers.<name>`. If a future env-template branch leaks the
     bearer to disk via systemd's EnvironmentFile (different blast radius
     than `openclaw.json`), this test catches it before it ships."""
-    env = render_openclaw(_openclaw_inputs(ptype="litellm")).files[".openclaw/env"]
+    env = render_openclaw(_openclaw_inputs(ptype="vllm")).files[".openclaw/env"]
     assert "LITELLM_" not in env
     assert "OPENCLAW_LITELLM_" not in env
     # The litellm bearer must NOT appear in the env file.
@@ -3847,7 +3630,7 @@ def _hermes_agent_with_api_server(
 def _seed_openrouter_provider(stores):
     stores.providers["or"] = {
         "name": "or",
-        "type": "openrouter",
+        "type": "openrouter-api-key",
         "default_model": "anthropic/claude-opus-4.7",
     }
     stores.provider_api_keys["or"] = "sk-or-1"
@@ -4089,19 +3872,19 @@ def _seed_multi_provider_fixture(stores):
     _seed_provider(
         stores,
         name="anthropic-prod",
-        ptype="anthropic",
+        ptype="anthropic-api-key",
         default_model="claude-sonnet-4-6",
     )
     _seed_provider(
         stores,
         name="openrouter-aux",
-        ptype="openrouter",
+        ptype="openrouter-api-key",
         default_model="anthropic/claude-haiku-4.5",
     )
     _seed_provider(
         stores,
         name="bedrock-mac",
-        ptype="bedrock",
+        ptype="bedrock-access-keys",
         default_model="claude-haiku-default",
         region="us-east-1",
     )
@@ -4186,8 +3969,8 @@ def test_621_same_type_collision_different_keys_raises(stores):
             {"name": "anthropic-b", "role": "compression", "model": ""},
         ]
     )
-    _seed_provider(stores, name="anthropic-a", ptype="anthropic")
-    _seed_provider(stores, name="anthropic-b", ptype="anthropic")
+    _seed_provider(stores, name="anthropic-a", ptype="anthropic-api-key")
+    _seed_provider(stores, name="anthropic-b", ptype="anthropic-api-key")
     stores.provider_api_keys["anthropic-a"] = "sk-ant-A"
     stores.provider_api_keys["anthropic-b"] = "sk-ant-B"
     with pytest.raises(
@@ -4204,8 +3987,8 @@ def test_621_same_type_collision_same_keys_allowed(stores):
             {"name": "anthropic-b", "role": "compression", "model": ""},
         ]
     )
-    _seed_provider(stores, name="anthropic-a", ptype="anthropic")
-    _seed_provider(stores, name="anthropic-b", ptype="anthropic")
+    _seed_provider(stores, name="anthropic-a", ptype="anthropic-api-key")
+    _seed_provider(stores, name="anthropic-b", ptype="anthropic-api-key")
     stores.provider_api_keys["anthropic-a"] = "sk-ant-SHARED"
     stores.provider_api_keys["anthropic-b"] = "sk-ant-SHARED"
     inputs = build_render_inputs("wolf")
@@ -4221,8 +4004,8 @@ def test_621_two_bedrock_attachments_raises(stores):
             {"name": "br-b", "role": "compression", "model": ""},
         ]
     )
-    _seed_provider(stores, name="br-a", ptype="bedrock", region="us-east-1")
-    _seed_provider(stores, name="br-b", ptype="bedrock", region="us-west-2")
+    _seed_provider(stores, name="br-a", ptype="bedrock-access-keys", region="us-east-1")
+    _seed_provider(stores, name="br-b", ptype="bedrock-access-keys", region="us-west-2")
     stores.provider_aws["br-a"] = ("AKIA-A", "secret-A")
     stores.provider_aws["br-b"] = ("AKIA-B", "secret-B")
     with pytest.raises(
@@ -4243,8 +4026,8 @@ def test_621_two_bedrock_attachments_same_creds_different_region_raises(stores):
             {"name": "br-b", "role": "compression", "model": ""},
         ]
     )
-    _seed_provider(stores, name="br-a", ptype="bedrock", region="us-east-1")
-    _seed_provider(stores, name="br-b", ptype="bedrock", region="us-west-2")
+    _seed_provider(stores, name="br-a", ptype="bedrock-access-keys", region="us-east-1")
+    _seed_provider(stores, name="br-b", ptype="bedrock-access-keys", region="us-west-2")
     stores.provider_aws["br-a"] = ("AKIA-SHARED", "secret-SHARED")
     stores.provider_aws["br-b"] = ("AKIA-SHARED", "secret-SHARED")
     with pytest.raises(
@@ -4270,7 +4053,7 @@ def test_621_two_bedrock_attachments_same_creds_allowed(stores):
         ]
     )
     for name in ("br-primary", "br-nova-lite", "br-nova-micro", "br-glm-flash"):
-        _seed_provider(stores, name=name, ptype="bedrock", region="us-east-1")
+        _seed_provider(stores, name=name, ptype="bedrock-access-keys", region="us-east-1")
         stores.provider_aws[name] = ("AKIA-SHARED", "secret-SHARED")
 
     inputs = build_render_inputs("wolf")
@@ -4301,7 +4084,7 @@ def test_621_two_bedrock_attachments_same_creds_no_dup_aws_env(stores):
         ]
     )
     for name in ("br-primary", "br-aux"):
-        _seed_provider(stores, name=name, ptype="bedrock", region="us-east-1")
+        _seed_provider(stores, name=name, ptype="bedrock-access-keys", region="us-east-1")
         stores.provider_aws[name] = ("AKIA-SHARED", "secret-SHARED")
 
     inputs = build_render_inputs("wolf")
@@ -4321,7 +4104,7 @@ def test_621_single_provider_hermes_bundle_has_one_attachment(stores):
         [{"name": "or", "role": "primary", "model": ""}]
     )
     _seed_provider(
-        stores, name="or", ptype="openrouter", default_model="anthropic/claude-opus-4.7"
+        stores, name="or", ptype="openrouter-api-key", default_model="anthropic/claude-opus-4.7"
     )
     stores.provider_api_keys["or"] = "sk-or-1"
     inputs = build_render_inputs("wolf")
@@ -4338,7 +4121,7 @@ def test_621_single_provider_hermes_yaml_unchanged(stores):
     _seed_provider(
         stores,
         name="or",
-        ptype="openrouter",
+        ptype="openrouter-api-key",
         default_model="anthropic/claude-opus-4.7",
     )
     stores.provider_api_keys["or"] = "sk-or-1"
@@ -4358,7 +4141,7 @@ def test_621_zeroclaw_build_render_inputs_has_no_hermes_bundle(stores):
         {"agent_name": "z", "providers": ["or"], "config": {}},
     )
     _seed_provider(
-        stores, name="or", ptype="openrouter", default_model="x/y"
+        stores, name="or", ptype="openrouter-api-key", default_model="x/y"
     )
     stores.provider_api_keys["or"] = "sk-or-1"
     inputs = build_render_inputs("z")
@@ -4372,7 +4155,7 @@ def test_621_openclaw_build_render_inputs_has_no_hermes_bundle(stores):
         {"agent_name": "o", "providers": ["or"], "config": {}},
     )
     _seed_provider(
-        stores, name="or", ptype="openrouter", default_model="x/y"
+        stores, name="or", ptype="openrouter-api-key", default_model="x/y"
     )
     stores.provider_api_keys["or"] = "sk-or-1"
     inputs = build_render_inputs("o")
@@ -4454,7 +4237,7 @@ def test_openclaw_litellm_writes_models_providers_block():
     """
     import json
 
-    inputs = _openclaw_inputs(ptype="litellm")
+    inputs = _openclaw_inputs(ptype="vllm")
     body = render_openclaw(inputs).files[".openclaw/openclaw.json"]
     blob = json.loads(body)
 
@@ -4507,7 +4290,7 @@ def test_openclaw_litellm_baseurl_normalization(endpoint_in, expected_base_url):
     parametrize locks the fix."""
     import json
 
-    base = _baseline_inputs(ptype="litellm")
+    base = _baseline_inputs(ptype="vllm")
     provider = ProviderInputs(
         name=base.provider.name,
         type=base.provider.type,
@@ -4550,7 +4333,7 @@ def test_openclaw_litellm_empty_or_whitespace_endpoint_raises(endpoint_in):
     than silently emitting `baseUrl: "/v1"` (a relative URL the
     openclaw daemon would interpret against its own host).
     """
-    base = _baseline_inputs(ptype="litellm")
+    base = _baseline_inputs(ptype="vllm")
     provider = ProviderInputs(
         name=base.provider.name,
         type=base.provider.type,
@@ -4589,10 +4372,10 @@ def test_openclaw_litellm_provider_name_with_bad_chars_raises(bad_name):
     `/`, `\\`, whitespace, or control chars would corrupt routing on
     openclaw's `<name>/<model>` scheme or produce malformed JSON keys.
     Reject at the render layer with a clear remediation."""
-    base = _baseline_inputs(ptype="litellm")
+    base = _baseline_inputs(ptype="vllm")
     provider = ProviderInputs(
         name=bad_name,
-        type="litellm",
+        type="vllm",
         default_model=base.provider.default_model,
         endpoint=base.provider.endpoint,
         api_key=base.provider.api_key,
@@ -4617,7 +4400,7 @@ def test_openclaw_litellm_prefix_is_idempotent_when_default_model_already_prefix
     check — pin it explicitly."""
     import json
 
-    base = _baseline_inputs(ptype="litellm")
+    base = _baseline_inputs(ptype="vllm")
     provider = ProviderInputs(
         name=base.provider.name,
         type=base.provider.type,
@@ -4643,7 +4426,7 @@ def test_openclaw_litellm_honors_context_window_and_max_tokens_overrides():
     operator-override path so the next reviewer trusts the contract."""
     import json
 
-    base = _baseline_inputs(ptype="litellm")
+    base = _baseline_inputs(ptype="vllm")
     provider = ProviderInputs(
         name=base.provider.name,
         type=base.provider.type,
@@ -4673,7 +4456,7 @@ def test_openclaw_litellm_context_window_default_when_unset():
     (65536/16384, tuned for vLLM's Qwen3-Next default --max-model-len)."""
     import json
 
-    inputs = _openclaw_inputs(ptype="litellm")
+    inputs = _openclaw_inputs(ptype="vllm")
     body = render_openclaw(inputs).files[".openclaw/openclaw.json"]
     blob = json.loads(body)
     model_entry = blob["models"]["providers"]["lt"]["models"][0]
@@ -4688,7 +4471,7 @@ def test_provider_inputs_secret_fields_redacted_in_repr():
     core/render_diff.py."""
     p = ProviderInputs(
         name="lt",
-        type="litellm",
+        type="vllm",
         endpoint="http://h:4000",
         default_model="m",
         api_key="sk-master-do-not-leak-ABCDEFG",
@@ -4701,7 +4484,7 @@ def test_provider_inputs_secret_fields_redacted_in_repr():
     assert "aws-secret-do-not-leak" not in r
     # The non-secret fields are still useful for debugging.
     assert "lt" in r
-    assert "litellm" in r
+    assert "vllm" in r
     assert "http://h:4000" in r
 
 
@@ -4710,7 +4493,7 @@ def test_attached_provider_inputs_api_key_redacted_in_repr():
     used by hermes' aux-litellm attachments."""
     a = AttachedProviderInputs(
         name="lt-aux",
-        type="litellm",
+        type="vllm",
         role="vision",
         model="m",
         api_key="sk-aux-do-not-leak-XYZ",
@@ -4723,7 +4506,7 @@ def test_attached_provider_inputs_api_key_redacted_in_repr():
 
 @pytest.mark.parametrize(
     "ptype",
-    ["openrouter", "anthropic", "openai", "bedrock", "ollama", "zai"],
+    ["openrouter", "anthropic", "openai", "bedrock", "ollama"],
 )
 def test_openclaw_non_litellm_does_not_emit_models_block(ptype):
     """#723: only litellm writes `models.providers`. The other openclaw
@@ -4749,7 +4532,7 @@ def test_openclaw_non_litellm_does_not_emit_models_block(ptype):
 
 @pytest.mark.parametrize(
     "ptype",
-    ["openrouter", "anthropic", "openai", "bedrock", "ollama", "zai"],
+    ["openrouter", "anthropic", "openai", "bedrock", "ollama"],
 )
 def test_openclaw_non_litellm_json_top_level_keys_match_baseline(ptype):
     """#723 ATX (test-coverage gap): the `_render_openclaw_json` signature
@@ -4791,7 +4574,7 @@ def test_openclaw_litellm_preserves_unmanaged_baseline_keys():
     the baseline `openclaw.json`. Pin the full top-level key set."""
     import json
 
-    inputs = _openclaw_inputs(ptype="litellm")
+    inputs = _openclaw_inputs(ptype="vllm")
     body = render_openclaw(inputs).files[".openclaw/openclaw.json"]
     blob = json.loads(body)
     # `models` is the only addition vs the baseline top-level keys.
@@ -5183,10 +4966,10 @@ def test_render_openclaw_litellm_empty_default_model_raises_at_entry():
     `model_id` becomes `"<provider-name>/"` (truthy) when
     `default_model == ""`, bypassing the `_render_openclaw_json` guard.
     `render_openclaw` MUST reject before the prefix is built."""
-    base = _baseline_inputs(ptype="litellm")
+    base = _baseline_inputs(ptype="vllm")
     provider = ProviderInputs(
         name=base.provider.name,
-        type="litellm",
+        type="vllm",
         default_model="",
         endpoint=base.provider.endpoint,
         api_key=base.provider.api_key,
@@ -6507,7 +6290,7 @@ def _ethos_agent_with_gateway(stores, gateway_blob: dict) -> None:
     )
     stores.providers["or"] = {
         "name": "or",
-        "type": "openrouter",
+        "type": "openrouter-api-key",
         "default_model": "anthropic/claude-opus-4.7",
     }
     stores.provider_api_keys["or"] = "sk-or-1"
@@ -6641,7 +6424,7 @@ def test_build_render_inputs_non_ethos_gateway_api_key_stays_empty(stores):
     )
     stores.providers["or"] = {
         "name": "or",
-        "type": "openrouter",
+        "type": "openrouter-api-key",
         "default_model": "m",
     }
     stores.provider_api_keys["or"] = "sk-or-1"
@@ -6734,3 +6517,195 @@ def test_zeroclaw_config_toml_parses_as_valid_v3_shape():
     assert agent["model_provider"] == "openrouter.clawrium_d01"
 
 
+
+
+# ---------------------------------------------------------------------------
+# #1083: provider records carry registry ids; renderers see the family.
+# ---------------------------------------------------------------------------
+
+
+def _seed_record_from_provider_inputs(
+    stores, *, agent_type: str, registry_id: str, provider: ProviderInputs
+) -> None:
+    """Store `provider` as a providers.json record under `registry_id`
+    (plus its secrets) and attach it as the agent's primary provider."""
+    stores.agent = (
+        {"hostname": "host-1"},
+        agent_type,
+        {
+            "agent_name": "alpha",
+            "providers": [{"name": provider.name, "role": "primary", "model": ""}],
+            "config": {
+                "gateway": {"host": "0.0.0.0", "port": 40000, "auth": "tkn"},
+            },
+        },
+    )
+    record = {
+        "name": provider.name,
+        "type": registry_id,
+        "default_model": provider.default_model,
+    }
+    if provider.endpoint:
+        record["endpoint"] = provider.endpoint
+    if provider.region:
+        record["region"] = provider.region
+    stores.providers[provider.name] = record
+    if provider.api_key:
+        stores.provider_api_keys[provider.name] = provider.api_key
+    if provider.aws_access_key:
+        stores.provider_aws[provider.name] = (
+            provider.aws_access_key,
+            provider.aws_secret_key,
+        )
+
+
+def _hermes_byte_lock_inputs(ptype: str) -> RenderInputs:
+    """Same shape as `test_hermes_byte_lock_per_provider_branch`."""
+    return RenderInputs(
+        agent_name="alpha",
+        agent_type="hermes",
+        provider=_baseline_inputs(ptype=ptype).provider,
+        integrations=(),
+        api_server=None,
+    )
+
+
+_HERMES_PLUGINS_TAIL = "plugins:\n  enabled:\n    - herdr-agent-state\n"
+
+
+def _expected_files_for(agent_type: str, family: str) -> dict[str, str]:
+    """Frozen expected bytes that existing tests already assert for the
+    family. Empty when no full-file lock exists for the cell (the
+    comparison then falls back to the hand-built family render)."""
+    from pathlib import Path
+
+    if agent_type == "hermes":
+        locks = {
+            "anthropic": (_HERMES_ANTHROPIC_ENV, _HERMES_ANTHROPIC_YAML),
+            "openai": (_HERMES_OPENAI_ENV, _HERMES_OPENAI_YAML),
+            "bedrock": (_HERMES_BEDROCK_ENV, _HERMES_BEDROCK_YAML),
+        }
+        if family not in locks:
+            return {}
+        env, yaml = locks[family]
+        return {
+            ".hermes/.env": env,
+            ".hermes/config.yaml": yaml + _HERMES_PLUGINS_TAIL,
+        }
+    if agent_type == "openclaw":
+        envs = {
+            "openrouter": _OPENCLAW_ENV_OPENROUTER,
+            "anthropic": _OPENCLAW_ENV_ANTHROPIC,
+            "openai": _OPENCLAW_ENV_OPENAI,
+            "bedrock": _OPENCLAW_ENV_BEDROCK,
+            "ollama": _OPENCLAW_ENV_OLLAMA,
+            "vllm": _OPENCLAW_ENV_LITELLM,
+        }
+        return {".openclaw/env": envs[family]}
+    if agent_type == "zeroclaw":
+        fixture = {
+            "openrouter": "zeroclaw_config_openrouter.toml",
+            "anthropic": "zeroclaw_config_anthropic.toml",
+            "openai": "zeroclaw_config_openai.toml",
+            "ollama": "zeroclaw_config_ollama.toml",
+            "vllm": "zeroclaw_config_litellm.toml",
+        }[family]
+        path = Path(__file__).parent / "fixtures" / fixture
+        return {".zeroclaw/config.toml": path.read_text()}
+    raise AssertionError(agent_type)
+
+
+@pytest.mark.parametrize(
+    "agent_type,registry_id,family",
+    [
+        ("hermes", "openrouter-api-key", "openrouter"),
+        ("hermes", "anthropic-api-key", "anthropic"),
+        ("hermes", "openai-api-key", "openai"),
+        ("hermes", "bedrock-access-keys", "bedrock"),
+        ("hermes", "ollama", "ollama"),
+        ("hermes", "vllm", "vllm"),
+        ("openclaw", "openrouter-api-key", "openrouter"),
+        ("openclaw", "anthropic-api-key", "anthropic"),
+        ("openclaw", "openai-api-key", "openai"),
+        ("openclaw", "bedrock-access-keys", "bedrock"),
+        ("openclaw", "ollama", "ollama"),
+        ("openclaw", "vllm", "vllm"),
+        ("zeroclaw", "openrouter-api-key", "openrouter"),
+        ("zeroclaw", "anthropic-api-key", "anthropic"),
+        ("zeroclaw", "openai-api-key", "openai"),
+        ("zeroclaw", "ollama", "ollama"),
+        ("zeroclaw", "vllm", "vllm"),
+    ],
+)
+def test_registry_id_record_renders_byte_identical_to_family(
+    stores, agent_type, registry_id, family
+):
+    """#1083: a provider record stored under the NEW registry id renders
+    byte-identically to the family output the byte-lock tests above
+    already freeze. Only the record's `type` changed; on-host bytes must
+    not."""
+    if agent_type == "hermes":
+        expected_inputs = _hermes_byte_lock_inputs(family)
+        renderer = render_hermes
+    elif agent_type == "openclaw":
+        expected_inputs = _openclaw_inputs(ptype=family)
+        renderer = render_openclaw
+    else:
+        expected_inputs = _zeroclaw_inputs(ptype=family)
+        renderer = render_zeroclaw
+
+    _seed_record_from_provider_inputs(
+        stores,
+        agent_type=agent_type,
+        registry_id=registry_id,
+        provider=expected_inputs.provider,
+    )
+    built = build_render_inputs("alpha")
+
+    # The renderer sees the family, never the registry id.
+    assert built.provider.type == family
+    assert built.provider == expected_inputs.provider
+
+    from dataclasses import replace
+
+    actual = renderer(replace(expected_inputs, provider=built.provider)).files
+    assert actual == renderer(expected_inputs).files
+    for path, body in _expected_files_for(agent_type, family).items():
+        assert actual[path] == body, f"{agent_type}/{registry_id}: {path} drifted"
+
+    if agent_type == "zeroclaw" and registry_id == "vllm":
+        # zeroclaw's own kind name for an OpenAI-compatible endpoint.
+        toml = actual[".zeroclaw/config.toml"]
+        assert "[providers.models.litellm.alpha]" in toml
+        assert "[providers.models.vllm." not in toml
+
+
+@pytest.mark.parametrize(
+    "old_type,new_type",
+    [
+        ("litellm", "vllm"),
+        ("openrouter", "openrouter-api-key"),
+        ("anthropic", "anthropic-api-key"),
+        ("openai", "openai-api-key"),
+    ],
+)
+def test_build_render_inputs_refuses_legacy_type_naming_new_id(
+    stores, old_type, new_type
+):
+    """#1083: a record still stored under an old type is refused with a
+    message that names the registry id to re-register under."""
+    stores.agent = _agent_record(
+        providers=[{"name": "p", "role": "primary", "model": ""}]
+    )
+    stores.providers["p"] = {
+        "name": "p",
+        "type": old_type,
+        "default_model": "m",
+        "endpoint": "http://10.0.0.5:4000",
+    }
+    stores.provider_api_keys["p"] = "sk-1"
+    with pytest.raises(AgentConfigError, match="renamed to") as exc:
+        build_render_inputs("alpha")
+    msg = str(exc.value)
+    assert f"'{new_type}'" in msg
+    assert f"--type {new_type}" in msg

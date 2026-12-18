@@ -141,7 +141,7 @@ def _setup_hermes_openrouter(s: _Stores) -> None:
     )
     s.providers["or"] = {
         "name": "or",
-        "type": "openrouter",
+        "type": "openrouter-api-key",
         "default_model": "x-large",
     }
     s.provider_api_keys["or"] = "sk-or-XXXX"
@@ -164,7 +164,7 @@ def _setup_hermes_bedrock(s: _Stores) -> None:
     )
     s.providers["br"] = {
         "name": "br",
-        "type": "bedrock",
+        "type": "bedrock-access-keys",
         "default_model": "claude-sonnet",
         "region": "us-west-2",
     }
@@ -194,7 +194,7 @@ def _setup_hermes_anthropic(s: _Stores) -> None:
     )
     s.providers["an"] = {
         "name": "an",
-        "type": "anthropic",
+        "type": "anthropic-api-key",
         "default_model": "claude-3",
     }
     s.provider_api_keys["an"] = "sk-ant-XXXX"
@@ -208,7 +208,7 @@ def _setup_hermes_openai(s: _Stores) -> None:
     )
     s.providers["oa"] = {
         "name": "oa",
-        "type": "openai",
+        "type": "openai-api-key",
         "default_model": "gpt-4",
     }
     s.provider_api_keys["oa"] = "sk-oa-XXXX"
@@ -238,7 +238,7 @@ def _setup_zeroclaw_openrouter_gh(s: _Stores) -> None:
     )
     s.providers["or"] = {
         "name": "or",
-        "type": "openrouter",
+        "type": "openrouter-api-key",
         "default_model": "x-large",
     }
     s.provider_api_keys["or"] = "sk-or-XXXX"
@@ -270,7 +270,7 @@ def _setup_openclaw_bedrock_discord(s: _Stores) -> None:
     )
     s.providers["br"] = {
         "name": "br",
-        "type": "bedrock",
+        "type": "bedrock-access-keys",
         "default_model": "claude-sonnet",
         "region": "us-west-2",
     }
@@ -309,7 +309,7 @@ def _setup_openclaw_litellm_bare(s: _Stores) -> None:
     )
     s.providers["lt"] = {
         "name": "lt",
-        "type": "litellm",
+        "type": "vllm",
         "default_model": "writer",
         "endpoint": "https://litellm.example.com",
     }
@@ -324,7 +324,7 @@ def _setup_openclaw_openrouter_bare(s: _Stores) -> None:
     )
     s.providers["or"] = {
         "name": "or",
-        "type": "openrouter",
+        "type": "openrouter-api-key",
         "default_model": "anthropic/claude-opus-4",
     }
     s.provider_api_keys["or"] = "sk-or-XXXX"
@@ -352,7 +352,7 @@ def _setup_openclaw_anthropic_bare(s: _Stores) -> None:
     )
     s.providers["an"] = {
         "name": "an",
-        "type": "anthropic",
+        "type": "anthropic-api-key",
         "default_model": "claude-3",
     }
     s.provider_api_keys["an"] = "sk-ant-XXXX"
@@ -366,7 +366,7 @@ def _setup_openclaw_openai_bare(s: _Stores) -> None:
     )
     s.providers["oa"] = {
         "name": "oa",
-        "type": "openai",
+        "type": "openai-api-key",
         "default_model": "gpt-4",
     }
     s.provider_api_keys["oa"] = "sk-oa-XXXX"

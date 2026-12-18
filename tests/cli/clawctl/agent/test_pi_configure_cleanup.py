@@ -48,7 +48,7 @@ def test_pi_configure_cleanup_transport_failure_retains_attachment(
         "clawrium.cli.clawctl.agent.configure.get_provider",
         lambda _name: {
             "name": "router",
-            "type": "openrouter",
+            "type": "openrouter-api-key",
             "default_model": "openai/gpt-4o",
         },
     )
@@ -125,7 +125,7 @@ def test_pi_configure_sync_transport_failure_compensates_safely(
         "clawrium.cli.clawctl.agent.configure.get_provider",
         lambda _name: {
             "name": "router",
-            "type": "openrouter",
+            "type": "openrouter-api-key",
             "default_model": "openai/gpt-4o",
         },
     )

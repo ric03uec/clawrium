@@ -2,7 +2,7 @@
 """Run the real, redaction-safe Claude OAuth provider E2E on i-wolf.
 
 This harness exercises only normal Clawrium UX: it creates a fresh Claude
-agent, registers a selection-only ``claude-oauth`` provider, attaches it, and
+agent, registers a selection-only ``claude-code-oauth`` provider, attaches it, and
 syncs. The attachment is deliberately the only OAuth import operation; it
 runs #1013's narrow local credential reader. The harness strips all caller
 credential variables from every spawned Clawrium process and never prints,
@@ -354,7 +354,7 @@ class ClaudeOAuthProviderE2E:
             _fail("Claude OAuth provider registration is absent")
         if (
             provider.get("name") != OAUTH_PROVIDER
-            or provider.get("type") != "claude-oauth"
+            or provider.get("type") != "claude-code-oauth"
         ):
             _fail("provider registration is not the expected Claude OAuth selection")
         allowed_fields = {"name", "type", "created_at", "updated_at"}
@@ -521,9 +521,9 @@ class ClaudeOAuthProviderE2E:
                     "create",
                     OAUTH_PROVIDER,
                     "--type",
-                    "claude-oauth",
+                    "claude-code-oauth",
                 ],
-                action=f"clawctl provider registry create {OAUTH_PROVIDER} --type claude-oauth",
+                action=f"clawctl provider registry create {OAUTH_PROVIDER} --type claude-code-oauth",
                 notes="Issue #1015 normal provider registration",
             )
             self.provider_created = True

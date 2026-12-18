@@ -205,7 +205,7 @@ class TestValidation:
 
     def test_get_models_for_type_returns_models(self):
         """get_models_for_type returns model list for valid types."""
-        models = get_models_for_type("openai")
+        models = get_models_for_type("openai-api-key")
         assert isinstance(models, list)
         assert "gpt-4o" in models
 
@@ -875,8 +875,23 @@ class TestProviderModelsConstant:
     """Tests for PROVIDER_MODELS constant."""
 
     def test_all_expected_providers_present(self):
-        """PROVIDER_MODELS contains all expected provider types."""
-        expected = {
+        """PROVIDER_MODELS holds exactly the 10 #1083 ids, in display order."""
+        assert list(PROVIDER_MODELS) == [
+            "anthropic-api-key",
+            "openai-api-key",
+            "openrouter-api-key",
+            "ollama",
+            "vllm",
+            "claude-code-oauth",
+            "claude-code-api-key",
+            "codex-oauth",
+            "bedrock-sso",
+            "bedrock-access-keys",
+        ]
+
+    @pytest.mark.parametrize(
+        "old",
+        [
             "openai",
             "anthropic",
             "openrouter",
@@ -885,39 +900,34 @@ class TestProviderModelsConstant:
             "zai",
             "opencode",
             "opencode-go",
-            "ollama",
             "litellm",
             "claude-oauth",
             "openai-codex",
-            "codex-oauth",
-        }
-        assert set(PROVIDER_MODELS.keys()) == expected | {
-            "openai-api-key",
-            "anthropic-api-key",
-            "openrouter-api-key",
-            "vllm",
-            "claude-code-oauth",
-            "claude-code-api-key",
-            "bedrock-sso",
-            "bedrock-access-keys",
-        }
+        ],
+    )
+    def test_old_ids_rejected_listing_all_new_ids(self, old):
+        with pytest.raises(InvalidProviderTypeError) as exc:
+            validate_provider_type(old)
+        for new in PROVIDER_MODELS:
+            assert new in str(exc.value)
 
     def test_cloud_providers_have_models(self):
         """Cloud providers have non-empty model lists in the catalog."""
         from clawrium.core.providers.storage import get_models_for_type
 
-        cloud_providers = [
-            "openai",
-            "anthropic",
-            "openrouter",
-            "bedrock",
-            "vertex",
-            "zai",
-        ]
-        for provider_type in cloud_providers:
+        for provider_type in (
+            "openai-api-key",
+            "anthropic-api-key",
+            "openrouter-api-key",
+            "bedrock-sso",
+            "bedrock-access-keys",
+        ):
             models = get_models_for_type(provider_type)
             assert isinstance(models, list)
             assert len(models) > 0, f"{provider_type} should have models"
+        assert get_models_for_type("bedrock-sso") == get_models_for_type(
+            "bedrock-access-keys"
+        )
 
     def test_ollama_has_no_hardcoded_models(self):
         """Ollama provider returns None for models (dynamic discovery)."""
@@ -927,14 +937,43 @@ class TestProviderModelsConstant:
 
     def test_providers_with_endpoints(self):
         """Providers with fixed endpoints have them set."""
-        assert PROVIDER_MODELS["openai"]["endpoint"] == "https://api.openai.com/v1"
-        assert PROVIDER_MODELS["anthropic"]["endpoint"] == "https://api.anthropic.com"
         assert (
-            PROVIDER_MODELS["openrouter"]["endpoint"] == "https://openrouter.ai/api/v1"
+            PROVIDER_MODELS["openai-api-key"]["endpoint"] == "https://api.openai.com/v1"
+        )
+        assert (
+            PROVIDER_MODELS["anthropic-api-key"]["endpoint"]
+            == "https://api.anthropic.com"
+        )
+        assert (
+            PROVIDER_MODELS["openrouter-api-key"]["endpoint"]
+            == "https://openrouter.ai/api/v1"
         )
 
     def test_sdk_providers_have_no_endpoint(self):
         """SDK-based providers have None for endpoint."""
-        assert PROVIDER_MODELS["bedrock"]["endpoint"] is None
-        assert PROVIDER_MODELS["vertex"]["endpoint"] is None
+        assert PROVIDER_MODELS["bedrock-sso"]["endpoint"] is None
+        assert PROVIDER_MODELS["bedrock-access-keys"]["endpoint"] is None
         assert PROVIDER_MODELS["ollama"]["endpoint"] is None
+
+
+def test_removed_provider_types_absent_from_core():
+    """#1083: litellm/zai/vertex/azure-openai are not provider types in core.
+
+    models.json is not scanned (OpenRouter and Bedrock model ids contain
+    z-ai/zai). zeroclaw's own provider kind name for the OpenAI-compatible
+    family is still `litellm`; that one mapping is allowed.
+    """
+    import re
+    from pathlib import Path
+
+    import clawrium.core
+
+    pattern = re.compile(r"[\"'](litellm|zai|vertex|azure-openai)[\"']")
+    offenders = []
+    for path in sorted(Path(clawrium.core.__file__).parent.glob("*.py")):
+        for number, line in enumerate(path.read_text().splitlines(), 1):
+            if line.lstrip().startswith("#") or "_ZEROCLAW_KIND_FOR_FAMILY" in line:
+                continue
+            if pattern.search(line):
+                offenders.append(f"{path.name}:{number}: {line.strip()}")
+    assert offenders == []

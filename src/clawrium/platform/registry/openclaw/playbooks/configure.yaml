@@ -196,13 +196,11 @@
           {{
             {'anthropic': 'ANTHROPIC_API_KEY',
              'openai': 'OPENAI_API_KEY',
-             'openrouter': 'OPENROUTER_API_KEY',
-             'zai': 'ZAI_API_KEY',
-             'vertex': 'GOOGLE_APPLICATION_CREDENTIALS'}[config.provider.type]
+             'openrouter': 'OPENROUTER_API_KEY'}[config.provider.type]
           }}
       when:
         - config.provider is defined
-        - config.provider.type in ['anthropic','openai','openrouter','zai','vertex']
+        - config.provider.type in ['anthropic','openai','openrouter']
         - provider_api_key | default('') | length > 0
 
     # Bedrock is the one type that needs TWO keys (access + secret).

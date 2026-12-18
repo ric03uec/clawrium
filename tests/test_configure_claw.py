@@ -1379,35 +1379,6 @@ class TestEnvTemplate:
             == "amazon-bedrock/anthropic.claude-3-7-sonnet-20250219-v1:0"
         )
 
-    def test_env_vertex_provider(self):
-        config = {
-            "gateway": {"bind": "lan", "port": 40209},
-            "provider": {
-                "type": "vertex",
-                "default_model": "google/gemini-2.5-pro",
-            },
-        }
-        rendered = self._render_env_template(
-            config, provider_api_key="/etc/gcp/service-account.json"
-        )
-        env_map = self._parse_env(rendered)
-
-        assert (
-            env_map["GOOGLE_APPLICATION_CREDENTIALS"] == "/etc/gcp/service-account.json"
-        )
-        assert env_map["OPENCLAW_DEFAULT_MODEL"] == "google/gemini-2.5-pro"
-
-    def test_env_zai_provider(self):
-        config = {
-            "gateway": {"bind": "lan", "port": 40209},
-            "provider": {"type": "zai", "default_model": "zai/glm-4.6"},
-        }
-        rendered = self._render_env_template(config, provider_api_key="zai-key")
-        env_map = self._parse_env(rendered)
-
-        assert env_map["ZAI_API_KEY"] == "zai-key"
-        assert env_map["OPENCLAW_DEFAULT_MODEL"] == "zai/glm-4.6"
-
     def test_env_missing_api_key(self):
         config = {
             "gateway": {"bind": "lan", "port": 40209},

@@ -68,9 +68,7 @@ def generate_model_table(models: list, provider_id: str) -> str:
     primary_labs = {
         "openai": "OpenAI",
         "anthropic": "Anthropic",
-        "vertex": "Google",
         "bedrock": "AWS",
-        "zai": "Zhipu AI",
     }
     primary = primary_labs.get(provider_id)
 

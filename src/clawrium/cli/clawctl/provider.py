@@ -60,14 +60,17 @@ from clawrium.core.providers.storage import (
     ProvidersFileCorruptedError,
     CLAUDE_OAUTH_PROVIDER_TYPE,
     CODEX_OAUTH_PROVIDER_TYPE,
-    PI_CODEX_OAUTH_PROVIDER_TYPE,
     PROVIDER_MODELS,
-    add_provider,
+    ProviderValidationError,
+    create_provider,
     fetch_litellm_models,
     fetch_ollama_models,
     get_provider,
     get_provider_api_key,
     get_provider_aws_credentials,
+    is_legacy_provider_type,
+    legacy_provider_message,
+    provider_family,
     load_providers,
     remove_provider,
     remove_provider_api_key,
@@ -142,7 +145,8 @@ def _provider_to_row(record: dict) -> dict:
     ptype = record.get("type", "")
     creds_status = (
         "sso"
-        if ptype == "bedrock" and record.get("credential_source") == "aws-sso"
+        if ptype == "bedrock-sso"
+        or (ptype == "bedrock" and record.get("credential_source") == "aws-sso")
         else _credentials_status(name, ptype)
     )
     return {
@@ -161,7 +165,7 @@ def _provider_to_row(record: dict) -> dict:
 def _credentials_status(name: str, ptype: str) -> str:
     if ptype in ("ollama", CLAUDE_OAUTH_PROVIDER_TYPE, CODEX_OAUTH_PROVIDER_TYPE):
         return "n/a"
-    if ptype == "bedrock":
+    if ptype in ("bedrock-access-keys", "bedrock"):
         access, secret = get_provider_aws_credentials(name)
         if access and secret:
             return "set"
@@ -220,7 +224,11 @@ def create(
         ...,
         "--type",
         "-t",
-        help="Provider type (anthropic, claude-oauth, codex-oauth, openai, bedrock, opencode, opencode-go, ollama, ...).",
+        help=(
+            "Provider type (anthropic-api-key, openai-api-key, openrouter-api-key, "
+            "ollama, vllm, claude-code-oauth, claude-code-api-key, codex-oauth, "
+            "bedrock-sso, bedrock-access-keys)."
+        ),
     ),
     model: Optional[str] = typer.Option(
         None, "--model", "-m", help="Default model id."
@@ -265,13 +273,13 @@ def create(
     litellm_url: Optional[str] = typer.Option(
         None,
         "--litellm-url",
-        help="LiteLLM (OpenAI-compatible) proxy URL (LiteLLM).",
+        help="OpenAI-compatible server URL (vllm; vLLM or a LiteLLM proxy).",
     ),
     context_window: Optional[int] = typer.Option(
         None,
         "--context-window",
         help=(
-            "Model context window in tokens (LiteLLM only). Honoured by "
+            "Model context window in tokens (vllm only). Honoured by "
             "hermes and openclaw renderers; both fall back to ~65k (65536) "
             "when unset."
         ),
@@ -287,13 +295,13 @@ def create(
     except InvalidProviderTypeError as exc:
         emit_error(str(exc))
 
-    # #831: --context-window is litellm-only (same pattern as
+    # #831: --context-window is vllm-only (same pattern as
     # --litellm-url / --ollama-url). Reject upfront so the operator
     # doesn't silently get an ignored value persisted on, e.g., a
     # bedrock record.
-    if context_window is not None and provider_type != "litellm":
+    if context_window is not None and provider_type != "vllm":
         emit_error(
-            "--context-window only valid for litellm providers",
+            "--context-window only valid for vllm providers",
             hint="omit --context-window for this provider type",
         )
     if context_window is not None and context_window <= 0:
@@ -303,54 +311,42 @@ def create(
         )
     if ollama_url is not None and provider_type != "ollama":
         emit_error("--ollama-url only valid for ollama providers")
-    if litellm_url is not None and provider_type != "litellm":
-        emit_error("--litellm-url only valid for litellm providers")
+    if litellm_url is not None and provider_type != "vllm":
+        emit_error("--litellm-url only valid for vllm providers")
+    sso_values = (sso_profile, sso_start_url, sso_region, sso_account_id, sso_role_name)
+    if any(sso_values) and provider_type != "bedrock-sso":
+        emit_error("--sso-* flags are only valid for bedrock-sso providers")
 
+    # A same-name record whose type was removed by #1083 is replaced in place
+    # and keeps its stored credentials; any other existing record is a
+    # duplicate.
     try:
-        if get_provider(name):
-            emit_error(
-                f"provider {name!r} already exists",
-                hint="clawctl provider registry describe " + name,
-            )
+        existing = get_provider(name)
     except ProvidersFileCorruptedError as exc:
         emit_error(str(exc), hint="check ~/.config/clawrium/providers.json")
-
+    if existing is not None and not is_legacy_provider_type(existing.get("type")):
+        emit_error(
+            f"provider {name!r} already exists",
+            hint="clawctl provider registry describe " + name,
+        )
+    replacing = existing is not None
     now = _now_iso()
 
-    if provider_type == PI_CODEX_OAUTH_PROVIDER_TYPE:
-        if model not in PI_CODEX_MODELS or any(
-            (
-                api_key is not None,
-                api_key_stdin,
-                access_key is not None,
-                secret_key is not None,
-                region is not None,
-                ollama_url is not None,
-                litellm_url is not None,
-                context_window is not None,
-            )
-        ):
-            emit_error(
-                "openai-codex providers require a pinned Pi 0.73.1 model and do not accept provider-scoped credentials"
-            )
-        add_provider(
-            {
-                "name": name,
-                "type": provider_type,
-                "default_model": model,
-                "created_at": now,
-                "updated_at": now,
-            }
-        )
+    def _create(record: dict, **credentials) -> None:
+        try:
+            create_provider(record, **credentials)
+        except DuplicateProviderError as exc:
+            emit_error(str(exc))
+        except ProviderValidationError as exc:
+            emit_error(str(exc), hint="pass the credential flags for this type")
+        verb = "re-registered" if replacing else "created"
         stream_action(
-            resource=f"provider/{name}", message=f"created (type={provider_type})"
+            resource=f"provider/{name}", message=f"{verb} (type={provider_type})"
         )
-        return
 
     if provider_type in (CLAUDE_OAUTH_PROVIDER_TYPE, CODEX_OAUTH_PROVIDER_TYPE):
         if any(
             (
-                model is not None,
                 api_key is not None,
                 api_key_stdin,
                 access_key is not None,
@@ -365,22 +361,27 @@ def create(
                 f"{provider_type} providers do not accept provider-scoped credentials or settings",
                 hint="attach the provider to its matching agent type to import its OAuth credential into that agent's private secret scope",
             )
-        record = {
-            "name": name,
-            "type": provider_type,
-            "created_at": now,
-            "updated_at": now,
-        }
-        try:
-            add_provider(record)
-        except DuplicateProviderError as exc:
-            emit_error(str(exc))
-        stream_action(
-            resource=f"provider/{name}", message=f"created (type={provider_type})"
-        )
+        record = {"name": name, "type": provider_type, "created_at": now, "updated_at": now}
+        if provider_type == CODEX_OAUTH_PROVIDER_TYPE:
+            # Pi pins its Codex model on the provider record; the native
+            # Codex agent ignores it (#1083 D1).
+            if model is None and existing is not None:
+                model = existing.get("default_model")
+            if model is not None:
+                if model not in PI_CODEX_MODELS:
+                    emit_error(
+                        f"codex-oauth model {model!r} is not supported by pinned Pi 0.73.1",
+                        hint="supported: " + ", ".join(sorted(PI_CODEX_MODELS)),
+                    )
+                record["default_model"] = model
+        elif model is not None:
+            emit_error(f"{provider_type} providers do not accept --model")
+        _create(record)
         return
 
     if provider_type == "ollama":
+        if ollama_url is None and existing is not None:
+            ollama_url = existing.get("endpoint")
         require_flag(ollama_url, flag="--ollama-url")
         if not ollama_url and stdin_is_tty():
             ollama_url = typer.prompt(
@@ -394,44 +395,46 @@ def create(
             available = [m["id"] for m in fetch_ollama_models(ollama_url)]
         except OllamaConnectionError as exc:
             emit_error(getattr(exc, "user_message", str(exc)))
-        record = {
-            "name": name,
-            "type": provider_type,
-            "endpoint": ollama_url,
-            "default_model": model or (available[0] if available else None),
-            "available_models": available,
-            "created_at": now,
-            "updated_at": now,
-        }
-        try:
-            add_provider(record)
-        except DuplicateProviderError as exc:
-            emit_error(str(exc))
-        typer.echo(f"provider/{name}: created (type={provider_type})")
+        _create(
+            {
+                "name": name,
+                "type": provider_type,
+                "endpoint": ollama_url,
+                "default_model": model or (available[0] if available else None),
+                "available_models": available,
+                "created_at": now,
+                "updated_at": now,
+            }
+        )
         return
 
-    if provider_type == "litellm":
+    if provider_type == "vllm":
+        if litellm_url is None and existing is not None:
+            litellm_url = existing.get("endpoint")
+        if model is None and existing is not None:
+            model = existing.get("default_model")
         require_flag(litellm_url, flag="--litellm-url")
         if not model:
             emit_error(
                 "missing required flag --model",
-                hint="LiteLLM providers require an explicit model id",
+                hint="vllm providers require an explicit model id",
             )
         try:
             litellm_url = validate_litellm_url(litellm_url or "")
         except InvalidLiteLLMUrlError as exc:
             emit_error(str(exc))
-        resolved_key = _resolve_api_key(api_key, api_key_stdin)
-        if not resolved_key:
-            emit_error("API key is required")
-        # Probe /v1/models. Failure is non-fatal: the proxy may be off
+        resolved_key = _resolve_api_key(
+            api_key, api_key_stdin, required=not _has_stored_key(replacing, name)
+        )
+        probe_key = resolved_key or get_provider_api_key(name)
+        # Probe /v1/models. Failure is non-fatal: the server may be off
         # at create-time; operators can rerun `provider registry
         # refresh` once it's up.
         try:
-            available = fetch_litellm_models(litellm_url, resolved_key)
+            available = fetch_litellm_models(litellm_url, probe_key or "")
         except LiteLLMConnectionError as exc:
             typer.echo(
-                f"warning: could not list models from proxy: {exc}",
+                f"warning: could not list models from server: {exc}",
                 err=True,
             )
             available = []
@@ -445,73 +448,61 @@ def create(
             "updated_at": now,
         }
         # #831: persist operator-supplied context_window so render_hermes
-        # / render_openclaw emit it on the next configure / sync. Same
-        # field is shared by both render paths.
+        # / render_openclaw emit it on the next configure / sync.
         if context_window is not None:
             record["context_window"] = context_window
-        try:
-            add_provider(record)
-        except DuplicateProviderError as exc:
-            emit_error(str(exc))
-        set_provider_api_key(name, resolved_key)
-        typer.echo(f"provider/{name}: created (type={provider_type})")
+        _create(record, api_key=resolved_key)
         return
 
-    if provider_type == "bedrock":
-        sso_values = (
-            sso_profile,
-            sso_start_url,
-            sso_region,
-            sso_account_id,
-            sso_role_name,
-        )
-        if any(sso_values):
-            if access_key or secret_key:
-                emit_error(
-                    "cannot combine static AWS keys with AWS Identity Center SSO"
-                )
-            if api_key is not None or api_key_stdin:
-                emit_error("cannot combine API keys with AWS Identity Center SSO")
-            record = {
-                "name": name,
-                "type": provider_type,
-                "default_model": model,
-                "credential_source": "aws-sso",
-                "aws_profile": sso_profile,
-                "region": region,
-                "sso_start_url": sso_start_url,
-                "sso_region": sso_region,
-                "sso_account_id": sso_account_id,
-                "sso_role_name": sso_role_name,
-                "created_at": now,
-                "updated_at": now,
-            }
-            try:
-                validate_bedrock_sso_provider(record)
-            except PiProvisioningError as exc:
-                emit_error(
-                    str(exc),
-                    hint="provide --model, --region, and every --sso-* setting",
-                )
-            try:
-                add_provider(record)
-            except DuplicateProviderError as exc:
-                emit_error(str(exc))
-            stream_action(
-                resource=f"provider/{name}",
-                message=f"created (type={provider_type}, credential_source=aws-sso)",
-            )
-            return
+    if provider_type == "bedrock-sso":
+        if access_key or secret_key:
+            emit_error("cannot combine static AWS keys with AWS Identity Center SSO")
         if api_key is not None or api_key_stdin:
-            emit_error("--api-key/--api-key-stdin are not valid for bedrock providers")
-        require_flag(access_key, flag="--access-key")
-        require_flag(secret_key, flag="--secret-key")
-        if not access_key and stdin_is_tty():
-            access_key = typer.prompt("AWS Access Key ID", hide_input=True)
-        if not secret_key and stdin_is_tty():
-            secret_key = typer.prompt("AWS Secret Access Key", hide_input=True)
-        if not access_key or not secret_key:
-            emit_error("AWS access key and secret key are required for Bedrock")
+            emit_error("cannot combine API keys with AWS Identity Center SSO")
+        record = {
+            "name": name,
+            "type": provider_type,
+            "default_model": model,
+            "aws_profile": sso_profile,
+            "region": region,
+            "sso_start_url": sso_start_url,
+            "sso_region": sso_region,
+            "sso_account_id": sso_account_id,
+            "sso_role_name": sso_role_name,
+            "created_at": now,
+            "updated_at": now,
+        }
+        if existing is not None:
+            for key, value in existing.items():
+                if record.get(key) is None and key in record:
+                    record[key] = value
+        try:
+            validate_bedrock_sso_provider(record)
+        except PiProvisioningError as exc:
+            emit_error(
+                str(exc),
+                hint="provide --model, --region, and every --sso-* setting",
+            )
+        _create(record)
+        return
+
+    if provider_type == "bedrock-access-keys":
+        if api_key is not None or api_key_stdin:
+            emit_error(
+                "--api-key/--api-key-stdin are not valid for bedrock providers"
+            )
+        stored_keys = replacing and all(get_provider_aws_credentials(name))
+        aws_credentials = None
+        if access_key or secret_key or not stored_keys:
+            require_flag(access_key, flag="--access-key")
+            require_flag(secret_key, flag="--secret-key")
+            if not access_key and stdin_is_tty():
+                access_key = typer.prompt("AWS Access Key ID", hide_input=True)
+            if not secret_key and stdin_is_tty():
+                secret_key = typer.prompt("AWS Secret Access Key", hide_input=True)
+            if not access_key or not secret_key:
+                emit_error("AWS access key and secret key are required for Bedrock")
+            aws_credentials = (access_key, secret_key)
         record = {
             "name": name,
             "type": provider_type,
@@ -521,55 +512,30 @@ def create(
         }
         if region:
             record["region"] = region
-        try:
-            add_provider(record)
-        except DuplicateProviderError as exc:
-            emit_error(str(exc))
-        set_provider_aws_credentials(name, access_key, secret_key)
-        typer.echo(f"provider/{name}: created (type={provider_type})")
-        return
-
-    # OpenCode hosted providers: default endpoint is part of the provider
-    # contract; persist it so renderers don't have to re-derive it from
-    # PROVIDER_MODELS on every configure/sync.
-    if provider_type in ("opencode", "opencode-go"):
-        resolved_key = _resolve_api_key(api_key, api_key_stdin)
-        if not resolved_key:
-            emit_error("API key is required")
-        endpoint = PROVIDER_MODELS.get(provider_type, {}).get("endpoint", "")
-        record = {
-            "name": name,
-            "type": provider_type,
-            "endpoint": endpoint,
-            "default_model": model,
-            "created_at": now,
-            "updated_at": now,
-        }
-        try:
-            add_provider(record)
-        except DuplicateProviderError as exc:
-            emit_error(str(exc))
-        set_provider_api_key(name, resolved_key)
-        typer.echo(f"provider/{name}: created (type={provider_type})")
+        _create(record, aws_credentials=aws_credentials)
         return
 
     # Cloud provider with API key.
-    resolved_key = _resolve_api_key(api_key, api_key_stdin)
-    if not resolved_key:
+    resolved_key = _resolve_api_key(
+        api_key, api_key_stdin, required=not _has_stored_key(replacing, name)
+    )
+    if not resolved_key and not _has_stored_key(replacing, name):
         emit_error("API key is required")
-    record = {
-        "name": name,
-        "type": provider_type,
-        "default_model": model,
-        "created_at": now,
-        "updated_at": now,
-    }
-    try:
-        add_provider(record)
-    except DuplicateProviderError as exc:
-        emit_error(str(exc))
-    set_provider_api_key(name, resolved_key)
-    typer.echo(f"provider/{name}: created (type={provider_type})")
+    _create(
+        {
+            "name": name,
+            "type": provider_type,
+            "default_model": model,
+            "created_at": now,
+            "updated_at": now,
+        },
+        api_key=resolved_key,
+    )
+
+
+def _has_stored_key(replacing: bool, name: str) -> bool:
+    """Whether a re-registration can reuse the provider's stored API key."""
+    return replacing and bool(get_provider_api_key(name))
 
 
 # ---------------------------------------------------------------------------
@@ -720,7 +686,7 @@ def delete(
     ptype = record.get("type")
     if not remove_provider(name):
         emit_error(f"failed to delete provider {name!r}")
-    if ptype == "bedrock":
+    if provider_family(ptype or "") == "bedrock":
         remove_provider_aws_credentials(name)
     elif ptype not in ("ollama", CLAUDE_OAUTH_PROVIDER_TYPE, CODEX_OAUTH_PROVIDER_TYPE):
         remove_provider_api_key(name)
@@ -759,13 +725,13 @@ def edit(
     litellm_url: Optional[str] = typer.Option(
         None,
         "--litellm-url",
-        help="New LiteLLM proxy URL (LiteLLM).",
+        help="New OpenAI-compatible server URL (vllm).",
     ),
     context_window: Optional[int] = typer.Option(
         None,
         "--context-window",
         help=(
-            "Model context window in tokens (LiteLLM only). Honoured by "
+            "Model context window in tokens (vllm only). Honoured by "
             "hermes and openclaw renderers; re-render with `clawctl agent "
             "sync` to push the new value to the agent host."
         ),
@@ -774,6 +740,8 @@ def edit(
     """Edit an existing provider record."""
     record = _safe_get_provider(name)
     ptype = record.get("type")
+    if is_legacy_provider_type(ptype):
+        emit_error(legacy_provider_message(record))
 
     if ptype in (CLAUDE_OAUTH_PROVIDER_TYPE, CODEX_OAUTH_PROVIDER_TYPE):
         emit_error(
@@ -802,12 +770,12 @@ def edit(
             ),
         )
 
-    # #831: --context-window is litellm-only. Reject upfront on the
+    # #831: --context-window is vllm-only. Reject upfront on the
     # existing record's type (mirrors --litellm-url gating below).
     if context_window is not None:
-        if ptype != "litellm":
+        if ptype != "vllm":
             emit_error(
-                "--context-window only valid for litellm providers",
+                "--context-window only valid for vllm providers",
                 hint=f"provider {name!r} is type {ptype!r}",
             )
         if context_window <= 0:
@@ -830,8 +798,8 @@ def edit(
             emit_error(getattr(exc, "user_message", str(exc)))
 
     if litellm_url is not None:
-        if ptype != "litellm":
-            emit_error("--litellm-url only valid for litellm providers")
+        if ptype != "vllm":
+            emit_error("--litellm-url only valid for vllm providers")
         try:
             litellm_url = validate_litellm_url(litellm_url)
         except InvalidLiteLLMUrlError as exc:
@@ -856,23 +824,25 @@ def edit(
 
     new_api_key: Optional[str] = None
     if api_key or api_key_stdin:
-        if ptype == "bedrock" and record.get("credential_source") == "aws-sso":
+        if ptype == "bedrock-sso":
             emit_error("cannot combine API keys with AWS Identity Center SSO")
-        if ptype in ("ollama", "bedrock", CLAUDE_OAUTH_PROVIDER_TYPE):
+        if ptype in ("ollama", "bedrock-access-keys"):
             emit_error(f"--api-key is not valid for {ptype} providers")
         new_api_key = _resolve_api_key(api_key, api_key_stdin, required=True)
 
     if access_key or secret_key:
-        if ptype != "bedrock":
-            emit_error("--access-key/--secret-key only valid for bedrock providers")
-        if record.get("credential_source") == "aws-sso":
+        if ptype == "bedrock-sso":
             emit_error("cannot combine static AWS keys with AWS Identity Center SSO")
+        if ptype != "bedrock-access-keys":
+            emit_error(
+                "--access-key/--secret-key only valid for bedrock-access-keys providers"
+            )
         if not (access_key and secret_key):
             emit_error(
                 "both --access-key and --secret-key are required when updating AWS creds"
             )
 
-    if region and ptype != "bedrock":
+    if region and ptype not in ("bedrock-access-keys", "bedrock-sso"):
         emit_error("--region only valid for bedrock providers")
 
     def apply(p: dict) -> dict:
@@ -888,7 +858,7 @@ def edit(
                 p["available_models"] = available
         if region:
             p["region"] = region
-        # #831: persist litellm context_window override. The next
+        # #831: persist vllm context_window override. The next
         # `clawctl agent sync` for any hermes/openclaw agent attached
         # to this provider will re-render with the new value.
         if context_window is not None:
@@ -915,19 +885,19 @@ def edit(
 @provider_registry_app.command("refresh")
 def refresh(
     name: str = typer.Argument(
-        ..., help="Endpoint-backed provider name (ollama or litellm) to refresh."
+        ..., help="Endpoint-backed provider name (ollama or vllm) to refresh."
     ),
 ) -> None:
     """Refresh available models from an endpoint-backed provider.
 
-    Works for Ollama (hits /api/tags) and LiteLLM (hits /v1/models with
-    the stored bearer key).
+    Works for Ollama (hits /api/tags) and vllm (hits /v1/models with the
+    stored bearer key).
     """
     record = _safe_get_provider(name)
     ptype = record.get("type")
-    if ptype not in ("ollama", "litellm"):
+    if ptype not in ("ollama", "vllm"):
         emit_error(
-            f"refresh only applies to ollama/litellm providers (got {ptype!r})",
+            f"refresh only applies to ollama/vllm providers (got {ptype!r})",
             hint="this is a no-op for cloud providers",
         )
     endpoint = record.get("endpoint")
@@ -939,7 +909,7 @@ def refresh(
             available = [m["id"] for m in fetch_ollama_models(endpoint)]
         except OllamaConnectionError as exc:
             emit_error(getattr(exc, "user_message", str(exc)))
-    else:  # litellm
+    else:  # vllm
         stored_key = get_provider_api_key(name)
         if not stored_key:
             emit_error(

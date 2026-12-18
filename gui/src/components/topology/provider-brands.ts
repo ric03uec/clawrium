@@ -8,10 +8,8 @@ import { type ComponentType } from "react";
 import { AwsIcon } from "@/components/icons/aws";
 import { AnthropicIcon } from "@/components/icons/anthropic";
 import { OpenAiIcon } from "@/components/icons/openai";
-import { GoogleCloudIcon } from "@/components/icons/google-cloud";
 import { OpenRouterIcon } from "@/components/icons/openrouter";
 import { OllamaIcon } from "@/components/icons/ollama";
-import { ZhipuIcon } from "@/components/icons/zhipu";
 import { NvidiaIcon } from "@/components/icons/nvidia";
 import { AmdIcon } from "@/components/icons/amd";
 
@@ -31,57 +29,67 @@ export interface ProviderBrand {
   isLocal: boolean;
 }
 
+const BEDROCK_BRAND: ProviderBrand = {
+  label: "AWS Bedrock",
+  Icon: AwsIcon,
+  accentColor: "#FF9900",
+  isLocal: false,
+};
+
+const ANTHROPIC_BRAND: ProviderBrand = {
+  label: "Anthropic",
+  Icon: AnthropicIcon,
+  accentColor: "#D4A574",
+  isLocal: false,
+};
+
+const CLAUDE_CODE_BRAND: ProviderBrand = {
+  label: "Claude Code",
+  Icon: AnthropicIcon,
+  accentColor: "#D4A574",
+  isLocal: false,
+};
+
+const OPENAI_BRAND: ProviderBrand = {
+  label: "OpenAI",
+  Icon: OpenAiIcon,
+  accentColor: "#171717",
+  isLocal: false,
+};
+
+const CODEX_BRAND: ProviderBrand = {
+  label: "OpenAI Codex",
+  Icon: OpenAiIcon,
+  accentColor: "#171717",
+  isLocal: false,
+};
+
+const OPENROUTER_BRAND: ProviderBrand = {
+  label: "OpenRouter",
+  Icon: OpenRouterIcon,
+  accentColor: "#6366F1",
+  isLocal: false,
+};
+
+const OLLAMA_BRAND: ProviderBrand = {
+  label: "Ollama",
+  Icon: OllamaIcon,
+  accentColor: "#808080",
+  isLocal: true,
+};
+
+// Keyed by registry provider type id. Types sharing a family share a brand.
+// vllm has no brand entry and uses the generic fallback, as litellm did.
 const PROVIDER_BRANDS: Record<string, ProviderBrand> = {
-  bedrock: {
-    label: "AWS Bedrock",
-    Icon: AwsIcon,
-    accentColor: "#FF9900",
-    isLocal: false,
-  },
-  anthropic: {
-    label: "Anthropic",
-    Icon: AnthropicIcon,
-    accentColor: "#D4A574",
-    isLocal: false,
-  },
-  openai: {
-    label: "OpenAI",
-    Icon: OpenAiIcon,
-    accentColor: "#171717",
-    isLocal: false,
-  },
-  vertex: {
-    label: "Google Vertex",
-    Icon: GoogleCloudIcon,
-    accentColor: "#4285F4",
-    isLocal: false,
-  },
-  openrouter: {
-    label: "OpenRouter",
-    Icon: OpenRouterIcon,
-    accentColor: "#6366F1",
-    isLocal: false,
-  },
-  ollama: {
-    label: "Ollama",
-    Icon: OllamaIcon,
-    accentColor: "#808080",
-    isLocal: true,
-  },
-  zai: {
-    label: "Zhipu AI",
-    Icon: ZhipuIcon,
-    accentColor: "#1E40AF",
-    isLocal: false,
-  },
-  opencode: {
-    label: "OpenCode",
-    Icon: OpenAiIcon,
-    // Distinct from openai (#171717) so the two render with different
-    // border accents in mixed-provider fleets.
-    accentColor: "#0F766E",
-    isLocal: false,
-  },
+  "anthropic-api-key": ANTHROPIC_BRAND,
+  "openai-api-key": OPENAI_BRAND,
+  "openrouter-api-key": OPENROUTER_BRAND,
+  ollama: OLLAMA_BRAND,
+  "claude-code-oauth": CLAUDE_CODE_BRAND,
+  "claude-code-api-key": CLAUDE_CODE_BRAND,
+  "codex-oauth": CODEX_BRAND,
+  "bedrock-sso": BEDROCK_BRAND,
+  "bedrock-access-keys": BEDROCK_BRAND,
 };
 
 /** NVIDIA-specific brand for local GPU inference (ollama on NVIDIA hardware) */

@@ -534,7 +534,7 @@ def test_openrouter_sync_revokes_aws_caches_before_replacing_bedrock(monkeypatch
     )
     monkeypatch.setattr(
         "clawrium.core.providers.storage.get_provider",
-        lambda _: {"type": "openrouter", "default_model": "openai/gpt-4o"},
+        lambda _: {"type": "openrouter-api-key", "default_model": "openai/gpt-4o"},
     )
     monkeypatch.setattr(
         "clawrium.core.providers.get_provider_api_key", lambda _: "private-key"
@@ -586,7 +586,7 @@ def test_real_partial_cache_failure_stops_sync_and_revoke_before_managed_mutatio
         if operation == "sync":
             monkeypatch.setattr(
                 "clawrium.core.providers.storage.get_provider",
-                lambda _: {"type": "openrouter", "default_model": "openai/gpt-4o"},
+                lambda _: {"type": "openrouter-api-key", "default_model": "openai/gpt-4o"},
             )
             monkeypatch.setattr(
                 "clawrium.core.providers.get_provider_api_key", lambda _: "test-api-key"
@@ -650,7 +650,7 @@ def test_openrouter_removes_old_aws_files_before_new_activation(
     )
     monkeypatch.setattr(
         "clawrium.core.providers.storage.get_provider",
-        lambda _: {"type": "openrouter", "default_model": "openai/gpt-4o"},
+        lambda _: {"type": "openrouter-api-key", "default_model": "openai/gpt-4o"},
     )
     monkeypatch.setattr(
         "clawrium.core.providers.get_provider_api_key", lambda _: "test-api-key"
@@ -683,7 +683,7 @@ def test_openrouter_removes_old_aws_files_before_new_activation(
 def test_openrouter_dry_run_does_not_contact_or_clear_remote_cache(monkeypatch):
     monkeypatch.setattr(
         "clawrium.core.providers.storage.get_provider",
-        lambda _: {"type": "openrouter", "default_model": "openai/gpt-4o"},
+        lambda _: {"type": "openrouter-api-key", "default_model": "openai/gpt-4o"},
     )
     monkeypatch.setattr("clawrium.core.providers.get_provider_api_key", lambda _: "private-key")
     monkeypatch.setattr(

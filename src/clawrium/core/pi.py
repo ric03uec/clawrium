@@ -24,6 +24,9 @@ __all__ = [
     "PI_AWS_CREDENTIALS_PATH",
     "PI_CODEX_AUTH_PATH",
     "PI_CODEX_PROVIDER_TYPE",
+    "PI_CODEX_RECORD_TYPE",
+    "PI_OPENROUTER_RECORD_TYPE",
+    "PI_BEDROCK_RECORD_TYPE",
     "PI_CODEX_MODELS",
     "PiProvisioningError",
     "PiProviderSelection",
@@ -42,7 +45,12 @@ PI_AWS_CONFIG_PATH = ".pi/agent/clawrium-aws-config"
 PI_AWS_CREDENTIALS_PATH = ".pi/agent/clawrium-aws-credentials"
 # Pi owns this OAuth document entirely in the dedicated agent account.
 PI_CODEX_AUTH_PATH = ".pi/agent/auth.json"
+# Pi's own CLI provider name for Codex OAuth (`pi --provider openai-codex`).
 PI_CODEX_PROVIDER_TYPE = "openai-codex"
+# clawctl provider registry ids Pi accepts.
+PI_CODEX_RECORD_TYPE = "codex-oauth"
+PI_OPENROUTER_RECORD_TYPE = "openrouter-api-key"
+PI_BEDROCK_RECORD_TYPE = "bedrock-sso"
 PI_CODEX_MODELS = frozenset({"gpt-5.1", "gpt-5.1-codex-max", "gpt-5.1-codex-mini", "gpt-5.2", "gpt-5.2-codex", "gpt-5.3-codex", "gpt-5.3-codex-spark", "gpt-5.4", "gpt-5.4-mini", "gpt-5.5"})
 _PI_LOCK_STATE = threading.local()
 # ``init_config_dir`` temporarily changes the process-wide umask. Serialize
@@ -140,7 +148,7 @@ def _model(provider: dict, provider_label: str = "") -> str:
 
 def validate_openrouter_provider(provider: object) -> str:
     """Return the selected OpenRouter model or a secret-free error."""
-    if not isinstance(provider, dict) or provider.get("type") != "openrouter":
+    if not isinstance(provider, dict) or provider.get("type") != PI_OPENROUTER_RECORD_TYPE:
         raise PiProvisioningError(
             "Pi supports only an OpenRouter or AWS SSO-backed Bedrock provider"
         )
@@ -154,11 +162,9 @@ def validate_openrouter_provider(provider: object) -> str:
 
 def validate_bedrock_sso_provider(provider: object) -> str:
     """Validate the non-secret Identity Center profile metadata for Pi."""
-    if not isinstance(provider, dict) or provider.get("type") != "bedrock":
-        raise PiProvisioningError("Pi Bedrock requires a registered bedrock provider")
-    if provider.get("credential_source") != "aws-sso":
+    if not isinstance(provider, dict) or provider.get("type") != PI_BEDROCK_RECORD_TYPE:
         raise PiProvisioningError(
-            "Pi Bedrock requires AWS Identity Center SSO; static AWS keys are not supported"
+            "Pi Bedrock requires a registered bedrock-sso provider; static AWS keys are not supported"
         )
     model = _model(provider, "Bedrock")
     required = {
@@ -184,12 +190,12 @@ def validate_bedrock_sso_provider(provider: object) -> str:
 
 def validate_pi_provider(provider: object) -> PiProviderSelection:
     """Return Pi's fixed provider/model pair for supported control-plane records."""
-    if isinstance(provider, dict) and provider.get("type") == PI_CODEX_PROVIDER_TYPE:
+    if isinstance(provider, dict) and provider.get("type") == PI_CODEX_RECORD_TYPE:
         model = provider.get("default_model")
         if model not in PI_CODEX_MODELS:
             raise PiProvisioningError("Pi Codex OAuth requires a model supported by pinned Pi 0.73.1")
         return PiProviderSelection(PI_CODEX_PROVIDER_TYPE, model)
-    if isinstance(provider, dict) and provider.get("type") == "openrouter":
+    if isinstance(provider, dict) and provider.get("type") == PI_OPENROUTER_RECORD_TYPE:
         return PiProviderSelection("openrouter", validate_openrouter_provider(provider))
     return PiProviderSelection("amazon-bedrock", validate_bedrock_sso_provider(provider))
 
@@ -229,11 +235,11 @@ def render_bedrock_sso_config(provider: object) -> str:
 def pi_chat_argv(model: str, session_id: str, *, resume: bool, provider: str = "openrouter") -> list[str]:
     """Build fixed Pi print-mode argv; all caller values are validated first."""
     selection = validate_pi_provider(
-        {"type": "openrouter", "default_model": model}
+        {"type": PI_OPENROUTER_RECORD_TYPE, "default_model": model}
         if provider == "openrouter"
-        else ({"type": PI_CODEX_PROVIDER_TYPE, "default_model": model}
+        else ({"type": PI_CODEX_RECORD_TYPE, "default_model": model}
               if provider == PI_CODEX_PROVIDER_TYPE else {
-            "type": "bedrock", "credential_source": "aws-sso", "default_model": model,
+            "type": PI_BEDROCK_RECORD_TYPE, "default_model": model,
             "aws_profile": "profile", "region": "us-east-1", "sso_start_url": "https://example.awsapps.com/start",
             "sso_region": "us-east-1", "sso_account_id": "123456789012", "sso_role_name": "Role",
         })

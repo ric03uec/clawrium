@@ -49,7 +49,7 @@ def _seed_disk_state(*, attached: bool) -> Path:
             [
                 {
                     "name": PROVIDER,
-                    "type": "openrouter",
+                    "type": "openrouter-api-key",
                     "default_model": "openai/gpt-4o",
                 }
             ]

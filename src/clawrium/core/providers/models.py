@@ -156,7 +156,7 @@ def get_models_for_provider(provider_type: str) -> list[ModelInfo]:
     """Get all models for a specific provider type.
 
     Args:
-        provider_type: Provider type (e.g., 'openai', 'anthropic').
+        provider_type: Provider type (e.g., 'openai-api-key') or family.
 
     Returns:
         List of ModelInfo dictionaries for the provider.
@@ -164,19 +164,20 @@ def get_models_for_provider(provider_type: str) -> list[ModelInfo]:
     Raises:
         ProviderNotFoundError: If provider_type is not in the catalog.
     """
+    from clawrium.core.providers.storage import provider_family
+
     catalog = load_model_catalog()
+    # Catalog buckets are keyed by family, shared by every type in it.
+    family = provider_family(provider_type)
     # Codex models are agent-scoped, not part of the generic catalog.
-    if provider_type in ("openai-codex", "codex-oauth"):
+    if family == "codex":
         return []
-    provider_type = {"bedrock-sso": "bedrock", "bedrock-access-keys": "bedrock"}.get(
-        provider_type, provider_type
-    )
-    if provider_type not in catalog["providers"]:
+    if family not in catalog["providers"]:
         valid_providers = ", ".join(sorted(catalog["providers"].keys()))
         raise ProviderNotFoundError(
             f"Provider '{provider_type}' not found. Valid providers: {valid_providers}"
         )
-    return catalog["providers"][provider_type]["models"]
+    return catalog["providers"][family]["models"]
 
 
 def get_model_ids_for_provider(provider_type: str) -> list[str]:

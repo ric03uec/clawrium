@@ -32,7 +32,7 @@ def _hermes_host(*, attachments: list, state: str = "ready") -> dict:
     }
 
 
-def _provider_record(name: str, ptype: str = "anthropic") -> dict:
+def _provider_record(name: str, ptype: str = "anthropic-api-key") -> dict:
     return {
         "name": name,
         "type": ptype,
@@ -54,7 +54,7 @@ def test_hermes_multi_attachment_builds_providers_list_and_primary_overlay():
     )
 
     by_name = {
-        "anth": _provider_record("anth", "anthropic"),
+        "anth": _provider_record("anth", "anthropic-api-key"),
         "dgx": _provider_record("dgx", "ollama"),
     }
 
@@ -115,7 +115,7 @@ def test_hermes_legacy_list_of_strings_migrates_to_primary():
         patch("clawrium.core.lifecycle.get_host", return_value=host),
         patch(
             "clawrium.core.providers.storage.get_provider",
-            return_value=_provider_record("anth", "anthropic"),
+            return_value=_provider_record("anth", "anthropic-api-key"),
         ),
         patch("clawrium.core.onboarding.complete_stage", return_value=True),
         patch("clawrium.core.onboarding.transition_state", return_value=True),
@@ -148,7 +148,7 @@ def test_hermes_attachment_model_falls_back_to_provider_default():
         patch("clawrium.core.lifecycle.get_host", return_value=host),
         patch(
             "clawrium.core.providers.storage.get_provider",
-            return_value=_provider_record("anth", "anthropic"),
+            return_value=_provider_record("anth", "anthropic-api-key"),
         ),
         patch("clawrium.core.onboarding.complete_stage", return_value=True),
         patch("clawrium.core.onboarding.transition_state", return_value=True),
@@ -159,7 +159,7 @@ def test_hermes_attachment_model_falls_back_to_provider_default():
 
     assert result["success"] is True
     providers = captured["config_data"]["providers"]
-    assert providers[0]["model"] == "anthropic-default-model"
+    assert providers[0]["model"] == "anthropic-api-key-default-model"
 
 
 def test_hermes_invalid_attachment_state_raises_lifecycle_error():
@@ -215,7 +215,7 @@ def test_sync_agent_does_not_persist_providers_overlay_hermes():
         ]
     )
     by_name = {
-        "anth": _provider_record("anth", "anthropic"),
+        "anth": _provider_record("anth", "anthropic-api-key"),
         "dgx": _provider_record("dgx", "ollama"),
     }
 

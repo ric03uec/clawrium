@@ -46,7 +46,9 @@ export function EditProviderModal({
 
   const typeInfo = providerTypes[provider.type];
   const isLocalInference = provider.type === "ollama";
-  const isBedrock = provider.type === "bedrock";
+  const isBedrock = provider.type === "bedrock-access-keys";
+  // SSO-profile Bedrock has no editable endpoint or static keys in this form.
+  const isBedrockSso = provider.type === "bedrock-sso";
   const availableModels: ModelInfo[] = useMemo(() => {
     if (isLocalInference) {
       return (provider.available_models ?? []).map((id) => ({
@@ -72,10 +74,10 @@ export function EditProviderModal({
     e.preventDefault();
     const update: ProviderUpdate = {};
     if (model !== (provider.default_model || "")) update.default_model = model;
-    if (!isBedrock && endpoint !== (provider.endpoint || "")) {
+    if (!isBedrock && !isBedrockSso && endpoint !== (provider.endpoint || "")) {
       update.endpoint = endpoint;
     }
-    if (!isBedrock && apiKey) update.api_key = apiKey;
+    if (!isBedrock && !isBedrockSso && apiKey) update.api_key = apiKey;
     if (isLocalInference && acceleratorVendor !== initialAccelerator) {
       update.accelerator_vendor = acceleratorVendor;
     }
@@ -132,9 +134,9 @@ export function EditProviderModal({
               onChange={setModel}
               options={availableModels}
               groupByLab={
-                provider.type === "openrouter" ||
-                provider.type === "bedrock" ||
-                provider.type === "vertex"
+                provider.type === "openrouter-api-key" ||
+                provider.type === "bedrock-access-keys" ||
+                provider.type === "bedrock-sso"
               }
               placeholder="Search models..."
             />
@@ -271,7 +273,7 @@ export function EditProviderModal({
         )}
 
         {/* Endpoint (not for bedrock — endpoint is region-derived) */}
-        {!isBedrock && (
+        {!isBedrock && !isBedrockSso && (
           <div>
             <label
               htmlFor={endpointId}
@@ -291,7 +293,7 @@ export function EditProviderModal({
         )}
 
         {/* API Key */}
-        {!isBedrock && typeInfo?.requires_api_key && (
+        {!isBedrock && !isBedrockSso && typeInfo?.requires_api_key && (
           <div>
             <label
               htmlFor={apiKeyId}

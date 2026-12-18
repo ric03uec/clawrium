@@ -18,7 +18,6 @@ from clawrium.core.providers.storage import (
     get_provider_api_key,
     get_provider_aws_credentials,
 )
-from clawrium.core.render import build_render_inputs, render_hermes, render_openclaw
 
 runner = CliRunner()
 
@@ -44,7 +43,7 @@ def test_create_anthropic_with_api_key(fleet_dir, stdin_not_tty) -> None:
             "create",
             "my-anthropic",
             "--type",
-            "anthropic",
+            "anthropic-api-key",
             "--model",
             "claude-opus-4-20250514",
             "--api-key",
@@ -59,7 +58,7 @@ def test_create_anthropic_with_api_key(fleet_dir, stdin_not_tty) -> None:
 def test_create_requires_api_key_on_non_tty(fleet_dir, stdin_not_tty) -> None:
     result = runner.invoke(
         app,
-        ["provider", "registry", "create", "p", "--type", "anthropic"],
+        ["provider", "registry", "create", "p", "--type", "anthropic-api-key"],
     )
     assert result.exit_code != 0
     assert "missing required flag --api-key" in result.output
@@ -74,7 +73,7 @@ def test_create_api_key_stdin_reads_value(fleet_dir, stdin_not_tty) -> None:
             "create",
             "stdin-anthropic",
             "--type",
-            "anthropic",
+            "anthropic-api-key",
             "--api-key-stdin",
         ],
         input="sk-piped-key\n",
@@ -91,7 +90,7 @@ def test_create_duplicate_fails(fleet_dir, stdin_not_tty) -> None:
             "create",
             "dup",
             "--type",
-            "anthropic",
+            "anthropic-api-key",
             "--api-key",
             "sk-x",
         ],
@@ -104,7 +103,7 @@ def test_create_duplicate_fails(fleet_dir, stdin_not_tty) -> None:
             "create",
             "dup",
             "--type",
-            "anthropic",
+            "anthropic-api-key",
             "--api-key",
             "sk-x",
         ],
@@ -117,7 +116,7 @@ def test_create_duplicate_fails(fleet_dir, stdin_not_tty) -> None:
     ("flag", "value", "message"),
     [
         ("--ollama-url", "http://localhost:11434", "--ollama-url only valid for ollama providers"),
-        ("--litellm-url", "http://localhost:4000", "--litellm-url only valid for litellm providers"),
+        ("--litellm-url", "http://localhost:4000", "--litellm-url only valid for vllm providers"),
     ],
 )
 def test_create_bedrock_rejects_incompatible_endpoint_options(
@@ -125,7 +124,7 @@ def test_create_bedrock_rejects_incompatible_endpoint_options(
 ) -> None:
     result = runner.invoke(
         app,
-        ["provider", "registry", "create", "bedrock", "--type", "bedrock", flag, value],
+        ["provider", "registry", "create", "bedrock", "--type", "bedrock-access-keys", flag, value],
     )
     assert result.exit_code != 0
     assert message in result.output
@@ -141,7 +140,7 @@ def test_create_bedrock_with_aws_triplet(fleet_dir, stdin_not_tty) -> None:
             "create",
             "my-bedrock",
             "--type",
-            "bedrock",
+            "bedrock-access-keys",
             "--access-key",
             "AKIA",
             "--secret-key",
@@ -157,7 +156,7 @@ def test_create_bedrock_sso_stores_only_nonsecret_profile_metadata(fleet_dir, st
     result = runner.invoke(
         app,
         [
-            "provider", "registry", "create", "pi-bedrock", "--type", "bedrock",
+            "provider", "registry", "create", "pi-bedrock", "--type", "bedrock-sso",
             "--model", "anthropic.claude-3-haiku-20240307-v1:0", "--region", "us-east-1",
             "--sso-profile", "pi-bedrock", "--sso-start-url", "https://company.awsapps.com/start",
             "--sso-region", "us-east-1", "--sso-account-id", "123456789012",
@@ -166,7 +165,8 @@ def test_create_bedrock_sso_stores_only_nonsecret_profile_metadata(fleet_dir, st
     )
     assert result.exit_code == 0, result.output
     provider = get_provider("pi-bedrock")
-    assert provider["credential_source"] == "aws-sso"
+    assert provider["type"] == "bedrock-sso"
+    assert "credential_source" not in provider
     assert provider["aws_profile"] == "pi-bedrock"
     assert "access_key" not in str(provider).lower()
     assert "secret" not in str(provider).lower()
@@ -187,7 +187,7 @@ def test_create_bedrock_sso_rejects_static_keys_without_persisting_them(
     result = runner.invoke(
         app,
         [
-            "provider", "registry", "create", name, "--type", "bedrock",
+            "provider", "registry", "create", name, "--type", "bedrock-sso",
             "--model", "anthropic.claude-3-haiku-20240307-v1:0", "--region", "us-east-1",
             "--sso-profile", "pi-bedrock", "--sso-start-url", "https://company.awsapps.com/start",
             "--sso-region", "us-east-1", "--sso-account-id", "123456789012",
@@ -216,7 +216,7 @@ def test_create_bedrock_sso_rejects_api_keys_without_persisting_them(
     result = runner.invoke(
         app,
         [
-            "provider", "registry", "create", name, "--type", "bedrock",
+            "provider", "registry", "create", name, "--type", "bedrock-sso",
             "--model", "anthropic.claude-3-haiku-20240307-v1:0", "--region", "us-east-1",
             "--sso-profile", "pi-bedrock", "--sso-start-url", "https://company.awsapps.com/start",
             "--sso-region", "us-east-1", "--sso-account-id", "123456789012",
@@ -245,7 +245,7 @@ def test_edit_bedrock_sso_rejects_api_keys_without_persisting_them(
     created = runner.invoke(
         app,
         [
-            "provider", "registry", "create", name, "--type", "bedrock",
+            "provider", "registry", "create", name, "--type", "bedrock-sso",
             "--model", "anthropic.claude-3-haiku-20240307-v1:0", "--region", "us-east-1",
             "--sso-profile", "pi-bedrock", "--sso-start-url", "https://company.awsapps.com/start",
             "--sso-region", "us-east-1", "--sso-account-id", "123456789012",
@@ -271,7 +271,7 @@ def test_create_bedrock_sso_rejects_mixed_api_and_static_credentials(
     result = runner.invoke(
         app,
         [
-            "provider", "registry", "create", name, "--type", "bedrock",
+            "provider", "registry", "create", name, "--type", "bedrock-sso",
             "--model", "anthropic.claude-3-haiku-20240307-v1:0", "--region", "us-east-1",
             "--sso-profile", "pi-bedrock", "--sso-start-url", "https://company.awsapps.com/start",
             "--sso-region", "us-east-1", "--sso-account-id", "123456789012",
@@ -290,7 +290,7 @@ def test_edit_bedrock_sso_rejects_static_keys(fleet_dir, stdin_not_tty) -> None:
     result = runner.invoke(
         app,
         [
-            "provider", "registry", "create", name, "--type", "bedrock",
+            "provider", "registry", "create", name, "--type", "bedrock-sso",
             "--model", "anthropic.claude-3-haiku-20240307-v1:0", "--region", "us-east-1",
             "--sso-profile", "pi-bedrock", "--sso-start-url", "https://company.awsapps.com/start",
             "--sso-region", "us-east-1", "--sso-account-id", "123456789012",
@@ -316,7 +316,7 @@ def test_create_static_bedrock_rejects_api_key_without_persisting_it(
     name = "static-mixed-api"
     result = runner.invoke(
         app,
-        ["provider", "registry", "create", name, "--type", "bedrock", "--access-key", "AKIA", "--secret-key", "secret", *api_flags],
+        ["provider", "registry", "create", name, "--type", "bedrock-access-keys", "--access-key", "AKIA", "--secret-key", "secret", *api_flags],
         input="API-KEY-SHOULD-NOT-PERSIST\n",
     )
     assert result.exit_code != 0
@@ -335,7 +335,7 @@ def test_create_bedrock_missing_access_key_fails(fleet_dir, stdin_not_tty) -> No
             "create",
             "no-creds",
             "--type",
-            "bedrock",
+            "bedrock-access-keys",
             "--secret-key",
             "secret",
         ],
@@ -353,7 +353,7 @@ def test_get_lists_providers(fleet_dir, stdin_not_tty) -> None:
             "create",
             "p1",
             "--type",
-            "anthropic",
+            "anthropic-api-key",
             "--api-key",
             "k",
         ],
@@ -373,7 +373,7 @@ def test_get_json_emits_array(fleet_dir, stdin_not_tty) -> None:
             "create",
             "jp",
             "--type",
-            "anthropic",
+            "anthropic-api-key",
             "--api-key",
             "k",
         ],
@@ -394,7 +394,7 @@ def test_get_name_format(fleet_dir, stdin_not_tty) -> None:
             "create",
             "n1",
             "--type",
-            "anthropic",
+            "anthropic-api-key",
             "--api-key",
             "k",
         ],
@@ -419,10 +419,10 @@ def test_get_types_visibly_lists_claude_oauth(fleet_dir, stdin_not_tty) -> None:
 
     assert result.exit_code == 0, result.output
     rows = json.loads(result.output)
-    oauth = next(row for row in rows if row["name"] == "claude-oauth")
+    oauth = next(row for row in rows if row["name"] == "claude-code-oauth")
     assert oauth == {
         "kind": "provider-type",
-        "name": "claude-oauth",
+        "name": "claude-code-oauth",
         "endpoint": "",
         "model_count": 0,
     }
@@ -439,7 +439,7 @@ def test_create_claude_oauth_has_no_provider_scoped_credential(
             "create",
             "local-claude-oauth",
             "--type",
-            "claude-oauth",
+            "claude-code-oauth",
         ],
     )
 
@@ -448,7 +448,7 @@ def test_create_claude_oauth_has_no_provider_scoped_credential(
     assert record is not None
     assert set(record) == {"name", "type", "created_at", "updated_at"}
     assert record["name"] == "local-claude-oauth"
-    assert record["type"] == "claude-oauth"
+    assert record["type"] == "claude-code-oauth"
     described = runner.invoke(
         app, ["provider", "registry", "describe", "local-claude-oauth"]
     )
@@ -467,7 +467,7 @@ def test_create_pi_codex_selection_requires_pinned_model_and_no_api_key(
             "create",
             "pi-codex",
             "--type",
-            "openai-codex",
+            "codex-oauth",
             "--model",
             "gpt-5.5",
         ],
@@ -483,7 +483,7 @@ def test_create_pi_codex_selection_requires_pinned_model_and_no_api_key(
             "create",
             "pi-codex-mini",
             "--type",
-            "openai-codex",
+            "codex-oauth",
             "--model",
             "gpt-5.1-codex-mini",
         ],
@@ -499,7 +499,7 @@ def test_create_pi_codex_selection_requires_pinned_model_and_no_api_key(
             "create",
             "pi-codex-key",
             "--type",
-            "openai-codex",
+            "codex-oauth",
             "--model",
             "gpt-5.5",
             "--api-key",
@@ -526,7 +526,7 @@ def test_describe_known(fleet_dir, stdin_not_tty) -> None:
             "create",
             "d1",
             "--type",
-            "anthropic",
+            "anthropic-api-key",
             "--api-key",
             "k",
         ],
@@ -547,7 +547,7 @@ def test_edit_model(fleet_dir, stdin_not_tty) -> None:
             "create",
             "e1",
             "--type",
-            "anthropic",
+            "anthropic-api-key",
             "--model",
             "old-model",
             "--api-key",
@@ -573,7 +573,7 @@ def test_edit_no_args_fails(fleet_dir, stdin_not_tty) -> None:
             "create",
             "e2",
             "--type",
-            "anthropic",
+            "anthropic-api-key",
             "--api-key",
             "k",
         ],
@@ -591,7 +591,7 @@ def test_delete_requires_yes_on_non_tty(fleet_dir, stdin_not_tty) -> None:
             "create",
             "dx",
             "--type",
-            "anthropic",
+            "anthropic-api-key",
             "--api-key",
             "k",
         ],
@@ -610,7 +610,7 @@ def test_delete_with_yes_removes_record(fleet_dir, stdin_not_tty) -> None:
             "create",
             "dy",
             "--type",
-            "anthropic",
+            "anthropic-api-key",
             "--api-key",
             "k",
         ],
@@ -620,128 +620,6 @@ def test_delete_with_yes_removes_record(fleet_dir, stdin_not_tty) -> None:
     # Now describing returns not-found.
     desc = runner.invoke(app, ["provider", "registry", "describe", "dy"])
     assert desc.exit_code != 0
-
-
-def test_create_opencode_persists_default_endpoint(fleet_dir, stdin_not_tty) -> None:
-    result = runner.invoke(
-        app,
-        [
-            "provider",
-            "registry",
-            "create",
-            "my-opencode",
-            "--type",
-            "opencode",
-            "--model",
-            "kimi-k2.5",
-            "--api-key",
-            "sk-test",
-        ],
-    )
-    assert result.exit_code == 0, result.output
-    providers = json.loads((fleet_dir / "providers.json").read_text())
-    record = next(p for p in providers if p["name"] == "my-opencode")
-    assert record["endpoint"] == "https://opencode.ai/zen/v1"
-
-
-def test_create_opencode_go_persists_default_endpoint(fleet_dir, stdin_not_tty) -> None:
-    result = runner.invoke(
-        app,
-        [
-            "provider",
-            "registry",
-            "create",
-            "my-opencode-go",
-            "--type",
-            "opencode-go",
-            "--model",
-            "deepseek-v4-flash",
-            "--api-key",
-            "sk-test",
-        ],
-    )
-    assert result.exit_code == 0, result.output
-    providers = json.loads((fleet_dir / "providers.json").read_text())
-    record = next(p for p in providers if p["name"] == "my-opencode-go")
-    assert record["endpoint"] == "https://opencode.ai/zen/go/v1"
-
-
-def test_create_opencode_end_to_end_renders_hermes(hermes_fleet_dir, stdin_not_tty) -> None:
-    """W3: default endpoint persisted at create time flows through build_render_inputs + render_hermes."""
-    runner.invoke(
-        app,
-        [
-            "provider",
-            "registry",
-            "create",
-            "ocg",
-            "--type",
-            "opencode-go",
-            "--model",
-            "deepseek-v4-flash",
-            "--api-key",
-            "sk-test",
-        ],
-    )
-    runner.invoke(
-        app,
-        [
-            "agent",
-            "provider",
-            "attach",
-            "ocg",
-            "--agent",
-            "sage-hermes",
-            "--role",
-            "primary",
-        ],
-    )
-    inputs = build_render_inputs("sage-hermes")
-    out = render_hermes(inputs)
-    yaml = out.files[".hermes/config.yaml"]
-    assert 'provider: "custom"' in yaml
-    assert "https://opencode.ai/zen/go/v1" in yaml
-    assert "deepseek-v4-flash" in yaml
-
-
-def test_create_opencode_end_to_end_renders_openclaw(fleet_dir, stdin_not_tty) -> None:
-    """W4: opencode provider attached to openclaw renders the prefixed
-    default model. Phase 4 (#946): the bearer and base URL no longer land
-    in the sandbox env — they are routed to the NemoClaw gateway."""
-    runner.invoke(
-        app,
-        [
-            "provider",
-            "registry",
-            "create",
-            "ocg",
-            "--type",
-            "opencode-go",
-            "--model",
-            "deepseek-v4-flash",
-            "--api-key",
-            "sk-test",
-        ],
-    )
-    runner.invoke(
-        app,
-        [
-            "agent",
-            "provider",
-            "attach",
-            "ocg",
-            "--agent",
-            "wise-hypatia",
-        ],
-    )
-    inputs = build_render_inputs("wise-hypatia")
-    out = render_openclaw(inputs)
-    env = out.files[".openclaw/env"]
-    # Phase 4 (#946): bearer + base URL no longer land in sandbox env.
-    assert "OPENCODE_API_KEY" not in env
-    assert "OPENAI_BASE_URL" not in env
-    assert "sk-test" not in env
-    assert "OPENCLAW_DEFAULT_MODEL='deepseek-v4-flash'" in env
 
 
 # ---------------------------------------------------------------------------
@@ -766,7 +644,7 @@ def test_create_litellm_with_context_window_persists_field(
                 "create",
                 "clawrium-gtm-litellm",
                 "--type",
-                "litellm",
+                "vllm",
                 "--litellm-url",
                 "http://192.168.1.17:4000",
                 "--model",
@@ -796,7 +674,7 @@ def test_create_litellm_without_context_window_omits_field(
                 "create",
                 "lt-no-ctx",
                 "--type",
-                "litellm",
+                "vllm",
                 "--litellm-url",
                 "http://10.0.0.5:4000",
                 "--model",
@@ -824,7 +702,7 @@ def test_create_context_window_rejected_for_non_litellm(
             "create",
             "anth",
             "--type",
-            "anthropic",
+            "anthropic-api-key",
             "--api-key",
             "sk-x",
             "--context-window",
@@ -832,7 +710,7 @@ def test_create_context_window_rejected_for_non_litellm(
         ],
     )
     assert result.exit_code != 0
-    assert "--context-window only valid for litellm" in result.output
+    assert "--context-window only valid for vllm" in result.output
 
 
 def test_create_context_window_rejects_non_positive(
@@ -847,7 +725,7 @@ def test_create_context_window_rejects_non_positive(
             "create",
             "lt-bad",
             "--type",
-            "litellm",
+            "vllm",
             "--litellm-url",
             "http://10.0.0.5:4000",
             "--model",
@@ -873,7 +751,7 @@ def test_edit_litellm_adds_context_window(fleet_dir, stdin_not_tty) -> None:
                 "create",
                 "lt-edit",
                 "--type",
-                "litellm",
+                "vllm",
                 "--litellm-url",
                 "http://10.0.0.5:4000",
                 "--model",
@@ -915,7 +793,7 @@ def test_edit_context_window_rejected_for_non_litellm(
             "create",
             "edit-anth",
             "--type",
-            "anthropic",
+            "anthropic-api-key",
             "--api-key",
             "k",
         ],
@@ -934,7 +812,7 @@ def test_edit_context_window_rejected_for_non_litellm(
         ],
     )
     assert result.exit_code != 0
-    assert "--context-window only valid for litellm" in result.output
+    assert "--context-window only valid for vllm" in result.output
 
 
 def test_edit_context_window_rejects_non_positive(
@@ -953,7 +831,7 @@ def test_edit_context_window_rejects_non_positive(
                 "create",
                 "lt-edit-bad",
                 "--type",
-                "litellm",
+                "vllm",
                 "--litellm-url",
                 "http://10.0.0.5:4000",
                 "--model",
@@ -980,3 +858,168 @@ def test_edit_context_window_rejects_non_positive(
 
     # Record must NOT have been mutated.
     assert "context_window" not in (get_provider("lt-edit-bad") or {})
+
+
+# ---------------------------------------------------------------------------
+# #1083: same-name re-registration over a legacy provider record
+#
+# A record whose type was removed/renamed by #1083 is replaced in place by
+# `create` with the same name. Stored credentials and settings are reused,
+# and providers.json is backed up once to providers.json.pre-1070.bak (0600).
+# ---------------------------------------------------------------------------
+
+
+def _seed_legacy(fleet_dir, record: dict) -> None:
+    (fleet_dir / "providers.json").write_text(json.dumps([record], indent=2))
+
+
+def _assert_backup_0600(fleet_dir) -> None:
+    backup = fleet_dir / "providers.json.pre-1070.bak"
+    assert backup.exists()
+    assert backup.stat().st_mode & 0o777 == 0o600
+
+
+def test_create_reregisters_legacy_openrouter_reusing_stored_key(
+    fleet_dir, stdin_not_tty
+) -> None:
+    from clawrium.core.providers.storage import set_provider_api_key
+
+    _seed_legacy(
+        fleet_dir,
+        {"name": "orx", "type": "openrouter", "default_model": "openai/gpt-4o"},
+    )
+    assert set_provider_api_key("orx", "sk-or-stored")
+
+    result = runner.invoke(
+        app,
+        ["provider", "registry", "create", "orx", "--type", "openrouter-api-key"],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert "re-registered" in result.output
+    record = get_provider("orx")
+    assert record["type"] == "openrouter-api-key"
+    assert record["default_model"] == "openai/gpt-4o"
+    assert get_provider_api_key("orx") == "sk-or-stored"
+    _assert_backup_0600(fleet_dir)
+    backup = json.loads((fleet_dir / "providers.json.pre-1070.bak").read_text())
+    assert backup[0]["type"] == "openrouter"
+
+
+def test_create_reregisters_legacy_litellm_as_vllm_reusing_settings(
+    fleet_dir, stdin_not_tty
+) -> None:
+    from clawrium.core.providers.storage import set_provider_api_key
+
+    _seed_legacy(
+        fleet_dir,
+        {
+            "name": "lt-old",
+            "type": "litellm",
+            "endpoint": "http://10.0.0.5:4000",
+            "default_model": "writer",
+        },
+    )
+    assert set_provider_api_key("lt-old", "sk-litellm-stored")
+
+    with _mock_litellm_probe() as probe:
+        result = runner.invoke(
+            app, ["provider", "registry", "create", "lt-old", "--type", "vllm"]
+        )
+
+    assert result.exit_code == 0, result.output
+    assert "re-registered" in result.output
+    probe.assert_called_once_with("http://10.0.0.5:4000", "sk-litellm-stored")
+    record = get_provider("lt-old")
+    assert record["type"] == "vllm"
+    assert record["endpoint"] == "http://10.0.0.5:4000"
+    assert record["default_model"] == "writer"
+    assert get_provider_api_key("lt-old") == "sk-litellm-stored"
+    _assert_backup_0600(fleet_dir)
+
+
+def test_create_over_current_type_record_is_still_duplicate(
+    fleet_dir, stdin_not_tty
+) -> None:
+    from clawrium.core.providers.storage import set_provider_api_key
+
+    _seed_legacy(fleet_dir, {"name": "or-new", "type": "openrouter-api-key"})
+    assert set_provider_api_key("or-new", "sk-or-current")
+
+    result = runner.invoke(
+        app,
+        ["provider", "registry", "create", "or-new", "--type", "openrouter-api-key"],
+    )
+
+    assert result.exit_code != 0
+    assert "already exists" in result.output
+    assert get_provider_api_key("or-new") == "sk-or-current"
+    assert not (fleet_dir / "providers.json.pre-1070.bak").exists()
+
+
+def test_create_reregisters_legacy_bedrock_static_keys_reusing_them(
+    fleet_dir, stdin_not_tty
+) -> None:
+    from clawrium.core.providers.storage import set_provider_aws_credentials
+
+    _seed_legacy(
+        fleet_dir,
+        {
+            "name": "bed-old",
+            "type": "bedrock",
+            "region": "us-west-2",
+            "default_model": "anthropic.claude-3-haiku-20240307-v1:0",
+        },
+    )
+    assert set_provider_aws_credentials("bed-old", "AKIA-STORED", "SECRET-STORED")
+
+    result = runner.invoke(
+        app,
+        ["provider", "registry", "create", "bed-old", "--type", "bedrock-access-keys"],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert "re-registered" in result.output
+    record = get_provider("bed-old")
+    assert record["type"] == "bedrock-access-keys"
+    assert record["region"] == "us-west-2"
+    assert record["default_model"] == "anthropic.claude-3-haiku-20240307-v1:0"
+    assert get_provider_aws_credentials("bed-old") == ("AKIA-STORED", "SECRET-STORED")
+    _assert_backup_0600(fleet_dir)
+
+
+def test_edit_legacy_record_points_at_reregistration(fleet_dir, stdin_not_tty) -> None:
+    from clawrium.core.providers.storage import set_provider_api_key
+
+    _seed_legacy(fleet_dir, {"name": "or-legacy", "type": "openrouter"})
+    assert set_provider_api_key("or-legacy", "sk-or-stored")
+
+    result = runner.invoke(
+        app, ["provider", "registry", "edit", "or-legacy", "--model", "x/y"]
+    )
+
+    assert result.exit_code != 0
+    assert "renamed to 'openrouter-api-key'" in result.output
+    assert "Re-register it under the same name" in result.output
+    record = get_provider("or-legacy")
+    assert record["type"] == "openrouter"
+    assert "default_model" not in record
+
+
+@pytest.mark.parametrize(
+    "removed_type",
+    ["opencode", "opencode-go", "vertex", "zai", "litellm", "anthropic", "bedrock"],
+)
+def test_create_rejects_removed_or_renamed_types(
+    fleet_dir, stdin_not_tty, removed_type
+) -> None:
+    result = runner.invoke(
+        app,
+        [
+            "provider", "registry", "create", "gone", "--type", removed_type,
+            "--api-key", "sk-test",
+        ],
+    )
+    assert result.exit_code != 0
+    assert get_provider("gone") is None
+    assert get_provider_api_key("gone") is None

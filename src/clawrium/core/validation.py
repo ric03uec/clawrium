@@ -83,11 +83,7 @@ ERROR_MESSAGES = {
     ),
     "bedrock_credentials": (
         "AWS credentials not configured for Bedrock provider '{provider}'. "
-        "Run: clawctl provider add --type bedrock --name <name>"
-    ),
-    "vertex_credentials": (
-        "GCP credentials not configured for Vertex AI. "
-        "Set GOOGLE_APPLICATION_CREDENTIALS or run 'gcloud auth application-default login'."
+        "Run: clawctl provider create <name> --type bedrock-access-keys"
     ),
     "agent_not_installed": (
         "Agent binary not found on host. "
@@ -275,14 +271,16 @@ def validate_provider_api_key(provider_name: str) -> ValidationResult:
             ],
         )
 
-    provider_type = provider.get("type", "")
+    from clawrium.core.providers.storage import provider_family
+
+    provider_type = provider_family(provider.get("type", ""))
 
     if provider_type == "ollama":
         return ValidationResult(
             passed=True, details={"type": "ollama", "key_required": False}
         )
 
-    if provider_type in ("bedrock", "vertex"):
+    if provider_type == "bedrock":
         return ValidationResult(
             passed=True,
             details={
@@ -334,7 +332,10 @@ def verify_provider_connectivity(
             ],
         )
 
-    provider_type = provider.get("type", "")
+    from clawrium.core.providers.storage import provider_family
+
+    registry_type = provider.get("type", "")
+    provider_type = provider_family(registry_type)
 
     # Ollama connectivity is skipped: this check runs on the control
     # machine (where `clawctl` is invoked), but Ollama will be reached from
@@ -361,11 +362,16 @@ def verify_provider_connectivity(
             details={"type": "ollama", "skipped": True, "endpoint": endpoint},
         )
 
+    if registry_type == "bedrock-sso":
+        # AWS SSO sessions live in the agent account's AWS profile, not in
+        # clawctl's secrets store, so there is nothing to check locally.
+        return ValidationResult(
+            passed=True,
+            details={"type": "bedrock", "credential_source": "aws-sso", "skipped": True},
+        )
+
     if provider_type == "bedrock":
         return _test_bedrock_connectivity(provider, timeout)
-
-    if provider_type == "vertex":
-        return _test_vertex_connectivity(provider, timeout)
 
     api_key = get_provider_api_key(provider_name)
     if not api_key:
@@ -382,12 +388,6 @@ def verify_provider_connectivity(
 
     if provider_type == "openrouter":
         return _test_openrouter_connectivity(api_key, timeout)
-
-    if provider_type == "zai":
-        return _test_zai_connectivity(api_key, timeout)
-
-    if provider_type in ("opencode", "opencode-go"):
-        return _test_opencode_connectivity(provider_type, api_key, timeout)
 
     return ValidationResult(
         passed=True,
@@ -583,83 +583,6 @@ def _test_openrouter_connectivity(api_key: str, timeout: int) -> ValidationResul
     return ValidationResult(passed=True)
 
 
-def _test_zai_connectivity(api_key: str, timeout: int) -> ValidationResult:
-    """Test ZAI (GLM) API connectivity."""
-    url = "https://open.bigmodel.cn/api/paas/v4/models"
-    headers = {"Authorization": f"Bearer {api_key}"}
-
-    status, body, error = _make_request(url, headers, timeout=timeout)
-
-    if error == "timeout":
-        return ValidationResult(
-            passed=False,
-            errors=[
-                ERROR_MESSAGES["connection_timeout"].format(
-                    provider="ZAI", timeout=timeout
-                )
-            ],
-        )
-
-    if status == 0:
-        return ValidationResult(
-            passed=False,
-            errors=[ERROR_MESSAGES["connection_failed"].format(provider="ZAI")],
-            details={"error": error},
-        )
-
-    if status == 401:
-        return ValidationResult(
-            passed=False,
-            errors=[ERROR_MESSAGES["api_key_invalid"].format(provider="ZAI")],
-        )
-
-    if status == 200:
-        return ValidationResult(passed=True, details={"endpoint": url})
-
-    return ValidationResult(passed=True)
-
-
-def _test_opencode_connectivity(provider_type: str, api_key: str, timeout: int) -> ValidationResult:
-    """Test OpenCode (Zen / Go) API connectivity."""
-    from clawrium.core.providers.storage import PROVIDER_MODELS
-
-    endpoint = PROVIDER_MODELS.get(provider_type, {}).get("endpoint", "")
-    url = f"{endpoint}/models"
-    headers = {"Authorization": f"Bearer {api_key}"}
-
-    status, body, error = _make_request(url, headers, timeout=timeout)
-
-    provider_label = "OpenCode" if provider_type == "opencode" else "OpenCode Go"
-
-    if error == "timeout":
-        return ValidationResult(
-            passed=False,
-            errors=[
-                ERROR_MESSAGES["connection_timeout"].format(
-                    provider=provider_label, timeout=timeout
-                )
-            ],
-        )
-
-    if status == 0:
-        return ValidationResult(
-            passed=False,
-            errors=[ERROR_MESSAGES["connection_failed"].format(provider=provider_label)],
-            details={"error": error},
-        )
-
-    if status == 401:
-        return ValidationResult(
-            passed=False,
-            errors=[ERROR_MESSAGES["api_key_invalid"].format(provider=provider_label)],
-        )
-
-    if status == 200:
-        return ValidationResult(passed=True, details={"endpoint": url})
-
-    return ValidationResult(passed=True)
-
-
 def _test_bedrock_connectivity(provider: dict, timeout: int) -> ValidationResult:
     """Verify AWS credentials are configured for Bedrock (local check only;
     no network probe)."""
@@ -679,27 +602,6 @@ def _test_bedrock_connectivity(provider: dict, timeout: int) -> ValidationResult
     return ValidationResult(
         passed=True,
         details={"type": "bedrock", "credentials_configured": True},
-    )
-
-
-def _test_vertex_connectivity(provider: dict, timeout: int) -> ValidationResult:
-    """Test GCP Vertex AI connectivity by checking credentials."""
-    import os
-
-    creds_path = os.environ.get("GOOGLE_APPLICATION_CREDENTIALS")
-
-    if creds_path:
-        from pathlib import Path
-
-        if Path(creds_path).exists():
-            return ValidationResult(
-                passed=True,
-                details={"type": "vertex", "credentials_file": creds_path},
-            )
-
-    return ValidationResult(
-        passed=False,
-        errors=[ERROR_MESSAGES["vertex_credentials"]],
     )
 
 

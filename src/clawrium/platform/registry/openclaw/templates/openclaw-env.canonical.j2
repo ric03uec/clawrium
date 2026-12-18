@@ -42,8 +42,6 @@ ANTHROPIC_API_KEY={{ provider.api_key | shq }}
 {% if provider.endpoint %}
 ANTHROPIC_BASE_URL={{ provider.endpoint | shq }}
 {% endif %}
-{% elif provider.type == 'zai' %}
-ZAI_API_KEY={{ provider.api_key | shq }}
 {% elif provider.type == 'gemini' %}
 GEMINI_API_KEY={{ provider.api_key | shq }}
 {% elif provider.type == 'custom' %}

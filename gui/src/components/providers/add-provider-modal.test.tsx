@@ -22,7 +22,7 @@ import { AddProviderModal } from "./add-provider-modal";
 import type { ProviderTypesMap } from "@/lib/types";
 
 const providerTypes: ProviderTypesMap = {
-  openai: {
+  "openai-api-key": {
     endpoint: "https://api.openai.com/v1",
     models: [
       {
@@ -42,7 +42,20 @@ const providerTypes: ProviderTypesMap = {
     requires_api_key: false,
     requires_endpoint: true,
   },
-  bedrock: {
+  vllm: {
+    endpoint: null,
+    models: [],
+    requires_api_key: true,
+    requires_endpoint: true,
+  },
+  "bedrock-sso": {
+    endpoint: null,
+    models: [],
+    requires_api_key: false,
+    requires_endpoint: false,
+    default_region: "us-east-1",
+  },
+  "bedrock-access-keys": {
     endpoint: null,
     models: [
       {
@@ -86,11 +99,11 @@ describe("AddProviderModal accessibility", () => {
   });
 });
 
-describe("AddProviderModal bedrock branch", () => {
-  it("switching type to bedrock surfaces AWS inputs and pre-fills the default region", () => {
+describe("AddProviderModal bedrock-access-keys branch", () => {
+  it("switching type to bedrock-access-keys surfaces AWS inputs and pre-fills the default region", () => {
     renderModal();
     const typeSelect = screen.getByLabelText("Type") as HTMLSelectElement;
-    fireEvent.change(typeSelect, { target: { value: "bedrock" } });
+    fireEvent.change(typeSelect, { target: { value: "bedrock-access-keys" } });
 
     expect(screen.getByLabelText("AWS Access Key ID")).toBeTruthy();
     expect(screen.getByLabelText(/AWS Secret Access Key/)).toBeTruthy();
@@ -100,11 +113,11 @@ describe("AddProviderModal bedrock branch", () => {
     expect(screen.queryByLabelText("API Key")).toBeNull();
   });
 
-  it("switching type to openai shows API key and hides AWS inputs", () => {
+  it("switching type to openai-api-key shows API key and hides AWS inputs", () => {
     renderModal();
     const typeSelect = screen.getByLabelText("Type") as HTMLSelectElement;
-    fireEvent.change(typeSelect, { target: { value: "bedrock" } });
-    fireEvent.change(typeSelect, { target: { value: "openai" } });
+    fireEvent.change(typeSelect, { target: { value: "bedrock-access-keys" } });
+    fireEvent.change(typeSelect, { target: { value: "openai-api-key" } });
 
     expect(screen.getByLabelText("API Key")).toBeTruthy();
     expect(screen.queryByLabelText("AWS Access Key ID")).toBeNull();
@@ -112,14 +125,14 @@ describe("AddProviderModal bedrock branch", () => {
     expect(screen.queryByLabelText("Region")).toBeNull();
   });
 
-  it("submitting a bedrock provider sends AWS credentials and omits api_key", () => {
+  it("submitting a bedrock-access-keys provider sends AWS credentials and omits api_key", () => {
     const onSave = vi.fn();
     renderModal(onSave);
     fireEvent.change(screen.getByLabelText("Provider Name"), {
       target: { value: "aws-prod" },
     });
     fireEvent.change(screen.getByLabelText("Type"), {
-      target: { value: "bedrock" },
+      target: { value: "bedrock-access-keys" },
     });
     fireEvent.change(screen.getByLabelText("AWS Access Key ID"), {
       target: { value: "AKIATESTING" },
@@ -138,11 +151,53 @@ describe("AddProviderModal bedrock branch", () => {
     const payload = onSave.mock.calls[0][0];
     expect(payload).toMatchObject({
       name: "aws-prod",
-      type: "bedrock",
+      type: "bedrock-access-keys",
       aws_access_key_id: "AKIATESTING",
       aws_secret_access_key: "topsecret",
       region: "us-west-2",
     });
     expect(payload.api_key).toBeUndefined();
+  });
+});
+
+describe("AddProviderModal other provider types", () => {
+  it("bedrock-sso does not show static AWS key fields or an API key", () => {
+    renderModal();
+    fireEvent.change(screen.getByLabelText("Type"), {
+      target: { value: "bedrock-sso" },
+    });
+
+    expect(screen.queryByLabelText("AWS Access Key ID")).toBeNull();
+    expect(screen.queryByLabelText(/AWS Secret Access Key/)).toBeNull();
+    expect(screen.queryByLabelText("API Key")).toBeNull();
+  });
+
+  it("vllm shows the endpoint and API key fields and sends both", () => {
+    const onSave = vi.fn();
+    renderModal(onSave);
+    fireEvent.change(screen.getByLabelText("Provider Name"), {
+      target: { value: "local-vllm" },
+    });
+    fireEvent.change(screen.getByLabelText("Type"), {
+      target: { value: "vllm" },
+    });
+    fireEvent.change(screen.getByLabelText("Endpoint"), {
+      target: { value: "http://10.0.0.5:8000" },
+    });
+    fireEvent.change(screen.getByLabelText("API Key"), {
+      target: { value: "sk-local" },
+    });
+    expect(screen.queryByLabelText("AWS Access Key ID")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: /Save/i }));
+
+    expect(onSave).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: "local-vllm",
+        type: "vllm",
+        endpoint: "http://10.0.0.5:8000",
+        api_key: "sk-local",
+      }),
+    );
   });
 });

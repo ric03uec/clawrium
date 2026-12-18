@@ -43,13 +43,13 @@ def zeroclaw_fleet(fleet_dir: Path) -> Path:
 def _seed_litellm_provider(name: str = "clawrium-gtm-litellm") -> None:
     """Seed providers.json + secrets.json with a litellm provider.
 
-    Bypasses `clawctl provider registry create --type litellm` so we
+    Bypasses `clawctl provider registry create --type vllm` so we
     don't try to probe a real LiteLLM proxy in a unit test.
     """
     add_provider(
         {
             "name": name,
-            "type": "litellm",
+            "type": "vllm",
             "endpoint": "http://192.168.1.17:4000",
             "default_model": "Qwen3.8-27B-FP8",
             "available_models": ["Qwen3.8-27B-FP8"],
@@ -67,7 +67,7 @@ def _seed_anthropic_provider(name: str = "anth") -> None:
             "create",
             name,
             "--type",
-            "anthropic",
+            "anthropic-api-key",
             "--api-key",
             "k",
         ],
@@ -150,7 +150,7 @@ def test_zeroclaw_litellm_passes_build_render_inputs(
 ) -> None:
     """#976: `build_render_inputs` is the gate that previously blocked
     the wire. Pin that a zeroclaw agent attached to a litellm provider
-    now assembles a valid RenderInputs bundle (provider.type == 'litellm',
+    now assembles a valid RenderInputs bundle (provider.type == 'vllm',
     api_key + endpoint populated) — the upstream signal that the
     allow-list change works end-to-end through the assembly layer."""
     from clawrium.core.render import build_render_inputs
@@ -170,7 +170,7 @@ def test_zeroclaw_litellm_passes_build_render_inputs(
 
     inputs = build_render_inputs("clawrium-d01")
     assert inputs.agent_type == "zeroclaw"
-    assert inputs.provider.type == "litellm"
+    assert inputs.provider.type == "vllm"
     assert inputs.provider.name == "clawrium-gtm-litellm"
     assert inputs.provider.endpoint == "http://192.168.1.17:4000"
     assert inputs.provider.api_key == "sk-master-1"

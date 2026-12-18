@@ -51,12 +51,14 @@ def test_resolve_ignores_unexpected_stored_value():
 
 def test_resolve_returns_none_for_non_local_providers():
     for t in (
-        "openai",
-        "anthropic",
-        "bedrock",
-        "openrouter",
-        "opencode",
-        "opencode-go",
+        "openai-api-key",
+        "anthropic-api-key",
+        "bedrock-access-keys",
+        "bedrock-sso",
+        "openrouter-api-key",
+        "vllm",
+        "claude-code-oauth",
+        "codex-oauth",
     ):
         assert _resolve_accelerator_vendor({"name": "p", "type": t}) is None
 
@@ -68,14 +70,19 @@ def test_local_inference_types_includes_ollama():
 # ─── create_provider plumbs accelerator_vendor into providers.json ──
 
 
-def _capture_add_provider(monkeypatch):
-    """Patch add_provider to record the dict it was called with."""
+def _capture_create_provider(monkeypatch):
+    """Patch storage.create_provider to record the record and credentials.
+
+    The route writes the record and its credentials together through
+    ``create_provider`` (storage), so that is the seam to capture.
+    """
     captured: dict = {}
 
-    def fake_add(provider: dict) -> None:
+    def fake_create(provider: dict, **credentials) -> None:
         captured["provider"] = provider
+        captured["credentials"] = credentials
 
-    monkeypatch.setattr(providers_mod, "add_provider", fake_add)
+    monkeypatch.setattr(providers_mod, "create_provider_record", fake_create)
     return captured
 
 
@@ -84,7 +91,7 @@ def _patch_secret_writes(monkeypatch):
 
 
 def test_create_ollama_provider_defaults_accelerator_to_nvidia(monkeypatch):
-    captured = _capture_add_provider(monkeypatch)
+    captured = _capture_create_provider(monkeypatch)
     _patch_secret_writes(monkeypatch)
 
     body = ProviderCreate(
@@ -100,7 +107,7 @@ def test_create_ollama_provider_defaults_accelerator_to_nvidia(monkeypatch):
 
 
 def test_create_ollama_provider_persists_explicit_amd(monkeypatch):
-    captured = _capture_add_provider(monkeypatch)
+    captured = _capture_create_provider(monkeypatch)
     _patch_secret_writes(monkeypatch)
 
     body = ProviderCreate(
@@ -115,12 +122,12 @@ def test_create_ollama_provider_persists_explicit_amd(monkeypatch):
 
 
 def test_create_non_ollama_provider_does_not_persist_accelerator(monkeypatch):
-    captured = _capture_add_provider(monkeypatch)
+    captured = _capture_create_provider(monkeypatch)
     _patch_secret_writes(monkeypatch)
 
     body = ProviderCreate(
         name="cloud-anthropic",
-        type="anthropic",
+        type="anthropic-api-key",
         api_key="sk-test",
         accelerator_vendor="amd",  # should be silently ignored
     )
@@ -159,7 +166,7 @@ def test_update_ollama_provider_writes_accelerator_vendor(monkeypatch):
 
 
 def test_update_non_ollama_provider_ignores_accelerator_vendor(monkeypatch):
-    existing = {"name": "cloud", "type": "openai"}
+    existing = {"name": "cloud", "type": "openai-api-key"}
     captured: dict = {}
 
     monkeypatch.setattr(providers_mod, "get_provider", lambda name: existing)
@@ -187,7 +194,7 @@ from fastapi import HTTPException  # noqa: E402
 
 def test_create_ollama_rejects_cloud_metadata_endpoint(monkeypatch):
     """POST must call validate_ollama_url() and reject 169.254.x.x."""
-    _capture_add_provider(monkeypatch)
+    _capture_create_provider(monkeypatch)
     _patch_secret_writes(monkeypatch)
 
     body = ProviderCreate(
@@ -203,7 +210,7 @@ def test_create_ollama_rejects_cloud_metadata_endpoint(monkeypatch):
 
 def test_create_ollama_rejects_non_http_scheme(monkeypatch):
     """POST must reject file:// and other non-http(s) schemes."""
-    _capture_add_provider(monkeypatch)
+    _capture_create_provider(monkeypatch)
     _patch_secret_writes(monkeypatch)
 
     body = ProviderCreate(
@@ -218,7 +225,7 @@ def test_create_ollama_rejects_non_http_scheme(monkeypatch):
 
 def test_create_ollama_accepts_private_lan_endpoint(monkeypatch):
     """Private/loopback IPs are allowed for self-hosted Ollama servers."""
-    captured = _capture_add_provider(monkeypatch)
+    captured = _capture_create_provider(monkeypatch)
     _patch_secret_writes(monkeypatch)
 
     body = ProviderCreate(
@@ -244,7 +251,7 @@ def test_update_ollama_rejects_cloud_metadata_endpoint(monkeypatch):
 
 def test_update_cloud_provider_skips_ollama_validation(monkeypatch):
     """Cloud-provider endpoint overrides bypass validate_ollama_url()."""
-    existing = {"name": "cloud", "type": "openai"}
+    existing = {"name": "cloud", "type": "openai-api-key"}
     captured: dict = {}
     monkeypatch.setattr(providers_mod, "get_provider", lambda name: existing)
 
@@ -263,69 +270,34 @@ def test_update_cloud_provider_skips_ollama_validation(monkeypatch):
     assert captured["result"]["endpoint"] == "http://169.254.169.254/"
 
 
-# ─── OpenCode endpoint validation (W1) ──────────────────────────────
+# ─── removed provider types (#1083) ─────────────────────────────────
 
 
-def test_create_opencode_rejects_http_scheme(monkeypatch):
-    """OpenCode endpoints must use https."""
-    _capture_add_provider(monkeypatch)
-    _patch_secret_writes(monkeypatch)
-
-    body = ProviderCreate(
-        name="oc-http",
-        type="opencode",
-        api_key="sk-test",
-        endpoint="http://opencode.ai/zen/v1",
-    )
+@pytest.mark.parametrize("removed_type", ["opencode", "opencode-go", "vertex", "zai"])
+def test_create_removed_provider_type_returns_400(monkeypatch, removed_type):
+    """Types removed by #1083 can no longer be created from the GUI."""
+    captured = _capture_create_provider(monkeypatch)
+    body = ProviderCreate(name="oc", type=removed_type, api_key="sk-test")
     with pytest.raises(HTTPException) as exc_info:
         asyncio.run(create_provider(body))
     assert exc_info.value.status_code == 400
-    assert "https" in str(exc_info.value.detail).lower()
+    assert captured == {}
 
 
-def test_create_opencode_rejects_cloud_metadata_endpoint(monkeypatch):
-    """OpenCode endpoint overrides must not target cloud metadata IPs."""
-    _capture_add_provider(monkeypatch)
-    _patch_secret_writes(monkeypatch)
-
-    body = ProviderCreate(
-        name="oc-metadata",
-        type="opencode-go",
-        api_key="sk-test",
-        endpoint="https://169.254.169.254/latest/meta-data/",
-    )
-    with pytest.raises(HTTPException) as exc_info:
-        asyncio.run(create_provider(body))
-    assert exc_info.value.status_code == 400
-    assert "metadata" in str(exc_info.value.detail).lower()
-
-
-def test_create_opencode_uses_default_endpoint_when_none_supplied(monkeypatch):
-    """When no endpoint is supplied, the catalog default is persisted."""
-    captured = _capture_add_provider(monkeypatch)
-    _patch_secret_writes(monkeypatch)
-
-    body = ProviderCreate(
-        name="oc-default",
-        type="opencode-go",
-        api_key="sk-test",
-    )
-    asyncio.run(create_provider(body))
-    assert captured["provider"]["endpoint"] == "https://opencode.ai/zen/go/v1"
-
-
-def test_update_opencode_endpoint_rejects_http_scheme(monkeypatch):
-    """PUT on an opencode provider must reject non-https endpoints."""
+def test_update_removed_provider_type_record_is_refused(monkeypatch):
+    """A stored record with a removed type is refused, not edited."""
     existing = {"name": "oc", "type": "opencode"}
     monkeypatch.setattr(providers_mod, "get_provider", lambda name: existing)
-    monkeypatch.setattr(providers_mod, "update_provider", lambda *a, **kw: True)
-    monkeypatch.setattr(providers_mod, "set_provider_api_key", lambda *a, **kw: True)
-
-    body = ProviderUpdate(endpoint="http://opencode.ai/zen/v1")
+    update_calls: list = []
+    monkeypatch.setattr(
+        providers_mod, "update_provider", lambda *a, **kw: update_calls.append(a)
+    )
+    body = ProviderUpdate(endpoint="https://opencode.ai/zen/v1")
     with pytest.raises(HTTPException) as exc_info:
         asyncio.run(update_provider_endpoint("oc", body))
-    assert exc_info.value.status_code == 400
-    assert "https" in str(exc_info.value.detail).lower()
+    assert exc_info.value.status_code == 409
+    assert "no longer supported" in str(exc_info.value.detail)
+    assert update_calls == []
 
 
 # ─── provider_types endpoint ────────────────────────────────────────
@@ -336,33 +308,22 @@ def test_provider_types_returns_rich_model_metadata():
     result = asyncio.run(providers_mod.provider_types())
     types = result["types"]
 
-    # Legacy and additive provider types are present during the transition.
+    # Exactly the #1083 registry ids; legacy types are not offered.
     assert set(types.keys()) == {
-        "openai",
-        "anthropic",
-        "openrouter",
-        "bedrock",
-        "vertex",
-        "zai",
-        "opencode",
-        "opencode-go",
-        "ollama",
-        "litellm",
-        "claude-oauth",
-        "openai-codex",
-        "codex-oauth",
-        "openai-api-key",
         "anthropic-api-key",
+        "openai-api-key",
         "openrouter-api-key",
+        "ollama",
         "vllm",
         "claude-code-oauth",
         "claude-code-api-key",
+        "codex-oauth",
         "bedrock-sso",
         "bedrock-access-keys",
     }
 
     # Cloud providers carry catalog-shaped models
-    openai_models = types["openai"]["models"]
+    openai_models = types["openai-api-key"]["models"]
     assert isinstance(openai_models, list)
     assert len(openai_models) > 0
     first = openai_models[0]
@@ -370,7 +331,7 @@ def test_provider_types_returns_rich_model_metadata():
         assert key in first, f"missing {key} in ModelInfo"
 
     # Auth flags survive
-    assert types["openai"]["requires_api_key"] is True
+    assert types["openai-api-key"]["requires_api_key"] is True
     assert types["ollama"]["requires_api_key"] is False
     assert types["ollama"]["requires_endpoint"] is True
 
@@ -378,13 +339,8 @@ def test_provider_types_returns_rich_model_metadata():
     assert types["ollama"]["models"] == []
     # Claude OAuth is a selection-only provider; credentials remain scoped to
     # the selected Claude agent rather than the provider registry.
-    assert types["claude-oauth"]["models"] == []
-    assert types["claude-oauth"]["requires_api_key"] is False
-    # Pi's native Codex OAuth model selection is CLI-specific, while the
-    # separate Codex CLI OAuth provider is selection-only; neither uses this
-    # generic GUI catalog.
-    assert types["openai-codex"]["models"] == []
-    assert types["openai-codex"]["requires_api_key"] is False
+    assert types["claude-code-oauth"]["requires_api_key"] is False
+    # Codex OAuth is selection-only and needs no API key.
     assert types["codex-oauth"]["models"] == []
     assert types["codex-oauth"]["requires_api_key"] is False
 
@@ -394,29 +350,30 @@ def test_provider_types_returns_rich_model_metadata():
 
 def test_provider_types_marks_bedrock_aws_credentials():
     result = asyncio.run(providers_mod.provider_types())
-    bedrock = result["types"]["bedrock"]
+    bedrock = result["types"]["bedrock-access-keys"]
     assert bedrock["requires_aws_credentials"] is True
     assert bedrock["default_region"] == "us-east-1"
     assert bedrock["requires_api_key"] is False
+    # SSO Bedrock needs neither static AWS keys nor an API key.
+    sso = result["types"]["bedrock-sso"]
+    assert sso["requires_aws_credentials"] is False
+    assert sso["requires_api_key"] is False
+    assert sso["default_region"] == "us-east-1"
     # Non-bedrock providers must not advertise AWS affordances.
-    openai = result["types"]["openai"]
+    for ptype, info in result["types"].items():
+        if ptype != "bedrock-access-keys":
+            assert info["requires_aws_credentials"] is False, ptype
+    openai = result["types"]["openai-api-key"]
     assert openai["requires_aws_credentials"] is False
     assert openai["default_region"] is None
 
 
 def test_create_bedrock_stores_aws_creds_and_region(monkeypatch):
-    captured = _capture_add_provider(monkeypatch)
-    aws_calls: dict = {}
-
-    def fake_set_aws(name, access, secret):
-        aws_calls["args"] = (name, access, secret)
-
-    monkeypatch.setattr(providers_mod, "set_provider_aws_credentials", fake_set_aws)
-    monkeypatch.setattr(providers_mod, "set_provider_api_key", lambda *a, **kw: True)
+    captured = _capture_create_provider(monkeypatch)
 
     body = ProviderCreate(
         name="aws-prod",
-        type="bedrock",
+        type="bedrock-access-keys",
         default_model="claude-sonnet-4-6",
         aws_access_key_id="AKIATEST",
         aws_secret_access_key="secret",
@@ -425,19 +382,19 @@ def test_create_bedrock_stores_aws_creds_and_region(monkeypatch):
     asyncio.run(create_provider(body))
 
     assert captured["provider"]["region"] == "us-west-2"
-    assert captured["provider"]["type"] == "bedrock"
+    assert captured["provider"]["type"] == "bedrock-access-keys"
     assert "accelerator_vendor" not in captured["provider"]
-    assert aws_calls["args"] == ("aws-prod", "AKIATEST", "secret")
+    assert captured["credentials"] == {"aws_credentials": ("AKIATEST", "secret")}
 
 
 def test_create_bedrock_defaults_region_when_omitted(monkeypatch):
-    captured = _capture_add_provider(monkeypatch)
+    captured = _capture_create_provider(monkeypatch)
     monkeypatch.setattr(
         providers_mod, "set_provider_aws_credentials", lambda *a, **kw: True
     )
     body = ProviderCreate(
         name="aws-prod",
-        type="bedrock",
+        type="bedrock-access-keys",
         aws_access_key_id="AKIATEST",
         aws_secret_access_key="secret",
     )
@@ -446,10 +403,10 @@ def test_create_bedrock_defaults_region_when_omitted(monkeypatch):
 
 
 def test_create_bedrock_rejects_api_key(monkeypatch):
-    _capture_add_provider(monkeypatch)
+    _capture_create_provider(monkeypatch)
     body = ProviderCreate(
         name="aws-prod",
-        type="bedrock",
+        type="bedrock-access-keys",
         api_key="sk-bad",
         aws_access_key_id="AKIATEST",
         aws_secret_access_key="secret",
@@ -461,8 +418,8 @@ def test_create_bedrock_rejects_api_key(monkeypatch):
 
 
 def test_create_bedrock_requires_aws_creds(monkeypatch):
-    _capture_add_provider(monkeypatch)
-    body = ProviderCreate(name="aws-prod", type="bedrock")
+    _capture_create_provider(monkeypatch)
+    body = ProviderCreate(name="aws-prod", type="bedrock-access-keys")
     with pytest.raises(HTTPException) as exc_info:
         asyncio.run(create_provider(body))
     assert exc_info.value.status_code == 400
@@ -470,11 +427,11 @@ def test_create_bedrock_requires_aws_creds(monkeypatch):
 
 def test_create_non_bedrock_rejects_aws_fields(monkeypatch):
     """AWS fields on a non-bedrock create must 400, not be silently dropped."""
-    _capture_add_provider(monkeypatch)
+    _capture_create_provider(monkeypatch)
     monkeypatch.setattr(providers_mod, "set_provider_api_key", lambda *a, **kw: True)
     body = ProviderCreate(
         name="cloud",
-        type="openrouter",
+        type="openrouter-api-key",
         api_key="sk-real",
         aws_access_key_id="AKIA-LEAK",
         aws_secret_access_key="leak",
@@ -488,7 +445,7 @@ def test_create_non_bedrock_rejects_aws_fields(monkeypatch):
 def test_update_bedrock_region_only(monkeypatch):
     existing = {
         "name": "aws-prod",
-        "type": "bedrock",
+        "type": "bedrock-access-keys",
         "region": "us-east-1",
     }
     captured: dict = {}
@@ -505,7 +462,11 @@ def test_update_bedrock_region_only(monkeypatch):
 
 
 def test_update_bedrock_rotates_keys_only(monkeypatch):
-    existing = {"name": "aws-prod", "type": "bedrock", "region": "us-east-1"}
+    existing = {
+        "name": "aws-prod",
+        "type": "bedrock-access-keys",
+        "region": "us-east-1",
+    }
     monkeypatch.setattr(providers_mod, "get_provider", lambda name: existing)
     monkeypatch.setattr(
         providers_mod,
@@ -528,7 +489,7 @@ def test_update_bedrock_rotates_keys_only(monkeypatch):
 
 
 def test_update_bedrock_rejects_api_key(monkeypatch):
-    existing = {"name": "aws-prod", "type": "bedrock"}
+    existing = {"name": "aws-prod", "type": "bedrock-access-keys"}
     monkeypatch.setattr(providers_mod, "get_provider", lambda name: existing)
     monkeypatch.setattr(providers_mod, "update_provider", lambda *a, **kw: True)
 
@@ -542,13 +503,13 @@ def test_update_bedrock_rejects_api_key(monkeypatch):
 
 
 def test_create_bedrock_rejects_empty_region(monkeypatch):
-    _capture_add_provider(monkeypatch)
+    _capture_create_provider(monkeypatch)
     monkeypatch.setattr(
         providers_mod, "set_provider_aws_credentials", lambda *a, **kw: True
     )
     body = ProviderCreate(
         name="aws-prod",
-        type="bedrock",
+        type="bedrock-access-keys",
         aws_access_key_id="AKIA",
         aws_secret_access_key="s",
         region="   ",  # whitespace only
@@ -561,13 +522,13 @@ def test_create_bedrock_rejects_empty_region(monkeypatch):
 
 def test_create_bedrock_rejects_unsafe_region(monkeypatch):
     """A region with slashes or dots could redirect signed traffic."""
-    _capture_add_provider(monkeypatch)
+    _capture_create_provider(monkeypatch)
     monkeypatch.setattr(
         providers_mod, "set_provider_aws_credentials", lambda *a, **kw: True
     )
     body = ProviderCreate(
         name="aws-prod",
-        type="bedrock",
+        type="bedrock-access-keys",
         aws_access_key_id="AKIA",
         aws_secret_access_key="s",
         region="us-east-1.evil.com",
@@ -578,13 +539,13 @@ def test_create_bedrock_rejects_unsafe_region(monkeypatch):
 
 
 def test_create_bedrock_normalizes_region_case(monkeypatch):
-    captured = _capture_add_provider(monkeypatch)
+    captured = _capture_create_provider(monkeypatch)
     monkeypatch.setattr(
         providers_mod, "set_provider_aws_credentials", lambda *a, **kw: True
     )
     body = ProviderCreate(
         name="aws-prod",
-        type="bedrock",
+        type="bedrock-access-keys",
         aws_access_key_id="AKIA",
         aws_secret_access_key="s",
         region="  US-West-2  ",
@@ -594,7 +555,11 @@ def test_create_bedrock_normalizes_region_case(monkeypatch):
 
 
 def test_update_bedrock_rejects_unsafe_region(monkeypatch):
-    existing = {"name": "aws-prod", "type": "bedrock", "region": "us-east-1"}
+    existing = {
+        "name": "aws-prod",
+        "type": "bedrock-access-keys",
+        "region": "us-east-1",
+    }
     monkeypatch.setattr(providers_mod, "get_provider", lambda name: existing)
     monkeypatch.setattr(providers_mod, "update_provider", lambda *a, **kw: True)
     body = ProviderUpdate(region="us-east-1/../evil")
@@ -606,25 +571,19 @@ def test_update_bedrock_rejects_unsafe_region(monkeypatch):
 # ─── credential rollback (W1) ──────────────────────────────────────
 
 
-def test_create_bedrock_rolls_back_on_credential_failure(monkeypatch):
-    """If AWS credential storage fails, the provider record must be
-    rolled back so we don't leave an orphan record behind."""
-    captured = _capture_add_provider(monkeypatch)
-    rollback_calls: dict = {}
-
-    def fake_remove(name):
-        rollback_calls["name"] = name
-
-    monkeypatch.setattr(providers_mod, "remove_provider", fake_remove)
+def test_create_bedrock_rolls_back_on_credential_failure(isolated_config, monkeypatch):
+    """If AWS credential storage fails, no provider record is left behind
+    and the 500 detail does not leak the underlying error."""
+    from clawrium.core.providers import storage
 
     def fail_set(name, access, secret):
         raise RuntimeError("keyring offline")
 
-    monkeypatch.setattr(providers_mod, "set_provider_aws_credentials", fail_set)
+    monkeypatch.setattr(storage, "set_provider_aws_credentials", fail_set)
 
     body = ProviderCreate(
         name="aws-prod",
-        type="bedrock",
+        type="bedrock-access-keys",
         aws_access_key_id="AKIA",
         aws_secret_access_key="s",
     )
@@ -633,8 +592,8 @@ def test_create_bedrock_rolls_back_on_credential_failure(monkeypatch):
     assert exc_info.value.status_code == 500
     # Generic detail — no exception text leaks.
     assert "keyring" not in str(exc_info.value.detail).lower()
-    assert captured["provider"]["name"] == "aws-prod"
-    assert rollback_calls.get("name") == "aws-prod"
+    assert storage.get_provider("aws-prod") is None
+    assert storage.get_provider_aws_credentials("aws-prod") == (None, None)
 
 
 # ─── delete sanitization (B1) ──────────────────────────────────────
@@ -643,7 +602,9 @@ def test_create_bedrock_rolls_back_on_credential_failure(monkeypatch):
 def test_delete_provider_sanitizes_storage_error(monkeypatch):
     """`delete_provider`'s 500 detail must not leak filesystem paths."""
     monkeypatch.setattr(
-        providers_mod, "get_provider", lambda name: {"name": name, "type": "openai"}
+        providers_mod,
+        "get_provider",
+        lambda name: {"name": name, "type": "openai-api-key"},
     )
 
     def fail_remove(name):
@@ -672,21 +633,22 @@ def test_delete_provider_404_when_missing(monkeypatch):
 
 
 def test_create_duplicate_returns_409(monkeypatch):
-    def fake_add(provider):
+    def fake_create(provider, **credentials):
         from clawrium.core.providers.storage import DuplicateProviderError
 
         raise DuplicateProviderError("exists")
 
-    monkeypatch.setattr(providers_mod, "add_provider", fake_add)
-    monkeypatch.setattr(providers_mod, "set_provider_api_key", lambda *a, **kw: True)
-    body = ProviderCreate(name="dup", type="openai", api_key="sk")
+    monkeypatch.setattr(providers_mod, "create_provider_record", fake_create)
+    body = ProviderCreate(name="dup", type="openai-api-key", api_key="sk")
     with pytest.raises(HTTPException) as exc_info:
         asyncio.run(create_provider(body))
     assert exc_info.value.status_code == 409
 
 
 def test_create_invalid_name_returns_400(monkeypatch):
-    body = ProviderCreate(name="bad name with spaces", type="openai", api_key="sk")
+    body = ProviderCreate(
+        name="bad name with spaces", type="openai-api-key", api_key="sk"
+    )
     with pytest.raises(HTTPException) as exc_info:
         asyncio.run(create_provider(body))
     assert exc_info.value.status_code == 400
@@ -712,7 +674,7 @@ def test_update_provider_404_when_missing(monkeypatch):
 
 def test_update_bedrock_isolated_rotation_rejected_when_no_existing_creds(monkeypatch):
     """B7: rotating only the secret with no existing access key on file → 400."""
-    existing = {"name": "aws-prod", "type": "bedrock"}
+    existing = {"name": "aws-prod", "type": "bedrock-access-keys"}
     monkeypatch.setattr(providers_mod, "get_provider", lambda name: existing)
     monkeypatch.setattr(
         providers_mod, "get_provider_aws_credentials", lambda name: (None, None)
@@ -737,7 +699,7 @@ def test_serialize_provider_bedrock_surfaces_aws_status(monkeypatch):
     out = providers_mod._serialize_provider(
         {
             "name": "aws-prod",
-            "type": "bedrock",
+            "type": "bedrock-access-keys",
             "region": "us-east-1",
             "default_model": "claude-sonnet-4-6",
         }
@@ -748,6 +710,8 @@ def test_serialize_provider_bedrock_surfaces_aws_status(monkeypatch):
 
 
 def test_serialize_provider_bedrock_missing_creds(monkeypatch):
+    # A legacy `bedrock` record (pre-#1083) still lists, so the GUI can show
+    # it until it is re-registered as bedrock-access-keys / bedrock-sso.
     monkeypatch.setattr(
         providers_mod, "get_provider_aws_credentials", lambda name: (None, None)
     )
@@ -768,7 +732,7 @@ def test_serialize_provider_non_bedrock_omits_aws_check(monkeypatch):
 
     monkeypatch.setattr(providers_mod, "get_provider_aws_credentials", fake_aws)
     monkeypatch.setattr(providers_mod, "get_provider_api_key", lambda name: "sk")
-    out = providers_mod._serialize_provider({"name": "p", "type": "openai"})
+    out = providers_mod._serialize_provider({"name": "p", "type": "openai-api-key"})
     assert out["has_api_key"] is True
     assert out["has_aws_credentials"] is False
     assert out["region"] is None
@@ -779,7 +743,7 @@ def test_serialize_provider_non_bedrock_omits_aws_check(monkeypatch):
 
 
 def test_update_non_bedrock_with_aws_fields_rejected(monkeypatch):
-    existing = {"name": "cloud", "type": "openrouter"}
+    existing = {"name": "cloud", "type": "openrouter-api-key"}
     monkeypatch.setattr(providers_mod, "get_provider", lambda name: existing)
     monkeypatch.setattr(providers_mod, "update_provider", lambda *a, **kw: True)
     monkeypatch.setattr(providers_mod, "set_provider_api_key", lambda *a, **kw: True)
@@ -791,7 +755,7 @@ def test_update_non_bedrock_with_aws_fields_rejected(monkeypatch):
 
 def test_update_bedrock_rejects_empty_aws_access_key(monkeypatch):
     """Empty string on AWS field is an error, not a silent keep-existing."""
-    existing = {"name": "aws-prod", "type": "bedrock"}
+    existing = {"name": "aws-prod", "type": "bedrock-access-keys"}
     monkeypatch.setattr(providers_mod, "get_provider", lambda name: existing)
     monkeypatch.setattr(providers_mod, "update_provider", lambda *a, **kw: True)
     body = ProviderUpdate(aws_access_key_id="")
@@ -805,7 +769,9 @@ def test_update_bedrock_rejects_empty_aws_access_key(monkeypatch):
 
 def test_delete_provider_calls_credential_removers(monkeypatch):
     monkeypatch.setattr(
-        providers_mod, "get_provider", lambda name: {"name": name, "type": "bedrock"}
+        providers_mod,
+        "get_provider",
+        lambda name: {"name": name, "type": "bedrock-access-keys"},
     )
     monkeypatch.setattr(providers_mod, "remove_provider", lambda name: True)
     api_calls: list = []
@@ -831,7 +797,7 @@ def test_delete_provider_calls_credential_removers(monkeypatch):
 
 
 def test_update_empty_api_key_calls_remove(monkeypatch):
-    existing = {"name": "p", "type": "openai"}
+    existing = {"name": "p", "type": "openai-api-key"}
     monkeypatch.setattr(providers_mod, "get_provider", lambda name: existing)
     monkeypatch.setattr(providers_mod, "update_provider", lambda *a, **kw: True)
     remove_calls: list = []
@@ -856,7 +822,7 @@ def test_update_empty_api_key_calls_remove(monkeypatch):
 
 
 def test_update_api_key_storage_failure_returns_sanitized_500(monkeypatch):
-    existing = {"name": "p", "type": "openai"}
+    existing = {"name": "p", "type": "openai-api-key"}
     monkeypatch.setattr(providers_mod, "get_provider", lambda name: existing)
     monkeypatch.setattr(providers_mod, "update_provider", lambda *a, **kw: True)
 
@@ -878,7 +844,7 @@ def test_update_bedrock_api_key_does_not_persist_default_model(monkeypatch):
     """Mismatched-family 400 must NOT leave a half-mutated record behind."""
     existing = {
         "name": "aws-prod",
-        "type": "bedrock",
+        "type": "bedrock-access-keys",
         "default_model": "claude-sonnet-4-6",
     }
     monkeypatch.setattr(providers_mod, "get_provider", lambda name: existing)
@@ -899,7 +865,7 @@ def test_update_bedrock_api_key_does_not_persist_default_model(monkeypatch):
 
 def test_update_bedrock_rejects_endpoint_override(monkeypatch):
     """Bedrock endpoint is region-derived; explicit override is rejected."""
-    existing = {"name": "aws-prod", "type": "bedrock"}
+    existing = {"name": "aws-prod", "type": "bedrock-access-keys"}
     monkeypatch.setattr(providers_mod, "get_provider", lambda name: existing)
     monkeypatch.setattr(providers_mod, "update_provider", lambda *a, **kw: True)
     body = ProviderUpdate(endpoint="https://evil.example/")
@@ -914,11 +880,11 @@ def test_update_bedrock_rejects_endpoint_override(monkeypatch):
 
 def test_create_rejects_default_model_with_control_chars(monkeypatch):
     """default_model is interpolated into env templates; control chars rejected."""
-    _capture_add_provider(monkeypatch)
+    _capture_create_provider(monkeypatch)
     monkeypatch.setattr(providers_mod, "set_provider_api_key", lambda *a, **kw: True)
     body = ProviderCreate(
         name="cloud",
-        type="openai",
+        type="openai-api-key",
         api_key="sk",
         default_model="gpt-4o‮\nLEAK",
     )
@@ -929,7 +895,7 @@ def test_create_rejects_default_model_with_control_chars(monkeypatch):
 
 def test_create_accepts_legitimate_default_model_names(monkeypatch):
     """Real model IDs from the catalog must pass the character-set guard."""
-    captured = _capture_add_provider(monkeypatch)
+    captured = _capture_create_provider(monkeypatch)
     monkeypatch.setattr(providers_mod, "set_provider_api_key", lambda *a, **kw: True)
     for model in (
         "gpt-4o",
@@ -938,14 +904,14 @@ def test_create_accepts_legitimate_default_model_names(monkeypatch):
         "meta-llama/Llama-3.1-70B-Instruct:free",
     ):
         body = ProviderCreate(
-            name="p", type="openai", api_key="sk", default_model=model
+            name="p", type="openai-api-key", api_key="sk", default_model=model
         )
         asyncio.run(create_provider(body))
         assert captured["provider"]["default_model"] == model
 
 
 def test_update_rejects_invalid_default_model(monkeypatch):
-    existing = {"name": "p", "type": "openai"}
+    existing = {"name": "p", "type": "openai-api-key"}
     monkeypatch.setattr(providers_mod, "get_provider", lambda name: existing)
     monkeypatch.setattr(providers_mod, "update_provider", lambda *a, **kw: True)
     body = ProviderUpdate(default_model="bad\x00model")
@@ -964,7 +930,7 @@ def test_pydantic_caps_oversized_aws_secret():
     with pytest.raises(ValidationError):
         ProviderCreate(
             name="p",
-            type="bedrock",
+            type="bedrock-access-keys",
             aws_access_key_id="AKIA",
             aws_secret_access_key="x" * 1000,
         )
@@ -974,4 +940,98 @@ def test_pydantic_caps_oversized_api_key():
     from pydantic import ValidationError
 
     with pytest.raises(ValidationError):
-        ProviderCreate(name="p", type="openai", api_key="x" * 10000)
+        ProviderCreate(name="p", type="openai-api-key", api_key="x" * 10000)
+
+
+# ─── #1083: HTTP create contract + same-name re-registration ───────
+
+
+def _client():
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    app = FastAPI()
+    app.include_router(providers_mod.router)
+    return TestClient(app)
+
+
+def test_post_bedrock_sso_returns_400(isolated_config):
+    """The GUI has no SSO form; bedrock-sso is CLI-only."""
+    from clawrium.core.providers.storage import get_provider
+
+    response = _client().post(
+        "/api/providers",
+        json={"name": "pi-bedrock", "type": "bedrock-sso", "region": "us-east-1"},
+    )
+    assert response.status_code == 400
+    assert (
+        "clawctl provider registry create --type bedrock-sso"
+        in (response.json()["detail"])
+    )
+    assert get_provider("pi-bedrock") is None
+
+
+def test_post_over_legacy_openai_record_reuses_stored_key(isolated_config):
+    import json
+
+    from clawrium.core.providers.storage import (
+        get_provider,
+        get_provider_api_key,
+        set_provider_api_key,
+    )
+
+    isolated_config.mkdir(parents=True, exist_ok=True)
+    (isolated_config / "providers.json").write_text(
+        json.dumps([{"name": "oai", "type": "openai", "default_model": "gpt-4o"}])
+    )
+    assert set_provider_api_key("oai", "sk-openai-stored")
+
+    response = _client().post(
+        "/api/providers", json={"name": "oai", "type": "openai-api-key"}
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json() == {"success": True, "name": "oai"}
+    record = get_provider("oai")
+    assert record["type"] == "openai-api-key"
+    assert record["default_model"] == "gpt-4o"
+    assert get_provider_api_key("oai") == "sk-openai-stored"
+    backup = isolated_config / "providers.json.pre-1070.bak"
+    assert backup.exists()
+    assert backup.stat().st_mode & 0o777 == 0o600
+
+
+def test_post_over_current_type_record_returns_409(isolated_config):
+    from clawrium.core.providers.storage import get_provider_api_key
+
+    client = _client()
+    first = client.post(
+        "/api/providers",
+        json={"name": "oai", "type": "openai-api-key", "api_key": "sk-first"},
+    )
+    assert first.status_code == 200, first.text
+    second = client.post(
+        "/api/providers",
+        json={"name": "oai", "type": "openai-api-key", "api_key": "sk-second"},
+    )
+    assert second.status_code == 409
+    assert get_provider_api_key("oai") == "sk-first"
+
+
+def test_get_types_returns_exactly_the_registry_ids(isolated_config):
+    response = _client().get("/api/providers/types")
+    assert response.status_code == 200
+    assert sorted(response.json()["types"]) == sorted(
+        [
+            "anthropic-api-key",
+            "openai-api-key",
+            "openrouter-api-key",
+            "ollama",
+            "vllm",
+            "claude-code-oauth",
+            "claude-code-api-key",
+            "codex-oauth",
+            "bedrock-sso",
+            "bedrock-access-keys",
+        ]
+    )

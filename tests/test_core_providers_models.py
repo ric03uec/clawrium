@@ -204,18 +204,16 @@ class TestLoadModelCatalog:
     def test_load_model_catalog_has_all_providers(self):
         """load_model_catalog includes all expected providers."""
         catalog = load_model_catalog()
-        expected_providers = [
+        # Buckets are keyed by provider family (#1083).
+        assert set(catalog["providers"]) == {
             "openai",
             "anthropic",
             "openrouter",
             "bedrock",
-            "vertex",
-            "zai",
             "ollama",
-            "claude-oauth",
-        ]
-        for provider in expected_providers:
-            assert provider in catalog["providers"]
+            "vllm",
+            "claude-code",
+        }
 
     def test_load_model_catalog_caches_result(self):
         """load_model_catalog uses LRU cache."""
@@ -435,26 +433,14 @@ class TestGetCatalogProviders:
     def test_get_catalog_providers_includes_all(self):
         """get_catalog_providers includes all expected providers."""
         providers = get_catalog_providers()
-        expected = [
+        assert set(providers) == {
             "anthropic",
             "bedrock",
-            "claude-oauth",
+            "claude-code",
             "ollama",
             "openai",
-            "opencode",
-            "opencode-go",
             "openrouter",
-            "vertex",
-            "zai",
-        ]
-        assert set(providers) == set(expected) | {
-            "openai-api-key",
-            "anthropic-api-key",
-            "openrouter-api-key",
-            "litellm",
             "vllm",
-            "claude-code-oauth",
-            "claude-code-api-key",
         }
 
 

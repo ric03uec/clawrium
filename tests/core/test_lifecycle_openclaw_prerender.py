@@ -179,7 +179,7 @@ def _seed_openclaw_litellm(render_stores, env, *, name="lt", model="writer"):
     render_stores["agent"] = _openclaw_agent_record(attachments)
     render_stores["providers"][name] = {
         "name": name,
-        "type": "litellm",
+        "type": "vllm",
         "default_model": model,
         "endpoint": "https://litellm.example.com",
     }
@@ -188,7 +188,7 @@ def _seed_openclaw_litellm(render_stores, env, *, name="lt", model="writer"):
     return {
         "provider": {
             "name": name,
-            "type": "litellm",
+            "type": "vllm",
             "default_model": model,
             "endpoint": "https://litellm.example.com",
         },
@@ -200,7 +200,7 @@ def _seed_openclaw_openrouter(render_stores, env, *, name="or", model="anthropic
     render_stores["agent"] = _openclaw_agent_record(attachments)
     render_stores["providers"][name] = {
         "name": name,
-        "type": "openrouter",
+        "type": "openrouter-api-key",
         "default_model": model,
     }
     render_stores["provider_api_keys"][name] = "sk-or-1"
@@ -239,7 +239,7 @@ def _seed_openclaw_bedrock(render_stores, env, *, name="br", model="claude-sonne
     render_stores["agent"] = _openclaw_agent_record(attachments)
     render_stores["providers"][name] = {
         "name": name,
-        "type": "bedrock",
+        "type": "bedrock-access-keys",
         "default_model": model,
         "region": "us-west-2",
     }
@@ -259,7 +259,7 @@ def _seed_openclaw_anthropic(render_stores, env, *, name="an", model="claude-3")
     render_stores["agent"] = _openclaw_agent_record(attachments)
     render_stores["providers"][name] = {
         "name": name,
-        "type": "anthropic",
+        "type": "anthropic-api-key",
         "default_model": model,
     }
     render_stores["provider_api_keys"][name] = "sk-ant-1"
@@ -278,7 +278,7 @@ def _seed_openclaw_openai(render_stores, env, *, name="oa", model="gpt-4"):
     render_stores["agent"] = _openclaw_agent_record(attachments)
     render_stores["providers"][name] = {
         "name": name,
-        "type": "openai",
+        "type": "openai-api-key",
         "default_model": model,
     }
     render_stores["provider_api_keys"][name] = "sk-oa-1"
@@ -293,7 +293,7 @@ def _seed_openclaw_openai(render_stores, env, *, name="oa", model="gpt-4"):
 
 
 SEED_FNS = {
-    "litellm": _seed_openclaw_litellm,
+    "vllm": _seed_openclaw_litellm,
     "openrouter": _seed_openclaw_openrouter,
     "ollama": _seed_openclaw_ollama,
     "bedrock": _seed_openclaw_bedrock,
@@ -396,7 +396,7 @@ def test_configure_agent_openclaw_render_error_surfaces_cleanly(
     render_stores["agent"] = _openclaw_agent_record(attachments)
     render_stores["providers"]["lt"] = {
         "name": "lt",
-        "type": "litellm",
+        "type": "vllm",
         "default_model": "writer",
         # Empty endpoint — build_render_inputs raises here for litellm.
         "endpoint": "",
@@ -409,7 +409,7 @@ def test_configure_agent_openclaw_render_error_surfaces_cleanly(
         {
             "provider": {
                 "name": "lt",
-                "type": "litellm",
+                "type": "vllm",
                 "default_model": "writer",
                 "endpoint": "",
             }

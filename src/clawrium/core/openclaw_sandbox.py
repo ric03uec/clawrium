@@ -93,8 +93,12 @@ def clawrium_provider_type_to_nemoclaw(clawrium_type: str) -> str:
     fall through to the `build` default or crash with a less actionable
     error mid-onboarding.
     """
+    from clawrium.core.providers.storage import provider_family
+
+    # The map is keyed by provider family, so a registry id such as
+    # `openai-api-key` resolves through its family (`openai`).
     try:
-        return CLAWRIUM_TO_NEMOCLAW_PROVIDER[clawrium_type]
+        return CLAWRIUM_TO_NEMOCLAW_PROVIDER[provider_family(clawrium_type)]
     except KeyError as exc:
         raise UnmappedProviderError(
             f"Clawrium provider type {clawrium_type!r} has no NemoClaw "

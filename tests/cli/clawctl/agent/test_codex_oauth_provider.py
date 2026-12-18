@@ -422,7 +422,7 @@ def test_codex_oauth_rejects_non_codex_agent_before_reader(
         ["agent", "provider", "attach", "local-codex-oauth", "--agent", "codex-cli"],
     )
     assert result.exit_code != 0
-    assert "only be attached to Codex agents" in result.output
+    assert "can only be attached to Codex or Pi agents" in result.output
 
 
 def test_codex_rejects_non_oauth_and_second_provider_before_reader(
@@ -437,7 +437,7 @@ def test_codex_rejects_non_oauth_and_second_provider_before_reader(
             "create",
             "ordinary-openai",
             "--type",
-            "openai",
+            "openai-api-key",
             "--api-key",
             "test-key",
         ],

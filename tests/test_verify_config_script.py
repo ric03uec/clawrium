@@ -238,7 +238,7 @@ def test_verify_config_normalizes_litellm_prefix(
     }
     expected = {
         "provider": {
-            "type": "litellm",
+            "type": "vllm",
             "name": provider_name,
             "default_model": raw_model,
         },
@@ -262,7 +262,7 @@ def test_verify_config_litellm_already_prefixed_not_double_prefixed(tmp_path: Pa
     }
     expected = {
         "provider": {
-            "type": "litellm",
+            "type": "vllm",
             "name": "clawrium-gtm-litellm",
             "default_model": model_id,
         },
@@ -284,7 +284,7 @@ def test_verify_config_rejects_litellm_unprefixed_on_host(tmp_path: Path):
     }
     expected = {
         "provider": {
-            "type": "litellm",
+            "type": "vllm",
             "name": "clawrium-gtm-litellm",
             "default_model": "writer",
         },
@@ -318,7 +318,7 @@ def test_verify_config_litellm_without_name_falls_through(
         "agents": {"defaults": {"model": {"primary": "writer"}}},
         "gateway": {"port": 40198, "bind": "lan"},
     }
-    provider = {"type": "litellm", "default_model": "writer"}
+    provider = {"type": "vllm", "default_model": "writer"}
     if name_value is not None:
         provider["name"] = name_value
     expected = {

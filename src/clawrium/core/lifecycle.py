@@ -748,9 +748,15 @@ def _build_provider_overlays_from_attachments(
                 f"attached provider '{provider_name}' not registered. "
                 f"Run 'clawctl provider registry get' to list available providers."
             )
+        registry_type = provider_record.get("type", "ollama")
+        if _provider_storage.is_legacy_provider_type(registry_type):
+            raise LifecycleError(
+                _provider_storage.legacy_provider_message(provider_record)
+            )
         overlay = {
             "name": provider_record.get("name", ""),
-            "type": provider_record.get("type", "ollama"),
+            # Playbooks and templates branch on the family, not the id.
+            "type": _provider_storage.provider_family(registry_type),
             "endpoint": provider_record.get("endpoint", ""),
             "default_model": provider_record.get("default_model", ""),
         }
