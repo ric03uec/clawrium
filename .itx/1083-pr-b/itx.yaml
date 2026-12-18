@@ -1,0 +1,488 @@
+schema_version: 0.1.3
+id: 1083-pr-b
+name: '#1083 PR B: swap to the 10 provider type ids'
+description: 'Breaking provider type swap from .itx/1083/00_PLAN.md PR B, in four tasks that each keep
+  make test green: add new ids, move core and templates, move CLI/GUI with same-name re-registration,
+  remove old ids.'
+repository:
+  path: .
+  base_ref: 4b4880bfbeaf552f0f9139ab90046d2d601d23a7
+execution:
+  runtime:
+    backend: herdr
+    harness: pi
+    timeoutsecs: 3600
+    retry_count: 3
+  tools:
+    cli:
+    - read
+    - bash
+    - edit
+    - write
+    - grep
+    - find
+    - ls
+    mcp: []
+  model:
+    id: gpt-6.1-terra
+    provider: my-codex
+    thinking: medium
+    num_turns: 150
+  judge:
+    id: gpt-6.2-sol
+    provider: my-codex
+    thinking: medium
+    num_turns: 20
+  envs: []
+tasks:
+- id: registry-and-catalog
+  runtime:
+    retry_count: 3
+  pre_exec:
+    instructions: State the task scope, expected result, and how you will verify it. Do not modify files
+      in this phase.
+  exec:
+    instructions: |-
+      Read .itx/1083/00_PLAN.md first (sections "Decisions", "Design" and "PR B").
+      PR A is merged; this workorder is PR B, the breaking provider type swap.
+      The default model rule is final and must not change: select_default_model
+      picks the cheapest known-priced model that is not known to be non-text,
+      free (0/0) models included (D2).
+
+      Old id -> new id (the only renames; nothing else is renamed):
+      | old record | new id |
+      |---|---|
+      | openai | openai-api-key |
+      | anthropic | anthropic-api-key |
+      | openrouter | openrouter-api-key |
+      | bedrock with credential_source aws-sso | bedrock-sso |
+      | bedrock with static AWS keys | bedrock-access-keys |
+      | litellm | vllm |
+      | claude-oauth | claude-code-oauth |
+      | openai-codex (Pi Codex OAuth) | codex-oauth |
+      | ollama, codex-oauth | unchanged |
+      | vertex, zai, opencode, opencode-go | removed, no replacement |
+
+      Follow AGENTS.md. Never print, log or commit a credential. Tests must mock
+      all network calls. Never touch the operator's real ~/.config/clawrium.
+      Linux and macOS playbook siblings always change together.
+
+      This workorder has four tasks that each leave `make test` green:
+      task 1 adds the new ids beside the old ones, tasks 2 and 3 move every
+      consumer onto them, task 4 removes the old ids. Do only the current task's
+      part; later tasks are not missing work.
+
+      Task 1 of 4: add the 10 new provider ids beside the old ones.
+
+      1. src/clawrium/core/providers/storage.py: add the 10 registry entries from the
+         plan's "Registry and family" table, each with auth_method, family and
+         endpoint. Keep the old entries for now (task 4 removes them). Add
+         provider_family(provider_type) that returns the family for new ids and
+         maps old ids to the family of their replacement (litellm -> vllm,
+         claude-oauth -> claude-code, openai-codex -> codex, bedrock -> bedrock,
+         openai/anthropic/openrouter/ollama -> same name). Removed ids (vertex, zai,
+         opencode, opencode-go) return their own name for now. Export it from
+         core/providers/__init__.py.
+         Keep requires_api_key / requires_endpoint on the new entries, derived from
+         auth_method, so existing callers keep working.
+      2. Add replacement_type(record) returning the new id for an old record per
+         the mapping table (bedrock decided by credential_source / stored AWS keys),
+         or None when there is no replacement. Task 3 uses it.
+      3. scripts/refresh_model_catalog.py and src/clawrium/core/providers/models.json:
+         add buckets keyed by the new ids: openai-api-key, anthropic-api-key,
+         openrouter-api-key, vllm, claude-code-oauth, claude-code-api-key. Both bedrock
+         ids must resolve to one Bedrock model list (do not store it twice if a
+         lookup alias is simpler). Keep the old buckets until task 4. The catalog
+         lookup must return the same models for an old id and its replacement.
+         Regenerate models.json with the script, not by hand; if the script needs
+         network access and it fails, report that as a blocker.
+      4. Tests in tests/test_core_providers.py and tests/test_core_providers_models.py:
+         each new id has the plan's auth_method and family; provider_family for every
+         old and new id; replacement_type for every row of the mapping table,
+         including both bedrock cases and the removed ids; catalog lookup for new ids
+         equals the old id's list; select_default_model results unchanged.
+
+      Verify: run `make build-ui` first (six GUI route tests fail without a
+      built frontend; its output is gitignored, never commit it). Then run the
+      targeted tests, `make lint` and the full `make test`. Never run `make format`
+      (it rewrites about 155 unrelated files); format only the files you changed with
+      `uv run ruff format <files>`. Report exact pass, fail and skip counts.
+    on_blocked: |-
+      Stop and report the exact blocker, what you tried, and the decision or
+      input you need. Do not widen the scope, weaken or delete a test, or invent a
+      substitute. If make test fails outside the files changed by this workorder,
+      report the failing tests and whether they also fail at the workorder base; do
+      not fix unrelated code. If the task cannot finish in its time limit, report it
+      as incomplete, not passed.
+  on_complete:
+    instructions: Report what changed and the exact make commands run, including any failed or skipped
+      checks.
+  on_success:
+    instructions: |-
+      Request an ATX review of this task's uncommitted changes.
+      Tell the reviewer this is one task of #1083 PR B, that the remaining tasks of
+      the plan's PR B section are done in later tasks of this workorder, and that
+      their absence is not a finding.
+
+      Try the ATX MCP review tool first if exposed. If unavailable, failed, or timed
+      out, use the stateless `atx review request` CLI. Allow it 15 minutes. Do not
+      tell the reviewer what rating to give.
+
+      If the review does not rate above 3/5, or reports a blocking issue, fix every
+      valid finding, rerun the task's checks, and request another review, up to
+      three reviews in total. If you reject a finding as wrong or out of scope, give
+      the reason in the next request and in your report. Never misreport a rating.
+      If the rating in the review text and the one in the JSON envelope differ, use
+      the review text.
+
+      Commit the reviewed changes only after a completed review rates them above 3/5
+      with no blocking issue. Put the ATX review summary in the commit message in
+      the AGENTS.md format. If three reviews do not reach that, stop, preserve the
+      changes uncommitted and report every finding.
+
+      .itx/1083-pr-b/itx.yaml is managed by ITX. Leave it as you find it; it is not
+      part of the reviewed change.
+
+      Report each review's rating and findings, the test results, and the commit
+      SHA. Do not push or open a PR.
+  on_failure:
+    instructions: Report the specific failure, preserve partial changes, and state what is needed to continue.
+- id: core-consumers
+  runtime:
+    retry_count: 3
+  pre_exec:
+    instructions: State the task scope, expected result, and how you will verify it. Do not modify files
+      in this phase.
+  exec:
+    instructions: |-
+      Read .itx/1083/00_PLAN.md first (sections "Decisions", "Design" and "PR B").
+      PR A is merged; this workorder is PR B, the breaking provider type swap.
+      The default model rule is final and must not change: select_default_model
+      picks the cheapest known-priced model that is not known to be non-text,
+      free (0/0) models included (D2).
+
+      Old id -> new id (the only renames; nothing else is renamed):
+      | old record | new id |
+      |---|---|
+      | openai | openai-api-key |
+      | anthropic | anthropic-api-key |
+      | openrouter | openrouter-api-key |
+      | bedrock with credential_source aws-sso | bedrock-sso |
+      | bedrock with static AWS keys | bedrock-access-keys |
+      | litellm | vllm |
+      | claude-oauth | claude-code-oauth |
+      | openai-codex (Pi Codex OAuth) | codex-oauth |
+      | ollama, codex-oauth | unchanged |
+      | vertex, zai, opencode, opencode-go | removed, no replacement |
+
+      Follow AGENTS.md. Never print, log or commit a credential. Tests must mock
+      all network calls. Never touch the operator's real ~/.config/clawrium.
+      Linux and macOS playbook siblings always change together.
+
+      This workorder has four tasks that each leave `make test` green:
+      task 1 adds the new ids beside the old ones, tasks 2 and 3 move every
+      consumer onto them, task 4 removes the old ids. Do only the current task's
+      part; later tasks are not missing work.
+
+      Task 2 of 4: move the core and on-host rendering onto the new ids.
+
+      Files: src/clawrium/core/render.py, install.py, lifecycle.py, validation.py,
+      pi.py, openclaw_sandbox.py, lifecycle_canonical.py, registry.py, and under
+      src/clawrium/platform/registry/ the hermes, zeroclaw, openclaw and ethos
+      templates, openclaw configure.yaml / configure_macos.yaml and
+      openclaw/templates/verify_config.py.
+
+      1. Every comparison against a provider type string in these files must work
+         for the new ids. Branch on provider_family(type) wherever the on-host shape
+         is decided; check registry ids only for the per-agent support table.
+      2. Resolve the family once where a record becomes ProviderInputs or a template
+         overlay, and pass it to the templates. Existing template branches such as
+         provider.type == 'openrouter' must keep producing the same bytes, so the
+         value templates compare against is the family.
+      3. litellm branches become vllm-family branches. A vllm record must render
+         exactly what a litellm record with the same endpoint, key and model
+         rendered at the workorder base commit.
+      4. Support tables use registry ids: hermes and openclaw accept
+         bedrock-access-keys only; Pi accepts bedrock-sso only (pi.py's
+         validate_bedrock_sso_provider must accept a bedrock-sso record). Pi accepts
+         codex-oauth for its Codex OAuth path, and core/pi.py still passes Pi's own
+         `--provider openai-codex` on the command line (D1). The native Codex agent
+         flow is unchanged. Old ids keep working until task 4.
+      5. A record whose type has no replacement (vertex, zai, opencode, opencode-go)
+         fails render with a clear message telling the operator to re-register the
+         provider; for old ids with a replacement, the message names the new id.
+         Keep that behaviour behind one helper so task 4 can reuse it.
+      6. Tests: for each surviving family (openai, anthropic, openrouter, bedrock,
+         ollama, vllm, claude-code, codex), render a hermes, openclaw and zeroclaw
+         agent with the new id and assert the output is byte-identical to the same
+         record with the old id. Extend tests/core/test_render.py and
+         tests/integration/test_render_matrix.py rather than adding parallel files.
+         Pi: codex-oauth attach, configure, detach and the argv containing
+         `--provider openai-codex`.
+
+      Verify: run `make build-ui` first (six GUI route tests fail without a
+      built frontend; its output is gitignored, never commit it). Then run the
+      targeted tests, `make lint` and the full `make test`. Never run `make format`
+      (it rewrites about 155 unrelated files); format only the files you changed with
+      `uv run ruff format <files>`. Report exact pass, fail and skip counts.
+    on_blocked: |-
+      Stop and report the exact blocker, what you tried, and the decision or
+      input you need. Do not widen the scope, weaken or delete a test, or invent a
+      substitute. If make test fails outside the files changed by this workorder,
+      report the failing tests and whether they also fail at the workorder base; do
+      not fix unrelated code. If the task cannot finish in its time limit, report it
+      as incomplete, not passed.
+  on_complete:
+    instructions: Report what changed and the exact make commands run, including any failed or skipped
+      checks.
+  on_success:
+    instructions: |-
+      Request an ATX review of this task's uncommitted changes.
+      Tell the reviewer this is one task of #1083 PR B, that the remaining tasks of
+      the plan's PR B section are done in later tasks of this workorder, and that
+      their absence is not a finding.
+
+      Try the ATX MCP review tool first if exposed. If unavailable, failed, or timed
+      out, use the stateless `atx review request` CLI. Allow it 15 minutes. Do not
+      tell the reviewer what rating to give.
+
+      If the review does not rate above 3/5, or reports a blocking issue, fix every
+      valid finding, rerun the task's checks, and request another review, up to
+      three reviews in total. If you reject a finding as wrong or out of scope, give
+      the reason in the next request and in your report. Never misreport a rating.
+      If the rating in the review text and the one in the JSON envelope differ, use
+      the review text.
+
+      Commit the reviewed changes only after a completed review rates them above 3/5
+      with no blocking issue. Put the ATX review summary in the commit message in
+      the AGENTS.md format. If three reviews do not reach that, stop, preserve the
+      changes uncommitted and report every finding.
+
+      .itx/1083-pr-b/itx.yaml is managed by ITX. Leave it as you find it; it is not
+      part of the reviewed change.
+
+      Report each review's rating and findings, the test results, and the commit
+      SHA. Do not push or open a PR.
+  on_failure:
+    instructions: Report the specific failure, preserve partial changes, and state what is needed to continue.
+- id: cli-gui-reinit
+  runtime:
+    retry_count: 3
+  pre_exec:
+    instructions: State the task scope, expected result, and how you will verify it. Do not modify files
+      in this phase.
+  exec:
+    instructions: |-
+      Read .itx/1083/00_PLAN.md first (sections "Decisions", "Design" and "PR B").
+      PR A is merged; this workorder is PR B, the breaking provider type swap.
+      The default model rule is final and must not change: select_default_model
+      picks the cheapest known-priced model that is not known to be non-text,
+      free (0/0) models included (D2).
+
+      Old id -> new id (the only renames; nothing else is renamed):
+      | old record | new id |
+      |---|---|
+      | openai | openai-api-key |
+      | anthropic | anthropic-api-key |
+      | openrouter | openrouter-api-key |
+      | bedrock with credential_source aws-sso | bedrock-sso |
+      | bedrock with static AWS keys | bedrock-access-keys |
+      | litellm | vllm |
+      | claude-oauth | claude-code-oauth |
+      | openai-codex (Pi Codex OAuth) | codex-oauth |
+      | ollama, codex-oauth | unchanged |
+      | vertex, zai, opencode, opencode-go | removed, no replacement |
+
+      Follow AGENTS.md. Never print, log or commit a credential. Tests must mock
+      all network calls. Never touch the operator's real ~/.config/clawrium.
+      Linux and macOS playbook siblings always change together.
+
+      This workorder has four tasks that each leave `make test` green:
+      task 1 adds the new ids beside the old ones, tasks 2 and 3 move every
+      consumer onto them, task 4 removes the old ids. Do only the current task's
+      part; later tasks are not missing work.
+
+      Task 3 of 4: CLI, GUI and same-name re-registration.
+
+      1. create_provider in core/providers/storage.py: implement the plan's
+         "Reinitialize without re-entering keys" section exactly:
+         - an existing record whose type is an old id (any id task 4 will remove) is
+           replaceable; an existing record with a valid new id is still a duplicate;
+         - with no credential passed, reuse the stored secret when it matches the new
+           auth_method (API key, or both AWS keys), and reuse the old endpoint and
+           region;
+         - before the first replacement, copy providers.json once to
+           providers.json.pre-1070.bak with mode 0600; never overwrite that backup;
+         - a failed replacement restores the old record and secrets byte-for-byte,
+           keeping the existing double-failure note behaviour;
+         - never delete or rewrite secrets.json, hosts.json or agent-scoped OAuth
+           documents beyond what the replacement needs.
+      2. src/clawrium/cli/clawctl/provider.py, cli/clawctl/agent/provider.py,
+         cli/clawctl/agent/configure.py and gui/routes/providers.py: accept and
+         offer the new ids; `provider create` goes through create_provider so stored
+         keys are reused. Keep the current flags (`--litellm-url` now serves vllm
+         until #1084). `/api/providers/types` keeps its boolean fields, derived from
+         auth_method, until #1086. Pi attach/detach/configure accept codex-oauth.
+      3. gui/src/: add-provider-modal.tsx, edit-provider-modal.tsx,
+         providers-table.tsx and topology/provider-brands.ts use the new ids, and
+         their tests are updated. Run the gui unit tests and report the counts.
+      4. scripts/generate_provider_docs.py maps the new ids to the existing doc
+         files until #1087 renames them; regenerate if the repo checks the output.
+      5. Tests: same-name create over an old-type record reuses the API key, the
+         AWS keys and the endpoint; secrets.json is unchanged; an agent attached to
+         the provider still resolves it; the backup is written once with mode 0600;
+         a failing write restores the old record; create over a valid new-type
+         record is rejected as a duplicate.
+
+      Verify: run `make build-ui` first (six GUI route tests fail without a
+      built frontend; its output is gitignored, never commit it). Then run the
+      targeted tests, `make lint` and the full `make test`. Never run `make format`
+      (it rewrites about 155 unrelated files); format only the files you changed with
+      `uv run ruff format <files>`. Report exact pass, fail and skip counts.
+    on_blocked: |-
+      Stop and report the exact blocker, what you tried, and the decision or
+      input you need. Do not widen the scope, weaken or delete a test, or invent a
+      substitute. If make test fails outside the files changed by this workorder,
+      report the failing tests and whether they also fail at the workorder base; do
+      not fix unrelated code. If the task cannot finish in its time limit, report it
+      as incomplete, not passed.
+  on_complete:
+    instructions: Report what changed and the exact make commands run, including any failed or skipped
+      checks.
+  on_success:
+    instructions: |-
+      Request an ATX review of this task's uncommitted changes.
+      Tell the reviewer this is one task of #1083 PR B, that the remaining tasks of
+      the plan's PR B section are done in later tasks of this workorder, and that
+      their absence is not a finding.
+
+      Try the ATX MCP review tool first if exposed. If unavailable, failed, or timed
+      out, use the stateless `atx review request` CLI. Allow it 15 minutes. Do not
+      tell the reviewer what rating to give.
+
+      If the review does not rate above 3/5, or reports a blocking issue, fix every
+      valid finding, rerun the task's checks, and request another review, up to
+      three reviews in total. If you reject a finding as wrong or out of scope, give
+      the reason in the next request and in your report. Never misreport a rating.
+      If the rating in the review text and the one in the JSON envelope differ, use
+      the review text.
+
+      Commit the reviewed changes only after a completed review rates them above 3/5
+      with no blocking issue. Put the ATX review summary in the commit message in
+      the AGENTS.md format. If three reviews do not reach that, stop, preserve the
+      changes uncommitted and report every finding.
+
+      .itx/1083-pr-b/itx.yaml is managed by ITX. Leave it as you find it; it is not
+      part of the reviewed change.
+
+      Report each review's rating and findings, the test results, and the commit
+      SHA. Do not push or open a PR.
+  on_failure:
+    instructions: Report the specific failure, preserve partial changes, and state what is needed to continue.
+- id: remove-old-ids
+  runtime:
+    retry_count: 3
+  pre_exec:
+    instructions: State the task scope, expected result, and how you will verify it. Do not modify files
+      in this phase.
+  exec:
+    instructions: |-
+      Read .itx/1083/00_PLAN.md first (sections "Decisions", "Design" and "PR B").
+      PR A is merged; this workorder is PR B, the breaking provider type swap.
+      The default model rule is final and must not change: select_default_model
+      picks the cheapest known-priced model that is not known to be non-text,
+      free (0/0) models included (D2).
+
+      Old id -> new id (the only renames; nothing else is renamed):
+      | old record | new id |
+      |---|---|
+      | openai | openai-api-key |
+      | anthropic | anthropic-api-key |
+      | openrouter | openrouter-api-key |
+      | bedrock with credential_source aws-sso | bedrock-sso |
+      | bedrock with static AWS keys | bedrock-access-keys |
+      | litellm | vllm |
+      | claude-oauth | claude-code-oauth |
+      | openai-codex (Pi Codex OAuth) | codex-oauth |
+      | ollama, codex-oauth | unchanged |
+      | vertex, zai, opencode, opencode-go | removed, no replacement |
+
+      Follow AGENTS.md. Never print, log or commit a credential. Tests must mock
+      all network calls. Never touch the operator's real ~/.config/clawrium.
+      Linux and macOS playbook siblings always change together.
+
+      This workorder has four tasks that each leave `make test` green:
+      task 1 adds the new ids beside the old ones, tasks 2 and 3 move every
+      consumer onto them, task 4 removes the old ids. Do only the current task's
+      part; later tasks are not missing work.
+
+      Task 4 of 4: remove the old ids and finish PR B.
+
+      1. Remove the old registry entries (openai, anthropic, openrouter, bedrock,
+         vertex, zai, opencode, opencode-go, litellm, claude-oauth, openai-codex)
+         and the LiteLLM/OpenCode-only constants, errors and helpers that nothing
+         uses any more. validate_provider_type lists exactly the 10 ids in registry
+         order. Keep provider_family / replacement_type knowledge of old ids only as
+         far as needed to load, get, delete, replace and refuse stale records.
+      2. A stored record with a removed id still loads; get and delete work; render
+         fails with the task 2 re-register message.
+      3. Drop the old catalog buckets from refresh_model_catalog.py and models.json
+         (vertex, zai and opencode* go entirely) and regenerate.
+      4. Update every remaining test and fixture that used old ids.
+      5. Add a test that `litellm`, `zai`, `vertex` and `azure-openai` do not appear
+         as provider types in src/clawrium/core/*.py (models.json is excluded: model
+         ids contain z-ai/zai).
+      6. CHANGELOG.md [Unreleased] ### BREAKING: the old -> new id table; that every
+         provider except ollama and codex-oauth stops rendering until re-registered;
+         that re-registering under the same name reuses the stored key, endpoint and
+         region; that operators must NOT run `provider delete` first because it
+         removes the stored key; vertex, zai and opencode* have no replacement; the
+         providers.json.pre-1070.bak backup. No automated migration exists; say so.
+      7. Grep src/, gui/src/ and scripts/ for any remaining old id used as a
+         provider type and fix it or justify it in the report.
+
+      Verify: run `make build-ui` first (six GUI route tests fail without a
+      built frontend; its output is gitignored, never commit it). Then run the
+      targeted tests, `make lint` and the full `make test`. Never run `make format`
+      (it rewrites about 155 unrelated files); format only the files you changed with
+      `uv run ruff format <files>`. Report exact pass, fail and skip counts.
+    on_blocked: |-
+      Stop and report the exact blocker, what you tried, and the decision or
+      input you need. Do not widen the scope, weaken or delete a test, or invent a
+      substitute. If make test fails outside the files changed by this workorder,
+      report the failing tests and whether they also fail at the workorder base; do
+      not fix unrelated code. If the task cannot finish in its time limit, report it
+      as incomplete, not passed.
+  on_complete:
+    instructions: Report what changed and the exact make commands run, including any failed or skipped
+      checks.
+  on_success:
+    instructions: |-
+      Request an ATX review of the full PR B diff: every change since the workorder base 4b4880bfbeaf552f0f9139ab90046d2d601d23a7, committed and uncommitted.
+      Tell the reviewer this is one task of #1083 PR B, that the remaining tasks of
+      the plan's PR B section are done in later tasks of this workorder, and that
+      their absence is not a finding.
+
+      Try the ATX MCP review tool first if exposed. If unavailable, failed, or timed
+      out, use the stateless `atx review request` CLI. Allow it 15 minutes. Do not
+      tell the reviewer what rating to give.
+
+      If the review does not rate above 3/5, or reports a blocking issue, fix every
+      valid finding, rerun the task's checks, and request another review, up to
+      three reviews in total. If you reject a finding as wrong or out of scope, give
+      the reason in the next request and in your report. Never misreport a rating.
+      If the rating in the review text and the one in the JSON envelope differ, use
+      the review text.
+
+      Commit the reviewed changes only after a completed review rates them above 3/5
+      with no blocking issue. Put the ATX review summary in the commit message in
+      the AGENTS.md format. If three reviews do not reach that, stop, preserve the
+      changes uncommitted and report every finding.
+
+      .itx/1083-pr-b/itx.yaml is managed by ITX. Leave it as you find it; it is not
+      part of the reviewed change.
+
+      Report each review's rating and findings, the test results, and the commit
+      SHA. Do not push or open a PR.
+  on_failure:
+    instructions: Report the specific failure, preserve partial changes, and state what is needed to continue.
