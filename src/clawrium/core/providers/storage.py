@@ -1188,7 +1188,6 @@ _REUSED_FIELDS = (
     "sso_region",
     "sso_account_id",
     "sso_role_name",
-    "created_at",
 )
 _BACKUP_FILE = "providers.json.pre-1070.bak"
 
@@ -1198,6 +1197,9 @@ def _reuse_legacy_settings(existing: dict, record: dict) -> dict:
     for key in _REUSED_FIELDS:
         if merged.get(key) is None and existing.get(key) is not None:
             merged[key] = existing[key]
+    # Re-registration keeps the provider's original creation time.
+    if existing.get("created_at") is not None:
+        merged["created_at"] = existing["created_at"]
     return merged
 
 

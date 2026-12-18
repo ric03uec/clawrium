@@ -791,7 +791,9 @@ def test_reregister_reuses_stored_api_key_and_backs_up_once(provider_home):
     original = path.read_bytes()
     secrets_before = secrets.load_secrets()
 
-    storage.create_provider({"name": "router", "type": "openrouter-api-key"})
+    storage.create_provider(
+        {"name": "router", "type": "openrouter-api-key", "created_at": "t1"}
+    )
 
     records = _stored_records(provider_home)
     assert [r["name"] for r in records] == ["first", "router"]
