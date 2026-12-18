@@ -55,6 +55,29 @@ def test_provider_public_exports_are_resolvable():
         assert namespace[name] is getattr(providers, name)
 
 
+@pytest.mark.parametrize(
+    "old,new",
+    [
+        ("openai", "openai-api-key"),
+        ("anthropic", "anthropic-api-key"),
+        ("openrouter", "openrouter-api-key"),
+        ("litellm", "vllm"),
+        ("claude-oauth", "claude-code-oauth"),
+        ("claude-oauth", "claude-code-api-key"),
+        ("bedrock", "bedrock-sso"),
+        ("bedrock", "bedrock-access-keys"),
+        ("openai-codex", "codex-oauth"),
+        ("ollama", "ollama"),
+    ],
+)
+def test_transition_catalogs_match(old, new):
+    legacy = get_models_for_provider(old)
+    replacement = get_models_for_provider(new)
+    assert legacy == replacement
+    if legacy:
+        assert select_default_model(legacy) == select_default_model(replacement)
+
+
 class TestSelectDefaultModel:
     def test_openai_catalog_default_is_not_embedding(self):
         model_id, _ = select_default_model(get_models_for_provider("openai"))
@@ -424,7 +447,15 @@ class TestGetCatalogProviders:
             "vertex",
             "zai",
         ]
-        assert providers == expected
+        assert set(providers) == set(expected) | {
+            "openai-api-key",
+            "anthropic-api-key",
+            "openrouter-api-key",
+            "litellm",
+            "vllm",
+            "claude-code-oauth",
+            "claude-code-api-key",
+        }
 
 
 class TestGetModelCount:

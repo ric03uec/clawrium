@@ -38,6 +38,109 @@ from clawrium.core.providers import (
 )
 
 
+@pytest.mark.parametrize(
+    "provider,auth,family,endpoint",
+    [
+        ("openai-api-key", "api-key", "openai", "https://api.openai.com/v1"),
+        ("anthropic-api-key", "api-key", "anthropic", "https://api.anthropic.com"),
+        ("openrouter-api-key", "api-key", "openrouter", "https://openrouter.ai/api/v1"),
+        ("ollama", "url", "ollama", None),
+        ("vllm", "url+api-key", "vllm", None),
+        ("claude-code-oauth", "oauth-import", "claude-code", None),
+        ("claude-code-api-key", "api-key", "claude-code", "https://api.anthropic.com"),
+        ("codex-oauth", "oauth-import", "codex", None),
+        ("bedrock-sso", "aws-sso", "bedrock", None),
+        ("bedrock-access-keys", "aws-static-keys", "bedrock", None),
+    ],
+)
+def test_new_provider_metadata(provider, auth, family, endpoint):
+    from clawrium.core.providers import provider_family
+
+    entry = PROVIDER_MODELS[provider]
+    assert entry["endpoint"] == endpoint
+    assert (entry["auth_method"], entry["family"], provider_family(provider)) == (
+        auth,
+        family,
+        family,
+    )
+    assert entry["requires_api_key"] == (
+        auth in ("api-key", "url+api-key", "aws-static-keys")
+    )
+    assert entry["requires_endpoint"] == (auth in ("url", "url+api-key"))
+    assert "endpoint" in entry
+
+
+@pytest.mark.parametrize(
+    "old,new,family",
+    [
+        ("openai", "openai-api-key", "openai"),
+        ("anthropic", "anthropic-api-key", "anthropic"),
+        ("openrouter", "openrouter-api-key", "openrouter"),
+        ("litellm", "vllm", "vllm"),
+        ("claude-oauth", "claude-code-oauth", "claude-code"),
+        ("openai-codex", "codex-oauth", "codex"),
+        ("ollama", "ollama", "ollama"),
+        ("codex-oauth", "codex-oauth", "codex"),
+        ("vertex", None, "vertex"),
+        ("zai", None, "zai"),
+        ("opencode", None, "opencode"),
+        ("opencode-go", None, "opencode-go"),
+    ],
+)
+def test_legacy_provider_mappings(old, new, family):
+    from clawrium.core.providers import provider_family, replacement_type
+
+    assert provider_family(old) == family
+    assert replacement_type({"type": old}) == new
+
+
+def test_bedrock_replacement_sso_does_not_read_keys(monkeypatch):
+    from clawrium.core.providers import provider_family, replacement_type
+    from clawrium.core.providers import storage
+
+    getter = MagicMock(side_effect=AssertionError("unexpected secrets lookup"))
+    monkeypatch.setattr(storage, "get_provider_aws_credentials", getter)
+    assert provider_family("bedrock") == "bedrock"
+    assert (
+        replacement_type({"type": "bedrock", "credential_source": "aws-sso"})
+        == "bedrock-sso"
+    )
+    assert (
+        replacement_type(
+            {"type": "bedrock", "credential_source": "other", "name": "aws"}
+        )
+        is None
+    )
+    assert replacement_type({"type": "bedrock"}) is None
+    getter.assert_not_called()
+
+
+@pytest.mark.parametrize("source", [None, "aws-static-keys"])
+@pytest.mark.parametrize(
+    "keys,expected",
+    [
+        ((True, True), "bedrock-access-keys"),
+        ((True, None), None),
+        ((None, True), None),
+        ((None, None), None),
+    ],
+)
+def test_bedrock_replacement_requires_both_stored_keys(
+    monkeypatch, source, keys, expected
+):
+    from clawrium.core.providers import replacement_type, storage
+
+    getter = MagicMock(return_value=keys)
+    monkeypatch.setattr(storage, "get_provider_aws_credentials", getter)
+    assert (
+        replacement_type(
+            {"type": "bedrock", "name": "aws", "credential_source": source}
+        )
+        == expected
+    )
+    getter.assert_called_once_with("aws")
+
+
 class TestValidation:
     """Tests for validation functions."""
 
@@ -788,7 +891,16 @@ class TestProviderModelsConstant:
             "openai-codex",
             "codex-oauth",
         }
-        assert set(PROVIDER_MODELS.keys()) == expected
+        assert set(PROVIDER_MODELS.keys()) == expected | {
+            "openai-api-key",
+            "anthropic-api-key",
+            "openrouter-api-key",
+            "vllm",
+            "claude-code-oauth",
+            "claude-code-api-key",
+            "bedrock-sso",
+            "bedrock-access-keys",
+        }
 
     def test_cloud_providers_have_models(self):
         """Cloud providers have non-empty model lists in the catalog."""

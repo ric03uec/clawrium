@@ -36,6 +36,8 @@ __all__ = [
     "remove_provider",
     "validate_provider_name",
     "validate_provider_type",
+    "provider_family",
+    "replacement_type",
     "validate_ollama_url",
     "validate_litellm_url",
     "get_models_for_type",
@@ -148,6 +150,74 @@ PROVIDER_MODELS: dict[str, dict] = {
         "requires_endpoint": False,
     },
 }
+
+
+# Additive registry during the staged transition; the two unchanged IDs retain
+# their existing entries while gaining the same metadata as the new types.
+def _provider_metadata(auth_method: str, family: str, endpoint: str | None) -> dict:
+    return {
+        "auth_method": auth_method,
+        "family": family,
+        "endpoint": endpoint,
+        "requires_api_key": auth_method
+        in ("api-key", "url+api-key", "aws-static-keys"),
+        "requires_endpoint": auth_method in ("url", "url+api-key"),
+    }
+
+
+for _id, _auth, _family, _endpoint in (
+    ("openai-api-key", "api-key", "openai", "https://api.openai.com/v1"),
+    ("anthropic-api-key", "api-key", "anthropic", "https://api.anthropic.com"),
+    ("openrouter-api-key", "api-key", "openrouter", "https://openrouter.ai/api/v1"),
+    ("ollama", "url", "ollama", None),
+    ("vllm", "url+api-key", "vllm", None),
+    ("claude-code-oauth", "oauth-import", "claude-code", None),
+    ("claude-code-api-key", "api-key", "claude-code", "https://api.anthropic.com"),
+    ("codex-oauth", "oauth-import", "codex", None),
+    ("bedrock-sso", "aws-sso", "bedrock", None),
+    ("bedrock-access-keys", "aws-static-keys", "bedrock", None),
+):
+    PROVIDER_MODELS[_id] = _provider_metadata(_auth, _family, _endpoint)
+
+
+_LEGACY_FAMILIES = {
+    "litellm": "vllm",
+    "claude-oauth": "claude-code",
+    "openai-codex": "codex",
+}
+_REPLACEMENTS = {
+    "openai": "openai-api-key",
+    "anthropic": "anthropic-api-key",
+    "openrouter": "openrouter-api-key",
+    "litellm": "vllm",
+    "claude-oauth": "claude-code-oauth",
+    "openai-codex": "codex-oauth",
+    "ollama": "ollama",
+    "codex-oauth": "codex-oauth",
+}
+
+
+def provider_family(provider_type: str) -> str:
+    """Resolve a current or legacy provider ID to its renderer family."""
+    return PROVIDER_MODELS.get(provider_type, {}).get(
+        "family", _LEGACY_FAMILIES.get(provider_type, provider_type)
+    )
+
+
+def replacement_type(record: dict) -> str | None:
+    """Return a legacy record's replacement, checking stored Bedrock keys."""
+    provider_type = record.get("type")
+    if provider_type == "bedrock":
+        source = record.get("credential_source")
+        if source == "aws-sso":
+            return "bedrock-sso"
+        name = record.get("name")
+        if source in (None, "aws-static-keys") and isinstance(name, str) and name:
+            access_key, secret_key = get_provider_aws_credentials(name)
+            if access_key and secret_key:
+                return "bedrock-access-keys"
+        return None
+    return _REPLACEMENTS.get(provider_type)
 
 
 class ProvidersFileCorruptedError(Exception):

@@ -336,7 +336,7 @@ def test_provider_types_returns_rich_model_metadata():
     result = asyncio.run(providers_mod.provider_types())
     types = result["types"]
 
-    # All thirteen provider types are present
+    # Legacy and additive provider types are present during the transition.
     assert set(types.keys()) == {
         "openai",
         "anthropic",
@@ -351,6 +351,14 @@ def test_provider_types_returns_rich_model_metadata():
         "claude-oauth",
         "openai-codex",
         "codex-oauth",
+        "openai-api-key",
+        "anthropic-api-key",
+        "openrouter-api-key",
+        "vllm",
+        "claude-code-oauth",
+        "claude-code-api-key",
+        "bedrock-sso",
+        "bedrock-access-keys",
     }
 
     # Cloud providers carry catalog-shaped models

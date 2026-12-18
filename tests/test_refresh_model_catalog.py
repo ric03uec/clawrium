@@ -58,13 +58,23 @@ def test_main_fetches_and_writes_preserving_buckets(tmp_path, monkeypatch):
         for name in ("opencode", "opencode-go", "claude-oauth", "ollama")
     }
     path.write_text(json.dumps({"providers": buckets}))
-    source = {"openai": {"models": {"chat": {
-        "id": "chat", "cost": {"input": 2, "output": 4}, "limit": {"context": 32768},
-        "modalities": {"output": ["text"]}, "status": "deprecated",
-    }}}}
+    source = {
+        "openai": {
+            "models": {
+                "chat": {
+                    "id": "chat",
+                    "cost": {"input": 2, "output": 4},
+                    "limit": {"context": 32768},
+                    "modalities": {"output": ["text"]},
+                    "status": "deprecated",
+                }
+            }
+        }
+    }
     monkeypatch.setattr(refresh_model_catalog, "OUTPUT_PATH", path)
     monkeypatch.setattr(
-        refresh_model_catalog, "urlopen",
+        refresh_model_catalog,
+        "urlopen",
         lambda request, timeout: BytesIO(json.dumps(source).encode()),
     )
     refresh_model_catalog.main()
@@ -77,6 +87,49 @@ def test_main_fetches_and_writes_preserving_buckets(tmp_path, monkeypatch):
     assert model["output_price_per_1k"] == 0.004
     assert model["text_capable"] is True
     assert model["deprecated"] is True
+
+
+def test_transition_aliases_and_free_models():
+    from clawrium.core.providers.models import select_default_model
+
+    existing = {
+        "providers": {
+            "claude-oauth": {"models": [{"id": "claude"}]},
+            "opencode": {"models": []},
+        }
+    }
+    source = {
+        provider: {
+            "models": {"free": {"id": "free", "cost": {"input": 0, "output": 0}}}
+        }
+        for provider in ("openai", "anthropic", "openrouter")
+    }
+    providers = transform_catalog(source, existing)["providers"]
+    for old, new in (
+        ("openai", "openai-api-key"),
+        ("anthropic", "anthropic-api-key"),
+        ("openrouter", "openrouter-api-key"),
+        ("litellm", "vllm"),
+        ("claude-oauth", "claude-code-oauth"),
+        ("claude-oauth", "claude-code-api-key"),
+    ):
+        assert providers[new] == providers[old]
+    assert providers["litellm"] == {"models": []}
+    assert providers["opencode"] == existing["providers"]["opencode"]
+    free = providers["openai-api-key"]["models"][0]
+    assert free["input_price_per_1k"] == free["output_price_per_1k"] == 0
+    assert select_default_model([free]) == ("free", "price")
+
+
+def test_transition_alias_with_missing_source_is_omitted(capsys):
+    existing = {"providers": {"claude-code-oauth": {"models": [{"id": "stale"}]}}}
+    source = {"openai": {"models": {"m": {"id": "m"}}}}
+    providers = transform_catalog(source, existing)["providers"]
+    assert providers["openai-api-key"] == providers["openai"]
+    for alias in ("anthropic-api-key", "claude-code-oauth", "claude-code-api-key"):
+        assert alias not in providers
+    assert providers["vllm"] == {"models": []}
+    assert "skipping 'claude-code-oauth'" in capsys.readouterr().out
 
 
 def test_preserves_unsourced_and_missing_buckets():

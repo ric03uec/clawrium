@@ -48,6 +48,8 @@ cut. The `itx-release` skill archives this section into a new
 
 ### Added
 
+- Added provider type metadata and model catalog aliases for the staged provider type transition (#1083).
+
 - Add a core helper to create providers with their credentials and roll back secrets on failure (#1083).
 
 - Discover available Amazon Bedrock text models using AWS access keys or an SSO profile, with catalog pricing where available (#1083).

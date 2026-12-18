@@ -165,6 +165,12 @@ def get_models_for_provider(provider_type: str) -> list[ModelInfo]:
         ProviderNotFoundError: If provider_type is not in the catalog.
     """
     catalog = load_model_catalog()
+    # Codex models are agent-scoped, not part of the generic catalog.
+    if provider_type in ("openai-codex", "codex-oauth"):
+        return []
+    provider_type = {"bedrock-sso": "bedrock", "bedrock-access-keys": "bedrock"}.get(
+        provider_type, provider_type
+    )
     if provider_type not in catalog["providers"]:
         valid_providers = ", ".join(sorted(catalog["providers"].keys()))
         raise ProviderNotFoundError(
@@ -230,12 +236,7 @@ def search_models(
     # Collect all models (or just from specified provider)
     all_models: list[ModelInfo] = []
     if provider_type:
-        if provider_type not in catalog["providers"]:
-            valid_providers = ", ".join(sorted(catalog["providers"].keys()))
-            raise ProviderNotFoundError(
-                f"Provider '{provider_type}' not found. Valid providers: {valid_providers}"
-            )
-        all_models = catalog["providers"][provider_type]["models"]
+        all_models = get_models_for_provider(provider_type)
     else:
         for provider_data in catalog["providers"].values():
             all_models.extend(provider_data["models"])

@@ -40,7 +40,9 @@ def fetch_models_dev() -> dict:
     try:
         req = Request(
             MODELS_DEV_API,
-            headers={"User-Agent": "Clawrium/1.0 (https://github.com/ric03uec/clawrium)"}
+            headers={
+                "User-Agent": "Clawrium/1.0 (https://github.com/ric03uec/clawrium)"
+            },
         )
         with urlopen(req, timeout=30) as response:
             return json.loads(response.read().decode("utf-8"))
@@ -99,7 +101,10 @@ def transform_model(model: dict, provider_id: str) -> dict:
         "tags": tags if tags else ["general"],
     }
     cost = model.get("cost") or {}
-    for source, target in (("input", "input_price_per_1k"), ("output", "output_price_per_1k")):
+    for source, target in (
+        ("input", "input_price_per_1k"),
+        ("output", "output_price_per_1k"),
+    ):
         price = cost.get(source)
         if isinstance(price, (int, float)) and not isinstance(price, bool):
             if math.isfinite(price) and price >= 0:
@@ -141,6 +146,24 @@ def transform_catalog(data: dict, existing_catalog: dict) -> dict:
         catalog["providers"][target_id] = {"models": transformed_models}
         print(f"  {target_id}: {len(transformed_models)} models")
 
+    # LiteLLM discovers models dynamically and had no bundled bucket.
+    catalog["providers"].setdefault("litellm", {"models": []})
+    # Keep legacy buckets during the staged provider-type transition.
+    for target, source in {
+        "openai-api-key": "openai",
+        "anthropic-api-key": "anthropic",
+        "openrouter-api-key": "openrouter",
+        "vllm": "litellm",
+        "claude-code-oauth": "claude-oauth",
+        "claude-code-api-key": "claude-oauth",
+    }.items():
+        if source not in catalog["providers"]:
+            # Omit the alias so lookups fail loudly instead of returning [].
+            print(f"Warning: skipping '{target}': source bucket '{source}' is missing")
+            catalog["providers"].pop(target, None)
+            continue
+        catalog["providers"][target] = catalog["providers"][source]
+
     return catalog
 
 
@@ -159,10 +182,10 @@ def main():
     catalog = transform_catalog(data, existing_catalog)
 
     # Calculate totals
-    total_models = sum(
-        len(p["models"]) for p in catalog["providers"].values()
+    total_models = sum(len(p["models"]) for p in catalog["providers"].values())
+    print(
+        f"\nTotal: {total_models} models across {len(catalog['providers'])} providers"
     )
-    print(f"\nTotal: {total_models} models across {len(catalog['providers'])} providers")
 
     # Write output
     print(f"\nWriting to {OUTPUT_PATH}...")
