@@ -1,0 +1,167 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"net/http"
+	"os"
+	"os/exec"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/ric03uec/clawrium/backend/kernel/apps/health"
+	kernelcrypto "github.com/ric03uec/clawrium/backend/kernel/system/crypto"
+)
+
+var schemaVersion = "2" // Set at image build time; a server never accepts a newer database schema.
+
+var errNewerSchema = errors.New("database schema is newer than this server")
+
+type kernel struct {
+	dsn, version, ansible, playbook string
+	mu                              sync.RWMutex
+	database                        string
+	vector                          bool
+}
+
+func env(key, fallback string) string {
+	if value := os.Getenv(key); value != "" {
+		return value
+	}
+	return fallback
+}
+
+func commandVersion(name string) string {
+	out, err := exec.Command(name, "--version").CombinedOutput()
+	if err != nil {
+		return fmt.Sprintf("unavailable: %v", err)
+	}
+	return strings.TrimSpace(strings.SplitN(string(out), "\n", 2)[0])
+}
+
+func targetSchema() (int, error) {
+	target, err := strconv.Atoi(schemaVersion)
+	if err != nil || target < 1 || target > 2 {
+		return 0, fmt.Errorf("invalid server schema version %q", schemaVersion)
+	}
+	return target, nil
+}
+
+func migrate(ctx context.Context, conn *pgx.Conn) error {
+	if _, err := conn.Exec(ctx, "CREATE TABLE IF NOT EXISTS schema_migrations (version integer PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())"); err != nil {
+		return err
+	}
+	target, err := targetSchema()
+	if err != nil {
+		return err
+	}
+	var current int
+	if err := conn.QueryRow(ctx, "SELECT COALESCE(MAX(version), 0) FROM schema_migrations").Scan(&current); err != nil {
+		return err
+	}
+	if current > target {
+		return fmt.Errorf("%w: database schema %d is newer than server schema %d; refusing to start", errNewerSchema, current, target)
+	}
+	migrations := []string{
+		"CREATE EXTENSION IF NOT EXISTS vector; CREATE TABLE IF NOT EXISTS kernel_metadata (key text PRIMARY KEY, value text NOT NULL, updated_at timestamptz NOT NULL DEFAULT now()); INSERT INTO kernel_metadata(key, value) VALUES ('installation_id', md5(random()::text || clock_timestamp()::text)) ON CONFLICT (key) DO NOTHING",
+		"ALTER TABLE kernel_metadata ADD COLUMN IF NOT EXISTS kind text NOT NULL DEFAULT 'system'; CREATE INDEX IF NOT EXISTS kernel_metadata_kind_idx ON kernel_metadata(kind); CREATE TABLE IF NOT EXISTS kernel_events (id bigserial PRIMARY KEY, kind text NOT NULL, created_at timestamptz NOT NULL DEFAULT now())",
+	}
+	for version := 1; version <= target; version++ {
+		if version <= current {
+			continue
+		}
+		if _, err := conn.Exec(ctx, "BEGIN"); err != nil {
+			return err
+		}
+		if _, err := conn.Exec(ctx, migrations[version-1]); err != nil {
+			conn.Exec(ctx, "ROLLBACK")
+			return fmt.Errorf("apply migration %d: %w", version, err)
+		}
+		if _, err := conn.Exec(ctx, "INSERT INTO schema_migrations(version) VALUES($1)", version); err != nil {
+			conn.Exec(ctx, "ROLLBACK")
+			return err
+		}
+		if _, err := conn.Exec(ctx, "COMMIT"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (k *kernel) check(ctx context.Context) {
+	conn, err := pgx.Connect(ctx, k.dsn)
+	if err != nil {
+		k.mu.Lock()
+		k.database = "unavailable: " + err.Error()
+		k.vector = false
+		k.mu.Unlock()
+		return
+	}
+	defer conn.Close(ctx)
+	if err := migrate(ctx, conn); err != nil {
+		if errors.Is(err, errNewerSchema) {
+			log.Fatal(err)
+		}
+		k.mu.Lock()
+		k.database = "unavailable: " + err.Error()
+		k.vector = false
+		k.mu.Unlock()
+		return
+	}
+	var vector bool
+	err = conn.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM pg_extension WHERE extname='vector')").Scan(&vector)
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if err != nil {
+		k.database = "unavailable: " + err.Error()
+		k.vector = false
+		return
+	}
+	k.database, k.vector = "connected", vector
+}
+
+// initialize applies migrations when the database is already available. A
+// missing database is non-fatal so /healthz can truthfully report it; a schema
+// incompatibility is fatal and must never leave a runnable kernel behind.
+func (k *kernel) initialize(ctx context.Context) error {
+	conn, err := pgx.Connect(ctx, k.dsn)
+	if err != nil {
+		return nil
+	}
+	defer conn.Close(ctx)
+	return migrate(ctx, conn)
+}
+
+func main() {
+	if err := kernelcrypto.EnsureKey(env("CLAWRIUM_KEY_PATH", "/var/lib/clawrium/key/encryption.key")); err != nil {
+		log.Fatal(err)
+	}
+	k := &kernel{dsn: env("DATABASE_URL", "postgres://clawrium:clawrium@db:5432/clawrium?sslmode=disable"), version: env("CLAWRIUM_VERSION", "26.12.1"), ansible: commandVersion("ansible"), playbook: commandVersion("ansible-playbook")}
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	if err := k.initialize(ctx); err != nil {
+		cancel()
+		log.Fatal(err)
+	}
+	cancel()
+	go func() {
+		for {
+			ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+			k.check(ctx)
+			cancel()
+			time.Sleep(2 * time.Second)
+		}
+	}()
+	http.Handle("/healthz", health.Handler(func() health.Snapshot {
+		k.mu.RLock()
+		defer k.mu.RUnlock()
+		return health.Snapshot{Version: k.version, Database: k.database, Pgvector: k.vector, Ansible: k.ansible, AnsiblePlay: k.playbook}
+	}))
+	server := &http.Server{Addr: env("CLAWRIUM_LISTEN", "0.0.0.0:8080"), Handler: nil, ReadHeaderTimeout: 5 * time.Second}
+	log.Printf("clawrium kernel %s listening on %s", k.version, server.Addr)
+	log.Fatal(server.ListenAndServe())
+}
