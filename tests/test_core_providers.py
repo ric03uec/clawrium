@@ -199,6 +199,12 @@ class TestOllamaUrlValidation:
 class TestOllamaDiscovery:
     """Tests for Ollama model discovery."""
 
+    @pytest.fixture(autouse=True)
+    def mock_dns(self, monkeypatch):
+        monkeypatch.setattr(
+            "clawrium.core.providers.storage.socket.getaddrinfo", lambda *args: []
+        )
+
     def test_fetch_ollama_models_success(self):
         """fetch_ollama_models returns model names on success."""
         mock_response = MagicMock()
@@ -215,7 +221,7 @@ class TestOllamaDiscovery:
         ):
             models = fetch_ollama_models("http://example.com:11434")
 
-        assert models == ["llama3:latest", "mistral:latest"]
+        assert [m["id"] for m in models] == ["llama3:latest", "mistral:latest"]
 
     def test_fetch_ollama_models_empty(self):
         """fetch_ollama_models returns empty list when no models."""

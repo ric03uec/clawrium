@@ -5,13 +5,16 @@ from unittest.mock import patch, mock_open
 
 from clawrium.core.providers import (
     CatalogLoadError,
+    NoModelsAvailableError,
     ProviderNotFoundError,
     get_catalog_providers,
     get_model_count,
     get_model_ids_for_provider,
     get_models_for_provider,
+    is_non_text_model_id,
     load_model_catalog,
     search_models,
+    select_default_model,
     validate_model_id,
 )
 
@@ -22,6 +25,146 @@ def clear_catalog_cache():
     load_model_catalog.cache_clear()
     yield
     load_model_catalog.cache_clear()
+
+
+def model(model_id, **metadata):
+    """Build a catalog-compatible model with optional selection metadata."""
+    return {
+        "id": model_id,
+        "name": model_id,
+        "lab": "test",
+        "context_window": 0,
+        "tags": [],
+        **metadata,
+    }
+
+
+def test_provider_public_exports_are_resolvable():
+    """Wildcard imports retain the existing and new provider exports."""
+    from clawrium.core import providers
+
+    namespace = {}
+    exec("from clawrium.core.providers import *", namespace)  # noqa: S102
+    for name in (
+        "ProviderNotFoundError",
+        "CatalogLoadError",
+        "NoModelsAvailableError",
+        "is_non_text_model_id",
+        "select_default_model",
+    ):
+        assert namespace[name] is getattr(providers, name)
+
+
+class TestSelectDefaultModel:
+    def test_openai_catalog_default_is_not_embedding(self):
+        model_id, _ = select_default_model(get_models_for_provider("openai"))
+        assert not is_non_text_model_id(model_id)
+
+    def test_price_tier_and_stable_exact_tie(self):
+        models = [
+            model("one", input_price_per_1k=1, output_price_per_1k=2),
+            model("two", input_price_per_1k=1, output_price_per_1k=2),
+        ]
+        assert select_default_model(models) == ("one", "price")
+
+    def test_output_price_breaks_input_tie(self):
+        models = [
+            model("one", input_price_per_1k=1, output_price_per_1k=3),
+            model("two", input_price_per_1k=1, output_price_per_1k=2),
+        ]
+        assert select_default_model(models) == ("two", "price")
+
+    def test_recommended_tier(self):
+        assert select_default_model(
+            [model("first"), model("recommended", default=True)]
+        ) == ("recommended", "recommended")
+
+    def test_first_text_tier(self):
+        assert select_default_model(
+            [model("first"), model("chat", text_capable=True)]
+        ) == ("chat", "first-text")
+
+    def test_first_tier_skips_known_non_text(self):
+        assert select_default_model(
+            [
+                model("text-embedding-3"),
+                model("img", text_capable=False),
+                model("other"),
+            ]
+        ) == ("other", "first")
+
+    def test_recommended_tier_skips_known_non_text(self):
+        assert select_default_model(
+            [model("text-embedding-3", default=True), model("chat", text_capable=True)]
+        ) == ("chat", "first-text")
+
+    def test_first_tier_all_non_text_returns_first(self):
+        assert select_default_model([model("text-embedding-3")]) == (
+            "text-embedding-3",
+            "first",
+        )
+
+    def test_explicit_non_text_is_skipped(self):
+        models = [
+            model(
+                "embedding",
+                text_capable=False,
+                input_price_per_1k=0,
+                output_price_per_1k=0,
+            ),
+            model(
+                "chat", text_capable=True, input_price_per_1k=1, output_price_per_1k=1
+            ),
+        ]
+        assert select_default_model(models) == ("chat", "price")
+
+    @pytest.mark.parametrize(
+        "model_id", ["text-embedding-3-small", "vendor/RERANK-v2", "moderation-latest"]
+    )
+    @pytest.mark.parametrize("metadata", [{}, {"text_capable": None}])
+    def test_unknown_modality_uses_id_classifier(self, model_id, metadata):
+        models = [
+            model(model_id, input_price_per_1k=0, output_price_per_1k=0, **metadata),
+            model("chat", input_price_per_1k=1, output_price_per_1k=1),
+        ]
+        assert is_non_text_model_id(model_id)
+        assert select_default_model(models) == ("chat", "price")
+
+    @pytest.mark.parametrize("model_id", ["bgechat", "vendor/e50-chat", "gteway"])
+    def test_embedding_family_prefix_does_not_match_chat_ids(self, model_id):
+        assert not is_non_text_model_id(model_id)
+
+    def test_free_model_is_eligible(self):
+        models = [
+            model("paid", input_price_per_1k=1, output_price_per_1k=1),
+            model("free", input_price_per_1k=0, output_price_per_1k=0),
+        ]
+        assert select_default_model(models) == ("free", "price")
+
+    def test_unknown_prices_are_skipped(self):
+        models = [
+            model("missing-input", output_price_per_1k=0),
+            model("missing-output", input_price_per_1k=0),
+            model("none", input_price_per_1k=None, output_price_per_1k=0),
+            model("priced", input_price_per_1k=1, output_price_per_1k=1),
+        ]
+        assert select_default_model(models) == ("priced", "price")
+
+    def test_deprecated_skipped_only_in_price_tier(self):
+        old = model(
+            "old",
+            deprecated=True,
+            default=True,
+            input_price_per_1k=0,
+            output_price_per_1k=0,
+        )
+        current = model("current", input_price_per_1k=1, output_price_per_1k=1)
+        assert select_default_model([old, current]) == ("current", "price")
+        assert select_default_model([old]) == ("old", "recommended")
+
+    def test_empty_raises(self):
+        with pytest.raises(NoModelsAvailableError):
+            select_default_model([])
 
 
 class TestLoadModelCatalog:
@@ -360,3 +503,24 @@ class TestCatalogSchema:
         for provider, data in catalog["providers"].items():
             ids = [m["id"] for m in data["models"]]
             assert len(ids) == len(set(ids)), f"Duplicate IDs in {provider}"
+
+
+@pytest.mark.parametrize(
+    "model_id,outputs,expected",
+    [
+        ("chat", ["text"], True),
+        ("chat", ["text", "image"], False),
+        ("chat", ["audio"], False),
+        ("chat", [], None),
+        ("chat", None, None),
+        ("text-embedding-3", ["text"], False),
+        ("text-embedding-3", None, False),
+        ("rerank-v4", None, False),
+        ("omni-moderation-latest", ["text"], False),
+        ("BAAI/bge-large", None, False),
+    ],
+)
+def test_classify_text_capability(model_id, outputs, expected):
+    from clawrium.core.providers.models import classify_text_capability
+
+    assert classify_text_capability(model_id, outputs) is expected

@@ -48,6 +48,16 @@ cut. The `itx-release` skill archives this section into a new
 
 ### Added
 
+- Add a core helper to create providers with their credentials and roll back secrets on failure (#1083).
+
+- Discover available Amazon Bedrock text models using AWS access keys or an SSO profile, with catalog pricing where available (#1083).
+
+- Added live model discovery for OpenAI, Anthropic, OpenRouter, and vLLM, with catalog pricing metadata where available (#1083).
+
+- Include available model prices, output capability, and deprecation metadata in the bundled catalog (#1083).
+
+- Add price-aware default model selection with fallbacks for recommended and text-capable models (#1083).
+
 - Add a shared `itx.yaml` so contributors can create workorders with the same execution, retry, and ATX review defaults (#1090).
 
 - The Hosts page shows searchable, sortable inventory and opens shareable host details with labels, addresses, SSH identity, and agents. From the modal, re-verify connectivity, simulate an SSH failure, edit the primary address, or confirm local host removal. `clawctl host validate --simulate-ssh-failure` also supports isolated failure testing (#1073).
@@ -75,6 +85,10 @@ cut. The `itx-release` skill archives this section into a new
 - Standardize the GUI on the copied design system: shared accessible tables for agent, host, provider, model, and integration inventories; migrated headers, controls, tabs, metrics, and status surfaces; larger fleet-wide typography; and a responsive, browser-verified app shell whose reusable sidebar matches the approved navigation hierarchy exactly and whose header exposes Documentation and feature-request actions. MCP servers retains a dedicated follow-up placeholder (#1075).
 
 ### Fixed
+
+- Correct default model eligibility for OpenRouter and common embedding families, never fall back to a known non-text model when a text model is available, and preserve discovered context windows (#1083).
+
+- Report provider credential rollback failures with recovery guidance and reject malformed Bedrock model responses safely (#1083).
 
 - Complete the GUI design-system accessibility contracts with stable table identities, real row actions, keyboard tabs, AA text colors, a skip link, a reachable mobile sidebar toggle, official branding for every supported agent type, and the restored app-footer version. The Agents surface now removes the empty status column and restores List/Graph tabs using the shared topology view (#1075).
 

@@ -9,11 +9,17 @@ import socket
 import tempfile
 from contextlib import contextmanager
 from typing import Callable
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 import requests
 
 from clawrium.core.config import get_config_dir, init_config_dir
+from clawrium.core.providers.models import (
+    ModelInfo,
+    classify_text_capability,
+    get_models_for_provider,
+    is_non_text_model_id,
+)
 
 __all__ = [
     "PROVIDERS_FILE",
@@ -24,6 +30,7 @@ __all__ = [
     "load_providers",
     "save_providers",
     "add_provider",
+    "create_provider",
     "get_provider",
     "update_provider",
     "remove_provider",
@@ -34,6 +41,12 @@ __all__ = [
     "get_models_for_type",
     "fetch_ollama_models",
     "fetch_litellm_models",
+    "fetch_bedrock_models",
+    "fetch_openai_models",
+    "fetch_anthropic_models",
+    "fetch_openrouter_models",
+    "fetch_vllm_models",
+    "ProviderValidationError",
     "get_provider_instance_key",
     "set_provider_api_key",
     "get_provider_api_key",
@@ -161,7 +174,11 @@ class InvalidProviderNameError(Exception):
     pass
 
 
-class OllamaConnectionError(Exception):
+class ProviderValidationError(Exception):
+    """A provider could not validate credentials or list its models."""
+
+
+class OllamaConnectionError(ProviderValidationError):
     """Raised when connection to Ollama server fails."""
 
     pass
@@ -455,7 +472,335 @@ def get_models_for_type(provider_type: str) -> list[str] | None:
         return []
 
 
-def fetch_ollama_models(endpoint: str, timeout: int = 10) -> list[str]:
+def _model_info(model_id: str, lab: str, **metadata) -> ModelInfo:
+    model: ModelInfo = {
+        "id": model_id,
+        "name": model_id,
+        "lab": lab,
+        "context_window": 0,
+        "tags": [],
+    }
+    model.update(metadata)
+    return model
+
+
+def _redact_response(text: str, credential: str) -> str:
+    """Remove literal, JSON-escaped and percent-encoded forms of a credential."""
+    if not credential:
+        return text
+    parts = []
+    for char in credential:
+        variants = {
+            char,
+            json.dumps(char, ensure_ascii=True)[1:-1],
+            quote(char, safe=""),
+            "".join(f"%{byte:02X}" for byte in char.encode()),
+        }
+        if ord(char) <= 0xFFFF:
+            variants.add(f"\\u{ord(char):04x}")
+        if char == "/":
+            variants.add("\\/")
+        parts.append("(?:" + "|".join(re.escape(v) for v in variants) + ")")
+    # A marker absent from the key cannot recreate it across a replacement
+    # boundary (unlike a fixed marker for very short credentials).
+    marker = "\u2588"
+    while marker.casefold() in credential.casefold():
+        marker = chr(ord(marker) + 1)
+    return re.sub("".join(parts), lambda _: marker, text, flags=re.IGNORECASE)
+
+
+class _ProviderResponse(dict):
+    """Parsed payload with its sanitized source for useful validation errors."""
+
+    def __init__(self, data: dict, text: str, credential: str):
+        super().__init__(data)
+        self.text = text
+        self.credential = credential
+
+
+def _invalid_response(
+    data: dict, message: str = "Invalid provider response"
+) -> ProviderValidationError:
+    text = getattr(data, "text", "")
+    full_message = f"{message}: {text}" if text else message
+    return ProviderValidationError(
+        _redact_response(full_message, getattr(data, "credential", ""))
+    )
+
+
+def _request_models(
+    url: str, headers: dict, credential: str, timeout: int, params=None
+) -> dict:
+    try:
+        response = requests.get(
+            url,
+            headers=headers,
+            timeout=timeout,
+            allow_redirects=False,
+            verify=True,
+            params=params,
+        )
+        response.raise_for_status()
+    except requests.exceptions.HTTPError as exc:
+        response = exc.response
+        text = response.text if response is not None else "HTTP error"
+        raise ProviderValidationError(_redact_response(text, credential)) from None
+    except requests.exceptions.RequestException:
+        raise ProviderValidationError(
+            _redact_response("Provider request failed or timed out", credential)
+        ) from None
+    text = response.text if isinstance(response.text, str) else ""
+    text = _redact_response(text, credential)
+    try:
+        data = response.json()
+        if not isinstance(data, dict):
+            raise ValueError
+        return _ProviderResponse(data, text, credential)
+    except (ValueError, TypeError):
+        raise _invalid_response(_ProviderResponse({}, text, credential)) from None
+
+
+def _entries(data: dict, key: str) -> list[dict]:
+    entries = data.get(key)
+    if not isinstance(entries, list) or any(
+        not isinstance(item, dict) for item in entries
+    ):
+        raise _invalid_response(data)
+    return entries
+
+
+def _positive_int(value: object) -> int | None:
+    if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+        return value
+    return None
+
+
+def _catalog_models(entries: list[dict], provider: str, data: dict) -> list[ModelInfo]:
+    catalog = {m["id"]: m for m in get_models_for_provider(provider)}
+    result = []
+    for entry in entries:
+        model_id = entry.get("id")
+        if not isinstance(model_id, str) or not model_id:
+            raise _invalid_response(data)
+        model = _model_info(model_id, provider)
+        context = _positive_int(catalog.get(model_id, {}).get("context_window"))
+        if context is not None:
+            model["context_window"] = context
+        for key in (
+            "input_price_per_1k",
+            "output_price_per_1k",
+            "text_capable",
+            "deprecated",
+        ):
+            if key in catalog.get(model_id, {}):
+                model[key] = catalog[model_id][key]
+        if "text_capable" not in model:
+            capability = classify_text_capability(model_id, None)
+            if capability is not None:
+                model["text_capable"] = capability
+        result.append(model)
+    return result
+
+
+def fetch_bedrock_models(
+    region: str,
+    access_key: str | None = None,
+    secret_key: str | None = None,
+    profile_name: str | None = None,
+    timeout: int = 10,
+) -> list[ModelInfo]:
+    """List callable Bedrock text models using static keys or an AWS profile."""
+    if not region or not (
+        (bool(access_key) and bool(secret_key) and not profile_name)
+        or (bool(profile_name) and not access_key and not secret_key)
+    ):
+        raise ProviderValidationError(
+            "A region and either both AWS keys or a profile name are required"
+        )
+
+    import boto3
+    from botocore.config import Config
+    from botocore.exceptions import BotoCoreError, ClientError
+
+    try:
+        if profile_name:
+            session = boto3.Session(profile_name=profile_name, region_name=region)
+        else:
+            session = boto3.Session(
+                aws_access_key_id=access_key,
+                aws_secret_access_key=secret_key,
+                region_name=region,
+            )
+        client = session.client(
+            "bedrock", config=Config(connect_timeout=timeout, read_timeout=timeout)
+        )
+        data = client.list_foundation_models()
+    except (BotoCoreError, ClientError) as exc:
+        message = str(exc)
+        for credential in (access_key, secret_key):
+            if credential:
+                message = _redact_response(message, credential)
+        raise ProviderValidationError(message) from None
+
+    if not isinstance(data, dict):
+        raise ProviderValidationError("Invalid provider response")
+    entries = _entries(data, "modelSummaries")
+    eligible = []
+    for entry in entries:
+        lifecycle = entry.get("modelLifecycle")
+        output = entry.get("outputModalities")
+        inference = entry.get("inferenceTypesSupported")
+        model_id = entry.get("modelId")
+        if (
+            not isinstance(lifecycle, dict)
+            or not isinstance(lifecycle.get("status"), str)
+            or not isinstance(output, list)
+            or not all(isinstance(item, str) for item in output)
+            or not isinstance(inference, list)
+            or not all(isinstance(item, str) for item in inference)
+            or not isinstance(model_id, str)
+            or not model_id
+        ):
+            raise ProviderValidationError("Invalid provider response")
+        if (
+            lifecycle["status"] == "ACTIVE"
+            and "TEXT" in output
+            and "ON_DEMAND" in inference
+        ):
+            eligible.append({"id": model_id})
+    models = _catalog_models(eligible, "bedrock", data)
+    for model in models:
+        if "text_capable" not in model:
+            model["text_capable"] = not is_non_text_model_id(model["id"])
+    return models
+
+
+def fetch_openai_models(api_key: str, timeout: int = 10) -> list[ModelInfo]:
+    data = _request_models(
+        "https://api.openai.com/v1/models",
+        {"Authorization": f"Bearer {api_key}"},
+        api_key,
+        timeout,
+    )
+    return _catalog_models(_entries(data, "data"), "openai", data)
+
+
+def fetch_anthropic_models(api_key: str, timeout: int = 10) -> list[ModelInfo]:
+    headers = {"x-api-key": api_key, "anthropic-version": "2023-06-01"}
+    models = []
+    cursor = None
+    seen = set()
+    while True:
+        data = _request_models(
+            "https://api.anthropic.com/v1/models",
+            headers,
+            api_key,
+            timeout,
+            {"after_id": cursor} if cursor else None,
+        )
+        models.extend(_catalog_models(_entries(data, "data"), "anthropic", data))
+        if not data.get("has_more", False):
+            break
+        cursor = data.get("last_id")
+        if not isinstance(cursor, str) or not cursor or cursor in seen:
+            raise _invalid_response(data, "Invalid provider pagination response")
+        seen.add(cursor)
+    return models
+
+
+def fetch_openrouter_models(api_key: str, timeout: int = 10) -> list[ModelInfo]:
+    data = _request_models(
+        "https://openrouter.ai/api/v1/models/user",
+        {"Authorization": f"Bearer {api_key}"},
+        api_key,
+        timeout,
+    )
+    models = []
+    for entry in _entries(data, "data"):
+        model_id = entry.get("id")
+        if not isinstance(model_id, str) or not model_id:
+            raise _invalid_response(data)
+        model = _model_info(model_id, "openrouter")
+        pricing = entry.get("pricing") or {}
+        if not isinstance(pricing, dict):
+            raise _invalid_response(data)
+        try:
+            # A per-request fee makes per-token prices misleading. Other keys
+            # (cache, web_search, image, overrides lists) are optional extras.
+            # A negative fee marks variable pricing, so it is unknown too.
+            request_fee = pricing.get("request")
+            has_extra_cost = request_fee is not None and float(request_fee) != 0
+        except (ValueError, TypeError):
+            raise _invalid_response(data) from None
+        for source, target in (
+            ("prompt", "input_price_per_1k"),
+            ("completion", "output_price_per_1k"),
+        ):
+            try:
+                value = (
+                    float(pricing[source]) if pricing.get(source) is not None else None
+                )
+                model[target] = (
+                    value * 1000
+                    if not has_extra_cost
+                    and value is not None
+                    and 0 <= value < float("inf")
+                    else None
+                )
+            except (ValueError, TypeError):
+                raise _invalid_response(data) from None
+        context = _positive_int(entry.get("context_length"))
+        if context is not None:
+            model["context_window"] = context
+        architecture = entry.get("architecture")
+        if architecture is None:
+            architecture = {}
+        if not isinstance(architecture, dict):
+            raise _invalid_response(data)
+        output = architecture.get("output_modalities")
+        if output is not None and (
+            not isinstance(output, list)
+            or not all(isinstance(item, str) and item for item in output)
+        ):
+            raise _invalid_response(data)
+        capability = classify_text_capability(model_id, output)
+        if capability is not None:
+            model["text_capable"] = capability
+        models.append(model)
+    return models
+
+
+def fetch_vllm_models(
+    endpoint: str, api_key: str, timeout: int = 10
+) -> list[ModelInfo]:
+    try:
+        endpoint = validate_ollama_url(endpoint)
+    except InvalidOllamaUrlError:
+        raise ProviderValidationError(
+            _redact_response("Invalid vLLM endpoint", api_key)
+        ) from None
+    data = _request_models(
+        f"{endpoint}/v1/models",
+        {"Authorization": f"Bearer {api_key}"},
+        api_key,
+        timeout,
+    )
+    models = []
+    for entry in _entries(data, "data"):
+        model_id = entry.get("id")
+        if not isinstance(model_id, str) or not model_id:
+            raise _invalid_response(data)
+        model = _model_info(
+            model_id, "vllm", text_capable=not is_non_text_model_id(model_id)
+        )
+        context = _positive_int(entry.get("max_model_len"))
+        if context is not None:
+            model["context_window"] = context
+        models.append(model)
+    return models
+
+
+def fetch_ollama_models(endpoint: str, timeout: int = 10) -> list[ModelInfo]:
     """Fetch available models from an Ollama server.
 
     Args:
@@ -464,13 +809,13 @@ def fetch_ollama_models(endpoint: str, timeout: int = 10) -> list[str]:
         timeout: Request timeout in seconds.
 
     Returns:
-        List of model names available on the server.
+        Model metadata for models available on the server.
 
     Raises:
         OllamaConnectionError: If connection fails or response is invalid.
     """
     # Normalize endpoint (remove trailing slash)
-    endpoint = endpoint.rstrip("/")
+    endpoint = validate_ollama_url(endpoint)
     url = f"{endpoint}/api/tags"
 
     try:
@@ -483,12 +828,20 @@ def fetch_ollama_models(endpoint: str, timeout: int = 10) -> list[str]:
         # Ollama returns {"models": [{"name": "llama3:latest", ...}, ...]}
         models = data.get("models", [])
         if not isinstance(models, list):
-            raise OllamaConnectionError(
+            message = (
                 "Invalid response from Ollama server: expected 'models' to be a list"
             )
+            text = response.text if isinstance(response.text, str) else ""
+            error = OllamaConnectionError(f"{message}: {text}" if text else message)
+            error.user_message = message
+            raise error
 
         return [
-            m.get("name", "") for m in models if isinstance(m, dict) and m.get("name")
+            _model_info(
+                m["name"], "ollama", text_capable=not is_non_text_model_id(m["name"])
+            )
+            for m in models
+            if isinstance(m, dict) and isinstance(m.get("name"), str) and m["name"]
         ]
 
     except requests.exceptions.ConnectionError:
@@ -502,9 +855,16 @@ def fetch_ollama_models(endpoint: str, timeout: int = 10) -> list[str]:
         )
     except requests.exceptions.HTTPError as e:
         status = e.response.status_code if e.response is not None else "unknown"
-        raise OllamaConnectionError(f"Ollama server returned error: {status}")
-    except (json.JSONDecodeError, KeyError, TypeError) as e:
-        raise OllamaConnectionError(f"Invalid response from Ollama server: {e}")
+        body = e.response.text if e.response is not None else ""
+        error = OllamaConnectionError(f"Ollama server returned error: {status}: {body}")
+        error.user_message = f"Ollama server returned error: {status}"
+        raise error from None
+    except (ValueError, KeyError, TypeError, AttributeError) as e:
+        message = f"Invalid response from Ollama server: {e}"
+        text = response.text if isinstance(response.text, str) else ""
+        error = OllamaConnectionError(f"{message}: {text}" if text else message)
+        error.user_message = message
+        raise error from None
 
 
 def fetch_litellm_models(endpoint: str, api_key: str, timeout: int = 10) -> list[str]:
@@ -831,6 +1191,66 @@ def add_provider(provider: dict) -> None:
         # Save without re-acquiring lock
         config_dir = init_config_dir()
         _save_providers_atomic(providers, config_dir)
+
+
+def create_provider(
+    record: dict,
+    *,
+    api_key: str | None = None,
+    aws_credentials: tuple[str, str] | None = None,
+) -> None:
+    """Create a provider and restore prior secrets on failure when possible.
+
+    If rollback fails, providers.json is untouched and the same original error is
+    re-raised with a note warning that credentials may have changed and must be reset.
+    """
+    from clawrium.core import secrets
+
+    name = record.get("name")
+    validate_provider_name(name)
+    with _providers_lock():
+        providers = load_providers()
+        if any(existing.get("name") == name for existing in providers):
+            raise DuplicateProviderError(f"Provider '{name}' already exists")
+
+        instance = get_provider_instance_key(name)
+        keys = []
+        if api_key is not None:
+            keys.append("API_KEY")
+        if aws_credentials is not None:
+            keys.extend(("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"))
+        previous = secrets.get_instance_secrets(instance)
+        previous = {key: previous[key] for key in keys if key in previous}
+        try:
+            if api_key is not None:
+                set_provider_api_key(name, api_key)
+            if aws_credentials is not None:
+                set_provider_aws_credentials(name, *aws_credentials)
+            _save_providers_atomic([*providers, record], init_config_dir())
+        except Exception as original:
+            try:
+                if keys:
+                    with secrets._secrets_lock():
+                        current = secrets.load_secrets()
+                        entries = current.get(instance, {})
+                        if any(entries.get(key) != previous.get(key) for key in keys):
+                            for key in keys:
+                                if key in previous:
+                                    entries[key] = previous[key]
+                                else:
+                                    entries.pop(key, None)
+                            if entries:
+                                current[instance] = entries
+                            else:
+                                current.pop(instance, None)
+                            secrets._save_secrets_atomic(current, init_config_dir())
+            except Exception:
+                original.add_note(
+                    f"Provider '{name}': stored credentials may have changed; "
+                    "set them again."
+                )
+                raise original from None
+            raise
 
 
 def get_provider(name: str) -> dict | None:
