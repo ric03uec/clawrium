@@ -1,6 +1,6 @@
- Image clawrium10954786-server Building 
+ Image clawrium109519791-server Building
 #1 [internal] load local bake definitions
-#1 reading from stdin 686B done
+#1 reading from stdin 688B done
 #1 DONE 0.0s
 
 #2 [internal] load build definition from Dockerfile
@@ -8,28 +8,25 @@
 #2 DONE 0.0s
 
 #3 [internal] load metadata for docker.io/library/golang:1.26-bookworm
-#3 ...
+#3 DONE 0.7s
 
 #4 [internal] load metadata for docker.io/library/debian:bookworm-slim
-#4 DONE 0.6s
-
-#3 [internal] load metadata for docker.io/library/golang:1.26-bookworm
-#3 DONE 0.6s
+#4 DONE 0.7s
 
 #5 [internal] load .dockerignore
 #5 transferring context: 2B done
 #5 DONE 0.0s
 
-#6 [build 1/6] FROM docker.io/library/golang:1.26-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff
-#6 resolve docker.io/library/golang:1.26-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff 0.0s done
+#6 [stage-1 1/3] FROM docker.io/library/debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
+#6 resolve docker.io/library/debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e 0.0s done
 #6 DONE 0.0s
 
-#7 [stage-1 1/3] FROM docker.io/library/debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
-#7 resolve docker.io/library/debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e 0.0s done
+#7 [build 1/6] FROM docker.io/library/golang:1.26-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff
+#7 resolve docker.io/library/golang:1.26-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff 0.0s done
 #7 DONE 0.0s
 
 #8 [internal] load build context
-#8 transferring context: 14.94MB 0.0s done
+#8 transferring context: 34.18kB done
 #8 DONE 0.0s
 
 #9 [build 2/6] WORKDIR /src
@@ -45,131 +42,50 @@
 #12 DONE 0.0s
 
 #13 [build 6/6] RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.schemaVersion=1" -o /out/clawrium-server ./backend/kernel/cmd/clawrium-server
-#13 DONE 8.1s
+#13 DONE 6.4s
 
 #14 [stage-1 2/3] RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ansible openssh-client ca-certificates curl && rm -rf /var/lib/apt/lists/*
 #14 CACHED
 
 #15 [stage-1 3/3] COPY --from=build /out/clawrium-server /usr/local/bin/clawrium-server
-#15 DONE 0.0s
+#15 CACHED
 
 #16 exporting to image
-#16 exporting layers
-#16 exporting layers 0.4s done
-#16 exporting manifest sha256:7cc85b1a74d347b00ce18f1f548ffe88c247fdb8e1dfd553acfff004e4687e14 0.0s done
-#16 exporting config sha256:bce6f7ed3f98fb911787b5dea58e6014193c9a1e0cf3b4a5e1f41d54f4b6e2af 0.1s done
-#16 exporting attestation manifest sha256:65e7c39b27065c2a6d7a082740e2d4577a272c3f573d682df5a3bd672408d29a
-#16 exporting attestation manifest sha256:65e7c39b27065c2a6d7a082740e2d4577a272c3f573d682df5a3bd672408d29a 0.0s done
-#16 exporting manifest list sha256:9d9912e3d025757eccdf1bc540f2fdb82f6ba72da6d7ddaac9504e4900d03cdd 0.1s done
-#16 naming to docker.io/library/clawrium10954786-server:latest
-#16 naming to docker.io/library/clawrium10954786-server:latest 0.0s done
-#16 unpacking to docker.io/library/clawrium10954786-server:latest 0.1s done
-#16 DONE 0.9s
-
-#17 resolving provenance for metadata file
-#17 DONE 0.1s
- Image clawrium10954786-server Built 
- Network clawrium10954786_database Creating 
- Volume clawrium10954786_clawrium-key Creating 
- Network clawrium10954786_edge Creating 
- Volume clawrium10954786_clawrium-db Creating 
- Volume clawrium10954786_clawrium-key Created 
- Volume clawrium10954786_clawrium-db Created 
- Network clawrium10954786_edge Created 
- Network clawrium10954786_database Created 
- Container clawrium10954786-db-1 Creating 
- Container clawrium10954786-db-1 Created 
- Container clawrium10954786-server-1 Creating 
- Container clawrium10954786-server-1 Created 
- Container clawrium10954786-db-1 Starting 
- Container clawrium10954786-db-1 Started 
- Container clawrium10954786-db-1 Waiting 
- Container clawrium10954786-db-1 Healthy 
- Container clawrium10954786-server-1 Starting 
- Container clawrium10954786-server-1 Started 
-curl: (56) Recv failure: Connection reset by peer
-PASS: distinct schema-v1 image bootstrapped schema 1
-INSERT 0 1
- Image clawrium10954786-server Building 
-#1 [internal] load local bake definitions
-#1 reading from stdin 686B done
-#1 DONE 0.0s
-
-#2 [internal] load build definition from Dockerfile
-#2 transferring dockerfile: 714B done
-#2 DONE 0.0s
-
-#3 [internal] load metadata for docker.io/library/golang:1.26-bookworm
-#3 ...
-
-#4 [internal] load metadata for docker.io/library/debian:bookworm-slim
-#4 DONE 0.2s
-
-#3 [internal] load metadata for docker.io/library/golang:1.26-bookworm
-#3 DONE 0.2s
-
-#5 [internal] load .dockerignore
-#5 transferring context: 2B done
-#5 DONE 0.0s
-
-#6 [build 1/6] FROM docker.io/library/golang:1.26-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff
-#6 resolve docker.io/library/golang:1.26-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff 0.0s done
-#6 DONE 0.0s
-
-#7 [stage-1 1/3] FROM docker.io/library/debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
-#7 resolve docker.io/library/debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e 0.0s done
-#7 DONE 0.0s
-
-#8 [internal] load build context
-#8 transferring context: 5.34kB done
-#8 DONE 0.0s
-
-#9 [build 2/6] WORKDIR /src
-#9 CACHED
-
-#10 [build 3/6] COPY go.mod go.sum* ./
-#10 CACHED
-
-#11 [build 4/6] RUN go mod download
-#11 CACHED
-
-#12 [build 5/6] COPY . .
-#12 DONE 0.0s
-
-#13 [build 6/6] RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.schemaVersion=2" -o /out/clawrium-server ./backend/kernel/cmd/clawrium-server
-#13 DONE 6.9s
-
-#14 [stage-1 2/3] RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ansible openssh-client ca-certificates curl && rm -rf /var/lib/apt/lists/*
-#14 CACHED
-
-#15 [stage-1 3/3] COPY --from=build /out/clawrium-server /usr/local/bin/clawrium-server
-#15 DONE 0.0s
-
-#16 exporting to image
-#16 exporting layers
-#16 exporting layers 0.3s done
-#16 exporting manifest sha256:c7d9d54ace6d39f0b0679e15bdc41e5f29856ca299ab423703505c77d7d48f32 done
-#16 exporting config sha256:ca3250c52a0b4c335da278c9b55c614dc382e28edd9e95fd6678b6aa1187bc65 done
-#16 exporting attestation manifest sha256:30e3e6f79f3fb50bf773adeef77efd3fe59113f74bcea05fd89ce2e70fd0958b done
-#16 exporting manifest list sha256:f6057dfed7f400364808b878b21e3645266aadf6d89209240155da572afb6c17 done
-#16 naming to docker.io/library/clawrium10954786-server:latest done
-#16 unpacking to docker.io/library/clawrium10954786-server:latest 0.0s done
-#16 DONE 0.4s
+#16 exporting layers done
+#16 exporting manifest sha256:740cef3f09e927dfd4dc02de435808725da08ee314a3ba1dcae1ed371bf58a2c done
+#16 exporting config sha256:c37324eca159eb150aa2962f422fefc37a305c8aedfb169e845fca1b20ce3b73 done
+#16 exporting attestation manifest sha256:8964068b76462fcb63393bad4c8a400cfdc4b5d0fac7d7bd6097ef6cf124d99c done
+#16 exporting manifest list sha256:7565a721539014dd2fa4bd2df06109d14f43be7f29450faf074013f67e75baf2 done
+#16 naming to docker.io/library/clawrium109519791-server:latest done
+#16 unpacking to docker.io/library/clawrium109519791-server:latest 0.0s done
+#16 DONE 0.1s
 
 #17 resolving provenance for metadata file
 #17 DONE 0.0s
- Image clawrium10954786-server Built 
- Container clawrium10954786-db-1 Running 
- Container clawrium10954786-server-1 Recreate 
- Container clawrium10954786-server-1 Recreated 
- Container clawrium10954786-db-1 Waiting 
- Container clawrium10954786-db-1 Healthy 
- Container clawrium10954786-server-1 Starting 
- Container clawrium10954786-server-1 Started 
-PASS: distinct schema-v2 image upgraded existing data from schema 1 to 2
- Image clawrium10954786-server Building 
+ Image clawrium109519791-server Built
+ Network clawrium109519791_database Creating
+ Volume clawrium109519791_clawrium-db Creating
+ Network clawrium109519791_edge Creating
+ Volume clawrium109519791_clawrium-key Creating
+ Volume clawrium109519791_clawrium-key Created
+ Volume clawrium109519791_clawrium-db Created
+ Network clawrium109519791_edge Created
+ Network clawrium109519791_database Created
+ Container clawrium109519791-db-1 Creating
+ Container clawrium109519791-db-1 Created
+ Container clawrium109519791-server-1 Creating
+ Container clawrium109519791-server-1 Created
+ Container clawrium109519791-db-1 Starting
+ Container clawrium109519791-db-1 Started
+ Container clawrium109519791-db-1 Waiting
+ Container clawrium109519791-db-1 Healthy
+ Container clawrium109519791-server-1 Starting
+ Container clawrium109519791-server-1 Started
+PASS: distinct schema-v1 image bootstrapped schema 1
+INSERT 0 1
+ Image clawrium109519791-server Building
 #1 [internal] load local bake definitions
-#1 reading from stdin 686B done
+#1 reading from stdin 688B done
 #1 DONE 0.0s
 
 #2 [internal] load build definition from Dockerfile
@@ -195,13 +111,13 @@ PASS: distinct schema-v2 image upgraded existing data from schema 1 to 2
 #7 DONE 0.0s
 
 #8 [internal] load build context
-#8 transferring context: 8.32kB done
+#8 transferring context: 5.08kB done
 #8 DONE 0.0s
 
-#9 [build 3/6] COPY go.mod go.sum* ./
+#9 [build 2/6] WORKDIR /src
 #9 CACHED
 
-#10 [build 2/6] WORKDIR /src
+#10 [build 3/6] COPY go.mod go.sum* ./
 #10 CACHED
 
 #11 [build 4/6] RUN go mod download
@@ -210,8 +126,8 @@ PASS: distinct schema-v2 image upgraded existing data from schema 1 to 2
 #12 [build 5/6] COPY . .
 #12 DONE 0.0s
 
-#13 [build 6/6] RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.schemaVersion=1" -o /out/clawrium-server ./backend/kernel/cmd/clawrium-server
-#13 DONE 7.0s
+#13 [build 6/6] RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.schemaVersion=2" -o /out/clawrium-server ./backend/kernel/cmd/clawrium-server
+#13 DONE 6.3s
 
 #14 [stage-1 2/3] RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ansible openssh-client ca-certificates curl && rm -rf /var/lib/apt/lists/*
 #14 CACHED
@@ -221,28 +137,28 @@ PASS: distinct schema-v2 image upgraded existing data from schema 1 to 2
 
 #16 exporting to image
 #16 exporting layers done
-#16 exporting manifest sha256:7cc85b1a74d347b00ce18f1f548ffe88c247fdb8e1dfd553acfff004e4687e14 done
-#16 exporting config sha256:bce6f7ed3f98fb911787b5dea58e6014193c9a1e0cf3b4a5e1f41d54f4b6e2af done
-#16 exporting attestation manifest sha256:44657a2c21a7b9a4a3de97fdbe3a934da4b03e2e87c7d18ec644a6bf9e66d498 done
-#16 exporting manifest list sha256:a910d9c9b202c3ba9143f6f5dba51b66cf415203061b2421edc67fe717151b30 done
-#16 naming to docker.io/library/clawrium10954786-server:latest done
-#16 unpacking to docker.io/library/clawrium10954786-server:latest 0.0s done
+#16 exporting manifest sha256:21e389a6721be268ce972a998171f9c8593f6421a979029820b343ca03fa3f70 done
+#16 exporting config sha256:39b4fc367617d45048f97549015deda98dbf566ac90126685f05c55a3301fb02 done
+#16 exporting attestation manifest sha256:2a6b5e00c2ca810fa1ffbe55249aa8ac03c92739463bc6422bed2541a1ca527c 0.0s done
+#16 exporting manifest list sha256:b0566725c9dd484dda9affae18db66fc43cb96a3822f91152a16f94f79182d1b done
+#16 naming to docker.io/library/clawrium109519791-server:latest done
+#16 unpacking to docker.io/library/clawrium109519791-server:latest done
 #16 DONE 0.1s
 
 #17 resolving provenance for metadata file
 #17 DONE 0.0s
- Image clawrium10954786-server Built 
- Container clawrium10954786-db-1 Running 
- Container clawrium10954786-server-1 Recreate 
- Container clawrium10954786-server-1 Recreated 
- Container clawrium10954786-db-1 Waiting 
- Container clawrium10954786-db-1 Healthy 
- Container clawrium10954786-server-1 Starting 
- Container clawrium10954786-server-1 Started 
-PASS: schema-v1 image refused newer schema-v2 database
- Image clawrium10954786-server Building 
+ Image clawrium109519791-server Built
+ Container clawrium109519791-db-1 Running
+ Container clawrium109519791-server-1 Recreate
+ Container clawrium109519791-server-1 Recreated
+ Container clawrium109519791-db-1 Waiting
+ Container clawrium109519791-db-1 Healthy
+ Container clawrium109519791-server-1 Starting
+ Container clawrium109519791-server-1 Started
+PASS: distinct schema-v2 image upgraded existing data from schema 1 to 2
+ Image clawrium109519791-server Building
 #1 [internal] load local bake definitions
-#1 reading from stdin 686B done
+#1 reading from stdin 688B done
 #1 DONE 0.0s
 
 #2 [internal] load build definition from Dockerfile
@@ -262,16 +178,89 @@ PASS: schema-v1 image refused newer schema-v2 database
 #5 transferring context: 2B done
 #5 DONE 0.0s
 
-#6 [stage-1 1/3] FROM docker.io/library/debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
-#6 resolve docker.io/library/debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e 0.0s done
+#6 [build 1/6] FROM docker.io/library/golang:1.26-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff
+#6 resolve docker.io/library/golang:1.26-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff 0.0s done
 #6 DONE 0.0s
 
-#7 [build 1/6] FROM docker.io/library/golang:1.26-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff
-#7 resolve docker.io/library/golang:1.26-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff 0.0s done
+#7 [stage-1 1/3] FROM docker.io/library/debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
+#7 resolve docker.io/library/debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e 0.0s done
 #7 DONE 0.0s
 
 #8 [internal] load build context
-#8 transferring context: 11.18kB done
+#8 transferring context: 7.98kB done
+#8 DONE 0.0s
+
+#9 [build 3/6] COPY go.mod go.sum* ./
+#9 CACHED
+
+#10 [build 2/6] WORKDIR /src
+#10 CACHED
+
+#11 [build 4/6] RUN go mod download
+#11 CACHED
+
+#12 [build 5/6] COPY . .
+#12 DONE 0.0s
+
+#13 [build 6/6] RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.schemaVersion=1" -o /out/clawrium-server ./backend/kernel/cmd/clawrium-server
+#13 DONE 6.2s
+
+#14 [stage-1 2/3] RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ansible openssh-client ca-certificates curl && rm -rf /var/lib/apt/lists/*
+#14 CACHED
+
+#15 [stage-1 3/3] COPY --from=build /out/clawrium-server /usr/local/bin/clawrium-server
+#15 CACHED
+
+#16 exporting to image
+#16 exporting layers done
+#16 exporting manifest sha256:740cef3f09e927dfd4dc02de435808725da08ee314a3ba1dcae1ed371bf58a2c done
+#16 exporting config sha256:c37324eca159eb150aa2962f422fefc37a305c8aedfb169e845fca1b20ce3b73 done
+#16 exporting attestation manifest sha256:ee925f39aac0fb890b0e1b568b464bfee9a27b456e113afad456d003071f70b1 done
+#16 exporting manifest list sha256:eb90ba158292c2cc19d6d4b097000b137a999d0a2aabdb423f2530d2427539b7 done
+#16 naming to docker.io/library/clawrium109519791-server:latest done
+#16 unpacking to docker.io/library/clawrium109519791-server:latest 0.0s done
+#16 DONE 0.1s
+
+#17 resolving provenance for metadata file
+#17 DONE 0.0s
+ Image clawrium109519791-server Built
+ Container clawrium109519791-db-1 Running
+ Container clawrium109519791-server-1 Recreate
+ Container clawrium109519791-server-1 Recreated
+ Container clawrium109519791-db-1 Waiting
+ Container clawrium109519791-db-1 Healthy
+ Container clawrium109519791-server-1 Starting
+ Container clawrium109519791-server-1 Started
+PASS: schema-v1 image refused newer schema-v2 database
+ Image clawrium109519791-server Building
+#1 [internal] load local bake definitions
+#1 reading from stdin 688B done
+#1 DONE 0.0s
+
+#2 [internal] load build definition from Dockerfile
+#2 transferring dockerfile: 714B done
+#2 DONE 0.0s
+
+#3 [internal] load metadata for docker.io/library/golang:1.26-bookworm
+#3 DONE 0.2s
+
+#4 [internal] load metadata for docker.io/library/debian:bookworm-slim
+#4 DONE 0.2s
+
+#5 [internal] load .dockerignore
+#5 transferring context: 2B done
+#5 DONE 0.0s
+
+#6 [build 1/6] FROM docker.io/library/golang:1.26-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff
+#6 resolve docker.io/library/golang:1.26-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff 0.0s done
+#6 DONE 0.0s
+
+#7 [stage-1 1/3] FROM docker.io/library/debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
+#7 resolve docker.io/library/debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e 0.0s done
+#7 DONE 0.0s
+
+#8 [internal] load build context
+#8 transferring context: 10.92kB done
 #8 DONE 0.0s
 
 #9 [build 2/6] WORKDIR /src
@@ -287,7 +276,7 @@ PASS: schema-v1 image refused newer schema-v2 database
 #12 DONE 0.0s
 
 #13 [build 6/6] RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.schemaVersion=2" -o /out/clawrium-server ./backend/kernel/cmd/clawrium-server
-#13 DONE 8.0s
+#13 DONE 6.5s
 
 #14 [stage-1 2/3] RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ansible openssh-client ca-certificates curl && rm -rf /var/lib/apt/lists/*
 #14 CACHED
@@ -297,63 +286,88 @@ PASS: schema-v1 image refused newer schema-v2 database
 
 #16 exporting to image
 #16 exporting layers done
-#16 exporting manifest sha256:c7d9d54ace6d39f0b0679e15bdc41e5f29856ca299ab423703505c77d7d48f32 done
-#16 exporting config sha256:ca3250c52a0b4c335da278c9b55c614dc382e28edd9e95fd6678b6aa1187bc65 done
-#16 exporting attestation manifest sha256:ec9a4dc68a2f2a523edc56cc1bede2c24b39a41d6f0963ece1b2a642c59a9288 done
-#16 exporting manifest list sha256:186881a6de86934c7874c230459ac33cc89f6b7084db0e5f6818f0ccfd5c33c9 done
-#16 naming to docker.io/library/clawrium10954786-server:latest done
-#16 unpacking to docker.io/library/clawrium10954786-server:latest 0.1s done
-#16 DONE 0.1s
+#16 exporting manifest sha256:21e389a6721be268ce972a998171f9c8593f6421a979029820b343ca03fa3f70 done
+#16 exporting config sha256:39b4fc367617d45048f97549015deda98dbf566ac90126685f05c55a3301fb02 done
+#16 exporting attestation manifest sha256:9fe1054ef42b793d4e1a736346f815dfbea9dd73632d7ad5fbe534224c64cf90 0.0s done
+#16 exporting manifest list sha256:a67a68e108530ce83d63ec94844c3f567ceb5c5f64cd8e4b0ab2143abb4fe06d done
+#16 naming to docker.io/library/clawrium109519791-server:latest done
+#16 unpacking to docker.io/library/clawrium109519791-server:latest done
+#16 DONE 0.0s
 
 #17 resolving provenance for metadata file
 #17 DONE 0.0s
- Image clawrium10954786-server Built 
- Container clawrium10954786-db-1 Running 
- Container clawrium10954786-server-1 Recreate 
- Container clawrium10954786-server-1 Recreated 
- Container clawrium10954786-db-1 Waiting 
- Container clawrium10954786-db-1 Healthy 
- Container clawrium10954786-server-1 Starting 
- Container clawrium10954786-server-1 Started 
-curl: (56) Recv failure: Connection reset by peer
-no public port '5432' published for clawrium10954786-db-1
+ Image clawrium109519791-server Built
+ Container clawrium109519791-db-1 Running
+ Container clawrium109519791-server-1 Recreate
+ Container clawrium109519791-server-1 Recreated
+ Container clawrium109519791-db-1 Waiting
+ Container clawrium109519791-db-1 Healthy
+ Container clawrium109519791-server-1 Starting
+ Container clawrium109519791-server-1 Started
+no public port '5432' published for clawrium109519791-db-1
 PASS: loopback exposure and private database network
- Container clawrium10954786-server-1 Restarting 
- Container clawrium10954786-server-1 Started 
+ Container clawrium109519791-server-1 Restarting
+ Container clawrium109519791-server-1 Started
 PASS: server restart retained database data
- Container clawrium10954786-db-1 Stopping 
- Container clawrium10954786-db-1 Stopped 
- Container clawrium10954786-db-1 Starting 
- Container clawrium10954786-db-1 Started 
-curl: (22) The requested URL returned error: 503
+ Container clawrium109519791-server-1 Stopping
+ Container clawrium109519791-server-1 Stopped
+ Container clawrium109519791-server-1 Removing
+ Container clawrium109519791-server-1 Removed
+ Container clawrium109519791-db-1 Stopping
+ Container clawrium109519791-db-1 Stopped
+ Container clawrium109519791-db-1 Removing
+ Container clawrium109519791-db-1 Removed
+ Network clawrium109519791_edge Removing
+ Network clawrium109519791_database Removing
+ Network clawrium109519791_edge Removed
+ Network clawrium109519791_database Removed
+ Network clawrium109519791_edge Creating
+ Network clawrium109519791_database Creating
+ Network clawrium109519791_edge Created
+ Network clawrium109519791_database Created
+ Container clawrium109519791-db-1 Creating
+ Container clawrium109519791-db-1 Created
+ Container clawrium109519791-server-1 Creating
+ Container clawrium109519791-server-1 Created
+ Container clawrium109519791-db-1 Starting
+ Container clawrium109519791-db-1 Started
+ Container clawrium109519791-db-1 Waiting
+ Container clawrium109519791-db-1 Healthy
+ Container clawrium109519791-server-1 Starting
+ Container clawrium109519791-server-1 Started
+PASS: ordinary compose down/up retained seeded database data and initialized key
+ Container clawrium109519791-db-1 Stopping
+ Container clawrium109519791-db-1 Stopped
+ Container clawrium109519791-db-1 Starting
+ Container clawrium109519791-db-1 Started
 PASS: database outage reported unhealthy and recovered
- Container clawrium10954786-server-1 Stopping 
- Container clawrium10954786-server-1 Stopped 
- Container clawrium10954786-db-1 Waiting 
- Container clawrium10954786-db-1 Healthy 
- Container clawrium10954786-server-1 Starting 
- Container clawrium10954786-server-1 Started 
+ Container clawrium109519791-server-1 Stopping
+ Container clawrium109519791-server-1 Stopped
+ Container clawrium109519791-db-1 Waiting
+ Container clawrium109519791-db-1 Healthy
+ Container clawrium109519791-server-1 Starting
+ Container clawrium109519791-server-1 Started
 PASS: missing initialized key refused
- Container clawrium10954786-db-1 Waiting 
- Container clawrium10954786-db-1 Healthy 
- Container clawrium10954786-server-1 Starting 
- Container clawrium10954786-server-1 Started 
+ Container clawrium109519791-db-1 Waiting
+ Container clawrium109519791-db-1 Healthy
+ Container clawrium109519791-server-1 Starting
+ Container clawrium109519791-server-1 Started
 PASS: unreadable initialized key refused
- Container clawrium10954786-db-1 Waiting 
- Container clawrium10954786-db-1 Healthy 
- Container clawrium10954786-server-1 Starting 
- Container clawrium10954786-server-1 Started 
+ Container clawrium109519791-db-1 Waiting
+ Container clawrium109519791-db-1 Healthy
+ Container clawrium109519791-server-1 Starting
+ Container clawrium109519791-server-1 Started
 PASS: malformed initialized key refused without replacement
- Container clawrium10954786-server-1 Stopping 
- Container clawrium10954786-server-1 Stopped 
- Container clawrium10954786-server-1 Removing 
- Container clawrium10954786-server-1 Removed 
- Container clawrium10954786-db-1 Stopping 
- Container clawrium10954786-db-1 Stopped 
- Container clawrium10954786-db-1 Removing 
- Container clawrium10954786-db-1 Removed 
- Network clawrium10954786_edge Removing 
- Network clawrium10954786_database Removing 
- Network clawrium10954786_edge Removed 
- Network clawrium10954786_database Removed 
+ Container clawrium109519791-server-1 Stopping
+ Container clawrium109519791-server-1 Stopped
+ Container clawrium109519791-server-1 Removing
+ Container clawrium109519791-server-1 Removed
+ Container clawrium109519791-db-1 Stopping
+ Container clawrium109519791-db-1 Stopped
+ Container clawrium109519791-db-1 Removing
+ Container clawrium109519791-db-1 Removed
+ Network clawrium109519791_edge Removing
+ Network clawrium109519791_database Removing
+ Network clawrium109519791_edge Removed
+ Network clawrium109519791_database Removed
 compose acceptance checks passed
