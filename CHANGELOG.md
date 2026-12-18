@@ -111,6 +111,8 @@ cut. The `itx-release` skill archives this section into a new
 
 ### Fixed
 
+- `clawctl agent sync` no longer fails with "agent SSH identity preflight/provision failed" on agents that have no `~/.ssh/id_ed25519` yet. On ansible-core 2.20 the preflight refusal check errored on missing key files instead of passing; symlinked and orphaned identities are still refused.
+
 - Correct default model eligibility for OpenRouter and common embedding families, never fall back to a known non-text model when a text model is available, and preserve discovered context windows (#1083).
 
 - Report provider credential rollback failures with recovery guidance and reject malformed Bedrock model responses safely (#1083).
