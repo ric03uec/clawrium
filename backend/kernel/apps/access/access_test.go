@@ -53,6 +53,27 @@ func TestInitialPasswordDecryptFailureDoesNotConsumeDelivery(t *testing.T) {
 	}
 }
 
+func TestInitialPasswordIsClaimedByOnlyOneConsumer(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "initial-password")
+	key := []byte("01234567890123456789012345678901")
+	if err := writeInitialPassword(path, "a-long-enough-test-secret", key); err != nil {
+		t.Fatal(err)
+	}
+	results := make(chan error, 2)
+	for range 2 {
+		go func() { var out strings.Builder; results <- ConsumeInitialPassword(path, key, &out) }()
+	}
+	success := 0
+	for range 2 {
+		if <-results == nil {
+			success++
+		}
+	}
+	if success != 1 {
+		t.Fatalf("successes = %d, want 1", success)
+	}
+}
+
 func TestHealthIsOnlyUnauthenticatedRoute(t *testing.T) {
 	s := New(nil, "", nil)
 	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) })

@@ -199,17 +199,27 @@ func ConsumeInitialPassword(path string, key []byte, out io.Writer) error {
 	if len(key) != 32 {
 		return errors.New("installation key is invalid")
 	}
-	info, err := os.Lstat(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return errors.New("no unread initial password is available")
+	claim := path + ".claim"
+	if err := os.Rename(path, claim); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return errors.New("no unread initial password is available")
+		}
+		return fmt.Errorf("claim initial password delivery: %w", err)
 	}
+	restore := true
+	defer func() {
+		if restore {
+			_ = os.Rename(claim, path)
+		}
+	}()
+	info, err := os.Lstat(claim)
 	if err != nil {
 		return err
 	}
 	if !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 {
 		return errors.New("initial password file is unsafe")
 	}
-	b, err := os.ReadFile(path)
+	b, err := os.ReadFile(claim)
 	if err != nil {
 		return err
 	}
@@ -231,7 +241,11 @@ func ConsumeInitialPassword(path string, key []byte, out io.Writer) error {
 	if _, err = fmt.Fprintln(out, strings.TrimSpace(string(plain))); err != nil {
 		return err
 	}
-	return os.Remove(path)
+	if err := os.Remove(claim); err != nil {
+		return err
+	}
+	restore = false
+	return nil
 }
 
 func (s *Service) issueSession(ctx context.Context) (string, error) {
