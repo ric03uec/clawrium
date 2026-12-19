@@ -368,15 +368,39 @@ func TestPostgresAccountSerialization(t *testing.T) {
 		}
 	})
 
-	t.Run("delivery output failure is recoverable and only one consumer succeeds", func(t *testing.T) {
+	t.Run("delivery is at most once across output and ambiguous commit failures", func(t *testing.T) {
 		s := newGeneratedService(t)
 		if err := s.ConsumeInitialPassword(ctx, failingWriter{}); err == nil {
 			t.Fatal("failing output accepted")
 		}
 		var deliveries int
-		if err := pool.QueryRow(ctx, "SELECT count(*) FROM admin_initial_delivery").Scan(&deliveries); err != nil || deliveries != 1 {
+		if err := pool.QueryRow(ctx, "SELECT count(*) FROM admin_initial_delivery").Scan(&deliveries); err != nil || deliveries != 0 {
 			t.Fatalf("delivery after output failure = %d, error %v", deliveries, err)
 		}
+		if err := s.ConsumeInitialPassword(ctx, io.Discard); err == nil {
+			t.Fatal("output-failed delivery was retried")
+		}
+		if err := s.ResetPassword(ctx, changed); err != nil {
+			t.Fatalf("reset after failed output: %v", err)
+		}
+		if _, err := s.Authenticate(ctx, AdminUsername, changed); err != nil {
+			t.Fatalf("reset recovery password did not authenticate: %v", err)
+		}
+
+		s = newGeneratedService(t)
+		s.consumeAfterCommit = func() error { return errors.New("injected ambiguous delivery commit") }
+		if err := s.ConsumeInitialPassword(ctx, io.Discard); err == nil {
+			t.Fatal("ambiguous delivery commit unexpectedly succeeded")
+		}
+		if err := pool.QueryRow(ctx, "SELECT count(*) FROM admin_initial_delivery").Scan(&deliveries); err != nil || deliveries != 0 {
+			t.Fatalf("delivery after ambiguous commit = %d, error %v", deliveries, err)
+		}
+		s.consumeAfterCommit = nil
+		if err := s.ConsumeInitialPassword(ctx, io.Discard); err == nil {
+			t.Fatal("ambiguous delivery outcome was retried")
+		}
+
+		s = newGeneratedService(t)
 		results := make(chan error, 2)
 		for range 2 {
 			go func() { results <- s.ConsumeInitialPassword(ctx, io.Discard) }()

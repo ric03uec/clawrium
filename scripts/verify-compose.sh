@@ -9,11 +9,149 @@ project="clawrium1096-${run_id}"
 verify_tmp=${CLAWRIUM_VERIFY_TMPDIR:-/tmp}
 mkdir -p "$verify_tmp"
 ownership_sentinel="$verify_tmp/${project}.owner"
+ownership_lease="$verify_tmp/${project}.lease"
+cookie_one=
+cookie_two=
+cookie_three=
+integration_dsn_file=
+integration_container="${project}-access-integration"
+health_file=
+down_health_file=
+unauthorized_file=
+wrong_file=
+login_file=
+change_file=
+reset_file=
+throttle_file=
+unreadable_log=
+project_owned=0
+lease_acquired=0
+integration_started=0
+lease_token=
+
+project_resources_exist() {
+  local result
+  result=$(docker ps -aq --filter "label=com.docker.compose.project=${project}") || return 2
+  test -z "$result" || return 0
+  result=$(docker volume ls -q --filter "label=com.docker.compose.project=${project}") || return 2
+  test -z "$result" || return 0
+  result=$(docker network ls -q --filter "label=com.docker.compose.project=${project}") || return 2
+  test -z "$result" || return 0
+  return 1
+}
+
+integration_container_exists() {
+  local result
+  result=$(docker ps -aq --filter "name=^/${integration_container}$") || return 2
+  test -n "$result"
+}
+
+owned_integration_container_exists() {
+  local result
+  result=$(docker ps -aq --filter "name=^/${integration_container}$" --filter "label=com.clawrium.verify.lease=${lease_token}") || return 2
+  test -n "$result"
+}
+
+remove_our_integration_container() {
+  local token
+  token=$(docker inspect -f '{{index .Config.Labels "com.clawrium.verify.lease"}}' "$integration_container" 2>/dev/null) || return 0
+  if test "$token" != "$lease_token"; then
+    echo "refusing to remove unowned integration container ${integration_container}" >&2
+    return 1
+  fi
+  docker rm -f "$integration_container"
+}
+
+cleanup() {
+  local primary_status=$1 cleanup_status=0 inventory_status
+  local files=()
+  if (( project_owned )) && test -f "$ownership_sentinel" && grep -qx "lease=${lease_token}" "$ownership_sentinel"; then
+    if (( integration_started )) && ! remove_our_integration_container; then
+      echo "failed to remove integration container ${integration_container}" >&2
+      cleanup_status=1
+    fi
+    if ! docker compose -p "$project" down -v --remove-orphans; then
+      cleanup_status=1
+    fi
+  elif (( lease_acquired )); then
+    echo "refusing teardown without ownership sentinel for ${project}" >&2
+    cleanup_status=1
+  fi
+  for path in "$cookie_one" "$cookie_two" "$cookie_three" "$integration_dsn_file" \
+    "$health_file" "$down_health_file" "$unauthorized_file" "$wrong_file" "$login_file" \
+    "$change_file" "$reset_file" "$throttle_file" "$unreadable_log"; do
+    test -z "$path" || files+=("$path")
+  done
+  ((${#files[@]} == 0)) || rm -f "${files[@]}" || cleanup_status=1
+  if (( project_owned )); then
+    if project_resources_exist; then
+      echo "test Compose resources remain for ${project}" >&2
+      cleanup_status=1
+    else
+      inventory_status=$?
+      if test "$inventory_status" -eq 2; then
+        echo "failed to inventory cleanup resources for ${project}" >&2
+        cleanup_status=1
+      fi
+    fi
+    if owned_integration_container_exists; then
+      echo "owned integration container remains for ${project}" >&2
+      cleanup_status=1
+    else
+      inventory_status=$?
+      if test "$inventory_status" -eq 2; then
+        echo "failed to inventory owned integration container for ${project}" >&2
+        cleanup_status=1
+      fi
+    fi
+  fi
+  if (( lease_acquired )); then
+    rm -f "$ownership_sentinel" && rmdir "$ownership_lease" || cleanup_status=1
+  fi
+  if (( primary_status != 0 )); then return "$primary_status"; fi
+  return "$cleanup_status"
+}
+trap 'status=$?; trap - EXIT; cleanup "$status"; exit $?' EXIT
+if test -e "$ownership_sentinel" || test -e "$ownership_lease"; then
+  echo "refusing existing ownership marker for ${project}" >&2
+  exit 1
+fi
+if ! mkdir "$ownership_lease"; then
+  echo "refusing unable to acquire ownership lease for ${project}" >&2
+  exit 1
+fi
+lease_acquired=1
+lease_token=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+if ! (set -o noclobber; printf 'project=%s\nlease=%s\n' "$project" "$lease_token" > "$ownership_sentinel"); then
+  echo "refusing existing ownership marker for ${project}" >&2
+  exit 1
+fi
+chmod 600 "$ownership_sentinel"
+if project_resources_exist; then
+  echo "refusing pre-existing Compose project ${project}" >&2
+  exit 1
+else
+  inventory_status=$?
+  if test "$inventory_status" -eq 2; then
+    echo "failed to inventory Compose project ${project}" >&2
+    exit 1
+  fi
+fi
+if integration_container_exists; then
+  echo "refusing pre-existing integration helper ${integration_container}" >&2
+  exit 1
+else
+  inventory_status=$?
+  if test "$inventory_status" -eq 2; then
+    echo "failed to inventory integration helper ${integration_container}" >&2
+    exit 1
+  fi
+fi
+project_owned=1
 cookie_one=$(mktemp "$verify_tmp/${project}-cookie-one.XXXXXX")
 cookie_two=$(mktemp "$verify_tmp/${project}-cookie-two.XXXXXX")
 cookie_three=$(mktemp "$verify_tmp/${project}-cookie-three.XXXXXX")
 integration_dsn_file=$(mktemp "$verify_tmp/${project}-integration-dsn.XXXXXX")
-integration_container="${project}-access-integration"
 health_file="$verify_tmp/${project}-health.json"
 down_health_file="$verify_tmp/${project}-down-health.json"
 unauthorized_file="$verify_tmp/${project}-unauthorized.json"
@@ -23,52 +161,6 @@ change_file="$verify_tmp/${project}-change.json"
 reset_file="$verify_tmp/${project}-reset.txt"
 throttle_file="$verify_tmp/${project}-throttle.json"
 unreadable_log="$verify_tmp/${project}-unreadable-key.log"
-project_owned=0
-
-project_resources_exist() {
-  docker ps -aq --filter "label=com.docker.compose.project=${project}" | grep -q . ||
-    docker volume ls -q --filter "label=com.docker.compose.project=${project}" | grep -q . ||
-    docker network ls -q --filter "label=com.docker.compose.project=${project}" | grep -q .
-}
-
-cleanup() {
-  local primary_status=$1 cleanup_status=0
-  if docker inspect "$integration_container" >/dev/null 2>&1; then
-    if ! docker rm -f "$integration_container"; then
-      echo "failed to remove integration container ${integration_container}" >&2
-      cleanup_status=1
-    fi
-  fi
-  if (( project_owned )) && test -f "$ownership_sentinel" && grep -qx "project=${project}" "$ownership_sentinel"; then
-    if ! docker compose -p "$project" down -v --remove-orphans; then
-      cleanup_status=1
-    fi
-  elif project_resources_exist; then
-    echo "refusing teardown without ownership sentinel for ${project}" >&2
-    cleanup_status=1
-  fi
-  rm -f "$cookie_one" "$cookie_two" "$cookie_three" "$integration_dsn_file" \
-    "$health_file" "$down_health_file" "$unauthorized_file" "$wrong_file" "$login_file" \
-    "$change_file" "$reset_file" "$throttle_file" "$unreadable_log" "$ownership_sentinel" || cleanup_status=1
-  if docker ps -aq --filter "name=^/${project}-" | grep -q .; then
-    echo "test containers remain for ${project}" >&2
-    cleanup_status=1
-  fi
-  if docker volume ls -q --filter "name=^${project}_" | grep -q .; then
-    echo "test volumes remain for ${project}" >&2
-    cleanup_status=1
-  fi
-  if (( primary_status != 0 )); then return "$primary_status"; fi
-  return "$cleanup_status"
-}
-trap 'status=$?; trap - EXIT; cleanup "$status"; exit $?' EXIT
-if project_resources_exist; then
-  echo "refusing pre-existing Compose project ${project}" >&2
-  exit 1
-fi
-printf 'project=%s\nrun_id=%s\n' "$project" "$run_id" > "$ownership_sentinel"
-chmod 600 "$ownership_sentinel"
-project_owned=1
 compose=(docker compose -p "$project")
 expected_version="26.12.1"
 expected_ansible="ansible [core 2.14.18]"
@@ -203,7 +295,8 @@ echo 'PASS: auth bootstrap, one-time delivery, sign-in, revocation, expiry, thro
 printf '%s' 'postgres://clawrium:clawrium@db:5432/clawrium?sslmode=disable' > "$integration_dsn_file"
 chmod 600 "$integration_dsn_file"
 "${compose[@]}" stop server
-docker run --rm --name "$integration_container" --network "${project}_database" \
+integration_started=1
+docker run --rm --name "$integration_container" --label "com.clawrium.verify.lease=${lease_token}" --network "${project}_database" \
   -e CLAWRIUM_TEST_DATABASE_URL_FILE=/run/secrets/integration-dsn \
   -e GOMODCACHE=/gomodcache -e GOCACHE=/tmp/go-build -e GOPROXY=off \
   -v "$PWD:/src:ro" -v "$(go env GOMODCACHE):/gomodcache:ro" -v "$integration_dsn_file:/run/secrets/integration-dsn:ro" -w /src golang:1.26-bookworm \

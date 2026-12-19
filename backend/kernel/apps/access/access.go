@@ -40,6 +40,7 @@ type Service struct {
 	Now                   func() time.Time
 	bootstrapBeforeCommit func() error
 	bootstrapAfterCommit  func() error
+	consumeAfterCommit    func() error
 	mu                    sync.Mutex
 	failures              map[string]failure
 }
@@ -190,11 +191,13 @@ func encryptInitialPassword(password string, key []byte) ([]byte, error) {
 	return append(nonce, ciphertext...), nil
 }
 
-// ConsumeInitialPassword prints the generated secret once and securely removes
-// its only persistent copy. It holds the account lock through output: a reset
-// or password change either clears the delivery first, or waits until this
-// reveal completes before it returns. It is callable only from the local
-// container maintenance command, never over HTTP.
+// ConsumeInitialPassword consumes the encrypted delivery before attempting
+// terminal output. Terminal I/O and a database commit cannot be atomic: this
+// deliberately favors at-most-once exposure, so an output or ambiguous-commit
+// failure is not retried. The local operator must reset the password instead.
+// Change/reset share the account lock and therefore serialize with consumption.
+// It is callable only from the local container maintenance command, never over
+// HTTP.
 func (s *Service) ConsumeInitialPassword(ctx context.Context, out io.Writer) error {
 	if len(s.InstallationKey) != 32 {
 		return errors.New("installation key is invalid")
@@ -229,13 +232,19 @@ func (s *Service) ConsumeInitialPassword(ctx context.Context, out io.Writer) err
 	if err != nil {
 		return errors.New("initial password delivery is invalid")
 	}
-	if _, err = fmt.Fprintln(out, strings.TrimSpace(string(plain))); err != nil {
-		return err
-	}
 	if _, err := tx.Exec(ctx, "DELETE FROM admin_initial_delivery WHERE id=true"); err != nil {
 		return err
 	}
-	return tx.Commit(ctx)
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("consume initial password: commit delivery state: %w", err)
+	}
+	if s.consumeAfterCommit != nil {
+		return s.consumeAfterCommit()
+	}
+	if _, err = fmt.Fprintln(out, strings.TrimSpace(string(plain))); err != nil {
+		return fmt.Errorf("initial password delivery was consumed but terminal output failed; reset the admin password locally: %w", err)
+	}
+	return nil
 }
 
 func (s *Service) issueSession(ctx context.Context) (string, error) {
