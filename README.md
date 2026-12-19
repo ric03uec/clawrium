@@ -25,6 +25,26 @@ The kernel is reachable only on the local machine at `http://127.0.0.1:8080/heal
 
 The health response includes the kernel version, database state, pgvector status, and the actual installed `ansible` and `ansible-playbook` versions. The image includes Ansible for later milestones but this scaffold runs no playbooks.
 
+## Initial admin access and recovery
+
+The first successful database bootstrap creates exactly one account, named `admin`. By default its random password is encrypted with the persistent installation key and held as a one-time pending delivery in the private application database. From the machine running Compose, reveal it once after the stack is healthy:
+
+```bash
+docker compose exec -T server clawrium-admin initial-password
+```
+
+The machine-local command commits consumption before attempting terminal output, so a generated password is never retried after an output or ambiguous-commit failure. Terminal I/O and database commit cannot be made atomic: if the command reports a delivery failure, treat that generated password as unavailable and use the machine-local reset command below to establish a known password. Password changes and resets serialize with delivery attempts and clear any unread delivery. No readable password is persisted or written to service logs. To set the initial password yourself instead, export `CLAWRIUM_ADMIN_PASSWORD` before the very first `docker compose up` (use a secret manager or an untracked environment file, never a checked-in Compose value).
+
+All routes except `GET /healthz` and `POST /api/auth/sign-in` require the `clawrium_session` HttpOnly cookie issued by sign-in. Sessions expire after 12 hours. `POST /api/auth/password` accepts `current_password` and `new_password`, retains the caller's session, and revokes every other session. `POST /api/auth/logout` revokes the caller's session. Five failed sign-ins from an address cause a one-minute temporary block.
+
+If the password is lost, a machine-local operator can reset it and revoke every session without exposing a network recovery route:
+
+```bash
+read -rsp 'New admin password: ' pw; printf '%s' "$pw" | docker compose exec -T server clawrium-admin reset-password --password-stdin; unset pw
+```
+
+Use at least 12 characters. The command reads the password on standard input rather than a command-line argument; it does not print it.
+
 At first start the kernel uses Go's `crypto/rand` to generate a 32-byte encryption key in its persistent key volume with mode `0600`. If the initialized key later becomes missing, unreadable, or malformed, startup fails deliberately rather than replacing it.
 
 ## Development

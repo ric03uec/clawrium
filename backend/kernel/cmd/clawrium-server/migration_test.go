@@ -16,6 +16,7 @@ func TestValidateMigrationHistory(t *testing.T) {
 	}{
 		{"empty", nil, 2, 0, false, false},
 		{"contiguous", []int{1, 2}, 2, 2, false, false},
+		{"admin migration", []int{1, 2, 3}, 3, 3, false, false},
 		{"gap", []int{2}, 2, 0, false, true},
 		{"unknown newer", []int{1, 3}, 2, 0, true, true},
 	}

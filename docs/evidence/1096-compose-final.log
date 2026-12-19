@@ -1,0 +1,19 @@
+Clawrium #1096 final isolated acceptance record (redacted and de-noised)
+
+Command: CLAWRIUM_VERIFY_TMPDIR=/home/devashish/c1096r/tmp ./scripts/verify-compose.sh
+Tested commit: d7130c5f620495047cd66860045535e2d02b80db
+Runtime: rootless Docker 29.10.2, Docker Compose v5.8.1, Go 1.26.3, Linux x86_64
+Isolation: private Unix socket, data root, and temporary files under /home/devashish/c1096r.
+
+PASS: schema-v1 bootstrap; schema-v3 upgrade preservation; downgrade refusal
+PASS: loopback server exposure and private database network
+PASS: generated one-time delivery, correct/wrong sign-in, password change/reset revocation, expiry, throttling, immutable account, local recovery
+PASS: database-unavailable fail-closed startup and deferred initialization
+PASS: mandatory TestPostgresAccountSerialization (11 listed subtests, 2.21s): old-password change/reset; parallel update revalidation; current/other session handling; revoked in-flight mutation; bootstrap interruption/ambiguous outcome; at-most-once output/ambiguous-commit failure; advisory-serialized paused consumer change/reset; unread-delivery invalidation
+PASS: restart/data persistence; initialized-key unreadable/missing/non-regular/malformed refusal; database-outage recovery
+PASS: cleanup check: matching containers=0, volumes=0, networks=0, all task containers=0, all task volumes=0
+
+verify-compose exit=0
+private rootless daemon stopped=yes
+
+The complete command output was redacted before this durable summary. No passwords, request credentials, cookies, DSNs, or installation-key bytes are represented here.

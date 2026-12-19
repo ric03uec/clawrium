@@ -1,0 +1,14 @@
+Clawrium #1096 Compose collision refusal proof (redacted)
+
+Tested verifier commit: aaa8867ea242fc9381e45750e301fd1d44b644e4; later delivery-only commits d7130c5f do not change this script.
+Setup: a task-owned trusted Debian standalone helper and a pre-existing ownership marker were deliberately pre-created.
+
+refusing existing ownership marker for clawrium1096-collision-lease-aaa8867e
+marker_helper_collision_exit=1
+marker_preserved=yes
+helper_preserved=yes
+fixture_removed_by_harness=yes
+refusing existing ownership marker for clawrium1096-lease-concurrent-aaa8867e
+same_id_concurrent_exit=1
+
+The expected nonzero exits prove refusal before mutation. The pre-existing marker/helper were checked present before exact fixture-harness cleanup; a concurrently held lease was not removed by the second invocation.

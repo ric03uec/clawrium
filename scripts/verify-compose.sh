@@ -1,12 +1,167 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-project="clawrium1095$RANDOM"
-cleanup() { docker compose -p "$project" down -v --remove-orphans >/dev/null 2>&1 || true; }
-trap cleanup EXIT
+run_id=${CLAWRIUM_VERIFY_RUN_ID:-$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')}
+case "$run_id" in
+  *[!a-zA-Z0-9-]*|'') echo 'CLAWRIUM_VERIFY_RUN_ID must be alphanumeric or hyphenated' >&2; exit 2 ;;
+esac
+project="clawrium1096-${run_id}"
+verify_tmp=${CLAWRIUM_VERIFY_TMPDIR:-/tmp}
+mkdir -p "$verify_tmp"
+ownership_sentinel="$verify_tmp/${project}.owner"
+ownership_lease="$verify_tmp/${project}.lease"
+cookie_one=
+cookie_two=
+cookie_three=
+integration_dsn_file=
+integration_container="${project}-access-integration"
+health_file=
+down_health_file=
+unauthorized_file=
+wrong_file=
+login_file=
+change_file=
+reset_file=
+throttle_file=
+unreadable_log=
+project_owned=0
+lease_acquired=0
+integration_started=0
+lease_token=
+
+project_resources_exist() {
+  local result
+  result=$(docker ps -aq --filter "label=com.docker.compose.project=${project}") || return 2
+  test -z "$result" || return 0
+  result=$(docker volume ls -q --filter "label=com.docker.compose.project=${project}") || return 2
+  test -z "$result" || return 0
+  result=$(docker network ls -q --filter "label=com.docker.compose.project=${project}") || return 2
+  test -z "$result" || return 0
+  return 1
+}
+
+integration_container_exists() {
+  local result
+  result=$(docker ps -aq --filter "name=^/${integration_container}$") || return 2
+  test -n "$result"
+}
+
+owned_integration_container_exists() {
+  local result
+  result=$(docker ps -aq --filter "name=^/${integration_container}$" --filter "label=com.clawrium.verify.lease=${lease_token}") || return 2
+  test -n "$result"
+}
+
+remove_our_integration_container() {
+  local token
+  token=$(docker inspect -f '{{index .Config.Labels "com.clawrium.verify.lease"}}' "$integration_container" 2>/dev/null) || return 0
+  if test "$token" != "$lease_token"; then
+    echo "refusing to remove unowned integration container ${integration_container}" >&2
+    return 1
+  fi
+  docker rm -f "$integration_container"
+}
+
+cleanup() {
+  local primary_status=$1 cleanup_status=0 inventory_status
+  local files=()
+  if (( project_owned )) && test -f "$ownership_sentinel" && grep -qx "lease=${lease_token}" "$ownership_sentinel"; then
+    if (( integration_started )) && ! remove_our_integration_container; then
+      echo "failed to remove integration container ${integration_container}" >&2
+      cleanup_status=1
+    fi
+    if ! docker compose -p "$project" down -v --remove-orphans; then
+      cleanup_status=1
+    fi
+  elif (( lease_acquired )); then
+    echo "refusing teardown without ownership sentinel for ${project}" >&2
+    cleanup_status=1
+  fi
+  for path in "$cookie_one" "$cookie_two" "$cookie_three" "$integration_dsn_file" \
+    "$health_file" "$down_health_file" "$unauthorized_file" "$wrong_file" "$login_file" \
+    "$change_file" "$reset_file" "$throttle_file" "$unreadable_log"; do
+    test -z "$path" || files+=("$path")
+  done
+  ((${#files[@]} == 0)) || rm -f "${files[@]}" || cleanup_status=1
+  if (( project_owned )); then
+    if project_resources_exist; then
+      echo "test Compose resources remain for ${project}" >&2
+      cleanup_status=1
+    else
+      inventory_status=$?
+      if test "$inventory_status" -eq 2; then
+        echo "failed to inventory cleanup resources for ${project}" >&2
+        cleanup_status=1
+      fi
+    fi
+    if owned_integration_container_exists; then
+      echo "owned integration container remains for ${project}" >&2
+      cleanup_status=1
+    else
+      inventory_status=$?
+      if test "$inventory_status" -eq 2; then
+        echo "failed to inventory owned integration container for ${project}" >&2
+        cleanup_status=1
+      fi
+    fi
+  fi
+  if (( lease_acquired )); then
+    rm -f "$ownership_sentinel" && rmdir "$ownership_lease" || cleanup_status=1
+  fi
+  if (( primary_status != 0 )); then return "$primary_status"; fi
+  return "$cleanup_status"
+}
+trap 'status=$?; trap - EXIT; cleanup "$status"; exit $?' EXIT
+if test -e "$ownership_sentinel" || test -e "$ownership_lease"; then
+  echo "refusing existing ownership marker for ${project}" >&2
+  exit 1
+fi
+if ! mkdir "$ownership_lease"; then
+  echo "refusing unable to acquire ownership lease for ${project}" >&2
+  exit 1
+fi
+lease_acquired=1
+lease_token=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+if ! (set -o noclobber; printf 'project=%s\nlease=%s\n' "$project" "$lease_token" > "$ownership_sentinel"); then
+  echo "refusing existing ownership marker for ${project}" >&2
+  exit 1
+fi
+chmod 600 "$ownership_sentinel"
+if project_resources_exist; then
+  echo "refusing pre-existing Compose project ${project}" >&2
+  exit 1
+else
+  inventory_status=$?
+  if test "$inventory_status" -eq 2; then
+    echo "failed to inventory Compose project ${project}" >&2
+    exit 1
+  fi
+fi
+if integration_container_exists; then
+  echo "refusing pre-existing integration helper ${integration_container}" >&2
+  exit 1
+else
+  inventory_status=$?
+  if test "$inventory_status" -eq 2; then
+    echo "failed to inventory integration helper ${integration_container}" >&2
+    exit 1
+  fi
+fi
+project_owned=1
+cookie_one=$(mktemp "$verify_tmp/${project}-cookie-one.XXXXXX")
+cookie_two=$(mktemp "$verify_tmp/${project}-cookie-two.XXXXXX")
+cookie_three=$(mktemp "$verify_tmp/${project}-cookie-three.XXXXXX")
+integration_dsn_file=$(mktemp "$verify_tmp/${project}-integration-dsn.XXXXXX")
+health_file="$verify_tmp/${project}-health.json"
+down_health_file="$verify_tmp/${project}-down-health.json"
+unauthorized_file="$verify_tmp/${project}-unauthorized.json"
+wrong_file="$verify_tmp/${project}-wrong.json"
+login_file="$verify_tmp/${project}-login.json"
+change_file="$verify_tmp/${project}-change.json"
+reset_file="$verify_tmp/${project}-reset.txt"
+throttle_file="$verify_tmp/${project}-throttle.json"
+unreadable_log="$verify_tmp/${project}-unreadable-key.log"
 compose=(docker compose -p "$project")
-health_file="/tmp/${project}-health.json"
-down_health_file="/tmp/${project}-down-health.json"
 expected_version="26.12.1"
 expected_ansible="ansible [core 2.14.18]"
 expected_ansible_playbook="ansible-playbook [core 2.14.18]"
@@ -56,25 +211,99 @@ test "$(docker exec "${project}-db-1" psql -U clawrium -d clawrium -Atc 'SELECT 
 echo 'PASS: distinct schema-v1 image bootstrapped schema 1'
 docker exec "${project}-db-1" psql -U clawrium -d clawrium -c "INSERT INTO kernel_metadata(key, value) VALUES ('upgrade_probe', 'preserve-me')"
 before_upgrade=$(docker exec "${project}-db-1" psql -U clawrium -d clawrium -Atc "SELECT value FROM kernel_metadata WHERE key='installation_id'")
-KERNEL_SCHEMA_VERSION=2 "${compose[@]}" up --build -d --force-recreate server
+KERNEL_SCHEMA_VERSION=3 "${compose[@]}" up --build -d --force-recreate server
 wait_for_healthy
-test "$(docker exec "${project}-db-1" psql -U clawrium -d clawrium -Atc 'SELECT max(version) FROM schema_migrations')" = 2
+test "$(docker exec "${project}-db-1" psql -U clawrium -d clawrium -Atc 'SELECT max(version) FROM schema_migrations')" = 3
 test "$before_upgrade" = "$(docker exec "${project}-db-1" psql -U clawrium -d clawrium -Atc "SELECT value FROM kernel_metadata WHERE key='installation_id'")"
 test "$(docker exec "${project}-db-1" psql -U clawrium -d clawrium -Atc "SELECT value || ':' || kind FROM kernel_metadata WHERE key='upgrade_probe'")" = 'preserve-me:system'
 test "$(docker exec "${project}-db-1" psql -U clawrium -d clawrium -Atc "SELECT to_regclass('kernel_metadata_kind_idx')")" = kernel_metadata_kind_idx
-echo 'PASS: distinct schema-v2 image upgraded existing data from schema 1 to 2'
+test "$(docker exec "${project}-db-1" psql -U clawrium -d clawrium -Atc "SELECT username FROM admin_account")" = admin
+echo 'PASS: distinct schema-v3 image upgraded existing data from schema 1 and bootstrapped immutable admin'
 KERNEL_SCHEMA_VERSION=1 "${compose[@]}" up --build -d --force-recreate server
-sleep 2
+for attempt in $(seq 1 10); do
+  test -z "$("${compose[@]}" ps --status running -q server)" && break
+  sleep 1
+done
 test -z "$("${compose[@]}" ps --status running -q server)"
 "${compose[@]}" logs server | grep -q 'database schema 2 is newer than server schema 1'
-echo 'PASS: schema-v1 image refused newer schema-v2 database'
-KERNEL_SCHEMA_VERSION=2 "${compose[@]}" up --build -d --force-recreate server
+echo 'PASS: schema-v1 image refused newer schema-v3 database'
+KERNEL_SCHEMA_VERSION=3 "${compose[@]}" up --build -d --force-recreate server
 wait_for_healthy
-docker port "${project}-db-1" 5432 && exit 1 || true
+if docker port "${project}-db-1" 5432 >/dev/null 2>&1; then
+  echo 'database port was unexpectedly published' >&2
+  exit 1
+fi
 test "$(docker inspect -f '{{range .NetworkSettings.Ports}}{{range .}}{{.HostIp}}{{end}}{{end}}' "${project}-server-1")" = 127.0.0.1
 test "$(docker network inspect "${project}_edge" -f '{{len .Containers}}')" = 1
 test "$(docker network inspect "${project}_database" -f '{{len .Containers}}')" = 2
 echo 'PASS: loopback exposure and private database network'
+initial_password=$("${compose[@]}" exec -T server clawrium-admin initial-password)
+test -n "$initial_password"
+if "${compose[@]}" exec -T server clawrium-admin initial-password >/dev/null 2>&1; then
+  echo 'initial password was readable more than once' >&2
+  exit 1
+fi
+test "$(curl -s -o "$unauthorized_file" -w '%{http_code}' http://127.0.0.1:8080/api/protected)" = 401
+test "$(jq -r .error "$unauthorized_file")" = 'authentication required'
+wrong_body='{"username":"admin","password":"wrong-password-value"}'
+test "$(curl -s -o "$wrong_file" -w '%{http_code}' -H 'Content-Type: application/json' --data "$wrong_body" http://127.0.0.1:8080/api/auth/sign-in)" = 401
+test "$(jq -r .error "$wrong_file")" = 'invalid username or password'
+login_body=$(jq -nc --arg password "$initial_password" '{username:"admin",password:$password}')
+test "$(curl -s -c "$cookie_one" -o "$login_file" -w '%{http_code}' -H 'Content-Type: application/json' --data "$login_body" http://127.0.0.1:8080/api/auth/sign-in)" = 200
+test "$(curl -s -c "$cookie_two" -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' --data "$login_body" http://127.0.0.1:8080/api/auth/sign-in)" = 200
+next_password='another-long-local-test-password'
+change_body=$(jq -nc --arg current "$initial_password" --arg next "$next_password" '{current_password:$current,new_password:$next}')
+test "$(curl -s -b "$cookie_one" -o "$change_file" -w '%{http_code}' -H 'Content-Type: application/json' --data "$change_body" http://127.0.0.1:8080/api/auth/password)" = 200
+test "$(curl -s -b "$cookie_two" -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/api/protected)" = 401
+test "$(curl -s -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' --data "$login_body" http://127.0.0.1:8080/api/auth/sign-in)" = 401
+new_login_body=$(jq -nc --arg password "$next_password" '{username:"admin",password:$password}')
+test "$(curl -s -c "$cookie_three" -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' --data "$new_login_body" http://127.0.0.1:8080/api/auth/sign-in)" = 200
+test "$(curl -s -b "$cookie_one" -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:8080/api/auth/logout)" = 200
+test "$(curl -s -b "$cookie_one" -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/api/protected)" = 401
+recovery_password='recovered-admin-password-value'
+printf '%s' "$recovery_password" | "${compose[@]}" exec -T server clawrium-admin reset-password --password-stdin >"$reset_file"
+test "$(curl -s -b "$cookie_three" -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/api/protected)" = 401
+test "$(curl -s -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' --data "$new_login_body" http://127.0.0.1:8080/api/auth/sign-in)" = 401
+recovery_login_body=$(jq -nc --arg password "$recovery_password" '{username:"admin",password:$password}')
+test "$(curl -s -c "$cookie_three" -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' --data "$recovery_login_body" http://127.0.0.1:8080/api/auth/sign-in)" = 200
+"${compose[@]}" stop server db
+"${compose[@]}" up -d --no-deps server
+for attempt in $(seq 1 10); do
+  test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/api/protected || true)" = 503 && break
+  sleep 1
+done
+test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/api/protected || true)" = 503
+"${compose[@]}" start db
+wait_for_healthy
+for attempt in $(seq 1 12); do
+  test "$(curl -s -c "$cookie_three" -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' --data "$recovery_login_body" http://127.0.0.1:8080/api/auth/sign-in)" = 200 && break
+  sleep 1
+done
+test "$(curl -s -c "$cookie_three" -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' --data "$recovery_login_body" http://127.0.0.1:8080/api/auth/sign-in)" = 200
+echo 'PASS: server started without database failed closed and initialized access after recovery'
+docker exec "${project}-db-1" psql -U clawrium -d clawrium -c "UPDATE admin_sessions SET expires_at = now() - interval '1 second'" >/dev/null
+test "$(curl -s -b "$cookie_three" -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/api/protected)" = 401
+for attempt in 1 2 3 4 5; do curl -s -o /dev/null -H 'Content-Type: application/json' --data "$wrong_body" http://127.0.0.1:8080/api/auth/sign-in; done
+test "$(curl -s -o "$throttle_file" -w '%{http_code}' -H 'Content-Type: application/json' --data "$wrong_body" http://127.0.0.1:8080/api/auth/sign-in)" = 429
+test "$(jq -r .error "$throttle_file")" = 'too many failed sign-in attempts; try again later'
+test "$(docker exec "${project}-db-1" psql -U clawrium -d clawrium -Atc "SELECT count(*) FROM admin_account WHERE username='admin'")" = 1
+if docker exec "${project}-db-1" psql -U clawrium -d clawrium -c "INSERT INTO admin_account(id, username, password_hash) VALUES(false, 'other', 'x')" >/dev/null 2>&1; then
+  echo 'database allowed a second account' >&2
+  exit 1
+fi
+echo 'PASS: auth bootstrap, one-time delivery, sign-in, revocation, expiry, throttling, immutable account, and local recovery'
+printf '%s' 'postgres://clawrium:clawrium@db:5432/clawrium?sslmode=disable' > "$integration_dsn_file"
+chmod 600 "$integration_dsn_file"
+"${compose[@]}" stop server
+integration_started=1
+docker run --rm --name "$integration_container" --label "com.clawrium.verify.lease=${lease_token}" --network "${project}_database" \
+  -e CLAWRIUM_TEST_DATABASE_URL_FILE=/run/secrets/integration-dsn \
+  -e GOMODCACHE=/gomodcache -e GOCACHE=/tmp/go-build -e GOPROXY=off \
+  -v "$PWD:/src:ro" -v "$(go env GOMODCACHE):/gomodcache:ro" -v "$integration_dsn_file:/run/secrets/integration-dsn:ro" -w /src golang:1.26-bookworm \
+  go test -count=1 -run '^TestPostgresAccountSerialization$' -v ./backend/kernel/apps/access
+"${compose[@]}" start server
+wait_for_healthy
+echo 'PASS: mandatory real-Postgres access serialization integration suite'
 before=$(docker exec "${project}-db-1" psql -U clawrium -d clawrium -Atc "SELECT value FROM kernel_metadata WHERE key='installation_id'")
 "${compose[@]}" restart server
 sleep 3
@@ -84,13 +313,12 @@ echo 'PASS: server restart retained database data'
 key_before_down=$(docker run --rm -v "${project}_clawrium-key:/key" --entrypoint /bin/sh "${project}-server" -c 'sha256sum /key/encryption.key')
 "${compose[@]}" down
 test -z "$(docker compose -p "$project" ps -q)"
-KERNEL_SCHEMA_VERSION=2 "${compose[@]}" up -d
+KERNEL_SCHEMA_VERSION=3 "${compose[@]}" up -d
 wait_for_healthy
 test "$(docker exec "${project}-db-1" psql -U clawrium -d clawrium -Atc "SELECT value || ':' || kind FROM kernel_metadata WHERE key='upgrade_probe'")" = 'preserve-me:system'
 test "$key_before_down" = "$(docker run --rm -v "${project}_clawrium-key:/key" --entrypoint /bin/sh "${project}-server" -c 'sha256sum /key/encryption.key')"
 echo 'PASS: ordinary compose down/up retained seeded database data and initialized key'
 key_before_unreadable=$(docker run --rm -v "${project}_clawrium-key:/key" --entrypoint /bin/sh "${project}-server" -c 'sha256sum /key/encryption.key')
-unreadable_log="/tmp/${project}-unreadable-key.log"
 if docker run --rm --user 65534:65534 -e CLAWRIUM_KEY_PATH=/key/encryption.key -v "${project}_clawrium-key:/key" --entrypoint /usr/local/bin/clawrium-server "${project}-server" >"$unreadable_log" 2>&1; then
   echo 'unprivileged process unexpectedly read initialized key' >&2
   exit 1
