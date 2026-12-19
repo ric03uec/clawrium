@@ -202,7 +202,19 @@ func (s *Service) ConsumeInitialPassword(ctx context.Context, out io.Writer) err
 	if len(s.InstallationKey) != 32 {
 		return errors.New("installation key is invalid")
 	}
-	tx, err := s.DB.Begin(ctx)
+	conn, err := s.DB.Acquire(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Release()
+	// A session advisory lock spans the committed delete and terminal write.
+	// Change/reset acquire its transaction-scoped counterpart, so neither can
+	// complete in the middle of a delivery attempt.
+	if _, err := conn.Exec(ctx, "SELECT pg_advisory_lock(1097)"); err != nil {
+		return err
+	}
+	defer conn.Exec(context.Background(), "SELECT pg_advisory_unlock(1097)")
+	tx, err := conn.Begin(ctx)
 	if err != nil {
 		return err
 	}
@@ -306,6 +318,9 @@ func (s *Service) ChangePassword(ctx context.Context, token, current, next strin
 		return err
 	}
 	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(1097)"); err != nil {
+		return err
+	}
 	var hash string
 	if err := tx.QueryRow(ctx, "SELECT password_hash FROM admin_account WHERE id=true FOR UPDATE").Scan(&hash); err != nil {
 		return err
@@ -345,6 +360,9 @@ func (s *Service) ResetPassword(ctx context.Context, next string) error {
 		return err
 	}
 	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(1097)"); err != nil {
+		return err
+	}
 	if _, err = tx.Exec(ctx, "SELECT 1 FROM admin_account WHERE id=true FOR UPDATE"); err != nil {
 		return err
 	}
