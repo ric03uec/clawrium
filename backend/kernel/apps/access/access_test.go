@@ -207,7 +207,7 @@ func TestPostgresAccountSerialization(t *testing.T) {
 		}
 		return tx, conn
 	}
-	waitForBlockedSQL := func(t *testing.T) {
+	waitForBlockedSQL := func(t *testing.T, want int) {
 		t.Helper()
 		deadline := time.Now().Add(5 * time.Second)
 		for time.Now().Before(deadline) {
@@ -218,7 +218,7 @@ func TestPostgresAccountSerialization(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if blocked > 0 {
+			if blocked >= want {
 				return
 			}
 			time.Sleep(10 * time.Millisecond)
@@ -242,7 +242,7 @@ func TestPostgresAccountSerialization(t *testing.T) {
 		tx, conn := lockAdmin(t)
 		changeResult := make(chan error, 1)
 		go func() { changeResult <- s.ChangePassword(ctx, current, original, changed) }()
-		waitForBlockedSQL(t)
+		waitForBlockedSQL(t, 1)
 		signInResult := make(chan struct {
 			token string
 			err   error
@@ -254,7 +254,7 @@ func TestPostgresAccountSerialization(t *testing.T) {
 				err   error
 			}{token, err}
 		}()
-		waitForBlockedSQL(t)
+		waitForBlockedSQL(t, 2)
 		unlock(t, tx, conn)
 		if err := <-changeResult; err != nil {
 			t.Fatal(err)
@@ -270,10 +270,10 @@ func TestPostgresAccountSerialization(t *testing.T) {
 		tx, conn := lockAdmin(t)
 		resetResult := make(chan error, 1)
 		go func() { resetResult <- s.ResetPassword(ctx, changed) }()
-		waitForBlockedSQL(t)
+		waitForBlockedSQL(t, 1)
 		signInResult := make(chan error, 1)
 		go func() { _, err := s.Authenticate(ctx, AdminUsername, original); signInResult <- err }()
-		waitForBlockedSQL(t)
+		waitForBlockedSQL(t, 2)
 		unlock(t, tx, conn)
 		if err := <-resetResult; err != nil {
 			t.Fatal(err)
@@ -296,10 +296,10 @@ func TestPostgresAccountSerialization(t *testing.T) {
 		tx, conn := lockAdmin(t)
 		firstResult := make(chan error, 1)
 		go func() { firstResult <- s.ChangePassword(ctx, first, original, changed) }()
-		waitForBlockedSQL(t)
+		waitForBlockedSQL(t, 1)
 		secondResult := make(chan error, 1)
 		go func() { secondResult <- s.ChangePassword(ctx, first, original, changedAgain) }()
-		waitForBlockedSQL(t)
+		waitForBlockedSQL(t, 2)
 		unlock(t, tx, conn)
 		if err := <-firstResult; err != nil {
 			t.Fatal(err)
@@ -345,7 +345,7 @@ func TestPostgresAccountSerialization(t *testing.T) {
 		tx, conn := lockAdmin(t)
 		result := make(chan error, 1)
 		go func() { result <- s.ChangePassword(ctx, token, original, changed) }()
-		waitForBlockedSQL(t)
+		waitForBlockedSQL(t, 1)
 		if err := s.revoke(ctx, token); err != nil {
 			t.Fatal(err)
 		}
@@ -479,7 +479,7 @@ func TestPostgresAccountSerialization(t *testing.T) {
 				<-started
 				operationResult := make(chan error, 1)
 				go func() { operationResult <- operation.run(s) }()
-				waitForBlockedSQL(t)
+				waitForBlockedSQL(t, 1)
 				close(release)
 				released = true
 				if err := <-consumeResult; err != nil {
