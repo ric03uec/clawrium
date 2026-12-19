@@ -1,28 +1,34 @@
 ## Summary
 
-Adds Caddy 2.11.9 HTTPS overlays with managed, internal, and supplied
-certificate modes, strict managed-domain validation, Secure cookies, and
-guarded lifecycle/release verification. Candidate `26.12.2` does not alter
-immutable `v26.12.1`.
+Adds Caddy 2.11.9 HTTPS overlays with managed public, internal/self-issued,
+and operator-supplied certificate modes; strict managed-domain validation; and
+Secure HTTPS session cookies. Candidate `26.12.2` does not modify immutable
+`v26.12.1`.
 
-## Testing
+## Acceptance and testing
 
-- `make test`, `make lint`, `make build`, and `make https-verify-fixtures` — pass
-- `make release-artifacts` (`26.12.2`) — pass
-- `CLAWRIUM_RELEASE_VERSION=26.12.3 make release-artifacts` — pass
-- `make full-test` — pass; combined, TLS, and GUI component exits are retained as final evidence
+- No-domain install remains loopback-only with no Caddy/certificate handling.
+- Managed-mode configuration/domain validation, internal trust, supplied PEM,
+  persistence, automatic test-only renewal, port isolation, HTTP redirect,
+  cookie/logout/revocation, and clear fail-closed PEM diagnostics are retained
+  in the final combined/TLS evidence.
+- `make test`, `make lint`, `make build`, and `make https-verify-fixtures` — pass.
+- `make release-artifacts` (`26.12.2`) and nondefault `26.12.3` artifact runs — pass.
+- `make full-test` — pass; combined, TLS, and GUI component logs/exits are committed.
 
-The combined run tested `fbe972b1` plus the sourceable-root/fixture diff
-committed with this evidence. The tee wrapper captured `make` status but did
-not independently prove a tee-write failure; detailed component logs/exits are
-retained instead. Its overlap with the nondefault artifact command is recorded
-honestly; both original commands independently reached exit `0`.
+The local gates ran on `fbe972b1` plus the 48-line verifier-root/ownership
+fixture patch committed in `3191db5c`; product configuration and application
+source are unchanged across that span. The expected nonzero script diff is
+intentional verification hardening, not a failed source-equivalence result.
+The original nondefault artifact and full-test commands overlapped but were
+preserved to independent exit `0` records; the tee wrapper limitation and the
+separate component exits are recorded in the acceptance ledger.
 
-## Security/manual checklist
+## Security and manual attestation
 
-- [x] Server/database have no host bindings; local proxy publications are loopback-only.
-- [x] HTTPS sessions are `Secure`, `HttpOnly`, `SameSite=Strict`; logout revocation is exercised.
-- [x] Missing and mismatched supplied PEMs fail closed without plaintext authentication fallback.
-- [x] Keys, passwords, and cookies are not committed in logs/evidence.
-- [x] Existing `v26.12.1` assets/tags are untouched; no publication occurred.
-- [ ] Owner must complete public-domain/authorized-host, browser/default-`clawctl` trust, and managed public issuance/renewal checks before closing #1100.
+- [x] Server/database have no host bindings; local verifier proxy publications are loopback-only.
+- [x] HTTPS cookies are `Secure`, `HttpOnly`, and `SameSite=Strict`; logout revocation is exercised.
+- [x] Missing and mismatched supplied PEMs fail closed with diagnostics and no plaintext sign-in fallback.
+- [x] Committed evidence contains no private keys, passwords, or cookies; immutable release assets are untouched.
+- [x] Manual review covered port exposure, key mounts, cookies, no-plaintext failure behavior, cleanup ownership, and release boundaries.
+- [ ] Owner must complete the public-domain/authorized-host hand check: reachable 80/443, automatic public issuance/persistence/renewal, browser trust, default `clawctl` trust, and public HTTP redirect. No merge, tag, publish, deploy, DNS/firewall change, or issuance is performed by this PR.
