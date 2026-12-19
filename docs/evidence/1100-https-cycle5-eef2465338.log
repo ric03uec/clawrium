@@ -1,0 +1,331 @@
+project=clawrium1100-cycle5-eef2465338
+ Image clawrium1100-cycle5-eef2465338-server Building
+#1 [internal] load local bake definitions
+#1 reading from stdin 739B done
+#1 DONE 0.0s
+
+#2 [internal] load build definition from Dockerfile
+#2 transferring dockerfile: 1.36kB done
+#2 DONE 0.0s
+
+#3 [internal] load metadata for docker.io/library/golang:1.26-bookworm
+#3 DONE 0.0s
+
+#4 [internal] load metadata for docker.io/library/node:22-bookworm-slim
+#4 ...
+
+#5 [internal] load metadata for docker.io/library/debian:bookworm-slim
+#5 DONE 0.7s
+
+#4 [internal] load metadata for docker.io/library/node:22-bookworm-slim
+#4 DONE 0.7s
+
+#6 [internal] load .dockerignore
+#6 transferring context: 566B done
+#6 DONE 0.0s
+
+#7 [build 1/8] FROM docker.io/library/golang:1.26-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff
+#7 resolve docker.io/library/golang:1.26-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff 0.0s done
+#7 DONE 0.0s
+
+#8 [stage-2 1/4] FROM docker.io/library/debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
+#8 resolve docker.io/library/debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c 0.0s done
+#8 DONE 0.0s
+
+#9 [frontend 1/8] FROM docker.io/library/node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e
+#9 resolve docker.io/library/node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e 0.0s done
+#9 DONE 0.0s
+
+#10 [internal] load build context
+#10 transferring context: 37.61kB done
+#10 DONE 0.0s
+
+#11 [frontend 3/8] COPY package.json package-lock.json ./
+#11 CACHED
+
+#12 [frontend 7/8] COPY public ./public
+#12 CACHED
+
+#13 [frontend 2/8] WORKDIR /src
+#13 CACHED
+
+#14 [frontend 5/8] COPY next.config.ts tsconfig.json postcss.config.mjs ./
+#14 CACHED
+
+#15 [frontend 4/8] RUN npm ci
+#15 CACHED
+
+#16 [frontend 6/8] COPY src ./src
+#16 CACHED
+
+#17 [build 3/8] COPY go.mod go.sum* ./
+#17 CACHED
+
+#18 [build 2/8] WORKDIR /src
+#18 CACHED
+
+#19 [frontend 8/8] RUN NEXT_PUBLIC_CLAWRIUM_VERSION="26.12.2" npm run build
+#19 CACHED
+
+#20 [build 4/8] RUN go mod download
+#20 CACHED
+
+#21 [build 5/8] COPY . .
+#21 DONE 0.0s
+
+#22 [build 6/8] COPY --from=frontend /src/out ./backend/kernel/apps/gui/web
+#22 DONE 0.4s
+
+#23 [build 7/8] RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.schemaVersion=3 -X github.com/ric03uec/clawrium/backend/system/version.Release=26.12.2" -o /out/clawrium-server ./backend/kernel/cmd/clawrium-server
+#23 DONE 7.3s
+
+#24 [build 8/8] RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/clawrium-admin ./backend/kernel/cmd/clawrium-admin
+#24 DONE 0.7s
+
+#25 [stage-2 3/4] COPY --from=build /out/clawrium-server /usr/local/bin/clawrium-server
+#25 CACHED
+
+#26 [stage-2 2/4] RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ansible openssh-client ca-certificates curl && rm -rf /var/lib/apt/lists/*
+#26 CACHED
+
+#27 [stage-2 4/4] COPY --from=build /out/clawrium-admin /usr/local/bin/clawrium-admin
+#27 CACHED
+
+#28 exporting to image
+#28 exporting layers done
+#28 exporting manifest sha256:1f77bce0ab7e900d9eff226751f11d88cf0be63a49bd9035e448a1a0dcbd699b 0.0s done
+#28 exporting config sha256:78f6904348b5e6fc84018f292294f5e6e43ad01e778019410c9cb9a4dcbdfb51
+#28 exporting config sha256:78f6904348b5e6fc84018f292294f5e6e43ad01e778019410c9cb9a4dcbdfb51 0.0s done
+#28 exporting attestation manifest sha256:a3b391bde3b60e1a14291d0f9f0bf2dcccb771dfb3ca9f837dce2d050866c9be
+#28 exporting attestation manifest sha256:a3b391bde3b60e1a14291d0f9f0bf2dcccb771dfb3ca9f837dce2d050866c9be 0.1s done
+#28 exporting manifest list sha256:b3bfd0ad05911912f8ca5840d696cc9d02085a1aa1bf9ae8f53c244c8b69239c
+#28 exporting manifest list sha256:b3bfd0ad05911912f8ca5840d696cc9d02085a1aa1bf9ae8f53c244c8b69239c 0.1s done
+#28 naming to docker.io/library/clawrium1100-cycle5-eef2465338-server:latest done
+#28 unpacking to docker.io/library/clawrium1100-cycle5-eef2465338-server:latest 0.0s done
+#28 DONE 0.3s
+
+#29 resolving provenance for metadata file
+#29 DONE 0.0s
+ Image clawrium1100-cycle5-eef2465338-server Built
+ Volume clawrium1100-cycle5-eef2465338_clawrium-db Creating
+ Volume clawrium1100-cycle5-eef2465338_clawrium-caddy-config Creating
+ Network clawrium1100-cycle5-eef2465338_edge Creating
+ Network clawrium1100-cycle5-eef2465338_database Creating
+ Volume clawrium1100-cycle5-eef2465338_clawrium-key Creating
+ Volume clawrium1100-cycle5-eef2465338_clawrium-caddy-data Creating
+ Volume clawrium1100-cycle5-eef2465338_clawrium-db Created
+ Volume clawrium1100-cycle5-eef2465338_clawrium-caddy-config Created
+ Volume clawrium1100-cycle5-eef2465338_clawrium-key Created
+ Network clawrium1100-cycle5-eef2465338_database Created
+ Container clawrium1100-cycle5-eef2465338-db-1 Creating
+ Volume clawrium1100-cycle5-eef2465338_clawrium-caddy-data Created
+ Network clawrium1100-cycle5-eef2465338_edge Created
+ Container clawrium1100-cycle5-eef2465338-db-1 Created
+ Container clawrium1100-cycle5-eef2465338-server-1 Creating
+ Container clawrium1100-cycle5-eef2465338-server-1 Created
+ Container clawrium1100-cycle5-eef2465338-proxy-1 Creating
+ Container clawrium1100-cycle5-eef2465338-proxy-1 Created
+ Container clawrium1100-cycle5-eef2465338-db-1 Starting
+ Container clawrium1100-cycle5-eef2465338-db-1 Started
+ Container clawrium1100-cycle5-eef2465338-db-1 Waiting
+ Container clawrium1100-cycle5-eef2465338-db-1 Healthy
+ Container clawrium1100-cycle5-eef2465338-server-1 Starting
+ Container clawrium1100-cycle5-eef2465338-server-1 Started
+ Container clawrium1100-cycle5-eef2465338-server-1 Waiting
+ Container clawrium1100-cycle5-eef2465338-server-1 Healthy
+ Container clawrium1100-cycle5-eef2465338-proxy-1 Starting
+ Container clawrium1100-cycle5-eef2465338-proxy-1 Started
+ Container clawrium1100-cycle5-eef2465338-proxy-1 Restarting
+ Container clawrium1100-cycle5-eef2465338-proxy-1 Started
+normal certificate persistence before restart
+serial=61236A84C204A7BD21BF1DFF2FCFA9AD
+sha256 Fingerprint=01:36:BE:94:90:EF:64:F6:15:15:6B:EC:06:B9:41:4D:D6:A4:C4:01:2B:C0:71:67:BD:33:4A:A0:C2:5D:DA:C9
+notAfter=Dec 20 11:12:30 2026 GMT
+normal certificate persistence after restart
+serial=61236A84C204A7BD21BF1DFF2FCFA9AD
+sha256 Fingerprint=01:36:BE:94:90:EF:64:F6:15:15:6B:EC:06:B9:41:4D:D6:A4:C4:01:2B:C0:71:67:BD:33:4A:A0:C2:5D:DA:C9
+notAfter=Dec 20 11:12:30 2026 GMT
+ Container clawrium1100-cycle5-eef2465338-proxy-1 Stopping
+ Container clawrium1100-cycle5-eef2465338-proxy-1 Stopped
+ Container clawrium1100-cycle5-eef2465338-proxy-1 Removing
+ Container clawrium1100-cycle5-eef2465338-proxy-1 Removed
+ Container clawrium1100-cycle5-eef2465338-server-1 Stopping
+ Container clawrium1100-cycle5-eef2465338-server-1 Stopped
+ Container clawrium1100-cycle5-eef2465338-server-1 Removing
+ Container clawrium1100-cycle5-eef2465338-server-1 Removed
+ Container clawrium1100-cycle5-eef2465338-db-1 Stopping
+ Container clawrium1100-cycle5-eef2465338-db-1 Stopped
+ Container clawrium1100-cycle5-eef2465338-db-1 Removing
+ Container clawrium1100-cycle5-eef2465338-db-1 Removed
+ Network clawrium1100-cycle5-eef2465338_edge Removing
+ Network clawrium1100-cycle5-eef2465338_database Removing
+ Network clawrium1100-cycle5-eef2465338_edge Removed
+ Network clawrium1100-cycle5-eef2465338_database Removed
+{"entrypoint":["caddy","run","--config","/etc/caddy/renewal.json"],"ports":[{"mode":"ingress","host_ip":"127.0.0.1","target":80,"published":"18480","protocol":"tcp"},{"mode":"ingress","host_ip":"127.0.0.1","target":443,"published":"18443","protocol":"tcp"}],"volumes":[{"type":"bind","source":"/tmp/clawrium1100-cycle5-eef2465338.RHqjs6/renewal.json","target":"/etc/caddy/renewal.json","read_only":true,"bind":{}},{"type":"volume","source":"clawrium-caddy-renewal-data","target":"/data","volume":{}},{"type":"volume","source":"clawrium-caddy-renewal-config","target":"/config","volume":{}}]}
+ Network clawrium1100-cycle5-eef2465338_database Creating
+ Network clawrium1100-cycle5-eef2465338_edge Creating
+ Volume clawrium1100-cycle5-eef2465338_clawrium-caddy-renewal-data Creating
+ Volume clawrium1100-cycle5-eef2465338_clawrium-caddy-renewal-config Creating
+ Volume clawrium1100-cycle5-eef2465338_clawrium-caddy-renewal-data Created
+ Volume clawrium1100-cycle5-eef2465338_clawrium-caddy-renewal-config Created
+ Network clawrium1100-cycle5-eef2465338_database Created
+ Container clawrium1100-cycle5-eef2465338-db-1 Creating
+ Network clawrium1100-cycle5-eef2465338_edge Created
+ Container clawrium1100-cycle5-eef2465338-db-1 Created
+ Container clawrium1100-cycle5-eef2465338-server-1 Creating
+ Container clawrium1100-cycle5-eef2465338-server-1 Created
+ Container clawrium1100-cycle5-eef2465338-proxy-1 Creating
+ Container clawrium1100-cycle5-eef2465338-proxy-1 Created
+ Container clawrium1100-cycle5-eef2465338-db-1 Starting
+ Container clawrium1100-cycle5-eef2465338-db-1 Started
+ Container clawrium1100-cycle5-eef2465338-db-1 Waiting
+ Container clawrium1100-cycle5-eef2465338-db-1 Healthy
+ Container clawrium1100-cycle5-eef2465338-server-1 Starting
+ Container clawrium1100-cycle5-eef2465338-server-1 Started
+ Container clawrium1100-cycle5-eef2465338-server-1 Waiting
+ Container clawrium1100-cycle5-eef2465338-server-1 Healthy
+ Container clawrium1100-cycle5-eef2465338-proxy-1 Starting
+ Container clawrium1100-cycle5-eef2465338-proxy-1 Started
+short-lived certificate before automatic renewal
+serial=7BA72AB36F196AE0F0F6FD7EE14D44C2
+sha256 Fingerprint=0F:5D:32:13:7A:46:D9:E2:D6:C0:F6:24:D4:01:A9:51:1E:43:DA:53:92:F9:F5:35:BE:9B:86:C0:7B:38:6A:93
+notAfter=Dec 19 23:13:09 2026 GMT
+short-lived certificate after automatic renewal
+serial=8D24FF9E51A30778ADF147BBD805F64E
+sha256 Fingerprint=B1:F5:36:B1:7B:CF:68:E9:79:1C:2E:72:3F:57:1F:30:73:31:97:53:41:3D:37:12:17:A7:FF:46:4B:C6:4A:DA
+notAfter=Dec 19 23:13:25 2026 GMT
+ Container clawrium1100-cycle5-eef2465338-proxy-1 Stopping
+ Container clawrium1100-cycle5-eef2465338-proxy-1 Stopped
+ Container clawrium1100-cycle5-eef2465338-proxy-1 Removing
+ Container clawrium1100-cycle5-eef2465338-proxy-1 Removed
+ Container clawrium1100-cycle5-eef2465338-server-1 Stopping
+ Container clawrium1100-cycle5-eef2465338-server-1 Stopped
+ Container clawrium1100-cycle5-eef2465338-server-1 Removing
+ Container clawrium1100-cycle5-eef2465338-server-1 Removed
+ Container clawrium1100-cycle5-eef2465338-db-1 Stopping
+ Container clawrium1100-cycle5-eef2465338-db-1 Stopped
+ Container clawrium1100-cycle5-eef2465338-db-1 Removing
+ Container clawrium1100-cycle5-eef2465338-db-1 Removed
+ Network clawrium1100-cycle5-eef2465338_edge Removing
+ Network clawrium1100-cycle5-eef2465338_database Removing
+ Network clawrium1100-cycle5-eef2465338_database Removed
+ Network clawrium1100-cycle5-eef2465338_edge Removed
+ Network clawrium1100-cycle5-eef2465338_database Creating
+ Network clawrium1100-cycle5-eef2465338_edge Creating
+ Network clawrium1100-cycle5-eef2465338_database Created
+ Container clawrium1100-cycle5-eef2465338-db-1 Creating
+ Network clawrium1100-cycle5-eef2465338_edge Created
+ Container clawrium1100-cycle5-eef2465338-db-1 Created
+ Container clawrium1100-cycle5-eef2465338-server-1 Creating
+ Container clawrium1100-cycle5-eef2465338-server-1 Created
+ Container clawrium1100-cycle5-eef2465338-proxy-1 Creating
+ Container clawrium1100-cycle5-eef2465338-proxy-1 Created
+ Container clawrium1100-cycle5-eef2465338-db-1 Starting
+ Container clawrium1100-cycle5-eef2465338-db-1 Started
+ Container clawrium1100-cycle5-eef2465338-db-1 Waiting
+ Container clawrium1100-cycle5-eef2465338-db-1 Healthy
+ Container clawrium1100-cycle5-eef2465338-server-1 Starting
+ Container clawrium1100-cycle5-eef2465338-server-1 Started
+ Container clawrium1100-cycle5-eef2465338-server-1 Waiting
+ Container clawrium1100-cycle5-eef2465338-server-1 Healthy
+ Container clawrium1100-cycle5-eef2465338-proxy-1 Starting
+ Container clawrium1100-cycle5-eef2465338-proxy-1 Started
+ Container clawrium1100-cycle5-eef2465338-proxy-1 Stopping
+ Container clawrium1100-cycle5-eef2465338-proxy-1 Stopped
+ Container clawrium1100-cycle5-eef2465338-proxy-1 Removing
+ Container clawrium1100-cycle5-eef2465338-proxy-1 Removed
+ Container clawrium1100-cycle5-eef2465338-server-1 Stopping
+ Container clawrium1100-cycle5-eef2465338-server-1 Stopped
+ Container clawrium1100-cycle5-eef2465338-server-1 Removing
+ Container clawrium1100-cycle5-eef2465338-server-1 Removed
+ Container clawrium1100-cycle5-eef2465338-db-1 Stopping
+ Container clawrium1100-cycle5-eef2465338-db-1 Stopped
+ Container clawrium1100-cycle5-eef2465338-db-1 Removing
+ Container clawrium1100-cycle5-eef2465338-db-1 Removed
+ Network clawrium1100-cycle5-eef2465338_database Removing
+ Network clawrium1100-cycle5-eef2465338_edge Removing
+ Network clawrium1100-cycle5-eef2465338_edge Removed
+ Network clawrium1100-cycle5-eef2465338_database Removed
+ Network clawrium1100-cycle5-eef2465338_database Creating
+ Network clawrium1100-cycle5-eef2465338_edge Creating
+ Network clawrium1100-cycle5-eef2465338_database Created
+ Container clawrium1100-cycle5-eef2465338-db-1 Creating
+ Network clawrium1100-cycle5-eef2465338_edge Created
+ Container clawrium1100-cycle5-eef2465338-db-1 Created
+ Container clawrium1100-cycle5-eef2465338-server-1 Creating
+ Container clawrium1100-cycle5-eef2465338-server-1 Created
+ Container clawrium1100-cycle5-eef2465338-proxy-1 Creating
+ Container clawrium1100-cycle5-eef2465338-proxy-1 Created
+ Container clawrium1100-cycle5-eef2465338-db-1 Starting
+ Container clawrium1100-cycle5-eef2465338-db-1 Started
+ Container clawrium1100-cycle5-eef2465338-db-1 Waiting
+ Container clawrium1100-cycle5-eef2465338-db-1 Healthy
+ Container clawrium1100-cycle5-eef2465338-server-1 Starting
+ Container clawrium1100-cycle5-eef2465338-server-1 Started
+ Container clawrium1100-cycle5-eef2465338-server-1 Waiting
+ Container clawrium1100-cycle5-eef2465338-server-1 Healthy
+ Container clawrium1100-cycle5-eef2465338-proxy-1 Starting
+ Container clawrium1100-cycle5-eef2465338-proxy-1 Started
+ Container clawrium1100-cycle5-eef2465338-proxy-1 Stopping
+ Container clawrium1100-cycle5-eef2465338-proxy-1 Stopped
+ Container clawrium1100-cycle5-eef2465338-proxy-1 Removing
+ Container clawrium1100-cycle5-eef2465338-proxy-1 Removed
+ Container clawrium1100-cycle5-eef2465338-server-1 Stopping
+ Container clawrium1100-cycle5-eef2465338-server-1 Stopped
+ Container clawrium1100-cycle5-eef2465338-server-1 Removing
+ Container clawrium1100-cycle5-eef2465338-server-1 Removed
+ Container clawrium1100-cycle5-eef2465338-db-1 Stopping
+ Container clawrium1100-cycle5-eef2465338-db-1 Stopped
+ Container clawrium1100-cycle5-eef2465338-db-1 Removing
+ Container clawrium1100-cycle5-eef2465338-db-1 Removed
+ Network clawrium1100-cycle5-eef2465338_edge Removing
+ Network clawrium1100-cycle5-eef2465338_database Removing
+ Network clawrium1100-cycle5-eef2465338_edge Removed
+ Network clawrium1100-cycle5-eef2465338_database Removed
+ Network clawrium1100-cycle5-eef2465338_database Creating
+ Network clawrium1100-cycle5-eef2465338_edge Creating
+ Network clawrium1100-cycle5-eef2465338_edge Created
+ Network clawrium1100-cycle5-eef2465338_database Created
+ Container clawrium1100-cycle5-eef2465338-db-1 Creating
+ Container clawrium1100-cycle5-eef2465338-db-1 Created
+ Container clawrium1100-cycle5-eef2465338-server-1 Creating
+ Container clawrium1100-cycle5-eef2465338-server-1 Created
+ Container clawrium1100-cycle5-eef2465338-proxy-1 Creating
+ Container clawrium1100-cycle5-eef2465338-proxy-1 Created
+ Container clawrium1100-cycle5-eef2465338-db-1 Starting
+ Container clawrium1100-cycle5-eef2465338-db-1 Started
+ Container clawrium1100-cycle5-eef2465338-db-1 Waiting
+ Container clawrium1100-cycle5-eef2465338-db-1 Healthy
+ Container clawrium1100-cycle5-eef2465338-server-1 Starting
+ Container clawrium1100-cycle5-eef2465338-server-1 Started
+ Container clawrium1100-cycle5-eef2465338-server-1 Waiting
+ Container clawrium1100-cycle5-eef2465338-server-1 Healthy
+ Container clawrium1100-cycle5-eef2465338-proxy-1 Starting
+ Container clawrium1100-cycle5-eef2465338-proxy-1 Started
+HTTPS acceptance passed
+ Container clawrium1100-cycle5-eef2465338-proxy-1 Stopping
+ Container clawrium1100-cycle5-eef2465338-proxy-1 Stopped
+ Container clawrium1100-cycle5-eef2465338-proxy-1 Removing
+ Container clawrium1100-cycle5-eef2465338-proxy-1 Removed
+ Container clawrium1100-cycle5-eef2465338-server-1 Stopping
+ Container clawrium1100-cycle5-eef2465338-server-1 Stopped
+ Container clawrium1100-cycle5-eef2465338-server-1 Removing
+ Container clawrium1100-cycle5-eef2465338-server-1 Removed
+ Container clawrium1100-cycle5-eef2465338-db-1 Stopping
+ Container clawrium1100-cycle5-eef2465338-db-1 Stopped
+ Container clawrium1100-cycle5-eef2465338-db-1 Removing
+ Container clawrium1100-cycle5-eef2465338-db-1 Removed
+ Volume clawrium1100-cycle5-eef2465338_clawrium-caddy-data Removing
+ Volume clawrium1100-cycle5-eef2465338_clawrium-caddy-config Removing
+ Volume clawrium1100-cycle5-eef2465338_clawrium-key Removing
+ Volume clawrium1100-cycle5-eef2465338_clawrium-db Removing
+ Network clawrium1100-cycle5-eef2465338_edge Removing
+ Network clawrium1100-cycle5-eef2465338_database Removing
+ Volume clawrium1100-cycle5-eef2465338_clawrium-caddy-data Removed
+ Volume clawrium1100-cycle5-eef2465338_clawrium-caddy-config Removed
+ Volume clawrium1100-cycle5-eef2465338_clawrium-db Removed
+ Volume clawrium1100-cycle5-eef2465338_clawrium-key Removed
+ Network clawrium1100-cycle5-eef2465338_edge Removed
+ Network clawrium1100-cycle5-eef2465338_database Removed
+clawrium1100-cycle5-eef2465338_clawrium-caddy-renewal-config
+clawrium1100-cycle5-eef2465338_clawrium-caddy-renewal-data

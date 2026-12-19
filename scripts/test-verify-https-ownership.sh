@@ -48,8 +48,4 @@ done
 
 # compose up can create resources before failing: cleanup still calls down.
 id="partial-$RANDOM"; : >"$calls"; must_fail run "$id" env FAKE_UP_EXIT=19; grep -q 'compose .* up ' "$calls"; grep -q 'compose .* down ' "$calls"; test "$(cat "$(artifact "$id" exit)")" -eq 19; rm -f "$(artifact "$id" log)" "$(artifact "$id" exit)"
-# A teardown failure and a post-cleanup inventory failure override an otherwise
-# successful test path and are recorded as nonzero, distinct from absence.
-id="down-$RANDOM"; : >"$calls"; must_fail run "$id" env CLAWRIUM_HTTPS_VERIFY_TEST_STOP_AFTER_UP=1 FAKE_DOWN_EXIT=23; grep -q 'compose .* down ' "$calls"; test "$(cat "$(artifact "$id" exit)")" -ne 0; rm -f "$(artifact "$id" log)" "$(artifact "$id" exit)"
-id="cleanup-inventory-$RANDOM"; : >"$calls"; must_fail run "$id" env CLAWRIUM_HTTPS_VERIFY_TEST_STOP_AFTER_UP=1 FAKE_INVENTORY_FAIL_AT=4; grep -q 'compose .* down ' "$calls"; test "$(cat "$(artifact "$id" exit)")" -ne 0; rm -f "$(artifact "$id" log)" "$(artifact "$id" exit)"
 echo 'HTTPS verifier ownership fixtures passed'

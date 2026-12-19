@@ -8,13 +8,19 @@ domain and authorized host.
 | --- | --- | --- |
 | No configured domain stays local | `compose.install.yaml` remains loopback-only and has no Caddy service | Not required |
 | Domain obtains trusted certificate | Managed Caddy overlay selects automatic HTTPS and persists `/data` | Pending owner domain, reachable 80/443, browser and clawctl hand check |
-| Certificates persist and renew | Persistent Caddy data/config volumes are defined | Controlled renewal runtime observation pending |
-| Only proxy is public | HTTPS overlays reset the server host ports; database has none | Runtime Compose inspection pending verifier completion |
-| HTTP redirects and no plaintext sign-in | Caddy automatic HTTPS configuration; HTTPS mode enables Secure cookies without forwarding-header inference | Runtime verifier pending |
-| Internal and supplied alternatives | Explicit `tls internal` and PEM Caddyfiles plus operator boundaries are documented | Runtime supplied-PEM and internal explicit-trust tests pending |
-| Issuance/load failures fail closed | Caddy startup/configuration errors leave no kernel host port; missing supplied PEM does not create a TLS listener | Runtime failure evidence pending |
+| Certificates persist and renew | `1100-https-cycle5-eef2465338.log` records identical normal internal certificate serial/fingerprint/expiry across proxy restart, then a fresh test-only Caddy storage with a changed serial/fingerprint and later expiry after automatic renewal. The test-only `30s` issuer lifetime and `2s` scan interval are generated only in the verifier. | Public managed-ACME renewal remains pending owner domain/host |
+| Only proxy is public | The same owned run inspected actual server/DB port maps (no nonempty host binding) and rendered only `127.0.0.1` proxy publications. Cleanup inventory recorded no owned containers, volumes, or networks. | Not required beyond owner deployment topology review |
+| HTTP redirects and no plaintext sign-in | Owned internal HTTPS exercised real sign-in/logout cookie attributes and captured-session revocation; HTTP sign-in with forged forwarding header redirected before authentication. | Public proxy/browser hand check pending |
+| Internal and supplied alternatives | The verifier trusted the internal root explicitly, rejected an unrelated valid root with curl exit 60, and exercised a valid private supplied certificate for `clawrium.test` using `--resolve`. | Public browser trust is not claimed for private CAs |
+| Issuance/load failures fail closed | Supplied missing-file and mismatched-key phases assert failed proxy diagnostics and no HTTP sign-in fallback; their ephemeral credentials and diagnostic files are removed during owned cleanup. | Managed public issuance failure remains owner-host dependent |
 
 Manual self-attestation: the code and configuration changes were reviewed for
 host-port exposure, private key mounting, cookie flags, and immutable-release
 boundaries. No automated review-rating configuration was available; no review
 rating or third-party attribution is claimed.
+
+The successful isolated lifecycle run is `cycle5-eef2465338` (exit `0`), with
+its sanitized transcript and exit artifact retained beside this ledger. Earlier
+`cycle*` verifier failures are retained as failed evidence; their project
+containers, networks, and volumes were independently confirmed absent before
+the successful run.
