@@ -1,0 +1,21 @@
+# Machine-local dotenv files may provide bootstrap credentials to Compose.
+.env
+.env.*
+**/.env
+**/.env.*
+
+# Keep local credentials out of every Docker build context.
+secrets/
+**/secrets/
+*.key
+*.pem
+*.p12
+*.pfx
+
+# VCS metadata and disposable local build output are not build inputs.
+.git
+bin/
+dist/
+coverage/
+node_modules/
+tmp/
