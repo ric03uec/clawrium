@@ -69,11 +69,10 @@ cookie are atomically stored in the OS configuration directory (typically
 owner-only permissions (override the directory for automation with
 `CLAWRIUM_CONFIG_DIR`). Unsafe credential-file permissions are rejected.
 
-`status`, setup, help, and version remain available before sign-in so an
-operator can establish or diagnose a connection. `status` obtains public
-health separately but checks session validity through the protected server
-endpoint; a saved cookie is never considered proof of a valid session. Other
-authenticated commands fail nonzero with a `clawctl sign-in` hint. `hosts`,
+Setup, help, and version remain available before sign-in. `status` prints
+useful health diagnostics before sign-in, but deliberately exits nonzero with
+a `clawctl sign-in` hint until the protected server session check succeeds; a
+saved cookie is never considered proof of a valid session. `hosts`,
 `providers`, and `agents` intentionally report unavailable and exit nonzero
 until later milestones implement fleet behavior.
 

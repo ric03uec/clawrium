@@ -28,6 +28,24 @@ func TestSaveIsPrivateAndRoundTrips(t *testing.T) {
 	}
 }
 
+func TestSaveCreatesFreshNestedConfigRoot(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "fresh", "linux-home", ".config", "clawrium")
+	t.Setenv("CLAWRIUM_CONFIG_DIR", root)
+	if err := Save(State{Server: "http://127.0.0.1:8080"}); err != nil {
+		t.Fatalf("Save fresh nested root: %v", err)
+	}
+	info, err := os.Stat(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o700 {
+		t.Fatalf("directory mode = %o, want 700", info.Mode().Perm())
+	}
+	if _, err := Load(); err != nil {
+		t.Fatalf("Load fresh config: %v", err)
+	}
+}
+
 func TestLoadRejectsUnsafeConfig(t *testing.T) {
 	d := t.TempDir()
 	t.Setenv("CLAWRIUM_CONFIG_DIR", d)
@@ -52,5 +70,16 @@ func TestLoadRejectsCredentialSymlink(t *testing.T) {
 	}
 	if _, err := Load(); err == nil {
 		t.Fatal("credential symlink was accepted")
+	}
+}
+
+func TestSaveRejectsUnsafeExistingCredentialTarget(t *testing.T) {
+	d := t.TempDir()
+	t.Setenv("CLAWRIUM_CONFIG_DIR", d)
+	if err := os.Symlink(filepath.Join(d, "elsewhere"), filepath.Join(d, "clawctl.json")); err != nil {
+		t.Fatal(err)
+	}
+	if err := Save(State{Server: "http://127.0.0.1:8080"}); err == nil {
+		t.Fatal("Save replaced a symlink")
 	}
 }

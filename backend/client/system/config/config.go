@@ -83,12 +83,24 @@ func Save(s State) error {
 	if err != nil {
 		return err
 	}
-	if _, err := os.Lstat(d); errors.Is(err, os.ErrNotExist) {
-		if err := os.Mkdir(d, 0o700); err != nil {
-			return err
+	// Refuse an existing leaf before MkdirAll: MkdirAll otherwise follows a
+	// leaf symlink while creating children below it.
+	if info, statErr := os.Lstat(d); statErr == nil {
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("unsafe symlink at %s", d)
 		}
-	} else if err != nil {
-		return err
+		if !info.IsDir() {
+			return fmt.Errorf("%s is not a directory", d)
+		}
+	} else if !errors.Is(statErr, os.ErrNotExist) {
+		return statErr
+	}
+	// MkdirAll is intentional: UserConfigDir commonly returns ~/.config, which
+	// need not exist on a first-use Linux account, and an explicit test or
+	// automation directory may have several missing components.  It never
+	// changes permissions on a directory that already existed.
+	if err := os.MkdirAll(d, 0o700); err != nil {
+		return fmt.Errorf("create config directory: %w", err)
 	}
 	if err := secure(d, true); err != nil {
 		return err
@@ -98,19 +110,20 @@ func Save(s State) error {
 		return err
 	}
 	p := filepath.Join(d, "clawctl.json")
+	// Do not replace a symlink, device, or directory.  Rename would otherwise
+	// make an unsafe pre-existing credential target surprisingly mutable.
+	if err := secure(p, false); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
 	t, err := os.CreateTemp(d, ".clawctl-")
 	if err != nil {
 		return err
 	}
 	tmp := t.Name()
 	defer os.Remove(tmp)
-	if err := t.Chmod(0o600); err != nil {
-		t.Close()
-		return err
-	}
-	if _, err := t.Write(append(b, '\n')); err != nil {
-		t.Close()
-		return err
+	err = t.Chmod(0o600)
+	if err == nil {
+		_, err = t.Write(append(b, '\n'))
 	}
 	if err == nil {
 		err = t.Sync()
