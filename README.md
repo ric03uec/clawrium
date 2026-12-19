@@ -23,6 +23,8 @@ docker compose up --build -d
 
 The kernel is reachable only on the local machine at `http://127.0.0.1:8080/healthz`. Postgres has no published host port. Compose creates persistent named volumes for Postgres and the kernel encryption key; `docker compose down` stops and removes the services while retaining that data. To deliberately discard all data and create a fresh install, use `docker compose down -v`.
 
+The browser GUI is a static Next export embedded in the kernel image, so production needs no Node or separate GUI process. Building an image requires the Node dependencies declared in `package-lock.json`; use `npm ci && npm run build` to validate the export locally before `docker compose build`.
+
 The health response includes the kernel version, database state, pgvector status, and the actual installed `ansible` and `ansible-playbook` versions. The image includes Ansible for later milestones but this scaffold runs no playbooks.
 
 ## Initial admin access and recovery

@@ -48,7 +48,7 @@ func (w *blockingWriter) Write(p []byte) (int, error) {
 func TestHealthIsOnlyUnauthenticatedRoute(t *testing.T) {
 	s := New(nil, nil)
 	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) })
-	for _, path := range []string{"/api/anything", "/", "/api/auth/password"} {
+	for _, path := range []string{"/api/anything", "/api/auth/password"} {
 		r := httptest.NewRequest(http.MethodGet, path, nil)
 		w := httptest.NewRecorder()
 		s.Handler(next).ServeHTTP(w, r)
@@ -56,8 +56,14 @@ func TestHealthIsOnlyUnauthenticatedRoute(t *testing.T) {
 			t.Fatalf("%s got %d, want 401", path, w.Code)
 		}
 	}
-	r := httptest.NewRequest(http.MethodGet, "/healthz", nil)
+	r := httptest.NewRequest(http.MethodGet, "/", nil)
 	w := httptest.NewRecorder()
+	s.Handler(next).ServeHTTP(w, r)
+	if w.Code != http.StatusFound || w.Header().Get("Location") != "/sign-in" {
+		t.Fatalf("page got %d location %q", w.Code, w.Header().Get("Location"))
+	}
+	r = httptest.NewRequest(http.MethodGet, "/healthz", nil)
+	w = httptest.NewRecorder()
 	s.Handler(next).ServeHTTP(w, r)
 	if w.Code != http.StatusNoContent {
 		t.Fatalf("health got %d", w.Code)
@@ -71,6 +77,9 @@ func TestSessionIntrospectionRequiresAValidSession(t *testing.T) {
 	s.Handler(http.NotFoundHandler()).ServeHTTP(w, r)
 	if w.Code != http.StatusUnauthorized {
 		t.Fatalf("got %d, want 401", w.Code)
+	}
+	if got := w.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("Cache-Control = %q, want no-store", got)
 	}
 }
 
@@ -99,6 +108,16 @@ func TestPasswordBoundsMatchBcrypt(t *testing.T) {
 	}
 	if err := validPassword(strings.Repeat("a", 73)); err == nil {
 		t.Fatal("accepted bcrypt-unsafe password")
+	}
+}
+
+func TestBrowserStateChangesRejectCrossSiteRequests(t *testing.T) {
+	for site, want := range map[string]bool{"": true, "same-origin": true, "same-site": true, "none": true, "cross-site": false} {
+		r := httptest.NewRequest(http.MethodPost, "/api/auth/sign-in", nil)
+		r.Header.Set("Sec-Fetch-Site", site)
+		if got := sameSiteStateChange(r); got != want {
+			t.Fatalf("site %q got %v want %v", site, got, want)
+		}
 	}
 }
 
@@ -191,7 +210,7 @@ func TestPostgresAccountSerialization(t *testing.T) {
 		}
 		return tx, conn
 	}
-	waitForBlockedSQL := func(t *testing.T) {
+	waitForBlockedSQL := func(t *testing.T, want int) {
 		t.Helper()
 		deadline := time.Now().Add(5 * time.Second)
 		for time.Now().Before(deadline) {
@@ -202,7 +221,7 @@ func TestPostgresAccountSerialization(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if blocked > 0 {
+			if blocked >= want {
 				return
 			}
 			time.Sleep(10 * time.Millisecond)
@@ -226,7 +245,7 @@ func TestPostgresAccountSerialization(t *testing.T) {
 		tx, conn := lockAdmin(t)
 		changeResult := make(chan error, 1)
 		go func() { changeResult <- s.ChangePassword(ctx, current, original, changed) }()
-		waitForBlockedSQL(t)
+		waitForBlockedSQL(t, 1)
 		signInResult := make(chan struct {
 			token string
 			err   error
@@ -238,7 +257,7 @@ func TestPostgresAccountSerialization(t *testing.T) {
 				err   error
 			}{token, err}
 		}()
-		waitForBlockedSQL(t)
+		waitForBlockedSQL(t, 2)
 		unlock(t, tx, conn)
 		if err := <-changeResult; err != nil {
 			t.Fatal(err)
@@ -254,10 +273,10 @@ func TestPostgresAccountSerialization(t *testing.T) {
 		tx, conn := lockAdmin(t)
 		resetResult := make(chan error, 1)
 		go func() { resetResult <- s.ResetPassword(ctx, changed) }()
-		waitForBlockedSQL(t)
+		waitForBlockedSQL(t, 1)
 		signInResult := make(chan error, 1)
 		go func() { _, err := s.Authenticate(ctx, AdminUsername, original); signInResult <- err }()
-		waitForBlockedSQL(t)
+		waitForBlockedSQL(t, 2)
 		unlock(t, tx, conn)
 		if err := <-resetResult; err != nil {
 			t.Fatal(err)
@@ -280,10 +299,10 @@ func TestPostgresAccountSerialization(t *testing.T) {
 		tx, conn := lockAdmin(t)
 		firstResult := make(chan error, 1)
 		go func() { firstResult <- s.ChangePassword(ctx, first, original, changed) }()
-		waitForBlockedSQL(t)
+		waitForBlockedSQL(t, 1)
 		secondResult := make(chan error, 1)
 		go func() { secondResult <- s.ChangePassword(ctx, first, original, changedAgain) }()
-		waitForBlockedSQL(t)
+		waitForBlockedSQL(t, 2)
 		unlock(t, tx, conn)
 		if err := <-firstResult; err != nil {
 			t.Fatal(err)
@@ -329,7 +348,7 @@ func TestPostgresAccountSerialization(t *testing.T) {
 		tx, conn := lockAdmin(t)
 		result := make(chan error, 1)
 		go func() { result <- s.ChangePassword(ctx, token, original, changed) }()
-		waitForBlockedSQL(t)
+		waitForBlockedSQL(t, 1)
 		if err := s.revoke(ctx, token); err != nil {
 			t.Fatal(err)
 		}
@@ -463,7 +482,7 @@ func TestPostgresAccountSerialization(t *testing.T) {
 				<-started
 				operationResult := make(chan error, 1)
 				go func() { operationResult <- operation.run(s) }()
-				waitForBlockedSQL(t)
+				waitForBlockedSQL(t, 1)
 				close(release)
 				released = true
 				if err := <-consumeResult; err != nil {

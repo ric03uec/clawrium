@@ -7,17 +7,16 @@ export default function AgentsPage() {
     <PlaceholderPage title="Agents" route="/agents">
       <PageHeader
         trackingId="preview.page-header.agents"
-        eyebrow="Preview"
+        eyebrow="Coming soon"
         title="Agents"
-        description="This visual surface has no fleet or account actions."
+        description="Agent management is not available yet."
       />
       <Card trackingId="preview.card.agents">
         <Callout
           trackingId="preview.callout.agents"
-          title="Visual reference only"
+          title="Not available yet"
         >
-          This milestone provides navigation and visual reference only; fleet
-          management is out of scope.
+          Agent management is not available yet.
         </Callout>
       </Card>
     </PlaceholderPage>

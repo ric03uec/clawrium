@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/ric03uec/clawrium/backend/kernel/apps/access"
+	"github.com/ric03uec/clawrium/backend/kernel/apps/gui"
 	"github.com/ric03uec/clawrium/backend/kernel/apps/health"
 	kernelcrypto "github.com/ric03uec/clawrium/backend/kernel/system/crypto"
 )
@@ -30,6 +31,27 @@ type kernel struct {
 	mu                              sync.RWMutex
 	database                        string
 	vector                          bool
+}
+
+// unavailableAccessHandler keeps the startup boundary identical to the
+// initialized access middleware: sign-in assets remain public, documents
+// redirect, and machine/API callers always receive an uncached JSON error.
+func unavailableAccessHandler(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/sign-in" || r.URL.Path == "/sign-in/" || strings.HasPrefix(r.URL.Path, "/_next/") || r.URL.Path == "/favicon.ico" {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if r.Method == http.MethodGet && !strings.HasPrefix(r.URL.Path, "/api/") {
+			w.Header().Set("Cache-Control", "no-store")
+			http.Redirect(w, r, "/sign-in", http.StatusFound)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write([]byte(`{"error":"authentication temporarily unavailable"}`))
+	})
 }
 
 func env(key, fallback string) string {
@@ -227,6 +249,7 @@ func main() {
 		}
 	}()
 	mux := http.NewServeMux()
+	mux.Handle("/", gui.Handler())
 	mux.Handle("/healthz", health.Handler(func() health.Snapshot {
 		k.mu.RLock()
 		defer k.mu.RUnlock()
@@ -239,7 +262,7 @@ func main() {
 		}
 		service := accessRuntime.Load()
 		if service == nil {
-			http.Error(w, `{"error":"authentication temporarily unavailable"}`, http.StatusServiceUnavailable)
+			unavailableAccessHandler(mux).ServeHTTP(w, r)
 			return
 		}
 		service.Handler(mux).ServeHTTP(w, r)

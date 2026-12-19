@@ -1,0 +1,214 @@
+1098 GUI integration acceptance (sanitized)
+source=cffe0276cb64f55464cb8b1d0b033cb6071d6816
+project=clawrium1098gui1512021 port=18098
+ Image clawrium1098gui1512021-server Building 
+#1 [internal] load local bake definitions
+#1 reading from stdin 602B done
+#1 DONE 0.0s
+
+#2 [internal] load build definition from Dockerfile
+#2 transferring dockerfile: 1.17kB done
+#2 DONE 0.0s
+
+#3 [internal] load metadata for docker.io/library/golang:1.26-bookworm
+#3 DONE 0.0s
+
+#4 [internal] load metadata for docker.io/library/node:22-bookworm-slim
+#4 ...
+
+#5 [internal] load metadata for docker.io/library/debian:bookworm-slim
+#5 DONE 0.6s
+
+#4 [internal] load metadata for docker.io/library/node:22-bookworm-slim
+#4 DONE 0.6s
+
+#6 [internal] load .dockerignore
+#6 transferring context: 370B done
+#6 DONE 0.0s
+
+#7 [build 1/8] FROM docker.io/library/golang:1.26-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff
+#7 resolve docker.io/library/golang:1.26-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff 0.0s done
+#7 DONE 0.0s
+
+#8 [stage-2 1/4] FROM docker.io/library/debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
+#8 resolve docker.io/library/debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c 0.0s done
+#8 DONE 0.0s
+
+#9 [frontend 1/8] FROM docker.io/library/node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e
+#9 resolve docker.io/library/node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e 0.0s done
+#9 DONE 0.0s
+
+#10 [internal] load build context
+#10 transferring context: 50.50kB 0.0s done
+#10 DONE 0.0s
+
+#11 [build 2/8] WORKDIR /src
+#11 CACHED
+
+#12 [build 3/8] COPY go.mod go.sum* ./
+#12 CACHED
+
+#13 [build 4/8] RUN go mod download
+#13 CACHED
+
+#14 [frontend 4/8] RUN npm ci
+#14 CACHED
+
+#15 [frontend 2/8] WORKDIR /src
+#15 CACHED
+
+#16 [frontend 5/8] COPY next.config.ts tsconfig.json postcss.config.mjs ./
+#16 CACHED
+
+#17 [frontend 7/8] COPY public ./public
+#17 CACHED
+
+#18 [frontend 3/8] COPY package.json package-lock.json ./
+#18 CACHED
+
+#19 [frontend 6/8] COPY src ./src
+#19 CACHED
+
+#20 [frontend 8/8] RUN npm run build
+#20 CACHED
+
+#21 [build 5/8] COPY . .
+#21 DONE 0.1s
+
+#22 [build 6/8] COPY --from=frontend /src/out ./backend/kernel/apps/gui/web
+#22 DONE 0.0s
+
+#23 [build 7/8] RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.schemaVersion=3" -o /out/clawrium-server ./backend/kernel/cmd/clawrium-server
+#23 DONE 5.9s
+
+#24 [build 8/8] RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/clawrium-admin ./backend/kernel/cmd/clawrium-admin
+#24 DONE 0.4s
+
+#25 [stage-2 2/4] RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ansible openssh-client ca-certificates curl && rm -rf /var/lib/apt/lists/*
+#25 CACHED
+
+#26 [stage-2 3/4] COPY --from=build /out/clawrium-server /usr/local/bin/clawrium-server
+#26 CACHED
+
+#27 [stage-2 4/4] COPY --from=build /out/clawrium-admin /usr/local/bin/clawrium-admin
+#27 CACHED
+
+#28 exporting to image
+#28 exporting layers done
+#28 exporting manifest sha256:f16a6ab8517b19732800d95c801ea9cc31d7b464a3acdac3736c586d7a0ef2d9 done
+#28 exporting config sha256:fda7d224aca0947351a0093aea0f8f658aef7d4d1353a6660c2345d1ecd2a7bc done
+#28 exporting attestation manifest sha256:b81cf2a6170fe1baccedc963bf6c93b009fef6485b288445db98c8b9e3f7c037 done
+#28 exporting manifest list sha256:7753fa7b89573a148c5c27fc278e2784882d7aeaedbdd79527a421a4a4e1388c done
+#28 naming to docker.io/library/clawrium1098gui1512021-server:latest done
+#28 unpacking to docker.io/library/clawrium1098gui1512021-server:latest done
+#28 DONE 0.1s
+
+#29 resolving provenance for metadata file
+#29 DONE 0.0s
+ Image clawrium1098gui1512021-server Built 
+ Volume clawrium1098gui1512021_clawrium-key Creating 
+ Network clawrium1098gui1512021_database Creating 
+ Network clawrium1098gui1512021_edge Creating 
+ Volume clawrium1098gui1512021_clawrium-db Creating 
+ Volume clawrium1098gui1512021_clawrium-key Created 
+ Volume clawrium1098gui1512021_clawrium-db Created 
+ Network clawrium1098gui1512021_database Created 
+ Container clawrium1098gui1512021-db-1 Creating 
+ Network clawrium1098gui1512021_edge Created 
+ Container clawrium1098gui1512021-db-1 Created 
+ Container clawrium1098gui1512021-server-1 Creating 
+ Container clawrium1098gui1512021-server-1 Created 
+ Container clawrium1098gui1512021-db-1 Starting 
+ Container clawrium1098gui1512021-db-1 Started 
+ Container clawrium1098gui1512021-db-1 Waiting 
+ Container clawrium1098gui1512021-db-1 Healthy 
+ Container clawrium1098gui1512021-server-1 Starting 
+ Container clawrium1098gui1512021-server-1 Started 
+ Container clawrium1098gui1512021-db-1 Waiting 
+ Container clawrium1098gui1512021-server-1 Waiting 
+ Container clawrium1098gui1512021-db-1 Healthy 
+ Container clawrium1098gui1512021-server-1 Healthy 
+ok  	github.com/ric03uec/clawrium/backend/kernel/apps/access	22.943s
+PASS: TestPostgresAccountSerialization against isolated Postgres, count=10
+ Container clawrium1098gui1512021-server-1 Stopping 
+ Container clawrium1098gui1512021-server-1 Stopped 
+ Container clawrium1098gui1512021-server-1 Removing 
+ Container clawrium1098gui1512021-server-1 Removed 
+ Container clawrium1098gui1512021-db-1 Stopping 
+ Container clawrium1098gui1512021-db-1 Stopped 
+ Container clawrium1098gui1512021-db-1 Removing 
+ Container clawrium1098gui1512021-db-1 Removed 
+ Volume clawrium1098gui1512021_clawrium-db Removing 
+ Network clawrium1098gui1512021_database Removing 
+ Volume clawrium1098gui1512021_clawrium-key Removing 
+ Network clawrium1098gui1512021_edge Removing 
+ Volume clawrium1098gui1512021_clawrium-db Removed 
+ Volume clawrium1098gui1512021_clawrium-key Removed 
+ Network clawrium1098gui1512021_database Removed 
+ Network clawrium1098gui1512021_edge Removed 
+ Volume clawrium1098gui1512021_clawrium-key Creating 
+ Network clawrium1098gui1512021_database Creating 
+ Volume clawrium1098gui1512021_clawrium-db Creating 
+ Network clawrium1098gui1512021_edge Creating 
+ Volume clawrium1098gui1512021_clawrium-key Created 
+ Volume clawrium1098gui1512021_clawrium-db Created 
+ Network clawrium1098gui1512021_database Created 
+ Container clawrium1098gui1512021-db-1 Creating 
+ Network clawrium1098gui1512021_edge Created 
+ Container clawrium1098gui1512021-db-1 Created 
+ Container clawrium1098gui1512021-server-1 Creating 
+ Container clawrium1098gui1512021-server-1 Created 
+ Container clawrium1098gui1512021-db-1 Starting 
+ Container clawrium1098gui1512021-db-1 Started 
+ Container clawrium1098gui1512021-db-1 Waiting 
+ Container clawrium1098gui1512021-db-1 Healthy 
+ Container clawrium1098gui1512021-server-1 Starting 
+ Container clawrium1098gui1512021-server-1 Started 
+ Container clawrium1098gui1512021-db-1 Waiting 
+ Container clawrium1098gui1512021-server-1 Waiting 
+ Container clawrium1098gui1512021-db-1 Healthy 
+ Container clawrium1098gui1512021-server-1 Healthy 
+PASS: Go-served sign-in/export assets, auth boundary, JSON API boundary, no Node service
+PASS: authenticated shell, four fleet placeholders, live settings health
+
+ RUN  v5.1.2 /tmp/clawrium-1098-server-gui
+
+Error: Not implemented: navigation (except hash changes)
+    at module.exports (/tmp/clawrium-1098-server-gui/node_modules/jsdom/lib/jsdom/browser/not-implemented.js:9:17)
+    at navigateFetch (/tmp/clawrium-1098-server-gui/node_modules/jsdom/lib/jsdom/living/window/navigation.js:77:3)
+    at exports.navigate (/tmp/clawrium-1098-server-gui/node_modules/jsdom/lib/jsdom/living/window/navigation.js:55:3)
+    at LocationImpl._locationObjectNavigate (/tmp/clawrium-1098-server-gui/node_modules/jsdom/lib/jsdom/living/window/Location-impl.js:30:5)
+    at LocationImpl._locationObjectSetterNavigate (/tmp/clawrium-1098-server-gui/node_modules/jsdom/lib/jsdom/living/window/Location-impl.js:24:17)
+    at set href (/tmp/clawrium-1098-server-gui/node_modules/jsdom/lib/jsdom/living/window/Location-impl.js:46:10)
+    at set href (/tmp/clawrium-1098-server-gui/node_modules/jsdom/lib/jsdom/living/generated/Location.js:125:37)
+    at submit (/tmp/clawrium-1098-server-gui/src/app/sign-in/page.tsx:21:23)
+    at process.processTicksAndRejections (node:internal/process/task_queues:104:5) undefined
+
+ Test Files  1 passed (1)
+      Tests  1 passed (1)
+   Start at  12:13:29
+   Duration  962ms (tests 58%, environment 17%, import 13%, setup 6%, transform 5%)
+
+PASS: live JSDOM SignIn and Settings handlers used fetch/cookie bridge to isolated HTTP account state
+PASS: GUI-to-clawctl and clawctl-to-GUI password interoperability; logout revokes session
+ Container clawrium1098gui1512021-server-1 Restarting 
+ Container clawrium1098gui1512021-server-1 Started 
+curl: (56) Recv failure: Connection reset by peer
+PASS: ordinary server restart retained isolated service identity and database availability
+PASS: owned containers, volumes, and networks removed by cleanup
+ Container clawrium1098gui1512021-server-1 Stopping 
+ Container clawrium1098gui1512021-server-1 Stopped 
+ Container clawrium1098gui1512021-server-1 Removing 
+ Container clawrium1098gui1512021-server-1 Removed 
+ Container clawrium1098gui1512021-db-1 Stopping 
+ Container clawrium1098gui1512021-db-1 Stopped 
+ Container clawrium1098gui1512021-db-1 Removing 
+ Container clawrium1098gui1512021-db-1 Removed 
+ Volume clawrium1098gui1512021_clawrium-key Removing 
+ Volume clawrium1098gui1512021_clawrium-db Removing 
+ Network clawrium1098gui1512021_database Removing 
+ Network clawrium1098gui1512021_edge Removing 
+ Volume clawrium1098gui1512021_clawrium-key Removed 
+ Volume clawrium1098gui1512021_clawrium-db Removed 
+ Network clawrium1098gui1512021_database Removed 
+ Network clawrium1098gui1512021_edge Removed 

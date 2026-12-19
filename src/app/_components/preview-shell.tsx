@@ -1,4 +1,7 @@
+"use client";
+
 import type { ReactNode } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   AppFooter,
   AppMain,
@@ -26,13 +29,41 @@ export function PreviewShell({
   active?: string;
   children: ReactNode;
 }) {
+  const [signingOut, setSigningOut] = useState(false);
+  const [signOutError, setSignOutError] = useState("");
+  const signingOutRef = useRef(false);
+  useEffect(() => {
+    const verifySession = () => {
+      fetch("/api/auth/session", { credentials: "same-origin", cache: "no-store" })
+        .then((response) => { if (!response.ok) window.location.replace("/sign-in"); })
+        .catch(() => window.location.replace("/sign-in"));
+    };
+    verifySession();
+    window.addEventListener("pageshow", verifySession);
+    return () => window.removeEventListener("pageshow", verifySession);
+  }, []);
+  async function signOut() {
+    if (signingOutRef.current) return;
+    signingOutRef.current = true;
+    setSigningOut(true);
+    setSignOutError("");
+    try {
+      const response = await fetch("/api/auth/logout", { method: "POST", credentials: "same-origin" });
+      if (!response.ok) throw new Error("Sign out failed.");
+      window.location.replace("/sign-in");
+    } catch {
+      setSignOutError("Unable to sign out. Please try again.");
+    } finally {
+      setSigningOut(false); signingOutRef.current = false;
+    }
+  }
   return (
     <AppShell trackingId="preview.app-shell.root">
       <AppSidebar>
         <AppSidebarHeader>
           <Brand
             title="Clawrium"
-            subtitle="GUI preview"
+            subtitle="Administration"
             trackingId="preview.brand.sidebar"
           />
         </AppSidebarHeader>
@@ -77,12 +108,20 @@ export function PreviewShell({
           >
             <a href="/settings" />
           </AppSidebarAction>
+          <AppSidebarAction
+            icon={<Icon name="arrow-right" trackingId="app.icon.logout" />}
+            label={signingOut ? "Signing out…" : "Sign out"}
+            onClick={signOut}
+            disabled={signingOut}
+            trackingId="app.sidebar.logout"
+          />
         </AppSidebarFooter>
       </AppSidebar>
       <AppMain>
         <AppTopbar title={title} subtitle={subtitle} />
         <AppPage>{children}</AppPage>
-        <AppFooter>Clawrium GUI reference preview</AppFooter>
+        {signOutError && <p role="alert">{signOutError}</p>}
+        <AppFooter>Clawrium administration</AppFooter>
       </AppMain>
     </AppShell>
   );

@@ -7,17 +7,16 @@ export default function IntegrationsPage() {
     <PlaceholderPage title="Integrations" route="/integrations">
       <PageHeader
         trackingId="preview.page-header.integrations"
-        eyebrow="Preview"
+        eyebrow="Coming soon"
         title="Integrations"
-        description="This visual surface has no fleet or account actions."
+        description="Integration management is not available yet."
       />
       <Card trackingId="preview.card.integrations">
         <Callout
           trackingId="preview.callout.integrations"
-          title="Visual reference only"
+          title="Not available yet"
         >
-          This milestone provides navigation and visual reference only; fleet
-          management is out of scope.
+          Integration management is not available yet.
         </Callout>
       </Card>
     </PlaceholderPage>

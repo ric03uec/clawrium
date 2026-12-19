@@ -2,6 +2,8 @@ package main
 
 import (
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 )
 
@@ -33,5 +35,27 @@ func TestValidateMigrationHistory(t *testing.T) {
 				t.Fatalf("current = %d, want %d", current, test.wantCurrent)
 			}
 		})
+	}
+}
+
+func TestUnavailableAccessBoundaryMatchesInitializedDocumentAndAPIContract(t *testing.T) {
+	public := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	h := unavailableAccessHandler(public)
+	for _, path := range []string{"/sign-in", "/sign-in/", "/_next/chunk.js", "/favicon.ico"} {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+		if w.Code != http.StatusNoContent {
+			t.Fatalf("public %s = %d", path, w.Code)
+		}
+	}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/hosts", nil))
+	if w.Code != http.StatusFound || w.Header().Get("Location") != "/sign-in" || w.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("document redirect = %d %q %q", w.Code, w.Header().Get("Location"), w.Header().Get("Cache-Control"))
+	}
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/auth/session", nil))
+	if w.Code != http.StatusServiceUnavailable || w.Header().Get("Content-Type") != "application/json" || w.Header().Get("Cache-Control") != "no-store" || w.Body.String() != `{"error":"authentication temporarily unavailable"}` {
+		t.Fatalf("API unavailable response = %d %q %q %q", w.Code, w.Header().Get("Content-Type"), w.Header().Get("Cache-Control"), w.Body.String())
 	}
 }
