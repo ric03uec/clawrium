@@ -441,6 +441,12 @@ func TestPostgresAccountSerialization(t *testing.T) {
 				}
 				started := make(chan struct{})
 				release := make(chan struct{})
+				released := false
+				defer func() {
+					if !released {
+						close(release)
+					}
+				}()
 				out := &blockingWriter{started: started, release: release}
 				consumeResult := make(chan error, 1)
 				go func() { consumeResult <- s.ConsumeInitialPassword(ctx, out) }()
@@ -449,6 +455,7 @@ func TestPostgresAccountSerialization(t *testing.T) {
 				go func() { operationResult <- operation.run(s) }()
 				waitForBlockedSQL(t)
 				close(release)
+				released = true
 				if err := <-consumeResult; err != nil {
 					t.Fatal(err)
 				}
