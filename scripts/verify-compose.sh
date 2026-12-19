@@ -161,6 +161,10 @@ change_file="$verify_tmp/${project}-change.json"
 reset_file="$verify_tmp/${project}-reset.txt"
 throttle_file="$verify_tmp/${project}-throttle.json"
 unreadable_log="$verify_tmp/${project}-unreadable-key.log"
+verify_port=${CLAWRIUM_VERIFY_PORT:-18098}
+case "$verify_port" in *[!0-9]*|'') echo 'CLAWRIUM_VERIFY_PORT must be numeric' >&2; exit 2;; esac
+export CLAWRIUM_PORT="$verify_port"
+base_url="http://127.0.0.1:${verify_port}"
 compose=(docker compose -p "$project")
 expected_version="26.12.1"
 expected_ansible="ansible [core 2.14.18]"
@@ -178,7 +182,7 @@ assert_healthy_response() {
 wait_for_healthy() {
   local attempt
   for attempt in $(seq 1 40); do
-    if curl -fsS http://127.0.0.1:8080/healthz > "$health_file" 2>/dev/null; then
+    if curl -fsS "$base_url/healthz" > "$health_file" 2>/dev/null; then
       assert_healthy_response
       return 0
     fi
@@ -191,7 +195,7 @@ wait_for_healthy() {
 wait_for_unhealthy_db() {
   local attempt status
   for attempt in $(seq 1 10); do
-    status=$(curl -s -o "$down_health_file" -w '%{http_code}' http://127.0.0.1:8080/healthz || true)
+    status=$(curl -s -o "$down_health_file" -w '%{http_code}' "$base_url/healthz" || true)
     if test "$status" = 503; then
       test "$(jq -r .status "$down_health_file")" = unhealthy
       test "$(jq -r .version "$down_health_file")" = "$expected_version"
@@ -243,48 +247,48 @@ if "${compose[@]}" exec -T server clawrium-admin initial-password >/dev/null 2>&
   echo 'initial password was readable more than once' >&2
   exit 1
 fi
-test "$(curl -s -o "$unauthorized_file" -w '%{http_code}' http://127.0.0.1:8080/api/protected)" = 401
+test "$(curl -s -o "$unauthorized_file" -w '%{http_code}' "$base_url/api/protected")" = 401
 test "$(jq -r .error "$unauthorized_file")" = 'authentication required'
 wrong_body='{"username":"admin","password":"wrong-password-value"}'
-test "$(curl -s -o "$wrong_file" -w '%{http_code}' -H 'Content-Type: application/json' --data "$wrong_body" http://127.0.0.1:8080/api/auth/sign-in)" = 401
+test "$(curl -s -o "$wrong_file" -w '%{http_code}' -H 'Content-Type: application/json' --data "$wrong_body" "$base_url/api/auth/sign-in")" = 401
 test "$(jq -r .error "$wrong_file")" = 'invalid username or password'
 login_body=$(jq -nc --arg password "$initial_password" '{username:"admin",password:$password}')
-test "$(curl -s -c "$cookie_one" -o "$login_file" -w '%{http_code}' -H 'Content-Type: application/json' --data "$login_body" http://127.0.0.1:8080/api/auth/sign-in)" = 200
-test "$(curl -s -c "$cookie_two" -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' --data "$login_body" http://127.0.0.1:8080/api/auth/sign-in)" = 200
+test "$(curl -s -c "$cookie_one" -o "$login_file" -w '%{http_code}' -H 'Content-Type: application/json' --data "$login_body" "$base_url/api/auth/sign-in")" = 200
+test "$(curl -s -c "$cookie_two" -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' --data "$login_body" "$base_url/api/auth/sign-in")" = 200
 next_password='another-long-local-test-password'
 change_body=$(jq -nc --arg current "$initial_password" --arg next "$next_password" '{current_password:$current,new_password:$next}')
-test "$(curl -s -b "$cookie_one" -o "$change_file" -w '%{http_code}' -H 'Content-Type: application/json' --data "$change_body" http://127.0.0.1:8080/api/auth/password)" = 200
-test "$(curl -s -b "$cookie_two" -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/api/protected)" = 401
-test "$(curl -s -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' --data "$login_body" http://127.0.0.1:8080/api/auth/sign-in)" = 401
+test "$(curl -s -b "$cookie_one" -o "$change_file" -w '%{http_code}' -H 'Content-Type: application/json' --data "$change_body" "$base_url/api/auth/password")" = 200
+test "$(curl -s -b "$cookie_two" -o /dev/null -w '%{http_code}' "$base_url/api/protected")" = 401
+test "$(curl -s -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' --data "$login_body" "$base_url/api/auth/sign-in")" = 401
 new_login_body=$(jq -nc --arg password "$next_password" '{username:"admin",password:$password}')
-test "$(curl -s -c "$cookie_three" -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' --data "$new_login_body" http://127.0.0.1:8080/api/auth/sign-in)" = 200
-test "$(curl -s -b "$cookie_one" -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:8080/api/auth/logout)" = 200
-test "$(curl -s -b "$cookie_one" -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/api/protected)" = 401
+test "$(curl -s -c "$cookie_three" -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' --data "$new_login_body" "$base_url/api/auth/sign-in")" = 200
+test "$(curl -s -b "$cookie_one" -o /dev/null -w '%{http_code}' -X POST "$base_url/api/auth/logout")" = 200
+test "$(curl -s -b "$cookie_one" -o /dev/null -w '%{http_code}' "$base_url/api/protected")" = 401
 recovery_password='recovered-admin-password-value'
 printf '%s' "$recovery_password" | "${compose[@]}" exec -T server clawrium-admin reset-password --password-stdin >"$reset_file"
-test "$(curl -s -b "$cookie_three" -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/api/protected)" = 401
-test "$(curl -s -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' --data "$new_login_body" http://127.0.0.1:8080/api/auth/sign-in)" = 401
+test "$(curl -s -b "$cookie_three" -o /dev/null -w '%{http_code}' "$base_url/api/protected")" = 401
+test "$(curl -s -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' --data "$new_login_body" "$base_url/api/auth/sign-in")" = 401
 recovery_login_body=$(jq -nc --arg password "$recovery_password" '{username:"admin",password:$password}')
-test "$(curl -s -c "$cookie_three" -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' --data "$recovery_login_body" http://127.0.0.1:8080/api/auth/sign-in)" = 200
+test "$(curl -s -c "$cookie_three" -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' --data "$recovery_login_body" "$base_url/api/auth/sign-in")" = 200
 "${compose[@]}" stop server db
 "${compose[@]}" up -d --no-deps server
 for attempt in $(seq 1 10); do
-  test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/api/protected || true)" = 503 && break
+  test "$(curl -s -o /dev/null -w '%{http_code}' "$base_url/api/protected" || true)" = 503 && break
   sleep 1
 done
-test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/api/protected || true)" = 503
+test "$(curl -s -o /dev/null -w '%{http_code}' "$base_url/api/protected" || true)" = 503
 "${compose[@]}" start db
 wait_for_healthy
 for attempt in $(seq 1 12); do
-  test "$(curl -s -c "$cookie_three" -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' --data "$recovery_login_body" http://127.0.0.1:8080/api/auth/sign-in)" = 200 && break
+  test "$(curl -s -c "$cookie_three" -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' --data "$recovery_login_body" "$base_url/api/auth/sign-in")" = 200 && break
   sleep 1
 done
-test "$(curl -s -c "$cookie_three" -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' --data "$recovery_login_body" http://127.0.0.1:8080/api/auth/sign-in)" = 200
+test "$(curl -s -c "$cookie_three" -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' --data "$recovery_login_body" "$base_url/api/auth/sign-in")" = 200
 echo 'PASS: server started without database failed closed and initialized access after recovery'
 docker exec "${project}-db-1" psql -U clawrium -d clawrium -c "UPDATE admin_sessions SET expires_at = now() - interval '1 second'" >/dev/null
-test "$(curl -s -b "$cookie_three" -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/api/protected)" = 401
-for attempt in 1 2 3 4 5; do curl -s -o /dev/null -H 'Content-Type: application/json' --data "$wrong_body" http://127.0.0.1:8080/api/auth/sign-in; done
-test "$(curl -s -o "$throttle_file" -w '%{http_code}' -H 'Content-Type: application/json' --data "$wrong_body" http://127.0.0.1:8080/api/auth/sign-in)" = 429
+test "$(curl -s -b "$cookie_three" -o /dev/null -w '%{http_code}' "$base_url/api/protected")" = 401
+for attempt in 1 2 3 4 5; do curl -s -o /dev/null -H 'Content-Type: application/json' --data "$wrong_body" "$base_url/api/auth/sign-in"; done
+test "$(curl -s -o "$throttle_file" -w '%{http_code}' -H 'Content-Type: application/json' --data "$wrong_body" "$base_url/api/auth/sign-in")" = 429
 test "$(jq -r .error "$throttle_file")" = 'too many failed sign-in attempts; try again later'
 test "$(docker exec "${project}-db-1" psql -U clawrium -d clawrium -Atc "SELECT count(*) FROM admin_account WHERE username='admin'")" = 1
 if docker exec "${project}-db-1" psql -U clawrium -d clawrium -c "INSERT INTO admin_account(id, username, password_hash) VALUES(false, 'other', 'x')" >/dev/null 2>&1; then

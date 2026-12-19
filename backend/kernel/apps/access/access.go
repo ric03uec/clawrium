@@ -445,6 +445,12 @@ func (s *Service) Handler(next http.Handler) http.Handler {
 			writeJSON(w, http.StatusOK, map[string]string{"status": "signed out"})
 			return
 		}
+		if r.URL.Path == "/api/auth/session" && r.Method == http.MethodGet {
+			// This deliberately has no identity payload: the CLI only needs an
+			// authoritative server-side answer about the opaque cookie it holds.
+			writeJSON(w, http.StatusOK, map[string]string{"status": "signed in"})
+			return
+		}
 		if r.URL.Path == "/api/auth/password" && r.Method == http.MethodPost {
 			s.changePassword(w, r, tokenCookie.Value)
 			return

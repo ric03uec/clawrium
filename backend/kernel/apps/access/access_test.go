@@ -64,6 +64,16 @@ func TestHealthIsOnlyUnauthenticatedRoute(t *testing.T) {
 	}
 }
 
+func TestSessionIntrospectionRequiresAValidSession(t *testing.T) {
+	s := New(nil, nil)
+	r := httptest.NewRequest(http.MethodGet, "/api/auth/session", nil)
+	w := httptest.NewRecorder()
+	s.Handler(http.NotFoundHandler()).ServeHTTP(w, r)
+	if w.Code != http.StatusUnauthorized {
+		t.Fatalf("got %d, want 401", w.Code)
+	}
+}
+
 func TestFiveFailuresTemporarilyBlockAnAddress(t *testing.T) {
 	now := time.Now()
 	s := New(nil, nil)

@@ -1,0 +1,41 @@
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestSaveIsPrivateAndRoundTrips(t *testing.T) {
+	t.Setenv("CLAWRIUM_CONFIG_DIR", t.TempDir()+"/clawrium")
+	want := State{Server: "http://127.0.0.1:8080", Token: "opaque-session"}
+	if err := Save(want); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != want {
+		t.Fatalf("got %#v, want %#v", got, want)
+	}
+	info, err := os.Stat(filepath.Join(os.Getenv("CLAWRIUM_CONFIG_DIR"), "clawctl.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o600 {
+		t.Fatalf("config mode = %o, want 600", info.Mode().Perm())
+	}
+}
+
+func TestLoadRejectsUnsafeConfig(t *testing.T) {
+	d := t.TempDir()
+	t.Setenv("CLAWRIUM_CONFIG_DIR", d)
+	p := filepath.Join(d, "clawctl.json")
+	if err := os.WriteFile(p, []byte(`{"server":"http://example.test"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(); err == nil {
+		t.Fatal("unsafe config was accepted")
+	}
+}
