@@ -1,0 +1,12 @@
+Clawrium #1096 Compose collision refusal proof (redacted)
+
+Tested commit: 604c830965aa29d79cc41f2053adfa9c6ffd4f8a
+Setup: a task-owned trusted Debian sentinel container was deliberately pre-created with the target Compose project label.
+
+refusing pre-existing Compose project clawrium1096-collision-proof-604c8309
+refusing teardown without ownership sentinel for clawrium1096-collision-proof-604c8309
+collision_preflight_exit=1
+sentinel_preserved=yes
+sentinel_removed_after_proof=yes
+
+The expected nonzero verifier exit proves refusal before mutation. The pre-existing sentinel was checked present before exact task-owned cleanup.

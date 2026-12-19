@@ -1,12 +1,13 @@
 Clawrium #1096 final host-side gates (redacted)
 
-Tested commit: 6fbd74065bf155341f0ed4750b2b1d0750a5f835
+Tested commit: 604c830965aa29d79cc41f2053adfa9c6ffd4f8a
+Environment: Go 1.26.3 linux/amd64; rootless Docker client/server 29.10.2; overlayfs data root /home/devashish/c1096r/data.
 Commands: git diff --check; go test ./...; go vet ./...; go build ./backend/kernel/cmd/clawrium-server; go build ./backend/kernel/cmd/clawrium-admin; docker compose config >/dev/null
 
-ok   github.com/ric03uec/clawrium/backend/kernel/apps/access (cached)
-ok   github.com/ric03uec/clawrium/backend/kernel/apps/health (cached)
-?    github.com/ric03uec/clawrium/backend/kernel/cmd/clawrium-admin [no test files]
-ok   github.com/ric03uec/clawrium/backend/kernel/cmd/clawrium-server (cached)
-ok   github.com/ric03uec/clawrium/backend/kernel/system/crypto (cached)
+ok github.com/ric03uec/clawrium/backend/kernel/apps/access
+ok github.com/ric03uec/clawrium/backend/kernel/apps/health
+ok github.com/ric03uec/clawrium/backend/kernel/cmd/clawrium-server
+ok github.com/ric03uec/clawrium/backend/kernel/system/crypto
+?  github.com/ric03uec/clawrium/backend/kernel/cmd/clawrium-admin [no test files]
 
-final-gates exit=0
+gates exit=0

@@ -1,36 +1,19 @@
 Clawrium #1096 final isolated acceptance record (redacted and de-noised)
 
 Command: CLAWRIUM_VERIFY_TMPDIR=/home/devashish/c1096r/tmp ./scripts/verify-compose.sh
-Tested commit: 6fbd74065bf155341f0ed4750b2b1d0750a5f835
-Started: 2026-12-19T02:45:53Z
-Runtime: rootless Docker 29.10.2; Docker Compose v5.8.1; Linux 7.0.0-48-generic x86_64
-Isolation: private Unix socket under /home/devashish/c1096r/runtime; all Docker data and acceptance temporary files under /home/devashish/c1096r.
+Tested commit: 604c830965aa29d79cc41f2053adfa9c6ffd4f8a
+Runtime: rootless Docker 29.10.2, Docker Compose v5.8.1, Go 1.26.3, Linux x86_64
+Isolation: private Unix socket, data root, and temporary files under /home/devashish/c1096r.
 
-PASS: distinct schema-v1 image bootstrapped schema 1
-PASS: distinct schema-v3 image upgraded existing data from schema 1 and bootstrapped immutable admin
-PASS: schema-v1 image refused newer schema-v3 database
-PASS: loopback exposure and private database network
-PASS: server started without database failed closed and initialized access after recovery
-PASS: auth bootstrap, one-time delivery, sign-in, revocation, expiry, throttling, immutable account, and local recovery
-=== RUN   TestPostgresAccountSerialization
-=== RUN   TestPostgresAccountSerialization/old_password_sign-in_cannot_survive_a_queued_password_change
-=== RUN   TestPostgresAccountSerialization/old_password_sign-in_cannot_survive_a_queued_reset
-=== RUN   TestPostgresAccountSerialization/parallel_password_updates_serialize_and_revalidate
-=== RUN   TestPostgresAccountSerialization/current_session_survives_and_other_sessions_are_revoked
-=== RUN   TestPostgresAccountSerialization/revoked_in-flight_session_cannot_mutate_after_waiting_for_account_lock
-=== RUN   TestPostgresAccountSerialization/password_change_and_reset_remove_an_unread_bootstrap_delivery
---- PASS: TestPostgresAccountSerialization (1.53s)
-PASS: mandatory real-Postgres access serialization integration suite
-PASS: server restart retained database data
-PASS: ordinary compose down/up retained seeded database data and initialized key
-PASS: unreadable regular initialized key refused without modification
-PASS: database outage reported unhealthy and recovered
-PASS: missing initialized key refused
-PASS: non-regular initialized key refused
-PASS: malformed initialized key refused without replacement
-compose acceptance checks passed
+PASS: schema-v1 bootstrap; schema-v3 upgrade preservation; downgrade refusal
+PASS: loopback server exposure and private database network
+PASS: generated one-time delivery, correct/wrong sign-in, password change/reset revocation, expiry, throttling, immutable account, local recovery
+PASS: database-unavailable fail-closed startup and deferred initialization
+PASS: mandatory TestPostgresAccountSerialization (11 listed subtests, 2.00s): old-password change/reset; parallel update revalidation; current/other session handling; revoked in-flight mutation; bootstrap interruption/ambiguous outcome; output failure/single consumer; paused-consumer change/reset; unread-delivery invalidation
+PASS: restart/data persistence; initialized-key unreadable/missing/non-regular/malformed refusal; database-outage recovery
+PASS: cleanup check: matching containers=0, volumes=0, networks=0, all task containers=0, all task volumes=0
 
 verify-compose exit=0
-cleanup: containers_remaining=0; volumes_remaining=0; daemon_stopped=yes; cleanup_exit=0
+private rootless daemon stopped=yes
 
-This artifact deliberately excludes Docker layer-progress noise and secrets. The complete command output was redacted before this durable record was prepared; no passwords, request credentials, cookies, DSNs, or installation-key bytes are represented here.
+The complete command output was redacted before this durable summary. No passwords, request credentials, cookies, DSNs, or installation-key bytes are represented here.

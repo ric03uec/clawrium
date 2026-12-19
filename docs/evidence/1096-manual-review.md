@@ -1,126 +1,42 @@
 # Issue #1096 validation ledger
 
-Reviewed against `7ebdd7f6560c73e346d9a5d657e577f534a3e245..6fbd74065bf155341f0ed4750b2b1d0750a5f835`
-before the final independent ATX request. This is a source-and-runtime validation
-ledger, not an ATX rating or a replacement for the later operator hand check.
+Current implementation range: `7ebdd7f6560c73e346d9a5d657e577f534a3e245..604c830965aa29d79cc41f2053adfa9c6ffd4f8a`.
+This is source inspection plus separately executed local evidence; it is not an ATX rating, an assertion that ATX executed Docker, or a replacement for the later operator hand check.
 
 ## Acceptance matrix
 
-| # | Criterion | Source inspection | Passing runtime evidence |
+| # | Criterion | Source inspection | Passing local runtime evidence |
 |---|---|---|---|
-| 1 | First start creates the fixed admin and delivers a supplied or encrypted generated password once | `access.Bootstrap`, `writeInitialPassword`, `ConsumeInitialPassword` | `verify-compose.sh`: `auth bootstrap, one-time delivery...`; `TestConsumeInitialPasswordIsOneTimeAndPrivate` |
-| 2 | Health and sign-in are the only unauthenticated routes | `Service.Handler` | `TestHealthIsOnlyUnauthenticatedRoute`; Compose unauthenticated protected request returned 401 |
-| 3 | Correct admin sign-in works and wrong password has a clear failure | `Authenticate`, `signIn` | Compose correct/wrong sign-in checks; real-Postgres queued change and queued reset sign-in cases |
-| 4 | Password change immediately rejects the old password and ends other sessions | `ChangePassword` locks account then deletes other session rows | Compose multi-session revocation checks; real-Postgres `current_session_survives_and_other_sessions_are_revoked` and `old_password_sign-in_cannot_survive_a_queued_password_change` |
-| 5 | No account create/rename/remove interface exists; database permits only admin | migration constraints and no account-management route/command | Compose attempted second-account insert failed |
+| 1 | First start creates the fixed admin and delivers a supplied or encrypted generated password once | `Bootstrap` creates the account and `admin_initial_delivery` in one PostgreSQL transaction; `ConsumeInitialPassword` is local-command-only | Compose generated delivery, correct/wrong login, and one-time read checks; real-Postgres `bootstrap_delivery_is_transactional_across_interrupted_and_ambiguous_outcomes` |
+| 2 | Health and sign-in are the only unauthenticated routes | `Service.Handler` | `TestHealthIsOnlyUnauthenticatedRoute`; Compose protected request returned 401 |
+| 3 | Correct sign-in works and wrong password has a clear failure | `Authenticate`, `signIn` | Compose correct/wrong sign-in checks; queued old-password change/reset cases |
+| 4 | Password change rejects old password and ends other sessions | `ChangePassword` locks account, revalidates, and deletes other sessions | Compose multi-session checks; real-Postgres old-password, parallel-update, and current-vs-other-session cases |
+| 5 | No account create/rename/remove interface exists; database permits only admin | migration account constraints; no management route/command | Compose attempted second-account insert failed |
 | 6 | Logout revokes; sessions expire after documented 12 hours | `revoke`, `SessionLifetime`, README | Compose logout and forced-expiry checks |
-| 7 | Passwords are never stored or logged as plaintext | bcrypt hash, AES-GCM delivery file, no password logging paths | `TestConsumeInitialPasswordIsOneTimeAndPrivate`; Compose run completed without credential output |
+| 7 | Passwords are never stored or logged as plaintext | bcrypt account hash and AES-GCM ciphertext delivery record; no credential logging | `TestEncryptInitialPasswordDoesNotPersistPlaintext`; Compose log redaction and generated delivery checks |
 | 8 | Failed sign-ins are per-address rate limited | `failed`, `blocked`, `clientIP` | `TestFiveFailuresTemporarilyBlockAnAddress`; Compose returned 429 after five failures |
-| 9 | Machine-local documented reset revokes sessions | `clawrium-admin reset-password --password-stdin`, README | Compose local recovery and revoked-session check; real-Postgres queued-reset sign-in case |
+| 9 | Machine-local reset revokes sessions | `clawrium-admin reset-password --password-stdin`, README | Compose reset/revoked-session check; queued-reset real-Postgres case |
 
-## Coordinator regression matrix
+## Regression and blocker reconciliation
 
-| Concern | Evidence |
+| Concern | Actual proof |
 |---|---|
-| Old-password sign-in racing a password change cannot leave a surviving session | Real PostgreSQL row-lock queue test `TestPostgresAccountSerialization/old_password_sign-in_cannot_survive_a_queued_password_change` passed. It waits for `pg_stat_activity` lock state before release; it is not a sleeps-only race. |
-| Old-password sign-in racing a reset cannot leave a surviving session | Real PostgreSQL row-lock queue test `TestPostgresAccountSerialization/old_password_sign-in_cannot_survive_a_queued_reset` passed and asserts the resulting session count is zero. |
-| Parallel password updates serialize and revalidate current credentials | Real PostgreSQL test `parallel_password_updates_serialize_and_revalidate` passed. The second call uses the retained caller session but must re-read the updated row and fails stale-current-password validation. |
-| An already revoked request cannot change a password after an account-lock wait | Real PostgreSQL test `revoked_in-flight_session_cannot_mutate_after_waiting_for_account_lock` passed. It revokes the token while the operation is visibly waiting on the same `FOR UPDATE` row lock. |
-| Pending bootstrap delivery is invalidated on change and reset | Real PostgreSQL test `password_change_and_reset_remove_an_unread_bootstrap_delivery` passed. |
-| One-time delivery remains recoverable on output and decryption errors | `TestInitialPasswordOutputFailureDoesNotConsumeDelivery` and `TestInitialPasswordDecryptFailureDoesNotConsumeDelivery` passed. |
-| One-time delivery has a single atomic claimant | `TestInitialPasswordIsClaimedByOnlyOneConsumer` passed; the implementation claims with rename before decrypt/output. |
+| Old password cannot create a surviving session across change/reset | The first two real-Postgres subtests wait on observed PostgreSQL account-row lock state, then assert rejected sign-in/no surviving session; these are not sleeps-only races. |
+| Parallel updates and a revoked in-flight session revalidate | `parallel_password_updates_serialize_and_revalidate` and `revoked_in-flight_session_cannot_mutate_after_waiting_for_account_lock` passed against Compose PostgreSQL. |
+| B1: bootstrap crash/ambiguous commit | Account and encrypted delivery state are inserted in the same transaction. The fault-injection test proves rollback before commit leaves neither row and an after-commit ambiguous return can be retried without losing the one delivery. |
+| B2: claimed delivery versus change/reset | `ConsumeInitialPassword` holds the account row lock through writer completion and delete; change/reset takes that same lock and clears the delivery. The paused-writer change/reset cases prove ordering: reveal finishes before mutation returns, then no unread delivery remains. |
+| B3: Compose project collision/teardown | A 128-bit random run ID, label preflight, and mode-0600 run sentinel gate teardown. The collision proof deliberately precreated a labelled task sentinel: verifier exited 1 before mutation, preserved it, then the harness removed its exact sentinel. |
 
-## Live validation record
+## Executed evidence
 
-The current-source runtime evidence is committed in
-`docs/evidence/1096-compose-final.log` and `docs/evidence/1096-final-gates.log`.
-It was executed at `6fbd74065bf155341f0ed4750b2b1d0750a5f835` (the code commit
-immediately before the documentation/evidence commit). The rootless isolated
-Compose run exited 0, ran all six named `TestPostgresAccountSerialization`
-subtests through its private database network, and reported zero matching
-containers, zero matching volumes, and a stopped private daemon. The host-side
-diff check, full Go tests, vet, both builds, and Compose config exited 0.
+`docs/evidence/1096-compose-final.log`, `1096-final-gates.log`, and `1096-collision-proof.log` are sanitized records of commands executed at `604c830965aa29d79cc41f2053adfa9c6ffd4f8a`. The Compose run exited 0, the host gates exited 0, and the collision refusal deliberately exited 1 while preserving the pre-existing sentinel. The runtime used only rootless Docker data/socket/temp paths under `/home/devashish/c1096r`; it did not use the full shared Docker daemon.
 
-`docs/evidence/1096-readiness-rerun.log` remains retained evidence of the
-earlier shared-daemon capacity failure; it is not presented as successful
-current-source proof. The final rootless run used task-owned data and temporary
-paths under `/home/devashish/c1096r`, not the shared Docker daemon.
+The acceptance run exercised all eleven listed real-Postgres subtests, including the six pre-existing serialization cases plus bootstrap transaction, output failure/single claimant, paused consumer change/reset, and unread-delivery invalidation. It also passed migration, private-network, auth, key, database-outage, and cleanup checks. After completion: matching containers=0, volumes=0, networks=0, all `clawrium1096-*` task containers=0, all task volumes=0, and the private rootless socket/process were absent after graceful shutdown.
 
-The Compose test is live evidence for the stack surface; the row-lock tests
-are live evidence for transactional ordering. Source inspection above records
-which code provides each property rather than treating either script as proof
-by itself.
+The integration runner stops its own disposable Compose server before its destructive suite and uses only that random project's private `database` network and `clawrium` database. It does not attach to or mutate an owner stack. No passwords, request bodies, cookies, DSNs, or key material occur in the committed evidence.
 
-### Exact implementation provenance
+## Review history and next review scope
 
-The successful rootless runtime gate tested
-`6fbd74065bf155341f0ed4750b2b1d0750a5f835`. The subsequent evidence commit
-`e9b3202bd681ac2f083a0a6bf1b7ede48ca2dd49` changes only the three files in
-`docs/evidence/` listed by `git diff --name-status 6fbd740..e9b3202`; the
-non-evidence diff exits 0. The implementation-tree identities are equal at
-both commits: `backend` is `e3a9a081c22b8bb54ac14eb29b9da61a20c7a7a7`,
-`scripts` is `8901dde9626e1f97f7f3ba9f3f6888ea3860c205`, and `compose.yaml`
-is `5fb38227de7b3bb2f85ec2d8556611d0a490381a`. Thus the local runtime record
-is evidence for the exact source/build/test tree reviewed at `e9b3202`; it is
-not represented as an independent ATX execution.
+Retained completed ATX results are: `6b740aed-0476-49f8-b529-b47925444c9b` rendered 2/5/wrapper 2.5/5; `d4d8fd07-da47-471a-8115-e146f6a30308` rendered 2/5/wrapper 3/5; `b6b9819d-4ddb-4b3a-b918-20aa9ea8c6c8` rendered 2/5/wrapper 2.5/5 with no blockers; `74e7018d-b35a-4775-9349-fdbca4644b55` rendered 3/5/wrapper 3/5 with no blockers; and `1c62ba5a-46b9-48d3-b198-a49f34bc356c` rendered 2/5/wrapper 2.5/5 with B1/B2/B3 above. None is relabeled as final or passing.
 
-The integration runner stops its own disposable Compose server before the
-destructive suite. The suite connects only to that random project's private
-`database` network and `clawrium` database, then the script removes that
-project's containers, networks, and volumes. It does not connect to a running
-owner stack or persist mutations outside its task-owned project. A separate
-database and least-privilege role could further narrow a test-isolation
-boundary, but there is no concrete shared-production-data safety issue in the
-executed runner.
-
-The bootstrap bcrypt recommendation is partly already covered: the real
-PostgreSQL `newService` helper selects `admin_account.password_hash` after
-`Bootstrap` and checks `bcrypt.CompareHashAndPassword`; its subtests
-authenticate the persisted original password, while the Compose acceptance
-uses the generated delivery for correct and wrong sign-in and the unit suite
-covers one-time delivery, decrypt/output recovery, and atomic claiming. What
-is not present is one single database-backed test that asserts every one of
-those bootstrap/delivery properties as one combined invariant.
-
-## Review reconciliation and scope
-
-The retained ATX revision `6b740aed-0476-49f8-b529-b47925444c9b` is completed
-(rendered 2/5, wrapper 2.5/5). Its sign-in-race observation predates the
-committed `Authenticate` account-row `FOR UPDATE` behavior and is now directly
-reconciled by the deterministic real-Postgres queue test above, rather than by
-an assertion alone. Its two delivery-ordering warnings are addressed by
-`4c147995` (restore delivery after failed decrypt/output) and `5b3f92d6`
-(atomic rename claim); the new output-error test closes the previously missing
-runtime evidence.
-
-ITX remains prohibited by the owner, but that prohibition does not prohibit
-ATX. Review-enabled configuration is absent. ATX revision
-`d4d8fd07-da47-471a-8115-e146f6a30308` independently reviewed the earlier
-committed range through `7854981c`, rendered 2/5 (wrapper 3/5), and correctly
-blocked release because the PostgreSQL test could skip and was not wired into
-the required Compose gate. The follow-up commit makes that test mandatory in
-`verify-compose.sh`, using the isolated private database network and an offline
-read-only Go module cache. A final sequential ATX review is required for the
-follow-up range; no final rating is claimed until it completes.
-
-ATX follow-up `b6b9819d-4ddb-4b3a-b918-20aa9ea8c6c8` completed against
-`7ebdd7f..f083bee9`, rendered 2/5 (wrapper 2.5/5), and reported no blocking
-issues. Its retained warnings identified shared live-server database state and
-DSN-in-container metadata; `7045e9c5` stops the server during the destructive
-suite and mounts the DSN as a mode-0600 temporary secret file instead. No new
-ATX rating is claimed for that last narrow remediation; the completed review
-handle and its attribution are retained above. A single full-range ATX request
-for the exact settled source and committed artifacts remains required; its
-result must be recorded without inventing a rating. The owner/operator hand
-check remains a later, separate action.
-
-ATX revision `74e7018d-b35a-4775-9349-fdbca4644b55` completed on 2026-12-19
-against `7ebdd7f..e9b3202`, rendered 3/5 (wrapper 3/5), with no blockers and
-one warning (W1) about the evidence commit hash. The provenance proof above
-addresses that evidence-only distinction without claiming an independent ATX
-runtime execution. Its recommendations about a dedicated test database and a
-combined bootstrap invariant are retained as recommendations, not relabeled
-as supported blockers. The applicable final threshold is greater than 3/5 and
-no blockers, so this 3/5 result is not a passing final result. One sequential
-reevaluation of the exact settled range is requested to assess the documented
-equivalence and source correctness; its rating must be recorded verbatim.
+The next review must inspect the exact full range through the final evidence commit, current `git show` source, these artifacts, and the B1/B2/B3 fixes. It must distinguish committed local execution evidence from independent ATX execution and record its own result verbatim. The applicable final threshold remains greater than 3/5 with no blockers.
