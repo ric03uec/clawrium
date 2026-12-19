@@ -1,9 +1,9 @@
-import { FlatCompat } from "@eslint/eslintrc";
-
-const compat = new FlatCompat({ baseDirectory: import.meta.dirname });
+import nextVitals from "eslint-config-next/core-web-vitals";
+import nextTypescript from "eslint-config-next/typescript";
 
 export default [
-  ...compat.extends("next/core-web-vitals", "next/typescript"),
+  ...nextVitals,
+  ...nextTypescript,
   { ignores: [".next/**", "node_modules/**", "src/design-system/**", "src/lib/utils.ts"] },
   { files: ["scripts/**"], rules: { "@typescript-eslint/no-unused-expressions": "off" } },
   { files: ["**/*.d.ts"], rules: { "@typescript-eslint/no-unused-vars": "off" } },
