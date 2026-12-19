@@ -114,6 +114,21 @@ test "$(curl -s -b "$cookie_three" -o /dev/null -w '%{http_code}' http://127.0.0
 test "$(curl -s -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' --data "$new_login_body" http://127.0.0.1:8080/api/auth/sign-in)" = 401
 recovery_login_body=$(jq -nc --arg password "$recovery_password" '{username:"admin",password:$password}')
 test "$(curl -s -c "$cookie_three" -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' --data "$recovery_login_body" http://127.0.0.1:8080/api/auth/sign-in)" = 200
+"${compose[@]}" stop server db
+"${compose[@]}" up -d --no-deps server
+for attempt in $(seq 1 10); do
+  test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/api/protected || true)" = 503 && break
+  sleep 1
+done
+test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/api/protected || true)" = 503
+"${compose[@]}" start db
+wait_for_healthy
+for attempt in $(seq 1 12); do
+  test "$(curl -s -c "$cookie_three" -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' --data "$recovery_login_body" http://127.0.0.1:8080/api/auth/sign-in)" = 200 && break
+  sleep 1
+done
+test "$(curl -s -c "$cookie_three" -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' --data "$recovery_login_body" http://127.0.0.1:8080/api/auth/sign-in)" = 200
+echo 'PASS: server started without database failed closed and initialized access after recovery'
 docker exec "${project}-db-1" psql -U clawrium -d clawrium -c "UPDATE admin_sessions SET expires_at = now() - interval '1 second'" >/dev/null
 test "$(curl -s -b "$cookie_three" -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/api/protected)" = 401
 for attempt in 1 2 3 4 5; do curl -s -o /dev/null -H 'Content-Type: application/json' --data "$wrong_body" http://127.0.0.1:8080/api/auth/sign-in; done

@@ -31,6 +31,9 @@ const (
 )
 
 var ErrInvalidCredentials = errors.New("invalid username or password")
+var ErrInvalidSession = errors.New("invalid session")
+var ErrPasswordTooShort = errors.New("password must be at least 12 characters")
+var ErrPasswordTooLong = errors.New("password is too long")
 
 type Service struct {
 	DB                  *pgxpool.Pool
@@ -77,10 +80,10 @@ CREATE INDEX IF NOT EXISTS admin_sessions_expires_at_idx ON admin_sessions(expir
 
 func validPassword(password string) error {
 	if len(password) < 12 {
-		return errors.New("password must be at least 12 characters")
+		return ErrPasswordTooShort
 	}
 	if len(password) > 72 {
-		return errors.New("password is too long")
+		return ErrPasswordTooLong
 	}
 	return nil
 }
@@ -289,6 +292,13 @@ func (s *Service) ChangePassword(ctx context.Context, token, current, next strin
 	if err := tx.QueryRow(ctx, "SELECT password_hash FROM admin_account WHERE id=true FOR UPDATE").Scan(&hash); err != nil {
 		return err
 	}
+	var active bool
+	if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM admin_sessions WHERE token_hash=$1 AND expires_at > $2)", tokenHash(token), s.Now()).Scan(&active); err != nil {
+		return err
+	}
+	if !active {
+		return ErrInvalidSession
+	}
 	if bcrypt.CompareHashAndPassword([]byte(hash), []byte(current)) != nil {
 		return ErrInvalidCredentials
 	}
@@ -448,7 +458,7 @@ func (s *Service) changePassword(w http.ResponseWriter, r *http.Request, token s
 	if err := s.ChangePassword(r.Context(), token, request.CurrentPassword, request.NewPassword); err != nil {
 		if errors.Is(err, ErrInvalidCredentials) {
 			writeJSON(w, 401, map[string]string{"error": "current password is incorrect"})
-		} else if strings.Contains(err.Error(), "password") {
+		} else if errors.Is(err, ErrPasswordTooShort) || errors.Is(err, ErrPasswordTooLong) {
 			writeJSON(w, 400, map[string]string{"error": err.Error()})
 		} else {
 			writeJSON(w, 503, map[string]string{"error": "password change is temporarily unavailable"})
