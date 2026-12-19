@@ -1,14 +1,16 @@
 FROM golang:1.26-bookworm AS build
-ARG KERNEL_SCHEMA_VERSION=2
+ARG KERNEL_SCHEMA_VERSION=3
 WORKDIR /src
 COPY go.mod go.sum* ./
 RUN go mod download
 COPY . .
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.schemaVersion=${KERNEL_SCHEMA_VERSION}" -o /out/clawrium-server ./backend/kernel/cmd/clawrium-server
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/clawrium-admin ./backend/kernel/cmd/clawrium-admin
 
 FROM debian:bookworm-slim
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ansible openssh-client ca-certificates curl && rm -rf /var/lib/apt/lists/*
 COPY --from=build /out/clawrium-server /usr/local/bin/clawrium-server
+COPY --from=build /out/clawrium-admin /usr/local/bin/clawrium-admin
 ENV CLAWRIUM_KEY_PATH=/var/lib/clawrium/key/encryption.key
 EXPOSE 8080
 ENTRYPOINT ["/usr/local/bin/clawrium-server"]

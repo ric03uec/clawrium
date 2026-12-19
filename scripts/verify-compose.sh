@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-project="clawrium1095$RANDOM"
-cleanup() { docker compose -p "$project" down -v --remove-orphans >/dev/null 2>&1 || true; }
+project="clawrium1096$RANDOM"
+cookie_one=$(mktemp)
+cookie_two=$(mktemp)
+cookie_three=$(mktemp)
+cleanup() { docker compose -p "$project" down -v --remove-orphans >/dev/null 2>&1 || true; rm -f "$cookie_one" "$cookie_two" "$cookie_three"; }
 trap cleanup EXIT
 compose=(docker compose -p "$project")
 health_file="/tmp/${project}-health.json"
@@ -56,25 +59,69 @@ test "$(docker exec "${project}-db-1" psql -U clawrium -d clawrium -Atc 'SELECT 
 echo 'PASS: distinct schema-v1 image bootstrapped schema 1'
 docker exec "${project}-db-1" psql -U clawrium -d clawrium -c "INSERT INTO kernel_metadata(key, value) VALUES ('upgrade_probe', 'preserve-me')"
 before_upgrade=$(docker exec "${project}-db-1" psql -U clawrium -d clawrium -Atc "SELECT value FROM kernel_metadata WHERE key='installation_id'")
-KERNEL_SCHEMA_VERSION=2 "${compose[@]}" up --build -d --force-recreate server
+KERNEL_SCHEMA_VERSION=3 "${compose[@]}" up --build -d --force-recreate server
 wait_for_healthy
-test "$(docker exec "${project}-db-1" psql -U clawrium -d clawrium -Atc 'SELECT max(version) FROM schema_migrations')" = 2
+test "$(docker exec "${project}-db-1" psql -U clawrium -d clawrium -Atc 'SELECT max(version) FROM schema_migrations')" = 3
 test "$before_upgrade" = "$(docker exec "${project}-db-1" psql -U clawrium -d clawrium -Atc "SELECT value FROM kernel_metadata WHERE key='installation_id'")"
 test "$(docker exec "${project}-db-1" psql -U clawrium -d clawrium -Atc "SELECT value || ':' || kind FROM kernel_metadata WHERE key='upgrade_probe'")" = 'preserve-me:system'
 test "$(docker exec "${project}-db-1" psql -U clawrium -d clawrium -Atc "SELECT to_regclass('kernel_metadata_kind_idx')")" = kernel_metadata_kind_idx
-echo 'PASS: distinct schema-v2 image upgraded existing data from schema 1 to 2'
+test "$(docker exec "${project}-db-1" psql -U clawrium -d clawrium -Atc "SELECT username FROM admin_account")" = admin
+echo 'PASS: distinct schema-v3 image upgraded existing data from schema 1 and bootstrapped immutable admin'
 KERNEL_SCHEMA_VERSION=1 "${compose[@]}" up --build -d --force-recreate server
-sleep 2
+for attempt in $(seq 1 10); do
+  test -z "$("${compose[@]}" ps --status running -q server)" && break
+  sleep 1
+done
 test -z "$("${compose[@]}" ps --status running -q server)"
 "${compose[@]}" logs server | grep -q 'database schema 2 is newer than server schema 1'
-echo 'PASS: schema-v1 image refused newer schema-v2 database'
-KERNEL_SCHEMA_VERSION=2 "${compose[@]}" up --build -d --force-recreate server
+echo 'PASS: schema-v1 image refused newer schema-v3 database'
+KERNEL_SCHEMA_VERSION=3 "${compose[@]}" up --build -d --force-recreate server
 wait_for_healthy
 docker port "${project}-db-1" 5432 && exit 1 || true
 test "$(docker inspect -f '{{range .NetworkSettings.Ports}}{{range .}}{{.HostIp}}{{end}}{{end}}' "${project}-server-1")" = 127.0.0.1
 test "$(docker network inspect "${project}_edge" -f '{{len .Containers}}')" = 1
 test "$(docker network inspect "${project}_database" -f '{{len .Containers}}')" = 2
 echo 'PASS: loopback exposure and private database network'
+initial_password=$("${compose[@]}" exec -T server clawrium-admin initial-password)
+test -n "$initial_password"
+if "${compose[@]}" exec -T server clawrium-admin initial-password >/dev/null 2>&1; then
+  echo 'initial password was readable more than once' >&2
+  exit 1
+fi
+test "$(curl -s -o /tmp/${project}-unauthorized.json -w '%{http_code}' http://127.0.0.1:8080/api/protected)" = 401
+test "$(jq -r .error /tmp/${project}-unauthorized.json)" = 'authentication required'
+wrong_body='{"username":"admin","password":"wrong-password-value"}'
+test "$(curl -s -o /tmp/${project}-wrong.json -w '%{http_code}' -H 'Content-Type: application/json' --data "$wrong_body" http://127.0.0.1:8080/api/auth/sign-in)" = 401
+test "$(jq -r .error /tmp/${project}-wrong.json)" = 'invalid username or password'
+login_body=$(jq -nc --arg password "$initial_password" '{username:"admin",password:$password}')
+test "$(curl -s -c "$cookie_one" -o /tmp/${project}-login.json -w '%{http_code}' -H 'Content-Type: application/json' --data "$login_body" http://127.0.0.1:8080/api/auth/sign-in)" = 200
+test "$(curl -s -c "$cookie_two" -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' --data "$login_body" http://127.0.0.1:8080/api/auth/sign-in)" = 200
+next_password='another-long-local-test-password'
+change_body=$(jq -nc --arg current "$initial_password" --arg next "$next_password" '{current_password:$current,new_password:$next}')
+test "$(curl -s -b "$cookie_one" -o /tmp/${project}-change.json -w '%{http_code}' -H 'Content-Type: application/json' --data "$change_body" http://127.0.0.1:8080/api/auth/password)" = 200
+test "$(curl -s -b "$cookie_two" -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/api/protected)" = 401
+test "$(curl -s -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' --data "$login_body" http://127.0.0.1:8080/api/auth/sign-in)" = 401
+new_login_body=$(jq -nc --arg password "$next_password" '{username:"admin",password:$password}')
+test "$(curl -s -c "$cookie_three" -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' --data "$new_login_body" http://127.0.0.1:8080/api/auth/sign-in)" = 200
+test "$(curl -s -b "$cookie_one" -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:8080/api/auth/logout)" = 200
+test "$(curl -s -b "$cookie_one" -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/api/protected)" = 401
+recovery_password='recovered-admin-password-value'
+printf '%s' "$recovery_password" | "${compose[@]}" exec -T server clawrium-admin reset-password --password-stdin >/tmp/${project}-reset.txt
+test "$(curl -s -b "$cookie_three" -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/api/protected)" = 401
+test "$(curl -s -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' --data "$new_login_body" http://127.0.0.1:8080/api/auth/sign-in)" = 401
+recovery_login_body=$(jq -nc --arg password "$recovery_password" '{username:"admin",password:$password}')
+test "$(curl -s -c "$cookie_three" -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' --data "$recovery_login_body" http://127.0.0.1:8080/api/auth/sign-in)" = 200
+docker exec "${project}-db-1" psql -U clawrium -d clawrium -c "UPDATE admin_sessions SET expires_at = now() - interval '1 second'" >/dev/null
+test "$(curl -s -b "$cookie_three" -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/api/protected)" = 401
+for attempt in 1 2 3 4 5; do curl -s -o /dev/null -H 'Content-Type: application/json' --data "$wrong_body" http://127.0.0.1:8080/api/auth/sign-in; done
+test "$(curl -s -o /tmp/${project}-throttle.json -w '%{http_code}' -H 'Content-Type: application/json' --data "$wrong_body" http://127.0.0.1:8080/api/auth/sign-in)" = 429
+test "$(jq -r .error /tmp/${project}-throttle.json)" = 'too many failed sign-in attempts; try again later'
+test "$(docker exec "${project}-db-1" psql -U clawrium -d clawrium -Atc "SELECT count(*) FROM admin_account WHERE username='admin'")" = 1
+if docker exec "${project}-db-1" psql -U clawrium -d clawrium -c "INSERT INTO admin_account(id, username, password_hash) VALUES(false, 'other', 'x')" >/dev/null 2>&1; then
+  echo 'database allowed a second account' >&2
+  exit 1
+fi
+echo 'PASS: auth bootstrap, one-time delivery, sign-in, revocation, expiry, throttling, immutable account, and local recovery'
 before=$(docker exec "${project}-db-1" psql -U clawrium -d clawrium -Atc "SELECT value FROM kernel_metadata WHERE key='installation_id'")
 "${compose[@]}" restart server
 sleep 3
@@ -84,7 +131,7 @@ echo 'PASS: server restart retained database data'
 key_before_down=$(docker run --rm -v "${project}_clawrium-key:/key" --entrypoint /bin/sh "${project}-server" -c 'sha256sum /key/encryption.key')
 "${compose[@]}" down
 test -z "$(docker compose -p "$project" ps -q)"
-KERNEL_SCHEMA_VERSION=2 "${compose[@]}" up -d
+KERNEL_SCHEMA_VERSION=3 "${compose[@]}" up -d
 wait_for_healthy
 test "$(docker exec "${project}-db-1" psql -U clawrium -d clawrium -Atc "SELECT value || ':' || kind FROM kernel_metadata WHERE key='upgrade_probe'")" = 'preserve-me:system'
 test "$key_before_down" = "$(docker run --rm -v "${project}_clawrium-key:/key" --entrypoint /bin/sh "${project}-server" -c 'sha256sum /key/encryption.key')"

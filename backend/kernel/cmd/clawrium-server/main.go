@@ -14,11 +14,13 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/ric03uec/clawrium/backend/kernel/apps/access"
 	"github.com/ric03uec/clawrium/backend/kernel/apps/health"
 	kernelcrypto "github.com/ric03uec/clawrium/backend/kernel/system/crypto"
 )
 
-var schemaVersion = "2" // Set at image build time; a server never accepts a newer database schema.
+var schemaVersion = "3" // Set at image build time; a server never accepts a newer database schema.
 
 var errNewerSchema = errors.New("database schema is newer than this server")
 
@@ -46,7 +48,7 @@ func commandVersion(name string) string {
 
 func targetSchema() (int, error) {
 	target, err := strconv.Atoi(schemaVersion)
-	if err != nil || target < 1 || target > 2 {
+	if err != nil || target < 1 || target > 3 {
 		return 0, fmt.Errorf("invalid server schema version %q", schemaVersion)
 	}
 	return target, nil
@@ -96,6 +98,7 @@ func migrate(ctx context.Context, conn *pgx.Conn) error {
 	migrations := []string{
 		"CREATE EXTENSION IF NOT EXISTS vector; CREATE TABLE IF NOT EXISTS kernel_metadata (key text PRIMARY KEY, value text NOT NULL, updated_at timestamptz NOT NULL DEFAULT now()); INSERT INTO kernel_metadata(key, value) VALUES ('installation_id', md5(random()::text || clock_timestamp()::text)) ON CONFLICT (key) DO NOTHING",
 		"ALTER TABLE kernel_metadata ADD COLUMN IF NOT EXISTS kind text NOT NULL DEFAULT 'system'; CREATE INDEX IF NOT EXISTS kernel_metadata_kind_idx ON kernel_metadata(kind); CREATE TABLE IF NOT EXISTS kernel_events (id bigserial PRIMARY KEY, kind text NOT NULL, created_at timestamptz NOT NULL DEFAULT now())",
+		access.Migration(),
 	}
 	for version := 1; version <= target; version++ {
 		if version <= current {
@@ -157,13 +160,31 @@ func (k *kernel) check(ctx context.Context) {
 // initialize applies migrations when the database is already available. A
 // missing database is non-fatal so /healthz can truthfully report it; a schema
 // incompatibility is fatal and must never leave a runnable kernel behind.
-func (k *kernel) initialize(ctx context.Context) error {
+func (k *kernel) initialize(ctx context.Context, suppliedPassword, initialPasswordPath string) (*access.Service, error) {
 	conn, err := pgx.Connect(ctx, k.dsn)
 	if err != nil {
-		return nil
+		return nil, nil
 	}
-	defer conn.Close(ctx)
-	return migrate(ctx, conn)
+	if err := migrate(ctx, conn); err != nil {
+		conn.Close(ctx)
+		return nil, err
+	}
+	target, err := targetSchema()
+	if err != nil || target < 3 {
+		conn.Close(ctx)
+		return nil, err
+	}
+	conn.Close(ctx)
+	pool, err := pgxpool.New(ctx, k.dsn)
+	if err != nil {
+		return nil, err
+	}
+	service := access.New(pool, initialPasswordPath)
+	if err := service.Bootstrap(ctx, suppliedPassword); err != nil {
+		pool.Close()
+		return nil, err
+	}
+	return service, nil
 }
 
 func main() {
@@ -172,7 +193,8 @@ func main() {
 	}
 	k := &kernel{dsn: env("DATABASE_URL", "postgres://clawrium:clawrium@db:5432/clawrium?sslmode=disable"), version: env("CLAWRIUM_VERSION", "26.12.1"), ansible: commandVersion("ansible"), playbook: commandVersion("ansible-playbook")}
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
-	if err := k.initialize(ctx); err != nil {
+	accessService, err := k.initialize(ctx, os.Getenv("CLAWRIUM_ADMIN_PASSWORD"), env("CLAWRIUM_INITIAL_PASSWORD_PATH", "/var/lib/clawrium/key/initial-admin-password"))
+	if err != nil {
 		cancel()
 		log.Fatal(err)
 	}
@@ -185,12 +207,17 @@ func main() {
 			time.Sleep(2 * time.Second)
 		}
 	}()
-	http.Handle("/healthz", health.Handler(func() health.Snapshot {
+	mux := http.NewServeMux()
+	mux.Handle("/healthz", health.Handler(func() health.Snapshot {
 		k.mu.RLock()
 		defer k.mu.RUnlock()
 		return health.Snapshot{Version: k.version, Database: k.database, Pgvector: k.vector, Ansible: k.ansible, AnsiblePlay: k.playbook}
 	}))
-	server := &http.Server{Addr: env("CLAWRIUM_LISTEN", "0.0.0.0:8080"), Handler: nil, ReadHeaderTimeout: 5 * time.Second}
+	var handler http.Handler = mux
+	if accessService != nil {
+		handler = accessService.Handler(mux)
+	}
+	server := &http.Server{Addr: env("CLAWRIUM_LISTEN", "0.0.0.0:8080"), Handler: handler, ReadHeaderTimeout: 5 * time.Second}
 	log.Printf("clawrium kernel %s listening on %s", k.version, server.Addr)
 	log.Fatal(server.ListenAndServe())
 }

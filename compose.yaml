@@ -18,10 +18,11 @@ services:
     build:
       context: .
       args:
-        KERNEL_SCHEMA_VERSION: ${KERNEL_SCHEMA_VERSION:-2}
+        KERNEL_SCHEMA_VERSION: ${KERNEL_SCHEMA_VERSION:-3}
     environment:
       DATABASE_URL: postgres://clawrium:clawrium@db:5432/clawrium?sslmode=disable
       CLAWRIUM_VERSION: ${CLAWRIUM_VERSION:-26.12.1}
+      CLAWRIUM_ADMIN_PASSWORD: ${CLAWRIUM_ADMIN_PASSWORD:-}
     volumes:
       - clawrium-key:/var/lib/clawrium/key
     ports:
