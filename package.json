@@ -2,7 +2,8 @@
   "name": "clawrium-gui-preview",
   "private": true,
   "scripts": {
-    "dev": "next dev -p 31801",
+    "dev": "next dev -H 127.0.0.1 -p 31801",
+    "start": "next start -H 127.0.0.1 -p 31801",
     "build": "next build",
     "typecheck": "tsc --noEmit",
     "lint": "eslint src scripts --max-warnings=0",
