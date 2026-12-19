@@ -53,7 +53,7 @@ func newClient(s config.State) (*client, error) {
 		return nil, errors.New("no server selected; run 'clawctl server set http://127.0.0.1:8080'")
 	}
 	u, err := url.Parse(s.Server)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil {
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Path != "" && u.Path != "/") {
 		return nil, errors.New("configured server URL is invalid")
 	}
 	return &client{strings.TrimRight(s.Server, "/"), s.Token, &http.Client{Timeout: timeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, nil
@@ -132,9 +132,14 @@ func twoPasswords(stdin bool) (string, string) {
 	return password("Current password", false), password("New password", false)
 }
 func compatible(client, server string) bool {
-	a := strings.Split(client, ".")
-	b := strings.Split(server, ".")
-	return len(a) >= 2 && len(b) >= 2 && a[0] == b[0] && a[1] == b[1]
+	var ay, am, ap, by, bm, bp int
+	if _, err := fmt.Sscanf(client, "%d.%d.%d", &ay, &am, &ap); err != nil || fmt.Sprintf("%d.%d.%d", ay, am, ap) != client {
+		return false
+	}
+	if _, err := fmt.Sscanf(server, "%d.%d.%d", &by, &bm, &bp); err != nil || fmt.Sprintf("%d.%d.%d", by, bm, bp) != server {
+		return false
+	}
+	return ay == by && am == bm
 }
 func main() {
 	args := os.Args[1:]
@@ -152,7 +157,7 @@ func main() {
 	}
 	if len(args) == 3 && args[0] == "server" && args[1] == "set" {
 		u, err := url.Parse(args[2])
-		if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil {
+		if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Path != "" && u.Path != "/") {
 			fail("server URL must be an http(s) URL without credentials")
 		}
 		s, err := config.Load()
@@ -186,15 +191,17 @@ func main() {
 		if res.StatusCode != 200 {
 			fail("sign-in failed: %s", message(res))
 		}
+		newToken := ""
 		for _, v := range res.Cookies() {
 			if v.Name == "clawrium_session" {
-				s.Token = v.Value
+				newToken = v.Value
 			}
 		}
 		res.Body.Close()
-		if s.Token == "" {
+		if newToken == "" {
 			fail("sign-in failed: server did not issue a session")
 		}
+		s.Token = newToken
 		if err := config.Save(s); err != nil {
 			fail("save session: %v", err)
 		}
@@ -203,6 +210,9 @@ func main() {
 	}
 	if args[0] == "status" {
 		hres := mustReach(c, http.MethodGet, "/healthz", nil, false)
+		if hres.StatusCode != http.StatusOK {
+			fail("health check failed: %s", message(hres))
+		}
 		var h health
 		err := json.NewDecoder(hres.Body).Decode(&h)
 		hres.Body.Close()
@@ -219,12 +229,18 @@ func main() {
 				if err := config.Save(s); err != nil {
 					fail("clear invalid session: %v", err)
 				}
+			} else {
+				fail("session check failed: %s", message(r))
 			}
 			r.Body.Close()
 		}
 		fmt.Printf("Server: %s\nClient version: %s\nServer version: %s\nSession: %s\nDatabase: %s\n", s.Server, version, h.Version, session, h.Database)
 		if !compatible(version, h.Version) {
 			fmt.Fprintf(os.Stderr, "warning: client %s may be incompatible with server %s\n", version, h.Version)
+		}
+		if session != "signed in" {
+			fmt.Fprintln(os.Stderr, "clawctl: not signed in; run 'clawctl sign-in'")
+			os.Exit(1)
 		}
 		return
 	}

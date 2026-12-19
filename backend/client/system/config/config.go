@@ -33,15 +33,21 @@ func secure(path string, dir bool) error {
 	if runtime.GOOS == "windows" {
 		return nil
 	}
-	info, err := os.Stat(path)
+	info, err := os.Lstat(path)
 	if err != nil {
 		return err
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("unsafe symlink at %s", path)
 	}
 	if info.Mode().Perm()&0o077 != 0 {
 		return fmt.Errorf("unsafe permissions on %s; require owner-only access", path)
 	}
 	if dir && !info.IsDir() {
 		return fmt.Errorf("%s is not a directory", path)
+	}
+	if !dir && !info.Mode().IsRegular() {
+		return fmt.Errorf("%s is not a regular credential file", path)
 	}
 	return nil
 }
@@ -54,14 +60,14 @@ func Load() (State, error) {
 	if err := secure(filepath.Dir(p), true); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return State{}, err
 	}
-	b, err := os.ReadFile(p)
-	if errors.Is(err, os.ErrNotExist) {
-		return State{}, nil
-	}
-	if err != nil {
+	if err := secure(p, false); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return State{}, nil
+		}
 		return State{}, err
 	}
-	if err := secure(p, false); err != nil {
+	b, err := os.ReadFile(p)
+	if err != nil {
 		return State{}, err
 	}
 	var s State
@@ -77,10 +83,11 @@ func Save(s State) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(d, 0o700); err != nil {
-		return err
-	}
-	if err := os.Chmod(d, 0o700); err != nil {
+	if _, err := os.Lstat(d); errors.Is(err, os.ErrNotExist) {
+		if err := os.Mkdir(d, 0o700); err != nil {
+			return err
+		}
+	} else if err != nil {
 		return err
 	}
 	if err := secure(d, true); err != nil {
@@ -97,8 +104,13 @@ func Save(s State) error {
 	}
 	tmp := t.Name()
 	defer os.Remove(tmp)
-	if err := t.Chmod(0o600); err == nil {
-		_, err = t.Write(append(b, '\n'))
+	if err := t.Chmod(0o600); err != nil {
+		t.Close()
+		return err
+	}
+	if _, err := t.Write(append(b, '\n')); err != nil {
+		t.Close()
+		return err
 	}
 	if err == nil {
 		err = t.Sync()

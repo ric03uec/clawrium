@@ -63,7 +63,9 @@ For noninteractive use, `clawctl sign-in --password-stdin` reads one password
 from standard input. `clawctl password change --password-stdin` reads current
 and new passwords as two lines. Passwords are never command-line arguments,
 output, or persistent local data. The local server address and opaque session
-cookie are atomically stored in `~/.config/clawrium/clawctl.json` with
+cookie are atomically stored in the OS configuration directory (typically
+`~/.config/clawrium/clawctl.json` on Linux and
+`~/Library/Application Support/clawrium/clawctl.json` on macOS) with
 owner-only permissions (override the directory for automation with
 `CLAWRIUM_CONFIG_DIR`). Unsafe credential-file permissions are rejected.
 

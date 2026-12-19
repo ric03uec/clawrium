@@ -39,3 +39,18 @@ func TestLoadRejectsUnsafeConfig(t *testing.T) {
 		t.Fatal("unsafe config was accepted")
 	}
 }
+
+func TestLoadRejectsCredentialSymlink(t *testing.T) {
+	d := t.TempDir()
+	t.Setenv("CLAWRIUM_CONFIG_DIR", d)
+	target := filepath.Join(d, "target")
+	if err := os.WriteFile(target, []byte(`{"server":"http://example.test"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(d, "clawctl.json")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(); err == nil {
+		t.Fatal("credential symlink was accepted")
+	}
+}
