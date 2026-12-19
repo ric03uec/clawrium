@@ -2,7 +2,7 @@ Implements #1098's embedded static GUI on the Go server: sign-in, protected shel
 
 Validation completed on production source `cffe0276cb64f55464cb8b1d0b033cb6071d6816`:
 
-- Source-equivalent full isolated Compose verifier: `docs/evidence/1098-compose-c417404a.log` (exit 0).
+- Historical full isolated Compose verifier: `docs/evidence/1098-compose-c417404a.log` (exit 0). This follow-up adds verifier/harness tests and Docker context exclusions, so it does not claim literal Docker-context equality; final scoped evidence is recorded separately.
 - `scripts/verify-gui-integration.sh`: isolated loopback-only Compose run, Go-served `/sign-in` assets/MIME, auth/API boundary, shell/placeholders, Settings health, logout/revocation, restart continuity, and cleanup. Its sanitized record is `docs/evidence/1098-gui-cffe0276.log` (exit 0).
 - The harness executes exported SignIn and Settings handlers through a test-only fetch/cookie bridge to real HTTP, then proves GUI→clawctl→GUI password interoperability using a freshly built client.
 - `TestPostgresAccountSerialization` ran against isolated Postgres ten times (`-count=10`) with unchanged security assertions.

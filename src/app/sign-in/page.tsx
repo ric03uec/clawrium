@@ -10,7 +10,7 @@ export default function SignIn() {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const submitting = useRef(false);
-  useEffect(() => { fetch("/api/auth/session").then((r) => { if (r.ok) window.location.replace("/hosts"); }).catch(() => undefined); }, []);
+  useEffect(() => { fetch("/api/auth/session", { credentials: "same-origin", cache: "no-store" }).then((r) => { if (r.ok) window.location.replace("/hosts"); }).catch(() => undefined); }, []);
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); if (submitting.current) return; submitting.current = true; setPending(true); setError("");
     try {

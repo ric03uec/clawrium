@@ -4,43 +4,92 @@
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
-project="clawrium1098gui$$"
+run_id=${CLAWRIUM_GUI_VERIFY_RUN_ID:-$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n')}
+case "$run_id" in *[!a-zA-Z0-9-]*|'') echo 'CLAWRIUM_GUI_VERIFY_RUN_ID must be alphanumeric or hyphenated' >&2; exit 2;; esac
+project="clawrium1098gui-${run_id}"
 port="${CLAWRIUM_GUI_VERIFY_PORT:-18098}"
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/clawrium1098-gui.XXXXXX")
 source_short=$(git -C "$root" rev-parse --short HEAD)
-log="${CLAWRIUM_GUI_VERIFY_LOG:-$root/docs/evidence/1098-gui-${source_short}.log}"
-exit_file="${CLAWRIUM_GUI_VERIFY_EXIT:-$root/docs/evidence/1098-gui-${source_short}.exit}"
+log="${CLAWRIUM_GUI_VERIFY_LOG:-$root/docs/evidence/1098-gui-${source_short}-${run_id}.log}"
+exit_file="${CLAWRIUM_GUI_VERIFY_EXIT:-$root/docs/evidence/1098-gui-${source_short}-${run_id}.exit}"
 base="http://127.0.0.1:$port"
 admin_password='isolated-admin-password-1098'
 gui_password='isolated-gui-password-1098'
 cli_password='isolated-cli-password-1098'
 owned=0
+lease_acquired=0
+lease_dir="${TMPDIR:-/tmp}/${project}.lease"
+ownership_sentinel="${TMPDIR:-/tmp}/${project}.owner"
+lease_token=
+
+project_resources_exist() {
+  local result
+  result=$(docker ps -aq --filter "label=com.docker.compose.project=$project") || return 2
+  test -z "$result" || return 0
+  result=$(docker volume ls -q --filter "label=com.docker.compose.project=$project") || return 2
+  test -z "$result" || return 0
+  result=$(docker network ls -q --filter "label=com.docker.compose.project=$project") || return 2
+  test -z "$result" || return 0
+  return 1
+}
+
+assert_no_project_resources() {
+  local inventory_status
+  if project_resources_exist; then
+    inventory_status=0
+  else
+    inventory_status=$?
+  fi
+  if test "$inventory_status" -eq 0; then
+    echo "Compose resources remain for $project" >&2
+    return 1
+  fi
+  if test "$inventory_status" -eq 2; then
+    echo "failed to inventory Compose resources for $project" >&2
+    return 1
+  fi
+  return 0
+}
 
 cleanup() {
   local status=$?
   if test "$owned" = 1; then
-    if ! docker compose -p "$project" -f "$root/compose.yaml" down -v --remove-orphans; then status=1; fi
-    if ! test -z "$(docker ps -aq --filter "label=com.docker.compose.project=$project")"; then status=1; fi
-    if ! test -z "$(docker volume ls -q --filter "label=com.docker.compose.project=$project")"; then status=1; fi
-    if ! test -z "$(docker network ls -q --filter "label=com.docker.compose.project=$project")"; then status=1; fi
+    if ! test -f "$ownership_sentinel" || ! grep -qx "lease=$lease_token" "$ownership_sentinel"; then
+      echo "refusing teardown without ownership sentinel for $project" >&2
+      status=1
+    elif ! docker compose -p "$project" -f "$root/compose.yaml" down -v --remove-orphans; then
+      status=1
+    elif ! assert_no_project_resources; then
+      status=1
+    else
+      echo 'PASS: cleanup proof confirmed owned containers, volumes, and networks are absent'
+    fi
   fi
-  rm -rf "$tmp"
+  if test "$lease_acquired" = 1; then rm -f "$ownership_sentinel" && rmdir "$lease_dir" || status=1; fi
+  rm -rf "$tmp" || status=1
   printf '%s\n' "$status" >"$exit_file"
   trap - EXIT; exit "$status"
 }
 trap cleanup EXIT
 
+test ! -e "$log" && test ! -e "$exit_file" || { echo 'refusing stale evidence artifact path' >&2; exit 1; }
+test ! -e "$lease_dir" && test ! -e "$ownership_sentinel" || { echo "refusing existing ownership marker for $project" >&2; exit 1; }
+if ! mkdir "$lease_dir"; then echo "refusing unable to acquire ownership lease for $project" >&2; exit 1; fi
+lease_acquired=1
+lease_token=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+if ! (set -o noclobber; printf 'project=%s\nlease=%s\n' "$project" "$lease_token" >"$ownership_sentinel"); then echo "refusing existing ownership marker for $project" >&2; exit 1; fi
+chmod 600 "$ownership_sentinel"
+if project_resources_exist; then echo "refusing pre-existing Compose project $project" >&2; exit 1; else inventory_status=$?; test "$inventory_status" -ne 2 || { echo "failed to inventory Compose project $project" >&2; exit 1; }; fi
+# From this point every resource with this project name is covered by our
+# exclusive lease, including a partial `compose up` failure.
+owned=1
 exec >"$log" 2>&1
 echo '1098 GUI integration acceptance (sanitized)'
 echo "source=$(git -C "$root" rev-parse HEAD)"
 echo "project=$project port=$port"
-if docker ps -aq --filter "label=com.docker.compose.project=$project" | grep -q .; then exit 1; fi
-if docker volume ls -q --filter "label=com.docker.compose.project=$project" | grep -q .; then exit 1; fi
-if docker network ls -q --filter "label=com.docker.compose.project=$project" | grep -q .; then exit 1; fi
 
 cd "$root"
 CLAWRIUM_PORT="$port" CLAWRIUM_ADMIN_PASSWORD="$admin_password" docker compose -p "$project" up -d --build --wait
-owned=1
 # This is deliberately a real Postgres loop rather than the normal skipped
 # unit-test path.  The database has no host-published port; Docker's private
 # address is used only by this local, disposable test process.
@@ -51,9 +100,8 @@ echo 'PASS: TestPostgresAccountSerialization against isolated Postgres, count=10
 # this same owned project without rebuilding so the subsequent GUI account has
 # a pristine, known bootstrap state.
 docker compose -p "$project" down -v --remove-orphans
-owned=0
+assert_no_project_resources
 CLAWRIUM_PORT="$port" CLAWRIUM_ADMIN_PASSWORD="$admin_password" docker compose -p "$project" up -d --wait
-owned=1
 for _ in $(seq 1 30); do curl -fsS "$base/healthz" >/dev/null && break; sleep 1; done
 
 # One Go process serves public export assets; protected documents are never leaked.
@@ -92,11 +140,8 @@ printf '%s' "$gui_password" | "$tmp/clawctl" sign-in --password-stdin >/dev/null
 printf '%s\n%s' "$gui_password" "$cli_password" | "$tmp/clawctl" password change --password-stdin >/dev/null
 "$tmp/clawctl" status >/dev/null
 test "$(curl -s -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' --data "{\"username\":\"admin\",\"password\":\"$gui_password\"}" "$base/api/auth/sign-in")" = 401
-gui_cookie="$tmp/gui-cookie"
-curl -fsS -c "$gui_cookie" -H 'Content-Type: application/json' --data "{\"username\":\"admin\",\"password\":\"$cli_password\"}" "$base/api/auth/sign-in" >/dev/null
-test "$(curl -s -o /dev/null -w '%{http_code}' -b "$gui_cookie" -X POST "$base/api/auth/logout")" = 200
-test "$(curl -s -o /dev/null -w '%{http_code}' -b "$gui_cookie" "$base/api/auth/session")" = 401
-echo 'PASS: GUI-to-clawctl and clawctl-to-GUI password interoperability; logout revokes session'
+CLAWRIUM_LIVE_BASE_URL="$base" CLAWRIUM_LIVE_CURRENT_PASSWORD="$gui_password" CLAWRIUM_LIVE_NEXT_PASSWORD="$cli_password" CLAWRIUM_LIVE_POST_CLI=1 npx vitest run tests/live-http.dom.test.tsx
+echo 'PASS: GUI-to-clawctl and clawctl-to-GUI password interoperability; exported shell logout revokes its old session'
 
 before_restart=$(curl -fsS "$base/healthz" | jq -r .version)
 docker compose -p "$project" restart server >/dev/null
@@ -107,4 +152,3 @@ done
 curl -fsS "$base/healthz" | jq -e '.database == "connected"' >/dev/null
 test "$(curl -fsS "$base/healthz" | jq -r .version)" = "$before_restart"
 echo 'PASS: ordinary server restart retained isolated service identity and database availability'
-echo 'PASS: owned containers, volumes, and networks removed by cleanup'

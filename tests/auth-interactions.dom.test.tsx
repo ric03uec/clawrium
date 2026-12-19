@@ -9,6 +9,14 @@ const response = (status: number, body = {}) => new Response(JSON.stringify(body
 afterEach(() => vi.unstubAllGlobals());
 
 describe("browser authentication interactions", () => {
+  it("revalidates sign-in restoration without using a cached session", async () => {
+    const fetch = vi.fn().mockResolvedValue(response(401));
+    vi.stubGlobal("fetch", fetch);
+    render(<SignIn />);
+    await waitFor(() => expect(fetch).toHaveBeenCalled());
+    expect(fetch).toHaveBeenCalledWith("/api/auth/session", { credentials: "same-origin", cache: "no-store" });
+  });
+
   it("submits the fixed admin identity, reports a wrong password safely, and restores the enabled state", async () => {
     const fetch = vi.fn()
       .mockResolvedValueOnce(response(401, { error: "invalid username or password" }))
@@ -77,5 +85,15 @@ describe("browser authentication interactions", () => {
     await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Unable to sign out. Please try again."));
     expect(fetch.mock.calls.filter(([url]) => url === "/api/auth/logout")).toHaveLength(1);
     expect(screen.getByText("content")).toBeVisible();
+  });
+
+  it("revalidates the protected session on pageshow without a cached response", async () => {
+    const fetch = vi.fn().mockResolvedValue(response(401));
+    vi.stubGlobal("fetch", fetch);
+    render(<PreviewShell title="Hosts" subtitle="Admin">content</PreviewShell>);
+    await waitFor(() => expect(fetch).toHaveBeenCalled());
+    fireEvent(window, new Event("pageshow"));
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+    expect(fetch).toHaveBeenLastCalledWith("/api/auth/session", { credentials: "same-origin", cache: "no-store" });
   });
 });

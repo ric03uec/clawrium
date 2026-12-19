@@ -78,6 +78,9 @@ func TestSessionIntrospectionRequiresAValidSession(t *testing.T) {
 	if w.Code != http.StatusUnauthorized {
 		t.Fatalf("got %d, want 401", w.Code)
 	}
+	if got := w.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("Cache-Control = %q, want no-store", got)
+	}
 }
 
 func TestFiveFailuresTemporarilyBlockAnAddress(t *testing.T) {

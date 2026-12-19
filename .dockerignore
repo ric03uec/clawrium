@@ -19,3 +19,9 @@ dist/
 coverage/
 node_modules/
 tmp/
+
+# Frontend exports are built inside the multi-stage image.  Never let a stale
+# local export (or a previously embedded copy) become part of the Go build.
+.next/
+out/
+backend/kernel/apps/gui/web/

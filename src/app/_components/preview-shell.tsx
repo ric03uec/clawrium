@@ -34,7 +34,7 @@ export function PreviewShell({
   const signingOutRef = useRef(false);
   useEffect(() => {
     const verifySession = () => {
-      fetch("/api/auth/session", { credentials: "same-origin" })
+      fetch("/api/auth/session", { credentials: "same-origin", cache: "no-store" })
         .then((response) => { if (!response.ok) window.location.replace("/sign-in"); })
         .catch(() => window.location.replace("/sign-in"));
     };

@@ -408,6 +408,9 @@ func (s *Service) failed(ip string) {
 }
 func (s *Service) succeeded(ip string) { s.mu.Lock(); defer s.mu.Unlock(); delete(s.failures, ip) }
 func writeJSON(w http.ResponseWriter, status int, value any) {
+	// Authentication responses must never be replayed from an intermediary or
+	// browser history after a sign-out or session revocation.
+	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(value)
