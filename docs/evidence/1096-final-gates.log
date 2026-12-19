@@ -1,6 +1,6 @@
 Clawrium #1096 final host-side gates (redacted)
 
-Tested commit: 604c830965aa29d79cc41f2053adfa9c6ffd4f8a
+Tested commit: d7130c5f620495047cd66860045535e2d02b80db
 Environment: Go 1.26.3 linux/amd64; rootless Docker client/server 29.10.2; overlayfs data root /home/devashish/c1096r/data.
 Commands: git diff --check; go test ./...; go vet ./...; go build ./backend/kernel/cmd/clawrium-server; go build ./backend/kernel/cmd/clawrium-admin; docker compose config >/dev/null
 
