@@ -30,12 +30,17 @@ export function PreviewShell({
   children: ReactNode;
 }) {
   const [signingOut, setSigningOut] = useState(false);
+  const [signOutError, setSignOutError] = useState("");
   async function signOut() {
+    if (signingOut) return;
     setSigningOut(true);
+    setSignOutError("");
     try {
       const response = await fetch("/api/auth/logout", { method: "POST", credentials: "same-origin" });
       if (!response.ok) throw new Error("Sign out failed.");
       window.location.replace("/sign-in");
+    } catch {
+      setSignOutError("Unable to sign out. Please try again.");
     } finally {
       setSigningOut(false);
     }
@@ -95,6 +100,7 @@ export function PreviewShell({
             icon={<Icon name="arrow-right" trackingId="app.icon.logout" />}
             label={signingOut ? "Signing out…" : "Sign out"}
             onClick={signOut}
+            disabled={signingOut}
             trackingId="app.sidebar.logout"
           />
         </AppSidebarFooter>
@@ -102,6 +108,7 @@ export function PreviewShell({
       <AppMain>
         <AppTopbar title={title} subtitle={subtitle} />
         <AppPage>{children}</AppPage>
+        {signOutError && <p role="alert">{signOutError}</p>}
         <AppFooter>Clawrium administration</AppFooter>
       </AppMain>
     </AppShell>

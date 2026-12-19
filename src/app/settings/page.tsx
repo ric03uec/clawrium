@@ -9,18 +9,20 @@ import { Input } from "@/design-system/input";
 import { Button } from "@/design-system/button";
 import { PreviewShell } from "@/app/_components/preview-shell";
 type Health = { version: string; database: string };
+type Result = { kind: "success" | "error"; text: string } | null;
 export default function Settings() {
   const [health, setHealth] = useState<Health | null>(null);
+  const [healthError, setHealthError] = useState(false);
   const [current, setCurrent] = useState(""); const [next, setNext] = useState("");
-  const [message, setMessage] = useState(""); const [pending, setPending] = useState(false);
-  useEffect(() => { fetch("/healthz").then((r) => r.ok ? r.json() : null).then(setHealth).catch(() => setHealth(null)); }, []);
+  const [result, setResult] = useState<Result>(null); const [pending, setPending] = useState(false);
+  useEffect(() => { fetch("/healthz").then((r) => { if (!r.ok) throw new Error(); return r.json(); }).then(setHealth).catch(() => setHealthError(true)); }, []);
   async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault(); setPending(true); setMessage("");
+    if (pending) return; event.preventDefault(); setPending(true); setResult(null);
     try {
       const r = await fetch("/api/auth/password", { method: "POST", headers: { "Content-Type": "application/json" }, credentials: "same-origin", body: JSON.stringify({ current_password: current, new_password: next }) });
       if (!r.ok) { const body = await r.json().catch(() => null); throw new Error(body?.error || "Password change failed."); }
-      setCurrent(""); setNext(""); setMessage("Password changed. Other sessions have been signed out.");
-    } catch (e) { setMessage(e instanceof Error ? e.message : "Password change failed."); } finally { setPending(false); }
+      setCurrent(""); setNext(""); setResult({ kind: "success", text: "Password changed. Other sessions have been signed out." });
+    } catch (e) { setResult({ kind: "error", text: e instanceof Error ? e.message : "Password change failed." }); } finally { setPending(false); }
   }
   return (
     <PreviewShell title="Settings" subtitle="Administration" active="/settings">
@@ -30,11 +32,11 @@ export default function Settings() {
         title="Settings"
         description="Manage the administrator password."
       />
-      <Card trackingId="settings.card.status"><p>Version: {health?.version ?? "Loading…"}</p><p>Database: {health?.database ?? "Loading…"}</p></Card>
-      <Card trackingId="settings.card.password"><form onSubmit={submit} aria-describedby={message ? "password-message" : undefined}>
+      <Card trackingId="settings.card.status">{healthError ? <p role="alert">Server status is unavailable.</p> : <><p>Version: {health?.version ?? "Loading…"}</p><p>Database: {health?.database ?? "Loading…"}</p></>}</Card>
+      <Card trackingId="settings.card.password"><form onSubmit={submit} aria-describedby={result ? "password-message" : undefined}>
         <Field trackingId="settings.field.current-password" label="Current password" htmlFor="current-password"><Input id="current-password" trackingId="settings.input.current-password" type="password" autoComplete="current-password" value={current} onChange={(e) => setCurrent(e.target.value)} required /></Field>
         <Field trackingId="settings.field.new-password" label="New password" htmlFor="new-password"><Input id="new-password" trackingId="settings.input.new-password" type="password" autoComplete="new-password" minLength={12} maxLength={72} value={next} onChange={(e) => setNext(e.target.value)} required /></Field>
-        {message && <Callout trackingId="settings.callout.result" title={message.includes("changed") ? "Password changed" : "Unable to change password"}><span id="password-message" role="status">{message}</span></Callout>}
+        {result && <Callout trackingId="settings.callout.result" title={result.kind === "success" ? "Password changed" : "Unable to change password"}><span id="password-message" role={result.kind === "error" ? "alert" : "status"}>{result.text}</span></Callout>}
         <Button trackingId="settings.button.save" type="submit" disabled={pending}>{pending ? "Saving…" : "Change password"}</Button>
       </form></Card>
     </PreviewShell>
