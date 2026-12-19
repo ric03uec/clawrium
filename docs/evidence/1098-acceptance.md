@@ -1,6 +1,6 @@
 # #1098 acceptance ledger
 
-Tested source: `feat/1098-server-gui` based on `84e9df3af2016ded6f653516831d0b4e47163fde`.
+Tested source: `a6f83681` on `feat/1098-server-gui`, based on `84e9df3af2016ded6f653516831d0b4e47163fde`.
 
 | Criterion | Evidence | Status |
 | --- | --- | --- |
@@ -10,6 +10,8 @@ Tested source: `feat/1098-server-gui` based on `84e9df3af2016ded6f653516831d0b4e
 | Settings | DOM test covers password controls; `/healthz` is fetched for live version/database. | automated DOM passed |
 | Logout/session revocation | Existing access integration behavior remains covered by access tests. | automated unit passed |
 | Shared account with clawctl | Existing client/access contract tests cover the shared HTTP routes. | automated unit passed |
+
+The isolated Compose verifier completed with `compose acceptance checks passed`; its raw redacted output is [`1098-compose-verify.log`](1098-compose-verify.log). It owned and removed project `clawrium1096-1b4bcd03c0ceacf7d6cd5ae917ac42d3` resources.
 
 ## Security review
 
