@@ -1,0 +1,555 @@
+ Image clawrium1096-1098final46f93d52-server Building 
+#1 [internal] load local bake definitions
+#1 reading from stdin 618B done
+#1 DONE 0.0s
+
+#2 [internal] load build definition from Dockerfile
+#2 transferring dockerfile: 1.17kB done
+#2 DONE 0.0s
+
+#3 [internal] load metadata for docker.io/library/golang:1.26-bookworm
+#3 DONE 0.0s
+
+#4 [internal] load metadata for docker.io/library/debian:bookworm-slim
+#4 DONE 1.1s
+
+#5 [internal] load metadata for docker.io/library/node:22-bookworm-slim
+#5 DONE 1.1s
+
+#6 [internal] load .dockerignore
+#6 transferring context: 370B done
+#6 DONE 0.0s
+
+#7 [frontend 1/8] FROM docker.io/library/node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e
+#7 resolve docker.io/library/node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e 0.0s done
+#7 DONE 0.0s
+
+#8 [stage-2 1/4] FROM docker.io/library/debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
+#8 resolve docker.io/library/debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c 0.0s done
+#8 DONE 0.0s
+
+#9 [build 1/8] FROM docker.io/library/golang:1.26-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff
+#9 resolve docker.io/library/golang:1.26-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff 0.0s done
+#9 DONE 0.0s
+
+#10 [internal] load build context
+#10 transferring context: 16.58MB 0.1s done
+#10 DONE 0.1s
+
+#11 [build 3/8] COPY go.mod go.sum* ./
+#11 CACHED
+
+#12 [build 2/8] WORKDIR /src
+#12 CACHED
+
+#13 [frontend 2/8] WORKDIR /src
+#13 CACHED
+
+#14 [frontend 3/8] COPY package.json package-lock.json ./
+#14 CACHED
+
+#15 [frontend 4/8] RUN npm ci
+#15 CACHED
+
+#16 [build 4/8] RUN go mod download
+#16 CACHED
+
+#17 [frontend 5/8] COPY next.config.ts tsconfig.json postcss.config.mjs ./
+#17 CACHED
+
+#18 [frontend 6/8] COPY src ./src
+#18 DONE 0.0s
+
+#19 [build 5/8] COPY . .
+#19 DONE 0.1s
+
+#20 [frontend 7/8] COPY public ./public
+#20 DONE 0.0s
+
+#21 [frontend 8/8] RUN npm run build
+#21 0.199 
+#21 0.199 > build
+#21 0.199 > next build
+#21 0.199 
+#21 0.415 ▲ Next.js 16.5.3 (Turbopack)
+#21 0.482 ✓ Running next.config.ts took 67ms
+#21 0.485 Attention: Next.js now collects completely anonymous telemetry regarding usage.
+#21 0.485 This information is used to shape Next.js' roadmap and prioritize features.
+#21 0.486 You can learn more, including how to opt-out if you'd not like to participate in this anonymous program, by visiting the following URL:
+#21 0.486 https://nextjs.org/telemetry
+#21 0.486 
+#21 0.512 
+#21 0.526   Creating an optimized production build ...
+#21 3.181 ✓ Compiled successfully in 2.7s
+#21 3.188   Running TypeScript ...
+#21 5.592   Finished TypeScript in 2.4s ...
+#21 5.594   Collecting page data using 11 workers ...
+#21 5.872   Generating static pages using 11 workers (0/10) ...
+#21 6.054   Generating static pages using 11 workers (2/10) 
+#21 6.056   Generating static pages using 11 workers (4/10) 
+#21 6.056   Generating static pages using 11 workers (7/10) 
+#21 6.076 ✓ Generating static pages using 11 workers (10/10) in 204ms
+#21 6.080   Finalizing page optimization ...
+#21 6.161 
+#21 6.162 Route (app)
+#21 6.162 ┌ ○ /
+#21 6.162 ├ ○ /_not-found
+#21 6.162 ├ ○ /agents
+#21 6.162 ├ ○ /catalogue
+#21 6.162 ├ ○ /hosts
+#21 6.162 ├ ○ /integrations
+#21 6.162 ├ ○ /providers
+#21 6.162 ├ ○ /settings
+#21 6.162 └ ○ /sign-in
+#21 6.162 
+#21 6.162 
+#21 6.162 ○  (Static)  prerendered as static content
+#21 6.162 
+#21 DONE 6.2s
+
+#22 [build 6/8] COPY --from=frontend /src/out ./backend/kernel/apps/gui/web
+#22 DONE 0.0s
+
+#23 [build 7/8] RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.schemaVersion=1" -o /out/clawrium-server ./backend/kernel/cmd/clawrium-server
+#23 DONE 6.3s
+
+#24 [build 8/8] RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/clawrium-admin ./backend/kernel/cmd/clawrium-admin
+#24 DONE 0.4s
+
+#25 [stage-2 2/4] RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ansible openssh-client ca-certificates curl && rm -rf /var/lib/apt/lists/*
+#25 CACHED
+
+#26 [stage-2 3/4] COPY --from=build /out/clawrium-server /usr/local/bin/clawrium-server
+#26 DONE 0.0s
+
+#27 [stage-2 4/4] COPY --from=build /out/clawrium-admin /usr/local/bin/clawrium-admin
+#27 DONE 0.0s
+
+#28 exporting to image
+#28 exporting layers
+#28 exporting layers 0.3s done
+#28 exporting manifest sha256:144b8a12a161e612f40366395b965bab0ab5713c1261fe742e67b3c046fb48b3 done
+#28 exporting config sha256:cf836f3baf84f61ca301f5220bec3d976a078776f71a05b7b60d6c957898366d done
+#28 exporting attestation manifest sha256:2a476a92e005ca9363ad341091b919ac5b704399e59c8dd47534c5a42251fc4c done
+#28 exporting manifest list sha256:9f4d057d55508c6df205ae0d4531a8c049f95cbcedfc7baeb627ca3f1c0704ad done
+#28 naming to docker.io/library/clawrium1096-1098final46f93d52-server:latest done
+#28 unpacking to docker.io/library/clawrium1096-1098final46f93d52-server:latest 0.1s done
+#28 DONE 0.4s
+
+#29 resolving provenance for metadata file
+#29 DONE 0.0s
+ Image clawrium1096-1098final46f93d52-server Built 
+ Volume clawrium1096-1098final46f93d52_clawrium-key Creating 
+ Volume clawrium1096-1098final46f93d52_clawrium-db Creating 
+ Network clawrium1096-1098final46f93d52_edge Creating 
+ Network clawrium1096-1098final46f93d52_database Creating 
+ Volume clawrium1096-1098final46f93d52_clawrium-key Created 
+ Volume clawrium1096-1098final46f93d52_clawrium-db Created 
+ Network clawrium1096-1098final46f93d52_edge Created 
+ Network clawrium1096-1098final46f93d52_database Created 
+ Container clawrium1096-1098final46f93d52-db-1 Creating 
+ Container clawrium1096-1098final46f93d52-db-1 Created 
+ Container clawrium1096-1098final46f93d52-server-1 Creating 
+ Container clawrium1096-1098final46f93d52-server-1 Created 
+ Container clawrium1096-1098final46f93d52-db-1 Starting 
+ Container clawrium1096-1098final46f93d52-db-1 Started 
+ Container clawrium1096-1098final46f93d52-db-1 Waiting 
+ Container clawrium1096-1098final46f93d52-db-1 Healthy 
+ Container clawrium1096-1098final46f93d52-server-1 Starting 
+ Container clawrium1096-1098final46f93d52-server-1 Started 
+PASS: distinct schema-v1 image bootstrapped schema 1
+INSERT 0 1
+ Image clawrium1096-1098final46f93d52-server Building 
+#1 [internal] load local bake definitions
+#1 reading from stdin 618B done
+#1 DONE 0.0s
+
+#2 [internal] load build definition from Dockerfile
+#2 transferring dockerfile: 1.17kB done
+#2 DONE 0.0s
+
+#3 [internal] load metadata for docker.io/library/golang:1.26-bookworm
+#3 DONE 0.0s
+
+#4 [internal] load metadata for docker.io/library/debian:bookworm-slim
+#4 ...
+
+#5 [internal] load metadata for docker.io/library/node:22-bookworm-slim
+#5 DONE 0.2s
+
+#4 [internal] load metadata for docker.io/library/debian:bookworm-slim
+#4 DONE 0.2s
+
+#6 [internal] load .dockerignore
+#6 transferring context: 370B done
+#6 DONE 0.0s
+
+#7 [frontend 1/8] FROM docker.io/library/node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e
+#7 resolve docker.io/library/node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e 0.0s done
+#7 DONE 0.0s
+
+#8 [stage-2 1/4] FROM docker.io/library/debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
+#8 resolve docker.io/library/debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c 0.0s done
+#8 DONE 0.0s
+
+#9 [build 1/8] FROM docker.io/library/golang:1.26-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff
+#9 resolve docker.io/library/golang:1.26-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff 0.0s done
+#9 DONE 0.0s
+
+#10 [internal] load build context
+#10 transferring context: 54.41kB 0.0s done
+#10 DONE 0.0s
+
+#11 [build 2/8] WORKDIR /src
+#11 CACHED
+
+#12 [build 3/8] COPY go.mod go.sum* ./
+#12 CACHED
+
+#13 [frontend 5/8] COPY next.config.ts tsconfig.json postcss.config.mjs ./
+#13 CACHED
+
+#14 [frontend 7/8] COPY public ./public
+#14 CACHED
+
+#15 [frontend 6/8] COPY src ./src
+#15 CACHED
+
+#16 [frontend 2/8] WORKDIR /src
+#16 CACHED
+
+#17 [frontend 3/8] COPY package.json package-lock.json ./
+#17 CACHED
+
+#18 [frontend 4/8] RUN npm ci
+#18 CACHED
+
+#19 [build 4/8] RUN go mod download
+#19 CACHED
+
+#20 [frontend 8/8] RUN npm run build
+#20 CACHED
+
+#21 [build 5/8] COPY . .
+#21 DONE 0.1s
+
+#22 [build 6/8] COPY --from=frontend /src/out ./backend/kernel/apps/gui/web
+#22 DONE 0.0s
+
+#23 [build 7/8] RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.schemaVersion=3" -o /out/clawrium-server ./backend/kernel/cmd/clawrium-server
+#23 DONE 6.3s
+
+#24 [build 8/8] RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/clawrium-admin ./backend/kernel/cmd/clawrium-admin
+#24 DONE 0.8s
+
+#25 [stage-2 2/4] RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ansible openssh-client ca-certificates curl && rm -rf /var/lib/apt/lists/*
+#25 CACHED
+
+#26 [stage-2 3/4] COPY --from=build /out/clawrium-server /usr/local/bin/clawrium-server
+#26 DONE 0.1s
+
+#27 [stage-2 4/4] COPY --from=build /out/clawrium-admin /usr/local/bin/clawrium-admin
+#27 DONE 0.2s
+
+#28 exporting to image
+#28 exporting layers
+#28 exporting layers 1.0s done
+#28 exporting manifest sha256:9e07a421b19bac45a50c49da67077f285d5c9315b16aa588075908621e4851bb 0.0s done
+#28 exporting config sha256:01e6e56a9ef2f9054946ebf3f473084a3809fcb01cd5f8b7549e7cb564c8cde0 0.0s done
+#28 exporting attestation manifest sha256:8da758620ad16edafc4cbf605c33e4bd4eccb1957b6c3a44426c8280a7812d1b 0.0s done
+#28 exporting manifest list sha256:21c1c932239ab1bf202e86080b20d8bae2a6c4af2b76157e2951c609faaaba33 0.0s done
+#28 naming to docker.io/library/clawrium1096-1098final46f93d52-server:latest
+#28 naming to docker.io/library/clawrium1096-1098final46f93d52-server:latest 0.0s done
+#28 unpacking to docker.io/library/clawrium1096-1098final46f93d52-server:latest 0.1s done
+#28 DONE 1.3s
+
+#29 resolving provenance for metadata file
+#29 DONE 0.0s
+ Image clawrium1096-1098final46f93d52-server Built 
+ Container clawrium1096-1098final46f93d52-db-1 Running 
+ Container clawrium1096-1098final46f93d52-server-1 Recreate 
+ Container clawrium1096-1098final46f93d52-server-1 Recreated 
+ Container clawrium1096-1098final46f93d52-db-1 Waiting 
+ Container clawrium1096-1098final46f93d52-db-1 Healthy 
+ Container clawrium1096-1098final46f93d52-server-1 Starting 
+ Container clawrium1096-1098final46f93d52-server-1 Started 
+PASS: distinct schema-v3 image upgraded existing data from schema 1 and bootstrapped immutable admin
+ Image clawrium1096-1098final46f93d52-server Building 
+#1 [internal] load local bake definitions
+#1 reading from stdin 618B done
+#1 DONE 0.0s
+
+#2 [internal] load build definition from Dockerfile
+#2 transferring dockerfile: 1.17kB done
+#2 DONE 0.0s
+
+#3 [internal] load metadata for docker.io/library/golang:1.26-bookworm
+#3 DONE 0.0s
+
+#4 [internal] load metadata for docker.io/library/debian:bookworm-slim
+#4 ...
+
+#5 [internal] load metadata for docker.io/library/node:22-bookworm-slim
+#5 DONE 0.4s
+
+#4 [internal] load metadata for docker.io/library/debian:bookworm-slim
+#4 DONE 0.4s
+
+#6 [internal] load .dockerignore
+#6 transferring context: 370B done
+#6 DONE 0.0s
+
+#7 [frontend 1/8] FROM docker.io/library/node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e
+#7 resolve docker.io/library/node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e 0.0s done
+#7 DONE 0.0s
+
+#8 [stage-2 1/4] FROM docker.io/library/debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
+#8 resolve docker.io/library/debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c 0.0s done
+#8 DONE 0.0s
+
+#9 [build 1/8] FROM docker.io/library/golang:1.26-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff
+#9 resolve docker.io/library/golang:1.26-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff 0.0s done
+#9 DONE 0.0s
+
+#10 [internal] load build context
+#10 transferring context: 58.79kB 0.0s done
+#10 DONE 0.0s
+
+#11 [build 3/8] COPY go.mod go.sum* ./
+#11 CACHED
+
+#12 [build 2/8] WORKDIR /src
+#12 CACHED
+
+#13 [frontend 3/8] COPY package.json package-lock.json ./
+#13 CACHED
+
+#14 [frontend 7/8] COPY public ./public
+#14 CACHED
+
+#15 [frontend 6/8] COPY src ./src
+#15 CACHED
+
+#16 [frontend 2/8] WORKDIR /src
+#16 CACHED
+
+#17 [frontend 5/8] COPY next.config.ts tsconfig.json postcss.config.mjs ./
+#17 CACHED
+
+#18 [frontend 4/8] RUN npm ci
+#18 CACHED
+
+#19 [build 4/8] RUN go mod download
+#19 CACHED
+
+#20 [frontend 8/8] RUN npm run build
+#20 CACHED
+
+#21 [build 5/8] COPY . .
+#21 DONE 0.1s
+
+#22 [build 6/8] COPY --from=frontend /src/out ./backend/kernel/apps/gui/web
+#22 DONE 0.0s
+
+#23 [build 7/8] RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.schemaVersion=1" -o /out/clawrium-server ./backend/kernel/cmd/clawrium-server
+#23 DONE 6.6s
+
+#24 [build 8/8] RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/clawrium-admin ./backend/kernel/cmd/clawrium-admin
+#24 DONE 0.4s
+
+#25 [stage-2 2/4] RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ansible openssh-client ca-certificates curl && rm -rf /var/lib/apt/lists/*
+#25 CACHED
+
+#26 [stage-2 3/4] COPY --from=build /out/clawrium-server /usr/local/bin/clawrium-server
+#26 CACHED
+
+#27 [stage-2 4/4] COPY --from=build /out/clawrium-admin /usr/local/bin/clawrium-admin
+#27 CACHED
+
+#28 exporting to image
+#28 exporting layers done
+#28 exporting manifest sha256:144b8a12a161e612f40366395b965bab0ab5713c1261fe742e67b3c046fb48b3 done
+#28 exporting config sha256:cf836f3baf84f61ca301f5220bec3d976a078776f71a05b7b60d6c957898366d done
+#28 exporting attestation manifest sha256:812cf535071a512f096b7274125419610d53453d516535bcba7e52f717c7946a done
+#28 exporting manifest list sha256:137c27859523bbe3eb929cddf7ae7ea0334c37a2ff6612ee4113ac903a1a47e1 done
+#28 naming to docker.io/library/clawrium1096-1098final46f93d52-server:latest done
+#28 unpacking to docker.io/library/clawrium1096-1098final46f93d52-server:latest 0.1s done
+#28 DONE 0.1s
+
+#29 resolving provenance for metadata file
+#29 DONE 0.0s
+ Image clawrium1096-1098final46f93d52-server Built 
+ Container clawrium1096-1098final46f93d52-db-1 Running 
+ Container clawrium1096-1098final46f93d52-server-1 Recreate 
+ Container clawrium1096-1098final46f93d52-server-1 Recreated 
+ Container clawrium1096-1098final46f93d52-db-1 Waiting 
+ Container clawrium1096-1098final46f93d52-db-1 Healthy 
+ Container clawrium1096-1098final46f93d52-server-1 Starting 
+ Container clawrium1096-1098final46f93d52-server-1 Started 
+PASS: schema-v1 image refused newer schema-v3 database
+ Image clawrium1096-1098final46f93d52-server Building 
+#1 [internal] load local bake definitions
+#1 reading from stdin 618B done
+#1 DONE 0.0s
+
+#2 [internal] load build definition from Dockerfile
+#2 transferring dockerfile: 1.17kB done
+#2 DONE 0.0s
+
+#3 [internal] load metadata for docker.io/library/golang:1.26-bookworm
+#3 DONE 0.0s
+
+#4 [internal] load metadata for docker.io/library/debian:bookworm-slim
+#4 DONE 0.2s
+
+#5 [internal] load metadata for docker.io/library/node:22-bookworm-slim
+#5 DONE 0.2s
+
+#6 [internal] load .dockerignore
+#6 transferring context: 370B done
+#6 DONE 0.0s
+
+#7 [stage-2 1/4] FROM docker.io/library/debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
+#7 resolve docker.io/library/debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c 0.0s done
+#7 DONE 0.0s
+
+#8 [frontend 1/8] FROM docker.io/library/node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e
+#8 resolve docker.io/library/node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e 0.0s done
+#8 DONE 0.0s
+
+#9 [build 1/8] FROM docker.io/library/golang:1.26-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff
+#9 resolve docker.io/library/golang:1.26-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff 0.0s done
+#9 DONE 0.0s
+
+#10 [internal] load build context
+#10 transferring context: 62.98kB 0.0s done
+#10 DONE 0.0s
+
+#11 [frontend 3/8] COPY package.json package-lock.json ./
+#11 CACHED
+
+#12 [frontend 7/8] COPY public ./public
+#12 CACHED
+
+#13 [frontend 4/8] RUN npm ci
+#13 CACHED
+
+#14 [frontend 6/8] COPY src ./src
+#14 CACHED
+
+#15 [frontend 2/8] WORKDIR /src
+#15 CACHED
+
+#16 [frontend 5/8] COPY next.config.ts tsconfig.json postcss.config.mjs ./
+#16 CACHED
+
+#17 [build 3/8] COPY go.mod go.sum* ./
+#17 CACHED
+
+#18 [build 2/8] WORKDIR /src
+#18 CACHED
+
+#19 [frontend 8/8] RUN npm run build
+#19 CACHED
+
+#20 [build 4/8] RUN go mod download
+#20 CACHED
+
+#21 [build 5/8] COPY . .
+#21 DONE 0.1s
+
+#22 [build 6/8] COPY --from=frontend /src/out ./backend/kernel/apps/gui/web
+#22 DONE 0.0s
+
+#23 [build 7/8] RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.schemaVersion=3" -o /out/clawrium-server ./backend/kernel/cmd/clawrium-server
+#23 DONE 6.2s
+
+#24 [build 8/8] RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/clawrium-admin ./backend/kernel/cmd/clawrium-admin
+#24 DONE 0.5s
+
+#25 [stage-2 2/4] RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ansible openssh-client ca-certificates curl && rm -rf /var/lib/apt/lists/*
+#25 CACHED
+
+#26 [stage-2 3/4] COPY --from=build /out/clawrium-server /usr/local/bin/clawrium-server
+#26 CACHED
+
+#27 [stage-2 4/4] COPY --from=build /out/clawrium-admin /usr/local/bin/clawrium-admin
+#27 CACHED
+
+#28 exporting to image
+#28 exporting layers done
+#28 exporting manifest sha256:9e07a421b19bac45a50c49da67077f285d5c9315b16aa588075908621e4851bb done
+#28 exporting config sha256:01e6e56a9ef2f9054946ebf3f473084a3809fcb01cd5f8b7549e7cb564c8cde0 done
+#28 exporting attestation manifest sha256:4f68962bf702cbcea082e45c77769a957d6b31f38ff49d928cc896219db6f7b9 done
+#28 exporting manifest list sha256:bb46b9ee4b68cd6f2fac0f18122d23a446243dc0d0191a5d7c465cb87ddc4ddc done
+#28 naming to docker.io/library/clawrium1096-1098final46f93d52-server:latest done
+#28 unpacking to docker.io/library/clawrium1096-1098final46f93d52-server:latest 0.1s done
+#28 DONE 0.1s
+
+#29 resolving provenance for metadata file
+#29 DONE 0.0s
+ Image clawrium1096-1098final46f93d52-server Built 
+ Container clawrium1096-1098final46f93d52-db-1 Running 
+ Container clawrium1096-1098final46f93d52-server-1 Recreate 
+ Container clawrium1096-1098final46f93d52-server-1 Recreated 
+ Container clawrium1096-1098final46f93d52-db-1 Waiting 
+ Container clawrium1096-1098final46f93d52-db-1 Healthy 
+ Container clawrium1096-1098final46f93d52-server-1 Starting 
+ Container clawrium1096-1098final46f93d52-server-1 Started 
+PASS: loopback exposure and private database network
+ Container clawrium1096-1098final46f93d52-server-1 Stopping 
+ Container clawrium1096-1098final46f93d52-server-1 Stopped 
+ Container clawrium1096-1098final46f93d52-db-1 Stopping 
+ Container clawrium1096-1098final46f93d52-db-1 Stopped 
+ Container clawrium1096-1098final46f93d52-server-1 Starting 
+ Container clawrium1096-1098final46f93d52-server-1 Started 
+ Container clawrium1096-1098final46f93d52-db-1 Starting 
+ Container clawrium1096-1098final46f93d52-db-1 Started 
+PASS: server started without database failed closed and initialized access after recovery
+PASS: auth bootstrap, one-time delivery, sign-in, revocation, expiry, throttling, immutable account, and local recovery
+ Container clawrium1096-1098final46f93d52-server-1 Stopping 
+ Container clawrium1096-1098final46f93d52-server-1 Stopped 
+=== RUN   TestPostgresAccountSerialization
+=== RUN   TestPostgresAccountSerialization/old_password_sign-in_cannot_survive_a_queued_password_change
+=== RUN   TestPostgresAccountSerialization/old_password_sign-in_cannot_survive_a_queued_reset
+    access_test.go:282: old password sign-in after reset: <nil>
+=== RUN   TestPostgresAccountSerialization/parallel_password_updates_serialize_and_revalidate
+=== RUN   TestPostgresAccountSerialization/current_session_survives_and_other_sessions_are_revoked
+=== RUN   TestPostgresAccountSerialization/revoked_in-flight_session_cannot_mutate_after_waiting_for_account_lock
+=== RUN   TestPostgresAccountSerialization/bootstrap_delivery_is_transactional_across_interrupted_and_ambiguous_outcomes
+=== RUN   TestPostgresAccountSerialization/delivery_is_at_most_once_across_output_and_ambiguous_commit_failures
+=== RUN   TestPostgresAccountSerialization/reset_and_change_wait_for_a_claimed_delivery_before_invalidating_it
+=== RUN   TestPostgresAccountSerialization/reset_and_change_wait_for_a_claimed_delivery_before_invalidating_it/change
+=== RUN   TestPostgresAccountSerialization/reset_and_change_wait_for_a_claimed_delivery_before_invalidating_it/reset
+=== RUN   TestPostgresAccountSerialization/password_change_and_reset_remove_an_unread_bootstrap_delivery
+--- FAIL: TestPostgresAccountSerialization (2.18s)
+    --- PASS: TestPostgresAccountSerialization/old_password_sign-in_cannot_survive_a_queued_password_change (0.28s)
+    --- FAIL: TestPostgresAccountSerialization/old_password_sign-in_cannot_survive_a_queued_reset (0.18s)
+    --- PASS: TestPostgresAccountSerialization/parallel_password_updates_serialize_and_revalidate (0.35s)
+    --- PASS: TestPostgresAccountSerialization/current_session_survives_and_other_sessions_are_revoked (0.25s)
+    --- PASS: TestPostgresAccountSerialization/revoked_in-flight_session_cannot_mutate_after_waiting_for_account_lock (0.21s)
+    --- PASS: TestPostgresAccountSerialization/bootstrap_delivery_is_transactional_across_interrupted_and_ambiguous_outcomes (0.08s)
+    --- PASS: TestPostgresAccountSerialization/delivery_is_at_most_once_across_output_and_ambiguous_commit_failures (0.22s)
+    --- PASS: TestPostgresAccountSerialization/reset_and_change_wait_for_a_claimed_delivery_before_invalidating_it (0.35s)
+        --- PASS: TestPostgresAccountSerialization/reset_and_change_wait_for_a_claimed_delivery_before_invalidating_it/change (0.22s)
+        --- PASS: TestPostgresAccountSerialization/reset_and_change_wait_for_a_claimed_delivery_before_invalidating_it/reset (0.13s)
+    --- PASS: TestPostgresAccountSerialization/password_change_and_reset_remove_an_unread_bootstrap_delivery (0.25s)
+FAIL
+FAIL	github.com/ric03uec/clawrium/backend/kernel/apps/access	2.183s
+FAIL
+ Container clawrium1096-1098final46f93d52-server-1 Stopping 
+ Container clawrium1096-1098final46f93d52-server-1 Stopped 
+ Container clawrium1096-1098final46f93d52-server-1 Removing 
+ Container clawrium1096-1098final46f93d52-server-1 Removed 
+ Container clawrium1096-1098final46f93d52-db-1 Stopping 
+ Container clawrium1096-1098final46f93d52-db-1 Stopped 
+ Container clawrium1096-1098final46f93d52-db-1 Removing 
+ Container clawrium1096-1098final46f93d52-db-1 Removed 
+ Network clawrium1096-1098final46f93d52_database Removing 
+ Volume clawrium1096-1098final46f93d52_clawrium-db Removing 
+ Volume clawrium1096-1098final46f93d52_clawrium-key Removing 
+ Network clawrium1096-1098final46f93d52_edge Removing 
+ Volume clawrium1096-1098final46f93d52_clawrium-db Removed 
+ Volume clawrium1096-1098final46f93d52_clawrium-key Removed 
+ Network clawrium1096-1098final46f93d52_database Removed 
+ Network clawrium1096-1098final46f93d52_edge Removed 

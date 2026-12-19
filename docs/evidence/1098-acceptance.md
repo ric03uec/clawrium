@@ -1,17 +1,17 @@
 # #1098 acceptance ledger
 
-Tested source: `a6f83681` on `feat/1098-server-gui`, based on `84e9df3af2016ded6f653516831d0b4e47163fde`.
+Tested source: `46f93d52684a257fe030326a5317720accf4b639` on `feat/1098-server-gui`, based on `84e9df3af2016ded6f653516831d0b4e47163fde`.
 
 | Criterion | Evidence | Status |
 | --- | --- | --- |
-| One server serves GUI | `make build` runs `npm run build`, copies the export into the Go embed tree, then builds the kernel; Docker follows the same flow. | automated build passed |
-| Unauthenticated pages redirect | `access.TestHealthIsOnlyUnauthenticatedRoute` checks page redirect and API JSON boundary. | automated unit passed |
-| Shell and empty fleet pages | DOM composition test covers shell navigation and “not available yet” placeholders. | automated DOM passed |
-| Settings | DOM test covers password controls; `/healthz` is fetched for live version/database. | automated DOM passed |
-| Logout/session revocation | Existing access integration behavior remains covered by access tests. | automated unit passed |
-| Shared account with clawctl | Existing client/access contract tests cover the shared HTTP routes. | automated unit passed |
+| One server serves GUI | `gui.TestEmbeddedProductionExportContainsRealClientAssets`, `TestStaticHandlerRoutesAndHead`, and `make test` (which rebuilds the ignored export first). | unit/build covered |
+| Unauthenticated pages redirect | `TestStaticHandlerRoutesAndHead` covers sign-in slash forms, assets, MIME, HEAD, API/traversal fallback; access tests cover auth redirects/JSON. | unit covered |
+| Shell and empty fleet pages | `tests/preview.dom.test.tsx` and `tests/auth-interactions.dom.test.tsx`. | DOM covered; painted-browser check remains owner-only |
+| Settings | DOM tests cover live health load/error and safe password request/result handling. | DOM covered; isolated full-stack GUI flow not yet claimed |
+| Logout/session revocation | DOM tests cover logout failure/duplicate guard; access suite covers server-side revocation. | split-layer covered; isolated full-stack GUI flow not yet claimed |
+| Shared account with clawctl | No completed cross-client production run. | not claimed |
 
-The isolated Compose verifier completed with `compose acceptance checks passed`; its raw redacted output is [`1098-compose-verify.log`](1098-compose-verify.log). It owned and removed project `clawrium1096-1b4bcd03c0ceacf7d6cd5ae917ac42d3` resources.
+The final isolated Compose verifier at this source exited `1`; raw output and exit are [`1098-compose-final.log`](1098-compose-final.log) and [`1098-compose-final.exit`](1098-compose-final.exit). It reached lifecycle/auth checks but failed `TestPostgresAccountSerialization/old_password_sign-in_cannot_survive_a_queued_reset`; its owned `clawrium1096-1098final46f93d52` containers, volumes, and networks were removed. This is a blocker, not a passing claim.
 
 ## Security review
 
