@@ -22,3 +22,7 @@ The browser forms use same-origin JSON requests and omit credentials from URLs. 
 ## Review attestation
 
 No configured external review transport was available. Manual source review performed for the static routing/auth boundary, credential handling, cache policy, and generated-artifact pipeline; owner painted-browser hand check remains required after merge.
+
+## Final follow-up evidence
+
+Final production-code SHA: `fccf0d3e6e3fc2e5871dbc060f433cc1a3b52dc7`. The distinct isolated GUI/CLI harness completed with exit `0` in [`1098-gui-fccf0d3e-final-fccf0d3e-1797712300.log`](1098-gui-fccf0d3e-final-fccf0d3e-1797712300.log) and [`1098-gui-fccf0d3e-final-fccf0d3e-1797712300.exit`](1098-gui-fccf0d3e-final-fccf0d3e-1797712300.exit): it exercised the exact scoped runtime inputs (Compose, built Go server, in-image frontend export, and built `clawctl`), real HTTP cookie bridge, GUI→CLI→GUI password transition, stale-cookie revocation, stable service version/database availability through restart, and cleanup proof. This follow-up has build/runtime-input equivalence for that scope; it makes no literal whole-Docker-context equality claim because its tests and harness are additions.
