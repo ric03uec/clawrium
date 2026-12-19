@@ -1,6 +1,13 @@
 package clawctl
 
 import (
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha256"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -8,6 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ric03uec/clawrium/backend/client/system/config"
 )
@@ -156,6 +164,172 @@ func TestClientSuppressesRedirectAndDoesNotForwardToken(t *testing.T) {
 	}
 	if redirected {
 		t.Fatal("client followed redirect")
+	}
+}
+
+// TestCLIPublicAndPrivateTLSBoundary exercises the compiled client, rather
+// than newClient directly.  In particular, it makes the persisted CA path and
+// its failure modes part of the command-line contract.
+func TestCLIPublicAndPrivateTLSBoundary(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/healthz":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"status":"healthy","version":"26.12.9","database":"connected"}`))
+		case "/api/auth/session":
+			if cookie, err := r.Cookie("clawrium_session"); err != nil || cookie.Value != "test-session" {
+				http.Error(w, `{"error":"session is invalid or expired"}`, http.StatusUnauthorized)
+				return
+			}
+			_, _ = w.Write([]byte(`{"status":"signed in"}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	writeServerCert := func(name string, source *httptest.Server) string {
+		t.Helper()
+		cert, err := x509.ParseCertificate(source.Certificate().Raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(t.TempDir(), name)
+		if err := os.WriteFile(path, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Raw}), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	writeUnrelatedCA := func() string {
+		t.Helper()
+		key, err := rsa.GenerateKey(rand.Reader, 2048)
+		if err != nil {
+			t.Fatal(err)
+		}
+		template := &x509.Certificate{
+			SerialNumber:          big.NewInt(1),
+			Subject:               pkix.Name{CommonName: "unrelated test CA"},
+			NotBefore:             time.Now().Add(-time.Minute),
+			NotAfter:              time.Now().Add(time.Hour),
+			IsCA:                  true,
+			BasicConstraintsValid: true,
+			KeyUsage:              x509.KeyUsageCertSign,
+		}
+		der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if sha256.Sum256(der) == sha256.Sum256(server.Certificate().Raw) {
+			t.Fatal("generated unrelated CA has the server certificate fingerprint")
+		}
+		path := filepath.Join(t.TempDir(), "unrelated-ca.pem")
+		if err := os.WriteFile(path, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	caFile := writeServerCert("server-ca.pem", server)
+	unrelatedCA := writeUnrelatedCA()
+
+	bin := filepath.Join(t.TempDir(), "clawctl")
+	build := exec.Command("go", "build", "-o", bin, "github.com/ric03uec/clawrium/backend/client/cmd/clawctl")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build CLI: %v: %s", err, out)
+	}
+	configDir := filepath.Join(t.TempDir(), "config")
+	run := func(dir string, args ...string) (string, int) {
+		t.Helper()
+		cmd := exec.Command(bin, args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "CLAWRIUM_CONFIG_DIR="+configDir)
+		out, err := cmd.CombinedOutput()
+		if err == nil {
+			return string(out), 0
+		}
+		if exit, ok := err.(*exec.ExitError); ok {
+			return string(out), exit.ExitCode()
+		}
+		t.Fatal(err)
+		return "", -1
+	}
+	mustFail := func(want string, args ...string) {
+		t.Helper()
+		out, code := run("", args...)
+		if code == 0 || !strings.Contains(out, want) {
+			t.Fatalf("%v: exit %d, output %s", args, code, out)
+		}
+	}
+
+	// A private TLS endpoint is not trusted just because it was selected.
+	if out, code := run("", "server", "set", server.URL); code != 0 || !strings.Contains(out, "server selected") {
+		t.Fatalf("set private TLS server: %d %s", code, out)
+	}
+	mustFail("x509", "status")
+
+	// Store a relative input as an absolute path, then run from another CWD.
+	selectDir := t.TempDir()
+	localCA := filepath.Join(selectDir, "private-ca.pem")
+	data, err := os.ReadFile(caFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(localCA, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, code := run(selectDir, "server", "set", server.URL, "--ca-file", "private-ca.pem"); code != 0 || !strings.Contains(out, "server selected") {
+		t.Fatalf("set private CA: %d %s", code, out)
+	}
+	t.Setenv("CLAWRIUM_CONFIG_DIR", configDir)
+	saved, err := config.Load()
+	if err != nil || saved.CAFile != localCA {
+		t.Fatalf("saved CA path = %q, %v; want %q", saved.CAFile, err, localCA)
+	}
+	saved.Token = "test-session"
+	if err := config.Save(saved); err != nil {
+		t.Fatal(err)
+	}
+	if out, code := run(t.TempDir(), "status"); code != 0 || !strings.Contains(out, "Server:") {
+		t.Fatalf("status with saved private CA: %d %s", code, out)
+	}
+
+	// An explicit but unrelated root must not fall back to system trust.
+	if out, code := run("", "server", "set", server.URL, "--ca-file", unrelatedCA); code != 0 || !strings.Contains(out, "server selected") {
+		t.Fatalf("set unrelated CA: %d %s", code, out)
+	}
+	mustFail("x509", "status")
+
+	// A saved explicit root is fail-closed if it later stops being usable.
+	if out, code := run("", "server", "set", server.URL, "--ca-file", caFile); code != 0 {
+		t.Fatalf("restore private CA: %d %s", code, out)
+	}
+	if err := os.Remove(caFile); err != nil {
+		t.Fatal(err)
+	}
+	mustFail("read private CA file", "status")
+	if err := os.WriteFile(caFile, []byte("not a certificate"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mustFail("contains no certificate", "status")
+
+	prior := config.State{Server: "https://prior.example.test", Token: "existing-session", CAFile: unrelatedCA}
+	if err := config.Save(prior); err != nil {
+		t.Fatal(err)
+	}
+	missing := filepath.Join(t.TempDir(), "missing.pem")
+	mustFail("read private CA file", "server", "set", server.URL, "--ca-file", missing)
+	if got, err := config.Load(); err != nil || got != prior {
+		t.Fatalf("missing CA changed state: %#v, %v", got, err)
+	}
+	bad := filepath.Join(t.TempDir(), "bad.pem")
+	if err := os.WriteFile(bad, []byte("not a certificate"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mustFail("contains no certificate", "server", "set", server.URL, "--ca-file", bad)
+	if got, err := config.Load(); err != nil || got != prior {
+		t.Fatalf("malformed CA changed state: %#v, %v", got, err)
+	}
+	mustFail("requires an https server URL", "server", "set", "http://127.0.0.1:8080", "--ca-file", unrelatedCA)
+	if got, err := config.Load(); err != nil || got != prior {
+		t.Fatalf("HTTP CA option changed state: %#v, %v", got, err)
 	}
 }
 
