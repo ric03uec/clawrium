@@ -2,10 +2,10 @@
 
 build:
 	go build ./backend/kernel/cmd/clawrium-server
-	go build ./backend/client/cmd/clawctl
+	CGO_ENABLED=0 go build ./backend/client/cmd/clawctl
 
 client-build:
-	go build ./backend/client/cmd/clawctl
+	CGO_ENABLED=0 go build ./backend/client/cmd/clawctl
 
 test:
 	go test ./...

@@ -48,8 +48,9 @@ Use at least 12 characters. The command reads the password on standard input rat
 ## Terminal client
 
 `clawctl` is a self-contained Go binary for operator Linux and macOS systems;
-it does not require Python or Ansible. Build it with `go build
-./backend/client/cmd/clawctl` (release artifact packaging is a later milestone).
+it does not require Python, Ansible, or a system C runtime. Build it with
+`make client-build` (which uses `CGO_ENABLED=0`; release artifact packaging is
+a later milestone).
 
 ```bash
 clawctl server set http://127.0.0.1:8080

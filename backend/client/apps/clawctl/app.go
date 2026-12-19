@@ -54,7 +54,8 @@ Commands:
   hosts|providers|agents unavailable in this release
   version
 
-Setup commands, help, version, and status are intentionally usable before sign-in.
+Setup commands, help, and version are usable before sign-in. Status prints
+diagnostics before sign-in but exits nonzero with a sign-in hint.
 Passwords are prompted without echo on a terminal; --password-stdin reads secret lines and never accepts passwords as arguments.
 `)
 }
