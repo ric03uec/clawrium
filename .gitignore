@@ -6,6 +6,8 @@
 # Build and test output
 bin/
 dist/
+/clawctl
+/clawrium-server
 coverage/
 node_modules/
 .next/
