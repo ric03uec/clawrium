@@ -11,13 +11,15 @@ import SignInPreview from "@/app/sign-in/page";
 import { PRIMITIVE_IDS } from "@/design-system/_registry";
 
 describe("GUI preview DOM composition", () => {
-  it("places the supplied design-system scope on the shared body root", () => {
+  it("places the supplied design-system scope on the shared body root without a viewport inset", () => {
     const html = renderToStaticMarkup(
       <Layout>
         <div data-testid="route-content">Route content</div>
       </Layout>,
     );
-    expect(html).toContain('<body class="iteration-design-system">');
+    expect(html).toContain(
+      '<body class="iteration-design-system" style="padding:0">',
+    );
     expect(html).toContain('<div data-testid="route-content">Route content</div>');
   });
 
