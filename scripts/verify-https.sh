@@ -32,10 +32,10 @@ cleanup() {
     assert_absent || cleanup_code=1
   fi
   [[ -z "$tmp" || ! -e "$tmp" ]] || rm -rf -- "$tmp" || cleanup_code=1
-  (( marker_owned )) && rm -f -- "$marker" || true
-  (( lease_owned )) && rmdir -- "$lease" || cleanup_code=1
+  if (( marker_owned )) && ! rm -f -- "$marker"; then cleanup_code=1; fi
+  if (( lease_owned )) && ! rmdir -- "$lease"; then cleanup_code=1; fi
   final_code=$task_exit_code; (( final_code == 0 && cleanup_code != 0 )) && final_code=$cleanup_code
-  (( exit_owned )) && printf '%s\n' "$final_code" >"$exit_file" || true
+  if (( exit_owned )) && ! printf '%s\n' "$final_code" >"$exit_file"; then final_code=1; fi
   exit "$final_code"
 }
 acquire() {
@@ -54,7 +54,7 @@ assert_cookie() { local header=$1; grep -qi '^Set-Cookie: clawrium_session=' "$h
 assert_no_host_bindings() {
   local service cid ports
   for service in server db; do cid=$(docker compose -p "$project" -f compose.yaml -f compose.https.internal.yaml ps -q "$service") || return 1; [[ -n "$cid" ]] || return 1; ports=$(docker inspect "$cid" --format '{{json .NetworkSettings.Ports}}') || return 1; jq -e '[to_entries[] | select(.value != null and (.value | length) > 0)] | length == 0' <<<"$ports" >/dev/null || return 1; done
-  cid=$(docker compose -p "$project" -f compose.yaml -f compose.https.internal.yaml ps -q proxy) || return 1; ports=$(docker inspect "$cid" --format '{{json .NetworkSettings.Ports}}') || return 1; jq -e '[to_entries[] | select(.value != null) | .value[] | .HostIp == "127.0.0.1"] | all' <<<"$ports" >/dev/null
+  cid=$(docker compose -p "$project" -f compose.yaml -f compose.https.internal.yaml ps -q proxy) || return 1; ports=$(docker inspect "$cid" --format '{{json .NetworkSettings.Ports}}') || return 1; jq -e '(."80/tcp" | type == "array" and length > 0) and (."443/tcp" | type == "array" and length > 0) and all(to_entries[] | select(.value != null) | .value[]; .HostIp == "127.0.0.1")' <<<"$ports" >/dev/null
 }
 proxy_diagnostics() { note "proxy diagnostics: $1"; docker compose -p "$project" "${compose_files[@]}" logs --no-color proxy >>"$log" 2>&1 || true; }
 rendered_proxy_mounts() {
@@ -73,10 +73,12 @@ rendered_proxy_mounts() {
   jq -c '.services.proxy | {entrypoint,ports,volumes}' "$rendered" >>"$log"
 }
 proxy_failed() {
-  local state i
+  local state cid i
   for i in $(seq 1 15); do
-    state=$(docker compose -p "$project" "${compose_files[@]}" ps --all --format json proxy 2>/dev/null) || return 1
-    if jq -e 'length == 1 and (. [0].State == "exited" or .[0].State == "restarting") and (. [0].ExitCode | tonumber != 0)' <<<"$state" >/dev/null; then
+    cid=$(docker compose -p "$project" "${compose_files[@]}" ps -aq proxy 2>/dev/null) || return 1
+    [[ -n $cid ]] || { sleep 1; continue; }
+    state=$(docker inspect "$cid" --format '{{json .State}}' 2>/dev/null) || return 1
+    if jq -e '(.Status == "exited" or .Status == "restarting") and (.ExitCode | tonumber != 0)' <<<"$state" >/dev/null; then
       printf '%s\n' "$state" >>"$log"; return 0
     fi
     sleep 1
@@ -176,11 +178,11 @@ exercise_supplied() {
   curl_tls "${tls_resolve[@]}" -D "$tmp/supplied.headers" -o "$tmp/supplied.out" -H 'Content-Type: application/json' --data-binary "@$tmp/signin.json" "https://$tls_host:$https_port/api/auth/sign-in"; assert_cookie "$tmp/supplied.headers"
   docker compose -p "$project" "${compose_files[@]}" down --remove-orphans >>"$log" 2>&1
   export CLAWRIUM_TLS_CERT_FILE="$tmp/missing.pem"
-  if docker compose -p "$project" "${compose_files[@]}" up -d >>"$tmp/missing-up.log" 2>&1; then
-    proxy_diagnostics 'missing PEM unexpectedly started'; return 1
-  fi
+  docker compose -p "$project" "${compose_files[@]}" up -d >>"$tmp/missing-up.log" 2>&1 || true
   cat "$tmp/missing-up.log" >>"$log"
-  grep -Eqi 'no such file|does not exist|bind source path' "$tmp/missing-up.log" && http_has_no_auth_fallback || { proxy_diagnostics 'missing PEM did not fail closed'; return 1; }
+  proxy_failed || { proxy_diagnostics 'missing PEM proxy did not enter a failed state'; return 1; }
+  docker compose -p "$project" "${compose_files[@]}" logs --no-color proxy >"$tmp/missing-proxy.log" 2>&1 || true
+  grep -Eqi 'no such file|does not exist|not a file' "$tmp/missing-up.log" "$tmp/missing-proxy.log" && http_has_no_auth_fallback || { proxy_diagnostics 'missing PEM did not fail closed'; return 1; }
   docker compose -p "$project" "${compose_files[@]}" down --remove-orphans >>"$log" 2>&1
   export CLAWRIUM_TLS_CERT_FILE="$cert" CLAWRIUM_TLS_KEY_FILE="$bad_key"
   docker compose -p "$project" "${compose_files[@]}" up -d >>"$log" 2>&1 || true
