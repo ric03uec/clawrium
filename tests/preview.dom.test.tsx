@@ -1,14 +1,26 @@
 /** Nonvisual DOM/component integration tests. JSDOM supplies no layout or font fidelity. */
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import Catalogue from "@/app/catalogue/page";
+import Layout from "@/app/layout";
 import HostsPage from "@/app/hosts/page";
 import SettingsPreview from "@/app/settings/page";
 import SignInPreview from "@/app/sign-in/page";
 import { PRIMITIVE_IDS } from "@/design-system/_registry";
 
 describe("GUI preview DOM composition", () => {
+  it("places the supplied design-system scope on the shared body root", () => {
+    const html = renderToStaticMarkup(
+      <Layout>
+        <div data-testid="route-content">Route content</div>
+      </Layout>,
+    );
+    expect(html).toContain('<body class="iteration-design-system">');
+    expect(html).toContain('<div data-testid="route-content">Route content</div>');
+  });
+
   it("renders every registry primitive with its upstream component id and opens the real dialog", async () => {
     const user = userEvent.setup();
     render(<Catalogue />);
