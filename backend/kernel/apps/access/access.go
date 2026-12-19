@@ -36,7 +36,6 @@ var ErrPasswordTooLong = errors.New("password is too long")
 
 type Service struct {
 	DB                    *pgxpool.Pool
-	InitialPasswordPath   string
 	InstallationKey       []byte
 	Now                   func() time.Time
 	bootstrapBeforeCommit func() error
@@ -58,8 +57,8 @@ type passwordRequest struct {
 	NewPassword     string `json:"new_password"`
 }
 
-func New(db *pgxpool.Pool, initialPasswordPath string, installationKey []byte) *Service {
-	return &Service{DB: db, InitialPasswordPath: initialPasswordPath, InstallationKey: installationKey, Now: time.Now, failures: make(map[string]failure)}
+func New(db *pgxpool.Pool, installationKey []byte) *Service {
+	return &Service{DB: db, InstallationKey: installationKey, Now: time.Now, failures: make(map[string]failure)}
 }
 
 // Migration returns the schema owned by this app. The check constraint makes

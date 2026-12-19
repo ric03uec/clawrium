@@ -27,13 +27,13 @@ The health response includes the kernel version, database state, pgvector status
 
 ## Initial admin access and recovery
 
-The first successful database bootstrap creates exactly one account, named `admin`. By default its random password is encrypted with the persistent installation key before it is placed in a mode-`0600` one-time delivery file. From the machine running Compose, reveal it once after the stack is healthy:
+The first successful database bootstrap creates exactly one account, named `admin`. By default its random password is encrypted with the persistent installation key and held as a one-time pending delivery in the private application database. From the machine running Compose, reveal it once after the stack is healthy:
 
 ```bash
 docker compose exec -T server clawrium-admin initial-password
 ```
 
-The command decrypts then deletes that file as it prints it; no readable password is persisted or written to service logs. To set the initial password yourself instead, export `CLAWRIUM_ADMIN_PASSWORD` before the very first `docker compose up` (use a secret manager or an untracked environment file, never a checked-in Compose value).
+The machine-local command decrypts and atomically consumes that delivery as it prints it; no readable password is persisted or written to service logs. Password changes and resets clear any unread delivery under the same account lock. To set the initial password yourself instead, export `CLAWRIUM_ADMIN_PASSWORD` before the very first `docker compose up` (use a secret manager or an untracked environment file, never a checked-in Compose value).
 
 All routes except `GET /healthz` and `POST /api/auth/sign-in` require the `clawrium_session` HttpOnly cookie issued by sign-in. Sessions expire after 12 hours. `POST /api/auth/password` accepts `current_password` and `new_password`, retains the caller's session, and revokes every other session. `POST /api/auth/logout` revokes the caller's session. Five failed sign-ins from an address cause a one-minute temporary block.
 

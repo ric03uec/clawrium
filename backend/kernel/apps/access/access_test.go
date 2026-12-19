@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -47,7 +46,7 @@ func (w *blockingWriter) Write(p []byte) (int, error) {
 }
 
 func TestHealthIsOnlyUnauthenticatedRoute(t *testing.T) {
-	s := New(nil, "", nil)
+	s := New(nil, nil)
 	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) })
 	for _, path := range []string{"/api/anything", "/", "/api/auth/password"} {
 		r := httptest.NewRequest(http.MethodGet, path, nil)
@@ -67,7 +66,7 @@ func TestHealthIsOnlyUnauthenticatedRoute(t *testing.T) {
 
 func TestFiveFailuresTemporarilyBlockAnAddress(t *testing.T) {
 	now := time.Now()
-	s := New(nil, "", nil)
+	s := New(nil, nil)
 	s.Now = func() time.Time { return now }
 	for i := 0; i < 5; i++ {
 		s.failed("127.0.0.1")
@@ -133,7 +132,7 @@ func TestPostgresAccountSerialization(t *testing.T) {
 		if _, err := pool.Exec(ctx, "TRUNCATE admin_sessions, admin_account"); err != nil {
 			t.Fatal(err)
 		}
-		s := New(pool, filepath.Join(t.TempDir(), "initial-password"), []byte("01234567890123456789012345678901"))
+		s := New(pool, []byte("01234567890123456789012345678901"))
 		if err := s.Bootstrap(ctx, original); err != nil {
 			t.Fatal(err)
 		}
@@ -154,7 +153,7 @@ func TestPostgresAccountSerialization(t *testing.T) {
 		if _, err := pool.Exec(ctx, "TRUNCATE admin_initial_delivery, admin_sessions, admin_account"); err != nil {
 			t.Fatal(err)
 		}
-		s := New(pool, filepath.Join(t.TempDir(), "initial-password"), []byte("01234567890123456789012345678901"))
+		s := New(pool, []byte("01234567890123456789012345678901"))
 		if err := s.Bootstrap(ctx, ""); err != nil {
 			t.Fatal(err)
 		}
@@ -340,7 +339,7 @@ func TestPostgresAccountSerialization(t *testing.T) {
 		if _, err := pool.Exec(ctx, "TRUNCATE admin_initial_delivery, admin_sessions, admin_account"); err != nil {
 			t.Fatal(err)
 		}
-		s := New(pool, filepath.Join(t.TempDir(), "initial-password"), []byte("01234567890123456789012345678901"))
+		s := New(pool, []byte("01234567890123456789012345678901"))
 		s.bootstrapBeforeCommit = func() error { return errors.New("injected interruption") }
 		if err := s.Bootstrap(ctx, ""); err == nil {
 			t.Fatal("interrupted bootstrap unexpectedly succeeded")
