@@ -6,8 +6,262 @@ import { Badge as BaseBadge } from "@/design-system/ui/badge";
 import { Card as BaseCard } from "@/design-system/ui/card";
 import { Input as BaseInput } from "@/design-system/ui/input";
 import { Textarea as BaseTextarea } from "@/design-system/ui/textarea";
-import { Dialog, DialogContent, DialogTrigger } from "@/design-system/ui/dialog";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/design-system/ui/table";
-import { AgentLogo } from "@/design-system/agent-logo"; import { AuthCard } from "@/design-system/auth-card"; import { Badge } from "@/design-system/badge"; import { Button } from "@/design-system/button"; import { Callout } from "@/design-system/callout"; import { Card } from "@/design-system/card"; import { ChatMessage } from "@/design-system/chat-message"; import { Chip } from "@/design-system/chip"; import { ComparisonTable } from "@/design-system/comparison-table"; import { DataChart } from "@/design-system/data-chart"; import { DataTable } from "@/design-system/data-table"; import { EmailCapture } from "@/design-system/email-capture"; import { Eyebrow } from "@/design-system/eyebrow"; import { FeatureCard } from "@/design-system/feature-card"; import { Field } from "@/design-system/field"; import { HostCard } from "@/design-system/host-card"; import { Input } from "@/design-system/input"; import { Logo } from "@/design-system/logo"; import { PageHeader } from "@/design-system/page-header"; import { StatBlock } from "@/design-system/stat-block"; import { StatusChip } from "@/design-system/status-chip"; import { StatusLegend } from "@/design-system/status-legend"; import { StatusLight } from "@/design-system/status-light"; import { TabBar } from "@/design-system/tab-bar"; import { TabNav, TabNavItem } from "@/design-system/tab-nav"; import { Terminal } from "@/design-system/terminal"; import { Textarea } from "@/design-system/textarea"; import { PreviewShell } from "@/app/_components/preview-shell";
-const rows = [{ name: "Atlas", state: "Ready" }, { name: "Nova", state: "Draft" }]; const columns: ColumnDef<(typeof rows)[number]>[] = [{ accessorKey: "name", header: "Name" }, { accessorKey: "state", header: "State" }];
-export default function Catalogue() { const [tab, setTab] = useState("components"); return <PreviewShell title="Design system catalogue" subtitle="37 registered primitives"><PageHeader trackingId="catalogue.page-header.root" eyebrow="Reference" title="Every upstream primitive" description="Interactive visual verification surface." /><Eyebrow number="01" trackingId="catalogue.eyebrow.base">Base primitives</Eyebrow><BaseButton trackingId="catalogue.shadcn-button.example">Base button</BaseButton><BaseBadge trackingId="catalogue.shadcn-badge.example">Base badge</BaseBadge><BaseCard trackingId="catalogue.shadcn-card.example">Base card</BaseCard><BaseInput trackingId="catalogue.shadcn-input.example" aria-label="Base input" placeholder="Base input" /><BaseTextarea trackingId="catalogue.shadcn-textarea.example" aria-label="Base textarea" placeholder="Base textarea" /><Table trackingId="catalogue.shadcn-table.example"><TableHeader><TableRow><TableHead>Base table</TableHead></TableRow></TableHeader><TableBody><TableRow><TableCell>Cell</TableCell></TableRow></TableBody></Table><Dialog><DialogTrigger asChild><Button trackingId="catalogue.button.dialog-trigger">Open dialog</Button></DialogTrigger><DialogContent trackingId="catalogue.shadcn-dialog.example"><p>Dialog content</p></DialogContent></Dialog><Eyebrow number="02" trackingId="catalogue.eyebrow.design-system">Design system</Eyebrow><Logo trackingId="catalogue.logo.example" /><Button trackingId="catalogue.button.example">Button</Button><Badge trackingId="catalogue.badge.example">Badge</Badge><Card trackingId="catalogue.card.example">Card surface</Card><Callout trackingId="catalogue.callout.example" title="Informational">Contextual state</Callout><ChatMessage trackingId="catalogue.chat-message.example" role="assistant" sender="Clawrium">Rendered message</ChatMessage><Chip trackingId="catalogue.chip.example" state="ready" /><FeatureCard trackingId="catalogue.feature-card.example" title="Feature">A meaningful feature description.</FeatureCard><StatBlock trackingId="catalogue.stat-block.example" value="37" source="Registry">primitives</StatBlock><ComparisonTable trackingId="catalogue.comparison-table.example" rows={[["Bundled", "Rebuilt"], ["Tracked", "Untracked"]]} /><Terminal trackingId="catalogue.terminal.example" chrome title="clawrium" lines={[{ prompt: true, text: "npm run verify:bundle" }, { ok: true, text: "48 files verified" }]} /><StatusChip trackingId="catalogue.status-chip.example" status="online" label="Online" /><StatusLight trackingId="catalogue.status-light.example" tone="green" /><StatusLegend trackingId="catalogue.status-legend.example" items={[{ tone: "green", label: "Healthy" }, { tone: "gray", label: "Unknown" }]} /><AgentLogo trackingId="catalogue.agent-logo.example" kind="openai" /><HostCard trackingId="catalogue.host-card.example" name="Preview host" kind="local" light="green" details={[{ label: "Status", value: "Available" }]} agents={[{ id: "one", name: "Atlas", kind: "openai", light: "green" }]} /><TabBar trackingId="catalogue.tab-bar.example" tabs={[{ id: "components", label: "Components" }, { id: "states", label: "States" }]} value={tab} onValueChange={setTab} /><TabNav trackingId="catalogue.tab-nav.example"><TabNavItem href="/catalogue" active trackingId="catalogue.tab-nav.catalogue">Catalogue</TabNavItem></TabNav><Field trackingId="catalogue.field.access-key" label="Access key" htmlFor="key"><Input id="key" trackingId="catalogue.input.access-key" placeholder="Example input" /></Field><Textarea trackingId="catalogue.textarea.notes" aria-label="Notes" placeholder="Example textarea" /><EmailCapture trackingId="catalogue.email-capture.preview" cta="Preview" onSubmit={() => undefined} /><Eyebrow number="03" trackingId="catalogue.eyebrow.data">Data</Eyebrow><DataTable trackingId="catalogue.data-table.example" title="Preview agents" columns={columns} data={rows} /><DataChart trackingId="catalogue.data-chart.example" title="Activity" data={[{ day: "Mon", runs: 3 }, { day: "Tue", runs: 5 }]} xKey="day" xLabel="Day" yLabel="Runs" series={[{ key: "runs", label: "Runs" }]} /><AuthCard trackingId="catalogue.auth-card.example" title="Sign in preview" subtitle="Visual-only, no authentication action"><Field trackingId="catalogue.field.preview-email" label="Administrator email" htmlFor="email"><Input id="email" trackingId="catalogue.input.preview-email" placeholder="admin@example.test" /></Field></AuthCard></PreviewShell>; }
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from "@/design-system/ui/dialog";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/design-system/ui/table";
+import { AgentLogo } from "@/design-system/agent-logo";
+import { AuthCard } from "@/design-system/auth-card";
+import { Badge } from "@/design-system/badge";
+import { Button } from "@/design-system/button";
+import { Callout } from "@/design-system/callout";
+import { Card } from "@/design-system/card";
+import { ChatMessage } from "@/design-system/chat-message";
+import { Chip } from "@/design-system/chip";
+import { ComparisonTable } from "@/design-system/comparison-table";
+import { DataChart } from "@/design-system/data-chart";
+import { DataTable } from "@/design-system/data-table";
+import { EmailCapture } from "@/design-system/email-capture";
+import { Eyebrow } from "@/design-system/eyebrow";
+import { FeatureCard } from "@/design-system/feature-card";
+import { Field } from "@/design-system/field";
+import { HostCard } from "@/design-system/host-card";
+import { Input } from "@/design-system/input";
+import { Logo } from "@/design-system/logo";
+import { PageHeader } from "@/design-system/page-header";
+import { StatBlock } from "@/design-system/stat-block";
+import { StatusChip } from "@/design-system/status-chip";
+import { StatusLegend } from "@/design-system/status-legend";
+import { StatusLight } from "@/design-system/status-light";
+import { TabBar } from "@/design-system/tab-bar";
+import { TabNav, TabNavItem } from "@/design-system/tab-nav";
+import { Terminal } from "@/design-system/terminal";
+import { Textarea } from "@/design-system/textarea";
+import { PreviewShell } from "@/app/_components/preview-shell";
+const rows = [
+  { name: "Atlas", state: "Ready" },
+  { name: "Nova", state: "Draft" },
+];
+const columns: ColumnDef<(typeof rows)[number]>[] = [
+  { accessorKey: "name", header: "Name" },
+  { accessorKey: "state", header: "State" },
+];
+export default function Catalogue() {
+  const [tab, setTab] = useState("components");
+  return (
+    <PreviewShell
+      title="Design system catalogue"
+      subtitle="37 registered primitives"
+    >
+      <PageHeader
+        trackingId="catalogue.page-header.root"
+        eyebrow="Reference"
+        title="Every upstream primitive"
+        description="Interactive visual verification surface."
+      />
+      <Eyebrow number="01" trackingId="catalogue.eyebrow.base">
+        Base primitives
+      </Eyebrow>
+      <BaseButton trackingId="catalogue.shadcn-button.example">
+        Base button
+      </BaseButton>
+      <BaseBadge trackingId="catalogue.shadcn-badge.example">
+        Base badge
+      </BaseBadge>
+      <BaseCard trackingId="catalogue.shadcn-card.example">Base card</BaseCard>
+      <BaseInput
+        trackingId="catalogue.shadcn-input.example"
+        aria-label="Base input"
+        placeholder="Base input"
+      />
+      <BaseTextarea
+        trackingId="catalogue.shadcn-textarea.example"
+        aria-label="Base textarea"
+        placeholder="Base textarea"
+      />
+      <Table trackingId="catalogue.shadcn-table.example">
+        <TableHeader>
+          <TableRow>
+            <TableHead>Base table</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          <TableRow>
+            <TableCell>Cell</TableCell>
+          </TableRow>
+        </TableBody>
+      </Table>
+      <Dialog>
+        <DialogTrigger asChild>
+          <Button trackingId="catalogue.button.dialog-trigger">
+            Open dialog
+          </Button>
+        </DialogTrigger>
+        <DialogContent trackingId="catalogue.shadcn-dialog.example">
+          <DialogHeader>
+            <DialogTitle>Catalogue dialog</DialogTitle>
+            <DialogDescription>
+              Bundled dialog primitive preview.
+            </DialogDescription>
+          </DialogHeader>
+          <p>Dialog content</p>
+        </DialogContent>
+      </Dialog>
+      <Eyebrow number="02" trackingId="catalogue.eyebrow.design-system">
+        Design system
+      </Eyebrow>
+      <Logo trackingId="catalogue.logo.example" />
+      <Button trackingId="catalogue.button.example">Button</Button>
+      <Badge trackingId="catalogue.badge.example">Badge</Badge>
+      <Card trackingId="catalogue.card.example">Card surface</Card>
+      <Callout trackingId="catalogue.callout.example" title="Informational">
+        Contextual state
+      </Callout>
+      <ChatMessage
+        trackingId="catalogue.chat-message.example"
+        role="assistant"
+        sender="Clawrium"
+      >
+        Rendered message
+      </ChatMessage>
+      <Chip trackingId="catalogue.chip.example" state="ready" />
+      <FeatureCard trackingId="catalogue.feature-card.example" title="Feature">
+        A meaningful feature description.
+      </FeatureCard>
+      <StatBlock
+        trackingId="catalogue.stat-block.example"
+        value="37"
+        source="Registry"
+      >
+        primitives
+      </StatBlock>
+      <ComparisonTable
+        trackingId="catalogue.comparison-table.example"
+        rows={[
+          ["Bundled", "Rebuilt"],
+          ["Tracked", "Untracked"],
+        ]}
+      />
+      <Terminal
+        trackingId="catalogue.terminal.example"
+        chrome
+        title="clawrium"
+        lines={[
+          { prompt: true, text: "npm run verify:bundle" },
+          { ok: true, text: "48 files verified" },
+        ]}
+      />
+      <StatusChip
+        trackingId="catalogue.status-chip.example"
+        status="online"
+        label="Online"
+      />
+      <StatusLight trackingId="catalogue.status-light.example" tone="green" />
+      <StatusLegend
+        trackingId="catalogue.status-legend.example"
+        items={[
+          { tone: "green", label: "Healthy" },
+          { tone: "gray", label: "Unknown" },
+        ]}
+      />
+      <AgentLogo trackingId="catalogue.agent-logo.example" kind="openai" />
+      <HostCard
+        trackingId="catalogue.host-card.example"
+        name="Preview host"
+        kind="local"
+        light="green"
+        details={[{ label: "Status", value: "Available" }]}
+        agents={[{ id: "one", name: "Atlas", kind: "openai", light: "green" }]}
+      />
+      <TabBar
+        trackingId="catalogue.tab-bar.example"
+        tabs={[
+          { id: "components", label: "Components" },
+          { id: "states", label: "States" },
+        ]}
+        value={tab}
+        onValueChange={setTab}
+      />
+      <TabNav trackingId="catalogue.tab-nav.example">
+        <TabNavItem
+          href="/catalogue"
+          active
+          trackingId="catalogue.tab-nav.catalogue"
+        >
+          Catalogue
+        </TabNavItem>
+      </TabNav>
+      <Field
+        trackingId="catalogue.field.access-key"
+        label="Access key"
+        htmlFor="key"
+      >
+        <Input
+          id="key"
+          trackingId="catalogue.input.access-key"
+          placeholder="Example input"
+        />
+      </Field>
+      <Textarea
+        trackingId="catalogue.textarea.notes"
+        aria-label="Notes"
+        placeholder="Example textarea"
+      />
+      <EmailCapture
+        trackingId="catalogue.email-capture.preview"
+        cta="Preview"
+        onSubmit={() => undefined}
+      />
+      <Eyebrow number="03" trackingId="catalogue.eyebrow.data">
+        Data
+      </Eyebrow>
+      <DataTable
+        trackingId="catalogue.data-table.example"
+        title="Preview agents"
+        columns={columns}
+        data={rows}
+      />
+      <DataChart
+        trackingId="catalogue.data-chart.example"
+        title="Activity"
+        data={[
+          { day: "Mon", runs: 3 },
+          { day: "Tue", runs: 5 },
+        ]}
+        xKey="day"
+        xLabel="Day"
+        yLabel="Runs"
+        series={[{ key: "runs", label: "Runs" }]}
+      />
+      <AuthCard
+        trackingId="catalogue.auth-card.example"
+        title="Sign in preview"
+        subtitle="Visual-only, no authentication action"
+      >
+        <Field
+          trackingId="catalogue.field.preview-email"
+          label="Administrator email"
+          htmlFor="email"
+        >
+          <Input
+            id="email"
+            trackingId="catalogue.input.preview-email"
+            placeholder="admin@example.test"
+          />
+        </Field>
+      </AuthCard>
+    </PreviewShell>
+  );
+}

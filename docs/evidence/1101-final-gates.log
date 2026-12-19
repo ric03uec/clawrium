@@ -1,0 +1,108 @@
+$ npm audit --json
+{
+  "auditReportVersion": 2,
+  "vulnerabilities": {},
+  "metadata": {
+    "vulnerabilities": {
+      "info": 0,
+      "low": 0,
+      "moderate": 0,
+      "high": 0,
+      "critical": 0,
+      "total": 0
+    },
+    "dependencies": {
+      "prod": 134,
+      "dev": 482,
+      "optional": 116,
+      "peer": 35,
+      "peerOptional": 0,
+      "total": 664
+    }
+  }
+}
+$ npm test
+
+> test
+> npm run verify:bundle && npm run verify:tracking && npm run typecheck && npm run test:dom
+
+
+> verify:bundle
+> node scripts/verify-design-system.mjs
+
+design-system bundle: 48 immutable files verified; changed, missing, manifest, and symlink fixtures rejected
+
+> verify:tracking
+> node scripts/verify-tracking.mjs
+
+tracking policy: 11 application consumers pass; four alternate import forms pass and seven import/value bypass fixtures reject
+
+> typecheck
+> tsc --noEmit
+
+
+> test:dom
+> vitest run
+
+
+ RUN  v5.1.2 /home/devashish/workspace/orca/workspaces/clawrium/clawrium-1101-design-system
+
+
+ Test Files  1 passed (1)
+      Tests  3 passed (3)
+   Start at  10:29:09
+   Duration  903ms (tests 28%, import 27%, environment 19%, transform 17%, setup 8%)
+
+$ npm run lint
+
+> lint
+> eslint src scripts --max-warnings=0
+
+$ npm run build
+
+> build
+> next build
+
+▲ Next.js 16.5.3 (Turbopack)
+✓ Running next.config.ts took 20ms
+
+  Creating an optimized production build ...
+✓ Compiled successfully in 1225ms
+  Running TypeScript ...
+  Finished TypeScript in 1579ms ...
+  Collecting page data using 11 workers ...
+  Generating static pages using 11 workers (0/10) ...
+  Generating static pages using 11 workers (2/10) 
+  Generating static pages using 11 workers (4/10) 
+  Generating static pages using 11 workers (7/10) 
+✓ Generating static pages using 11 workers (10/10) in 217ms
+  Finalizing page optimization ...
+
+Route (app)
+┌ ○ /
+├ ○ /_not-found
+├ ○ /agents
+├ ○ /catalogue
+├ ○ /hosts
+├ ○ /integrations
+├ ○ /providers
+├ ○ /settings
+└ ○ /sign-in
+
+
+○  (Static)  prerendered as static content
+
+$ make test
+go test ./...
+ok  	github.com/ric03uec/clawrium/backend/client/apps/clawctl	(cached)
+?   	github.com/ric03uec/clawrium/backend/client/cmd/clawctl	[no test files]
+ok  	github.com/ric03uec/clawrium/backend/client/system/config	(cached)
+ok  	github.com/ric03uec/clawrium/backend/kernel/apps/access	(cached)
+ok  	github.com/ric03uec/clawrium/backend/kernel/apps/health	(cached)
+?   	github.com/ric03uec/clawrium/backend/kernel/cmd/clawrium-admin	[no test files]
+ok  	github.com/ric03uec/clawrium/backend/kernel/cmd/clawrium-server	(cached)
+ok  	github.com/ric03uec/clawrium/backend/kernel/system/crypto	(cached)
+?   	github.com/ric03uec/clawrium/node_modules/flatted/golang/pkg/flatted	[no test files]
+$ make vet
+go vet ./...
+$ git diff --check

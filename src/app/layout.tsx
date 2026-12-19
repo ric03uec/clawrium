@@ -3,4 +3,12 @@ import "@/design-system/fonts.css";
 import "@/design-system/shadcn.css";
 import "@/design-system/styles.css";
 export const metadata: Metadata = { title: "Clawrium design system catalogue" };
-export default function Layout({ children }: Readonly<{ children: React.ReactNode }>) { return <html lang="en"><body>{children}</body></html>; }
+export default function Layout({
+  children,
+}: Readonly<{ children: React.ReactNode }>) {
+  return (
+    <html lang="en">
+      <body>{children}</body>
+    </html>
+  );
+}

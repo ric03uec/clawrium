@@ -5,8 +5,9 @@ This PR vendors the supplied immutable v26.12.1 design-system bundle and provide
 ## Integrity and validation
 
 - Bundle verifier anchors the supplied manifest to its fixed SHA-256 and rejects changed, missing, altered-manifest, and symlink fixtures built only from the 48 known vendor files.
-- Tracking verification scans application consumers and runs missing/invalid negative fixtures.
-- Passed: `npm run verify:bundle`, `npm run verify:tracking`, `npm test`, `npm run typecheck`, `npm run lint`, `npm run build`, `make test`, `make vet`, and `git diff --check`.
+- Tracking verification resolves original TypeScript export contracts across direct, aliased, namespace, relative, and re-export forms; it rejects missing, invalid, and dynamic IDs with focused fixtures.
+- DOM/component integration tests render all 37 registry IDs, open the actual Dialog, and exercise tabs, table search/sort, shell navigation, Settings footer, placeholders, and fixed-admin preview. They are nonvisual JSDOM tests, not a visual-equivalence claim.
+- Passed: `npm run verify:bundle`, `npm run verify:tracking`, `npm test`, `npm run typecheck`, `npm run lint`, `npm run build`, and `git diff --check`. `npm audit --omit=dev` reports zero production vulnerabilities.
 - Frontend tooling is locked to Next.js and eslint-config-next 16.5.3; `npm audit --omit=dev` on the updated lock reported no vulnerabilities.
 
 ## Review notes
