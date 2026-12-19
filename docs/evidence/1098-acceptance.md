@@ -1,17 +1,19 @@
 # #1098 acceptance ledger
 
-Tested source: `46f93d52684a257fe030326a5317720accf4b639` on `feat/1098-server-gui`, based on `84e9df3af2016ded6f653516831d0b4e47163fde`.
+Tested production source: `cffe0276cb64f55464cb8b1d0b033cb6071d6816` on `feat/1098-server-gui`, based on `84e9df3af2016ded6f653516831d0b4e47163fde`. Later evidence-only commits do not alter the production Docker context or application source used by the recorded Compose image.
 
 | Criterion | Evidence | Status |
 | --- | --- | --- |
-| One server serves GUI | `gui.TestEmbeddedProductionExportContainsRealClientAssets`, `TestStaticHandlerRoutesAndHead`, and `make test` (which rebuilds the ignored export first). | unit/build covered |
-| Unauthenticated pages redirect | `TestStaticHandlerRoutesAndHead` covers sign-in slash forms, assets, MIME, HEAD, API/traversal fallback; access tests cover auth redirects/JSON. | unit covered |
-| Shell and empty fleet pages | `tests/preview.dom.test.tsx` and `tests/auth-interactions.dom.test.tsx`. | DOM covered; painted-browser check remains owner-only |
-| Settings | DOM tests cover live health load/error and safe password request/result handling. | DOM covered; isolated full-stack GUI flow not yet claimed |
-| Logout/session revocation | DOM tests cover logout failure/duplicate guard; access suite covers server-side revocation. | split-layer covered; isolated full-stack GUI flow not yet claimed |
-| Shared account with clawctl | No completed cross-client production run. | not claimed |
+| One Go server serves GUI | [`1098-gui-cffe0276.log`](1098-gui-cffe0276.log), exit [`0`](1098-gui-cffe0276.exit): `/sign-in` and `/sign-in/`, referenced client JS/font MIME, and the running container command `/usr/local/bin/clawrium-server`. | live covered |
+| Unauthenticated boundary | Same harness checks root plus Hosts, Agents, Providers, Integrations, Settings, Catalogue redirects; API session and unknown API stay JSON `401`. | live covered |
+| Shell and empty fleet pages | Authenticated HTTP checks cover the shell and all four “not available yet” fleet routes; existing DOM composition tests remain nonvisual. | live + DOM covered |
+| Settings | `tests/live-http.dom.test.tsx` runs the exported SignIn and Settings handlers with a test-only real-fetch/cookie bridge to the isolated server; it verifies live health and actual password mutation. | live component/HTTP covered |
+| Logout/session revocation | Harness sends the real logout request then verifies the prior cookie receives `401`. | live covered |
+| Shared account with clawctl | GUI component password change makes the old credential fail; built `clawctl` signs in, changes it again over the same server, then GUI sign-in accepts its new credential and rejects its old credential. | live covered |
 
-The final isolated Compose verifier at this source exited `1`; raw output and exit are [`1098-compose-final.log`](1098-compose-final.log) and [`1098-compose-final.exit`](1098-compose-final.exit). It reached lifecycle/auth checks but failed `TestPostgresAccountSerialization/old_password_sign-in_cannot_survive_a_queued_reset`; its owned `clawrium1096-1098final46f93d52` containers, volumes, and networks were removed. This is a blocker, not a passing claim.
+The full source-equivalent Compose verifier passed at `c417404af5f3dc7e8248878b39d21a3c99eabcb6`; its retained log and exit are [`1098-compose-c417404a.log`](1098-compose-c417404a.log) and [`1098-compose-c417404a.exit`](1098-compose-c417404a.exit). The focused live harness additionally ran `TestPostgresAccountSerialization` against real isolated Postgres ten times (`-count=10`, 22.792s) with its security assertions unchanged, before recreating the owned stack for GUI state.
+
+The harness uses only a loopback port (`18098` in the recorded run), leaves Postgres without a host port, restarts the server to confirm service/database continuity, and asserts its named Compose containers, volumes, and networks are gone in cleanup. It intentionally records no credentials, cookies, DSNs, or key bytes. JSDOM cannot paint pixels and emits its standard unsupported-navigation diagnostic after the successful SignIn handler; the test asserts the handler's actual request/cookie result, not a painted navigation. Native visual/layout and interaction hand checking remains the post-merge owner step.
 
 ## Security review
 

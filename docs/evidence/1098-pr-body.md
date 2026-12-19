@@ -1,0 +1,10 @@
+Implements #1098's embedded static GUI on the Go server: sign-in, protected shell/placeholders, live Settings password change, logout, and the built `clawctl` client sharing the same account/session API.
+
+Validation completed on production source `cffe0276cb64f55464cb8b1d0b033cb6071d6816`:
+
+- Source-equivalent full isolated Compose verifier: `docs/evidence/1098-compose-c417404a.log` (exit 0).
+- `scripts/verify-gui-integration.sh`: isolated loopback-only Compose run, Go-served `/sign-in` assets/MIME, auth/API boundary, shell/placeholders, Settings health, logout/revocation, restart continuity, and cleanup. Its sanitized record is `docs/evidence/1098-gui-cffe0276.log` (exit 0).
+- The harness executes exported SignIn and Settings handlers through a test-only fetch/cookie bridge to real HTTP, then proves GUI→clawctl→GUI password interoperability using a freshly built client.
+- `TestPostgresAccountSerialization` ran against isolated Postgres ten times (`-count=10`) with unchanged security assertions.
+
+The component bridge is a nonvisual JSDOM integration test; it is not a pixel/rendering claim. After merge, the owner should open the deployed loopback server in a native browser, sign in, visit Hosts/Agents/Providers/Integrations/Settings/Catalogue, change the password, sign out, and confirm the prior session no longer works. Keep this PR Draft for coordinator review; no closing keyword is included.
