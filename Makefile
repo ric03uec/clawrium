@@ -40,6 +40,8 @@ full-test:
 	CGO_ENABLED=0 go build ./backend/client/cmd/clawctl
 	./scripts/test-docker-context.sh
 	./scripts/test-verify-gui-integration.sh
+	./scripts/test-verify-release-artifacts.sh
+	./scripts/test-release-workflow.sh
 	run_id=full-$$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n'); CLAWRIUM_VERIFY_RUN_ID=$$run_id CLAWRIUM_VERIFY_PORT=18097 ./scripts/verify-compose.sh
 	run_id=full-$$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n'); CLAWRIUM_GUI_VERIFY_RUN_ID=$$run_id CLAWRIUM_GUI_VERIFY_PORT=18096 CLAWRIUM_GUI_VERIFY_SSH_PORT=18226 CLAWRIUM_GUI_VERIFY_LOG=$${TMPDIR:-/tmp}/clawrium-$$run_id.log CLAWRIUM_GUI_VERIFY_EXIT=$${TMPDIR:-/tmp}/clawrium-$$run_id.exit ./scripts/verify-gui-integration.sh
 

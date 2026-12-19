@@ -6,7 +6,7 @@ RUN npm ci
 COPY next.config.ts tsconfig.json postcss.config.mjs ./
 COPY src ./src
 COPY public ./public
-RUN NEXT_PUBLIC_CLAWRUM_VERSION="$CLAWRIUM_VERSION" npm run build
+RUN NEXT_PUBLIC_CLAWRIUM_VERSION="$CLAWRIUM_VERSION" npm run build
 
 FROM golang:1.26-bookworm AS build
 ARG KERNEL_SCHEMA_VERSION=3

@@ -26,10 +26,18 @@ jobs:
         with:
           go-version: '1.26.0'
           check-latest: true
-      - run: |
+      - name: Validate trusted tag, version, and main ancestry
+        run: |
+          test "${GITHUB_REF_TYPE}" = tag
+          case "$GITHUB_REF_NAME" in v[0-9][0-9].[0-9][0-9].[0-9]) ;; *) exit 1;; esac
+          test "${GITHUB_REF_NAME#v}" = "26.12.1"
           git fetch origin main
           git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+      - name: Run complete release gate
+        run: |
           make full-test
+          run_id="release-gate-$(od -An -N8 -tx1 /dev/urandom | tr -d ' ')"
+          CLAWRIUM_RELEASE_VERIFY_RUN_ID="$run_id" CLAWRIUM_RELEASE_VERIFY_PORT=18099 ./scripts/verify-release-artifacts.sh
 
   publish:
     needs: gate
@@ -40,6 +48,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-go@v6
         with:
           go-version: '1.26.0'
@@ -51,6 +61,31 @@ jobs:
           test "$GITHUB_REF_NAME" = "v$version"
           test "$version" = "26.12.1"
           printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
+      - name: Authenticate registry inventory
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+      - name: Refuse pre-existing immutable release artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="$GITHUB_REF_NAME"
+          version="${{ steps.release.outputs.version }}"
+          # A successful lookup means the immutable artifact exists. Any lookup
+          # failure other than GitHub's explicit 404 is a failed preflight, not
+          # evidence that publication is safe.
+          err=$(mktemp)
+          if gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" >/dev/null 2>"$err"; then
+            echo "refusing existing GitHub release $tag" >&2; exit 1
+          elif ! grep -q 'HTTP 404' "$err"; then
+            cat "$err" >&2; echo 'unable to inventory GitHub release' >&2; exit 1
+          fi
+          if docker buildx imagetools inspect "ghcr.io/$GITHUB_REPOSITORY:$version" >/dev/null 2>"$err"; then
+            echo "refusing existing image ghcr.io/$GITHUB_REPOSITORY:$version" >&2; exit 1
+          elif ! grep -Eqi 'not found|manifest unknown|name unknown' "$err"; then
+            cat "$err" >&2; echo 'unable to inventory image tag' >&2; exit 1
+          fi
       - name: Build checksummed clients
         run: |
           mkdir -p dist
@@ -59,12 +94,16 @@ jobs:
             CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -trimpath -ldflags="-s -w -X github.com/ric03uec/clawrium/backend/system/version.Release=${{ steps.release.outputs.version }}" -o "dist/clawctl-${os}-${arch}" ./backend/client/cmd/clawctl
           done
           (cd dist && sha256sum clawctl-* > checksums.txt && sha256sum -c checksums.txt)
+      - name: Set up hosted multi-platform emulation
+        uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64
       - name: Publish multi-architecture server image
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
-          docker run --privileged --rm tonistiigi/binfmt --install arm64
+          # Hosted runner emulation only; no local daemon/binfmt mutation is a
+          # prerequisite for validating this repository.
           docker buildx create --use --name clawrium-release-builder
           docker buildx build --platform linux/amd64,linux/arm64 --build-arg "CLAWRIUM_VERSION=${{ steps.release.outputs.version }}" --tag "ghcr.io/${{ github.repository }}:${{ steps.release.outputs.version }}" --push .
       - name: Create GitHub release with client artifacts
