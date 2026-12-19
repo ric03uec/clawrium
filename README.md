@@ -27,6 +27,69 @@ The browser GUI is a static Next export embedded in the kernel image, so product
 
 The health response includes the kernel version, database state, pgvector status, and the actual installed `ansible` and `ansible-playbook` versions. The image includes Ansible for later milestones but this scaffold runs no playbooks.
 
+## HTTPS deployment
+
+The normal `compose.install.yaml` installation remains local-only and publishes
+the kernel only on loopback. To expose Clawrium to the internet, use the HTTPS
+overlay with a DNS name that you control, whose A/AAAA records already point to
+the host, and with external ports 80 and 443 reachable:
+
+```bash
+CLAWRIUM_DOMAIN=clawrium.example.net \
+CLAWRIUM_ACME_EMAIL=ops@example.net \
+CLAWRIUM_VERSION=26.12.2 \
+docker compose -f compose.install.yaml -f compose.https.yaml up -d
+```
+
+The overlay removes the kernel host port and publishes only Caddy on 80/443.
+Caddy obtains and renews a publicly trusted ACME certificate automatically;
+the named Caddy volumes retain the certificate and ACME account across normal
+restarts. Plain HTTP is redirected before credentials reach the kernel. Do not
+put another proxy in front of this stack unless it is configured to preserve
+HTTPS end-to-end and you have separately reviewed that boundary.
+
+If issuance fails, Caddy remains unavailable rather than falling back to an
+unencrypted sign-in route. Inspect its logs with `docker compose logs proxy`;
+common safe causes are a DNS record not pointing at this host, ports 80/443 not
+being reachable, or an invalid/uncontrolled domain. This overlay uses the
+Compose `!reset` tag and requires Docker Compose plugin v2.24.4 or newer. Never test a client with
+TLS verification disabled: browsers and `clawctl` should use
+`https://clawrium.example.net` normally once public issuance succeeds.
+
+For an IP address or an internal hostname with no public domain, choose the
+explicit private-CA mode instead:
+
+```bash
+CLAWRIUM_ADDRESS=10.0.0.5 docker compose -f compose.install.yaml -f compose.https.internal.yaml up -d
+```
+
+This uses Caddy's internal CA. It is encrypted but not publicly trusted; every
+browser and `clawctl` host must explicitly trust the operator-exported Caddy CA
+root before connecting. It is not evidence that a public-domain deployment is
+trusted.
+
+For an operator-managed certificate and key, use the supplied-PEM overlay:
+
+```bash
+CLAWRIUM_DOMAIN=clawrium.example.net \
+CLAWRIUM_TLS_CERT_FILE=/secure/path/fullchain.pem \
+CLAWRIUM_TLS_KEY_FILE=/secure/path/privkey.pem \
+docker compose -f compose.install.yaml -f compose.https.supplied.yaml up -d
+```
+
+Both PEM paths are required and are mounted read-only. In this mode the
+operator, not Caddy, is responsible for certificate renewal and replacement.
+
+For a source-free installation, download the install overlay and its Caddyfile
+from the same immutable release tag before starting; do not use a branch URL:
+
+```bash
+curl -fLO https://raw.githubusercontent.com/ric03uec/clawrium/v26.12.2/compose.install.yaml
+curl -fLO https://raw.githubusercontent.com/ric03uec/clawrium/v26.12.2/compose.https.yaml
+mkdir -p deploy/https
+curl -fLo deploy/https/Caddyfile.managed https://raw.githubusercontent.com/ric03uec/clawrium/v26.12.2/deploy/https/Caddyfile.managed
+```
+
 ## Initial admin access and recovery
 
 The first successful database bootstrap creates exactly one account, named `admin`. By default its random password is encrypted with the persistent installation key and held as a one-time pending delivery in the private application database. From the machine running Compose, reveal it once after the stack is healthy:

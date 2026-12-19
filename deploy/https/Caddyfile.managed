@@ -1,0 +1,9 @@
+{
+	email {$CLAWRIUM_ACME_EMAIL}
+}
+
+# A bare public DNS name activates Caddy's managed public ACME HTTPS. Caddy
+# redirects port 80 to HTTPS while retaining the HTTP-01 challenge endpoint.
+{$CLAWRIUM_DOMAIN} {
+	reverse_proxy server:8080
+}

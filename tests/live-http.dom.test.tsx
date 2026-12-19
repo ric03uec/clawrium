@@ -38,7 +38,7 @@ describe.skipIf(!base || !current || !next)("live exported GUI handlers", () => 
     signIn.unmount();
 
     render(<Settings />);
-    expect(await screen.findByText("Version: 26.12.1")).toBeVisible();
+    expect(await screen.findByText("Version: 26.12.2")).toBeVisible();
     expect(screen.getByText("Database: connected")).toBeVisible();
     await user.type(screen.getByLabelText("Current password"), current!);
     await user.type(screen.getByLabelText("New password"), next!);

@@ -1,0 +1,6 @@
+# Explicitly use Caddy's private CA for a non-domain address. It is never a
+# substitute for a publicly trusted certificate.
+{$CLAWRIUM_ADDRESS} {
+	tls internal
+	reverse_proxy server:8080
+}

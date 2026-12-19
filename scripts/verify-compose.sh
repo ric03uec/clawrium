@@ -166,7 +166,7 @@ case "$verify_port" in *[!0-9]*|'') echo 'CLAWRIUM_VERIFY_PORT must be numeric' 
 export CLAWRIUM_PORT="$verify_port"
 base_url="http://127.0.0.1:${verify_port}"
 compose=(docker compose -p "$project")
-expected_version="26.12.1"
+expected_version="26.12.2"
 expected_ansible="ansible [core 2.14.18]"
 expected_ansible_playbook="ansible-playbook [core 2.14.18]"
 

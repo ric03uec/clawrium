@@ -38,6 +38,10 @@ var ErrPasswordTooLong = errors.New("password is too long")
 type Service struct {
 	DB                    *pgxpool.Pool
 	InstallationKey       []byte
+	// SecureCookies is enabled only by the HTTPS deployment. It is deliberately
+	// configuration, not a request-header inference: a client-controlled
+	// Forwarded/X-Forwarded-Proto header must never weaken this boundary.
+	SecureCookies         bool
 	Now                   func() time.Time
 	bootstrapBeforeCommit func() error
 	bootstrapAfterCommit  func() error
@@ -480,7 +484,7 @@ func (s *Service) Handler(next http.Handler) http.Handler {
 				writeJSON(w, 503, map[string]string{"error": "sign-out is temporarily unavailable"})
 				return
 			}
-			http.SetCookie(w, &http.Cookie{Name: "clawrium_session", MaxAge: -1, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode})
+			http.SetCookie(w, &http.Cookie{Name: "clawrium_session", MaxAge: -1, Path: "/", HttpOnly: true, Secure: s.SecureCookies, SameSite: http.SameSiteStrictMode})
 			writeJSON(w, http.StatusOK, map[string]string{"status": "signed out"})
 			return
 		}
@@ -520,7 +524,7 @@ func (s *Service) signIn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.succeeded(ip)
-	http.SetCookie(w, &http.Cookie{Name: "clawrium_session", Value: token, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: int(SessionLifetime.Seconds())})
+	http.SetCookie(w, &http.Cookie{Name: "clawrium_session", Value: token, Path: "/", HttpOnly: true, Secure: s.SecureCookies, SameSite: http.SameSiteStrictMode, MaxAge: int(SessionLifetime.Seconds())})
 	writeJSON(w, http.StatusOK, map[string]string{"status": "signed in"})
 }
 func (s *Service) changePassword(w http.ResponseWriter, r *http.Request, token string) {

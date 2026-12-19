@@ -1,0 +1,33 @@
+# Deliberate alternative for an operator-managed certificate. The operator is
+# responsible for renewal and replacing these read-only PEM files before they
+# expire; Caddy does not obtain an ACME certificate in this mode.
+services:
+  server:
+    ports: !reset []
+    environment:
+      CLAWRIUM_SECURE_COOKIES: "true"
+  proxy:
+    image: caddy:2.11.9-alpine
+    restart: unless-stopped
+    environment:
+      CLAWRIUM_DOMAIN: ${CLAWRIUM_DOMAIN:?set the certificate DNS name}
+      CLAWRIUM_TLS_MODE: supplied
+    entrypoint: ["/bin/sh", "/etc/caddy/validate-and-run.sh"]
+    ports:
+      - "${CLAWRIUM_HTTP_PORT:-80}:80"
+      - "${CLAWRIUM_HTTPS_PORT:-443}:443"
+    volumes:
+      - ./deploy/https/Caddyfile.supplied:/etc/caddy/Caddyfile:ro
+      - ./deploy/https/validate-and-run.sh:/etc/caddy/validate-and-run.sh:ro
+      - ${CLAWRIUM_TLS_CERT_FILE:?set an absolute certificate PEM path}:/certs/tls.crt:ro
+      - ${CLAWRIUM_TLS_KEY_FILE:?set an absolute private-key PEM path}:/certs/tls.key:ro
+      - clawrium-caddy-data:/data
+      - clawrium-caddy-config:/config
+    depends_on:
+      server:
+        condition: service_healthy
+    networks: [edge]
+
+volumes:
+  clawrium-caddy-data:
+  clawrium-caddy-config:

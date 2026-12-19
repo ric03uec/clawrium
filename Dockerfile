@@ -1,5 +1,5 @@
 FROM node:22-bookworm-slim AS frontend
-ARG CLAWRIUM_VERSION=26.12.1
+ARG CLAWRIUM_VERSION=26.12.2
 WORKDIR /src
 COPY package.json package-lock.json ./
 RUN npm ci
@@ -10,7 +10,7 @@ RUN NEXT_PUBLIC_CLAWRIUM_VERSION="$CLAWRIUM_VERSION" npm run build
 
 FROM golang:1.26-bookworm AS build
 ARG KERNEL_SCHEMA_VERSION=3
-ARG CLAWRIUM_VERSION=26.12.1
+ARG CLAWRIUM_VERSION=26.12.2
 WORKDIR /src
 COPY go.mod go.sum* ./
 RUN go mod download
