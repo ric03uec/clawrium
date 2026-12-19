@@ -1,0 +1,73 @@
+name: Release
+
+on:
+  push:
+    tags: ['v[0-9][0-9].[0-9][0-9].[0-9]']
+
+# This workflow can publish only from a reviewed tag. Pull requests never run
+# it and therefore never receive package or release write permissions.
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    name: release-gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.0'
+          check-latest: true
+      - run: |
+          git fetch origin main
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+          make full-test
+
+  publish:
+    needs: gate
+    permissions:
+      contents: write
+      packages: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.0'
+          check-latest: true
+      - name: Derive and validate release identity
+        id: release
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          test "$GITHUB_REF_NAME" = "v$version"
+          test "$version" = "26.12.1"
+          printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
+      - name: Build checksummed clients
+        run: |
+          mkdir -p dist
+          for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
+            os="${target%/*}"; arch="${target#*/}"
+            CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -trimpath -ldflags="-s -w -X github.com/ric03uec/clawrium/backend/system/version.Release=${{ steps.release.outputs.version }}" -o "dist/clawctl-${os}-${arch}" ./backend/client/cmd/clawctl
+          done
+          (cd dist && sha256sum clawctl-* > checksums.txt && sha256sum -c checksums.txt)
+      - name: Publish multi-architecture server image
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker run --privileged --rm tonistiigi/binfmt --install arm64
+          docker buildx create --use --name clawrium-release-builder
+          docker buildx build --platform linux/amd64,linux/arm64 --build-arg "CLAWRIUM_VERSION=${{ steps.release.outputs.version }}" --tag "ghcr.io/${{ github.repository }}:${{ steps.release.outputs.version }}" --push .
+      - name: Create GitHub release with client artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes

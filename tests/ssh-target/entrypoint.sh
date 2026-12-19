@@ -1,0 +1,9 @@
+#!/bin/sh
+set -eu
+
+: "${CLAWRIUM_TEST_SSH_AUTHORIZED_KEY:?an ephemeral public key is required}"
+printf '%s\n' "$CLAWRIUM_TEST_SSH_AUTHORIZED_KEY" > /home/clawtest/.ssh/authorized_keys
+chown clawtest:clawtest /home/clawtest/.ssh/authorized_keys
+chmod 600 /home/clawtest/.ssh/authorized_keys
+ssh-keygen -A >/dev/null 2>&1
+exec /usr/sbin/sshd -D -e -p 2222 -o PasswordAuthentication=no -o PermitRootLogin=no -o AllowUsers=clawtest

@@ -8,6 +8,8 @@ run_id=${CLAWRIUM_GUI_VERIFY_RUN_ID:-$(od -An -N12 -tx1 /dev/urandom | tr -d ' \
 case "$run_id" in *[!a-zA-Z0-9-]*|'') echo 'CLAWRIUM_GUI_VERIFY_RUN_ID must be alphanumeric or hyphenated' >&2; exit 2;; esac
 project="clawrium1098gui-${run_id}"
 port="${CLAWRIUM_GUI_VERIFY_PORT:-18098}"
+ssh_port="${CLAWRIUM_GUI_VERIFY_SSH_PORT:-18222}"
+version="${CLAWRIUM_GUI_VERIFY_VERSION:-26.12.1}"
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/clawrium1098-gui.XXXXXX")
 source_short=$(git -C "$root" rev-parse --short HEAD)
 log="${CLAWRIUM_GUI_VERIFY_LOG:-$root/docs/evidence/1098-gui-${source_short}-${run_id}.log}"
@@ -100,7 +102,7 @@ echo "source=$(git -C "$root" rev-parse HEAD)"
 echo "project=$project port=$port"
 
 cd "$root"
-CLAWRIUM_PORT="$port" CLAWRIUM_ADMIN_PASSWORD="$admin_password" docker compose -p "$project" up -d --build --wait
+CLAWRIUM_PORT="$port" CLAWRIUM_VERSION="$version" CLAWRIUM_ADMIN_PASSWORD="$admin_password" docker compose -p "$project" up -d --build --wait
 # This is deliberately a real Postgres loop rather than the normal skipped
 # unit-test path.  The database has no host-published port; Docker's private
 # address is used only by this local, disposable test process.
@@ -112,7 +114,10 @@ echo 'PASS: TestPostgresAccountSerialization against isolated Postgres, count=10
 # a pristine, known bootstrap state.
 docker compose -p "$project" down -v --remove-orphans
 assert_no_project_resources
-CLAWRIUM_PORT="$port" CLAWRIUM_ADMIN_PASSWORD="$admin_password" docker compose -p "$project" up -d --wait
+ssh-keygen -q -t ed25519 -N '' -f "$tmp/ssh_key"
+export CLAWRIUM_TEST_SSH_AUTHORIZED_KEY
+CLAWRIUM_TEST_SSH_AUTHORIZED_KEY=$(cat "$tmp/ssh_key.pub")
+CLAWRIUM_PORT="$port" CLAWRIUM_VERSION="$version" CLAWRIUM_TEST_SSH_PORT="$ssh_port" CLAWRIUM_ADMIN_PASSWORD="$admin_password" docker compose -p "$project" -f compose.yaml -f compose.test.yaml up -d --wait
 for _ in $(seq 1 30); do curl -fsS "$base/healthz" >/dev/null && break; sleep 1; done
 
 # One Go process serves public export assets; protected documents are never leaked.
@@ -136,6 +141,7 @@ echo 'PASS: Go-served sign-in/export assets, auth boundary, JSON API boundary, n
 cookie="$tmp/cookie"
 curl -fsS -c "$cookie" -H 'Content-Type: application/json' --data "{\"username\":\"admin\",\"password\":\"$admin_password\"}" "$base/api/auth/sign-in" >/dev/null
 for path in /hosts /agents /providers /integrations /settings /catalogue; do curl -fsS -b "$cookie" "$base$path" | grep -q 'Clawrium'; done
+curl -fsS -b "$cookie" "$base/settings" | grep -q "$version"
 curl -fsS -b "$cookie" "$base/healthz" | jq -e '.version and .database == "connected"' >/dev/null
 for path in /hosts /agents /providers /integrations; do curl -fsS -b "$cookie" "$base$path" | grep -qi 'not available yet'; done
 echo 'PASS: authenticated shell, four fleet placeholders, live settings health'
@@ -144,7 +150,7 @@ CLAWRIUM_LIVE_BASE_URL="$base" CLAWRIUM_LIVE_CURRENT_PASSWORD="$admin_password" 
 test "$(curl -s -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' --data "{\"username\":\"admin\",\"password\":\"$admin_password\"}" "$base/api/auth/sign-in")" = 401
 echo 'PASS: live JSDOM SignIn and Settings handlers used fetch/cookie bridge to isolated HTTP account state'
 
-go build -o "$tmp/clawctl" ./backend/client/cmd/clawctl
+CGO_ENABLED=0 go build -ldflags="-X github.com/ric03uec/clawrium/backend/system/version.Release=$version" -o "$tmp/clawctl" ./backend/client/cmd/clawctl
 export XDG_CONFIG_HOME="$tmp/config"
 "$tmp/clawctl" server set "$base" >/dev/null
 printf '%s' "$gui_password" | "$tmp/clawctl" sign-in --password-stdin >/dev/null
@@ -153,6 +159,13 @@ printf '%s\n%s' "$gui_password" "$cli_password" | "$tmp/clawctl" password change
 test "$(curl -s -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' --data "{\"username\":\"admin\",\"password\":\"$gui_password\"}" "$base/api/auth/sign-in")" = 401
 CLAWRIUM_LIVE_BASE_URL="$base" CLAWRIUM_LIVE_CURRENT_PASSWORD="$gui_password" CLAWRIUM_LIVE_NEXT_PASSWORD="$cli_password" CLAWRIUM_LIVE_POST_CLI=1 npx vitest run tests/live-http.dom.test.tsx
 echo 'PASS: GUI-to-clawctl and clawctl-to-GUI password interoperability; exported shell logout revokes its old session'
+
+ssh-keyscan -p "$ssh_port" 127.0.0.1 >"$tmp/known_hosts" 2>/dev/null
+test "$(ssh -i "$tmp/ssh_key" -o BatchMode=yes -o UserKnownHostsFile="$tmp/known_hosts" -o StrictHostKeyChecking=yes -p "$ssh_port" clawtest@127.0.0.1 'printf ssh-ready')" = ssh-ready
+ssh-keygen -q -t ed25519 -N '' -f "$tmp/rejected_ssh_key"
+if ssh -i "$tmp/rejected_ssh_key" -o BatchMode=yes -o UserKnownHostsFile="$tmp/known_hosts" -o StrictHostKeyChecking=yes -p "$ssh_port" clawtest@127.0.0.1 true >/dev/null 2>&1; then echo 'untrusted SSH key was accepted' >&2; exit 1; fi
+if ssh -o BatchMode=yes -o PreferredAuthentications=password -o PubkeyAuthentication=no -o KbdInteractiveAuthentication=no -o UserKnownHostsFile="$tmp/known_hosts" -o StrictHostKeyChecking=yes -p "$ssh_port" clawtest@127.0.0.1 true >/dev/null 2>&1; then echo 'SSH password authentication was accepted' >&2; exit 1; fi
+echo 'PASS: disposable loopback SSH target accepted the ephemeral key and rejected a second key and password authentication'
 
 before_restart=$(curl -fsS "$base/healthz" | jq -r .version)
 docker compose -p "$project" restart server >/dev/null
