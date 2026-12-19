@@ -22,9 +22,18 @@ bare_address() {
   test "$1" = localhost && return 0
   case "$1" in [0-9]*.[0-9]*.[0-9]*.[0-9]*) bare_ipv4 "$1";; *) bare_dns "$1";; esac
 }
+acme_email() {
+  value=$1
+  # Caddyfile substitution is syntax, not data serialization. Keep this
+  # intentionally conservative so an ACME contact cannot add directives,
+  # listeners, or a second site block.
+  case "$value" in ''|*[!A-Za-z0-9._+@-]*) return 1;; esac
+  printf '%s' "$value" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._+-]*@[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$'
+}
 
 case "${CLAWRIUM_TLS_MODE:-managed}" in
-  managed|supplied) bare_dns "${CLAWRIUM_DOMAIN:-}" || fail 'CLAWRIUM_DOMAIN must be one bare DNS name (no scheme, port, path, whitespace, wildcard, or punctuation)' ;;
+  managed) bare_dns "${CLAWRIUM_DOMAIN:-}" || fail 'CLAWRIUM_DOMAIN must be one bare DNS name (no scheme, port, path, whitespace, wildcard, or punctuation)'; acme_email "${CLAWRIUM_ACME_EMAIL:-}" || fail 'CLAWRIUM_ACME_EMAIL must be one conservative addr-spec token (no whitespace, quotes, or Caddy syntax)' ;;
+  supplied) bare_dns "${CLAWRIUM_DOMAIN:-}" || fail 'CLAWRIUM_DOMAIN must be one bare DNS name (no scheme, port, path, whitespace, wildcard, or punctuation)' ;;
   internal) bare_address "${CLAWRIUM_ADDRESS:-}" || fail 'CLAWRIUM_ADDRESS must be one bare internal DNS name or IPv4 address' ;;
   *) fail 'unknown TLS mode' ;;
 esac

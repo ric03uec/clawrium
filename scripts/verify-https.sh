@@ -61,13 +61,27 @@ rendered_proxy_mounts() {
   local rendered="$tmp/rendered-compose.json"
   docker compose -p "$project" "${compose_files[@]}" config --format json >"$rendered" || return 1
   jq -e --arg config "$1" --arg data "$2" --arg state "$3" '
-    [.services.proxy.volumes[] | select(type == "object") | .source + ":" + .target] as $mounts |
-    ($mounts | any(endswith(":" + "/etc/caddy/renewal.json"))) and
-    ($mounts | any(contains($data + ":/data"))) and
-    ($mounts | any(contains($state + ":/config"))) and
+    (.services.proxy.volumes | length == 3) and
+    (any(.services.proxy.volumes[]; .type == "bind" and .source == $config and .target == "/etc/caddy/renewal.json" and .read_only == true)) and
+    (any(.services.proxy.volumes[]; .type == "volume" and .source == $data and .target == "/data")) and
+    (any(.services.proxy.volumes[]; .type == "volume" and .source == $state and .target == "/config")) and
     ([.services.proxy.ports[] | tostring] | all(contains("127.0.0.1")))
   ' "$rendered" >/dev/null || return 1
   jq -c '.services.proxy | {entrypoint,ports,volumes}' "$rendered" >>"$log"
+}
+proxy_failed() {
+  local state
+  state=$(docker compose -p "$project" "${compose_files[@]}" ps --format json proxy 2>/dev/null) || return 1
+  jq -e 'length == 1 and .[0].State == "exited" and (. [0].ExitCode | tonumber != 0)' <<<"$state" >/dev/null
+}
+http_has_no_auth_fallback() {
+  local out code
+  set +e
+  code=$(curl --silent --show-error --connect-timeout 2 --max-time 3 --resolve "$tls_host:$http_port:127.0.0.1" -D "$tmp/http-negative.headers" -o "$tmp/http-negative.body" -w '%{http_code}' -H 'Content-Type: application/json' --data-binary "@$tmp/signin.json" "http://$tls_host:$http_port/api/auth/sign-in")
+  out=$?
+  set -e
+  if [[ $out -ne 0 ]]; then return 0; fi
+  [[ $code =~ ^30[178]$ ]] && ! grep -qi '^Set-Cookie: clawrium_session=' "$tmp/http-negative.headers"
 }
 exercise_runtime() {
   tls_host=localhost; tls_resolve=(); ca_root="$tmp/caddy-root.pem"; local i
@@ -153,14 +167,12 @@ exercise_supplied() {
   export CLAWRIUM_TLS_CERT_FILE="$tmp/missing.pem"
   docker compose -p "$project" "${compose_files[@]}" up -d >>"$log" 2>&1 || true
   sleep 2; docker compose -p "$project" "${compose_files[@]}" logs proxy >"$tmp/missing-proxy.log" 2>&1 || true
-  grep -Eqi 'no such file|not a file|error' "$tmp/missing-proxy.log" || return 1
-  ! curl --silent --show-error --connect-timeout 2 --max-time 3 --resolve "$tls_host:$http_port:127.0.0.1" -H 'Content-Type: application/json' --data-binary "@$tmp/signin.json" "http://$tls_host:$http_port/api/auth/sign-in" >"$tmp/missing-http.out" 2>&1
+  proxy_failed && grep -Eqi 'no such file|not a file' "$tmp/missing-proxy.log" && http_has_no_auth_fallback || { proxy_diagnostics 'missing PEM did not fail closed'; return 1; }
   docker compose -p "$project" "${compose_files[@]}" down --remove-orphans >>"$log" 2>&1
   export CLAWRIUM_TLS_CERT_FILE="$cert" CLAWRIUM_TLS_KEY_FILE="$bad_key"
   docker compose -p "$project" "${compose_files[@]}" up -d >>"$log" 2>&1 || true
   sleep 2; docker compose -p "$project" "${compose_files[@]}" logs proxy >"$tmp/mismatch-proxy.log" 2>&1 || true
-  grep -Eqi 'key.*(match|certificate)|certificate.*key|failed.*tls' "$tmp/mismatch-proxy.log" || return 1
-  ! curl --silent --show-error --connect-timeout 2 --max-time 3 --resolve "$tls_host:$http_port:127.0.0.1" -H 'Content-Type: application/json' --data-binary "@$tmp/signin.json" "http://$tls_host:$http_port/api/auth/sign-in" >"$tmp/mismatch-http.out" 2>&1
+  proxy_failed && grep -Eqi 'key.*(match|certificate)|certificate.*key|failed.*tls' "$tmp/mismatch-proxy.log" && http_has_no_auth_fallback || { proxy_diagnostics 'mismatched PEM did not fail closed'; return 1; }
 }
 main() {
   acquire || { echo 'HTTPS verifier ownership collision' >&2; return 1; }

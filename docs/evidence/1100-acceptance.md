@@ -24,3 +24,9 @@ its sanitized transcript and exit artifact retained beside this ledger. Earlier
 `cycle*` verifier failures are retained as failed evidence; their project
 containers, networks, and volumes were independently confirmed absent before
 the successful run.
+
+Post-cycle source hardening additionally requires exact rendered renewal mount
+sources, nonzero exited proxy state plus precise PEM load diagnostics, and a
+connection-refusal-or-redirect/no-cookie HTTP negative. Those assertions were
+added after cycle5 and are deliberately not represented as cycle5 runtime
+evidence; they await the coordinator's later combined integration gate.
