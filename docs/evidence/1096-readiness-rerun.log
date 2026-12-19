@@ -22,3 +22,16 @@ Scope note: this artifact documents the execution outcomes exactly. The
 successful earlier Compose log does not execute commit 9d29069d; that commit's
 Go suite passed, while its full Compose rerun remains blocked by the external
 Debian repository-signature failure above.
+
+Follow-up trusted-package diagnostic (before any retry): the host clock was
+`2026-12-19T02:28:10Z`; filesystem inodes were available but the Docker-backed
+root filesystem had zero free 1-byte blocks (`146509295616` total,
+`144626786304` used, `0` available). The official build resolved
+`debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c`.
+Twelve unreferenced, task-owned `clawrium1096*`/`clawdebug1096*` images with
+no containers or volumes were removed, but free blocks remained zero because
+their layers/cache were shared with out-of-scope Docker state. No signature
+check, repository setting, keyring, proxy, daemon configuration, or unrelated
+Docker artifact was modified. A secure rerun therefore requires the operator
+to free capacity from the shared Docker/root filesystem or provide a writable
+isolated builder; retrying without that action is not justified.
