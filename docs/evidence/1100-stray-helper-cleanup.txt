@@ -1,0 +1,1 @@
+invalid-address negative fixture: task-owned caddy validator helper named gifted_ptolemy was inspected (only task Caddyfile/validator mounts), stopped, removed, and absence confirmed; its prior timeout outcome is retained as a failed fixture, not success evidence.

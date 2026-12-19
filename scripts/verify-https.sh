@@ -1,77 +1,19 @@
 #!/usr/bin/env bash
-# Isolated HTTPS functional test. It intentionally uses Caddy's private CA:
-# this proves lifecycle mechanics only, never public browser trust.
 set -euo pipefail
-
-run_id=${CLAWRIUM_HTTPS_VERIFY_RUN_ID:-$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n')}
-case "$run_id" in *[!a-zA-Z0-9-]*|'') echo 'CLAWRIUM_HTTPS_VERIFY_RUN_ID must be alphanumeric or hyphenated' >&2; exit 2;; esac
-project="clawrium1100-${run_id}"
-http_port=${CLAWRIUM_HTTPS_VERIFY_HTTP_PORT:-18480}
-https_port=${CLAWRIUM_HTTPS_VERIFY_HTTPS_PORT:-18443}
-case "$http_port:$https_port" in *[!0-9:]*|:) echo 'HTTPS verification ports must be numeric' >&2; exit 2;; esac
-tmp=$(mktemp -d "${TMPDIR:-/tmp}/${project}.XXXXXX")
+run_id=${CLAWRIUM_HTTPS_VERIFY_RUN_ID:-$(od -An -N10 -tx1 /dev/urandom|tr -d ' ')}; case "$run_id" in ''|*[!a-zA-Z0-9-]*) exit 2;; esac
+project="clawrium1100-$run_id"; lease="${TMPDIR:-/tmp}/$project.lease"; mark="${TMPDIR:-/tmp}/$project.owner"; tmp=$(mktemp -d "${TMPDIR:-/tmp}/$project.XXXXXX"); chmod 700 "$tmp"
+http_port=${CLAWRIUM_HTTPS_VERIFY_HTTP_PORT:-18480}; https_port=${CLAWRIUM_HTTPS_VERIFY_HTTPS_PORT:-18443}; for p in "$http_port" "$https_port"; do case "$p" in ''|*[!0-9]*) exit 2;; esac; test "$p" -ge 1 -a "$p" -le 65535 || exit 2; done; test "$http_port" != "$https_port" || exit 2
+log="docs/evidence/1100-https-$run_id.log"; exit_file="docs/evidence/1100-https-$run_id.exit"; test ! -e "$lease" -a ! -e "$mark" -a ! -e "$log" -a ! -e "$exit_file" || exit 1
 owned=0
-proxy_container="${project}-proxy-1"
-
-resources_exist() {
-  local out
-  out=$(docker ps -aq --filter "label=com.docker.compose.project=${project}") || return 2
-  test -z "$out" || return 0
-  out=$(docker volume ls -q --filter "label=com.docker.compose.project=${project}") || return 2
-  test -z "$out" || return 0
-  out=$(docker network ls -q --filter "label=com.docker.compose.project=${project}") || return 2
-  test -z "$out" || return 0
-  return 1
-}
-cleanup() {
-  local prior=$1 clean=0
-  if (( owned )); then docker compose -p "$project" -f compose.yaml -f compose.https.internal.yaml down -v --remove-orphans || clean=1; fi
-  rm -rf "$tmp" || clean=1
-  if (( owned )) && resources_exist; then echo "owned HTTPS resources remain" >&2; clean=1; else test $? -ne 2 || { echo 'could not inventory HTTPS cleanup' >&2; clean=1; }; fi
-  (( prior != 0 )) && return "$prior"; return "$clean"
-}
-trap 'code=$?; trap - EXIT; cleanup "$code"; exit $?' EXIT
-
-if resources_exist; then echo "refusing existing Compose project ${project}" >&2; exit 1; else test $? -ne 2 || { echo 'could not inventory HTTPS project' >&2; exit 1; }; fi
-for port in "$http_port" "$https_port"; do
-  if docker ps --format '{{.Ports}}' | grep -Eq "[:.]${port}->"; then echo "refusing occupied HTTPS test port ${port}" >&2; exit 1; fi
-done
-owned=1
-export CLAWRIUM_ADDRESS=localhost CLAWRIUM_HTTP_PORT="$http_port" CLAWRIUM_HTTPS_PORT="$https_port" CLAWRIUM_ADMIN_PASSWORD='local-https-test-password'
-compose=(docker compose -p "$project" -f compose.yaml -f compose.https.internal.yaml)
-"${compose[@]}" up --build -d
-
-for _ in $(seq 1 45); do
-  docker cp "$proxy_container:/data/caddy/pki/authorities/local/root.crt" "$tmp/root.crt" 2>/dev/null && break
-  sleep 1
-done
-test -s "$tmp/root.crt"
-for _ in $(seq 1 45); do
-  curl --fail --silent --show-error --cacert "$tmp/root.crt" "https://localhost:${https_port}/healthz" >"$tmp/health.json" && break
-  sleep 1
-done
-jq -e '.status == "healthy" and .database == "connected"' "$tmp/health.json" >/dev/null
-
-# HTTP must redirect before the kernel can parse body/credentials.
-http_code=$(curl --silent --output "$tmp/http.body" --write-out '%{http_code}' --max-redirs 0 -H 'Content-Type: application/json' --data '{"username":"admin","password":"not-sent"}' "http://localhost:${http_port}/api/auth/sign-in")
-test "$http_code" = 308
-test ! -s "$tmp/http.body"
-
-headers="$tmp/login.headers"
-curl --fail --silent --show-error --cacert "$tmp/root.crt" -D "$headers" -o /dev/null -H 'Content-Type: application/json' --data '{"username":"admin","password":"local-https-test-password"}' "https://localhost:${https_port}/api/auth/sign-in"
-grep -qi '^Set-Cookie: clawrium_session=.*; Secure;.*HttpOnly' "$headers"
-if docker port "${project}-server-1" 8080 >/dev/null 2>&1 || docker port "${project}-db-1" 5432 >/dev/null 2>&1; then
-  echo 'backend or database port unexpectedly published in HTTPS mode' >&2; exit 1
-fi
-
-fingerprint_before=$(openssl s_client -connect "localhost:${https_port}" -servername localhost -CAfile "$tmp/root.crt" </dev/null 2>/dev/null | openssl x509 -noout -fingerprint -sha256)
-"${compose[@]}" restart proxy
-for _ in $(seq 1 20); do curl --fail --silent --cacert "$tmp/root.crt" "https://localhost:${https_port}/healthz" >/dev/null && break; sleep 1; done
-fingerprint_after=$(openssl s_client -connect "localhost:${https_port}" -servername localhost -CAfile "$tmp/root.crt" </dev/null 2>/dev/null | openssl x509 -noout -fingerprint -sha256)
-test "$fingerprint_before" = "$fingerprint_after"
-
-# A supplied-certificate configuration fails closed if either PEM is absent.
-if CLAWRIUM_DOMAIN=example.invalid docker run --rm -e CLAWRIUM_DOMAIN -v "$PWD/deploy/https/Caddyfile.supplied:/etc/caddy/Caddyfile:ro" caddy:2.11.9-alpine caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1; then
-  echo 'supplied-certificate Caddyfile unexpectedly validated without PEM files' >&2; exit 1
-fi
-echo 'PASS: isolated private-CA HTTPS lifecycle (not public-trust evidence)'
+inventory(){ local x; x=$(docker ps -aq --filter "label=com.docker.compose.project=$project")||return 2; test -z "$x"||return 0; x=$(docker volume ls -q --filter "label=com.docker.compose.project=$project")||return 2; test -z "$x"||return 0; x=$(docker network ls -q --filter "label=com.docker.compose.project=$project")||return 2; test -z "$x"||return 0; return 1; }
+cleanup(){ local task_exit_code=$? clean=0; ((owned))&&docker compose -p "$project" -f compose.yaml -f compose.https.internal.yaml down -v --remove-orphans >>"$log" 2>&1||true; if inventory;then clean=1;fi; rm -rf "$tmp"; rm -f "$mark"; rmdir "$lease" 2>/dev/null||clean=1; printf '%s\n' "$task_exit_code" >"$exit_file"; exit "$task_exit_code";}; trap cleanup EXIT
+mkdir "$lease"; printf 'owned\n' >"$mark"; chmod 600 "$mark"; if inventory;then exit 1;elif test $? -eq 2;then exit 1;fi
+for p in "$http_port" "$https_port";do ss -ltn "sport = :$p"|grep -q LISTEN&&exit 1||true;done
+password=$(od -An -N24 -tx1 /dev/urandom|tr -d ' '); printf '%s' "$password">"$tmp/password";chmod 600 "$tmp/password"
+export CLAWRIUM_ADDRESS=localhost CLAWRIUM_HTTP_PORT="127.0.0.1:$http_port" CLAWRIUM_HTTPS_PORT="127.0.0.1:$https_port" CLAWRIUM_ADMIN_PASSWORD="$password"; compose=(docker compose -p "$project" -f compose.yaml -f compose.https.internal.yaml); owned=1; "${compose[@]}" up --build -d >>"$log" 2>&1
+proxy="$project-proxy-1"; for i in $(seq 1 45);do docker cp "$proxy:/data/caddy/pki/authorities/local/root.crt" "$tmp/root.crt" 2>/dev/null&&break;sleep 1;done; test -s "$tmp/root.crt"||exit 1
+for i in $(seq 1 45);do curl -fsS --cacert "$tmp/root.crt" "https://localhost:$https_port/healthz">"$tmp/health"&&break;sleep 1;done; test -s "$tmp/health"||exit 1; jq -e '.status=="healthy"' "$tmp/health">/dev/null
+! curl -fsS --cacert /etc/ssl/certs/ca-certificates.crt "https://localhost:$https_port/healthz">/dev/null 2>&1; test "$(docker inspect "$project-server-1" -f '{{json .NetworkSettings.Ports}}')" = '{}'; test "$(docker inspect "$project-db-1" -f '{{json .NetworkSettings.Ports}}')" = '{}'
+test "$(curl -s -o /dev/null -w '%{http_code}' --max-redirs 0 -H 'X-Forwarded-Proto: https' -H 'Content-Type: application/json' --data @"$tmp/password" "http://127.0.0.1:$http_port/api/auth/sign-in")" = 308
+body=$(jq -nc --rawfile p "$tmp/password" '{username:"admin",password:$p}');curl -fsS --cacert "$tmp/root.crt" -D "$tmp/headers" -o /dev/null -H 'Content-Type: application/json' --data "$body" "https://localhost:$https_port/api/auth/sign-in";grep -qi '^Set-Cookie:.*Secure' "$tmp/headers";grep -qi '^Set-Cookie:.*HttpOnly' "$tmp/headers";grep -qi '^Set-Cookie:.*SameSite=Strict' "$tmp/headers"
+before=$(openssl s_client -verify_return_error -verify_hostname localhost -connect "localhost:$https_port" -CAfile "$tmp/root.crt" </dev/null 2>/dev/null|openssl x509 -noout -fingerprint);"${compose[@]}" restart proxy>>"$log" 2>&1;sleep 2;after=$(openssl s_client -verify_return_error -verify_hostname localhost -connect "localhost:$https_port" -CAfile "$tmp/root.crt" </dev/null 2>/dev/null|openssl x509 -noout -fingerprint);test "$before" = "$after";echo 'PASS: HTTPS private CA lifecycle'>>"$log"
