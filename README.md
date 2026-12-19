@@ -88,6 +88,8 @@ curl -fLO https://raw.githubusercontent.com/ric03uec/clawrium/v26.12.2/compose.i
 curl -fLO https://raw.githubusercontent.com/ric03uec/clawrium/v26.12.2/compose.https.yaml
 mkdir -p deploy/https
 curl -fLo deploy/https/Caddyfile.managed https://raw.githubusercontent.com/ric03uec/clawrium/v26.12.2/deploy/https/Caddyfile.managed
+curl -fLo deploy/https/validate-and-run.sh https://raw.githubusercontent.com/ric03uec/clawrium/v26.12.2/deploy/https/validate-and-run.sh
+chmod 0755 deploy/https/validate-and-run.sh
 ```
 
 ## Initial admin access and recovery
@@ -124,6 +126,12 @@ clawctl status
 clawctl password change         # hidden current/new password prompts
 clawctl sign-out
 ```
+
+For the deliberate internal-CA mode only, retain normal certificate validation
+and name the exported Caddy root explicitly: `clawctl server set
+https://host:443 --ca-file /secure/caddy-root.pem`. Do not use this option for
+the managed public-DNS mode; its normal public trust needs no extra client
+configuration.
 
 For noninteractive use, `clawctl sign-in --password-stdin` reads one password
 from standard input. `clawctl password change --password-stdin` reads current

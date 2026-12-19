@@ -1,6 +1,7 @@
 # Release and installation
 
-This document is the release runbook for v26.12.1. A release is made from a
+This document is the release runbook for the candidate v26.12.2. It is not
+published yet; v26.12.1 remains immutable historical release evidence. A release is made from a
 reviewed commit on `main`; do not publish from a pull request or a local tree.
 
 ## Clean-machine installation (Linux server)
@@ -11,7 +12,7 @@ environment file:
 
 ```bash
 mkdir clawrium && cd clawrium
-curl -fLO https://raw.githubusercontent.com/ric03uec/clawrium/v26.12.1/compose.install.yaml
+curl -fLO https://raw.githubusercontent.com/ric03uec/clawrium/v26.12.2/compose.install.yaml
 umask 077
 # DATABASE_URL is assembled by Compose, so use this generated URI-safe value.
 # Do not paste an arbitrary password here: characters such as @, :, /, ?, and
@@ -37,21 +38,21 @@ signing in (or later use the documented administrative recovery path); it is a
 credential, not an example value to share.
 
 The server is loopback-only and Postgres has no host port. The Compose file has
-no `build` entry: it pulls `ghcr.io/ric03uec/clawrium:26.12.1`. Upgrade only by
+no `build` entry: the candidate will pull `ghcr.io/ric03uec/clawrium:26.12.2`. Upgrade only by
 changing the image tag deliberately, then running
 `docker compose -f compose.install.yaml --env-file .env up -d`.
 
 ## Client installation
 
 Download exactly one matching `clawctl-<os>-<arch>` asset and `checksums.txt`
-from the `v26.12.1` GitHub release. Select `linux-amd64`, `linux-arm64`,
+from the candidate `v26.12.2` GitHub release once published. Select `linux-amd64`, `linux-arm64`,
 `darwin-amd64`, or `darwin-arm64` to match `uname -s` and `uname -m`; no source
 checkout or local build is required. Install to a directory you can write (use
 `$HOME/.local/bin` below, and add it to `PATH` if necessary):
 
 ```bash
-curl -fLO https://github.com/ric03uec/clawrium/releases/download/v26.12.1/clawctl-linux-amd64
-curl -fLO https://github.com/ric03uec/clawrium/releases/download/v26.12.1/checksums.txt
+curl -fLO https://github.com/ric03uec/clawrium/releases/download/v26.12.2/clawctl-linux-amd64
+curl -fLO https://github.com/ric03uec/clawrium/releases/download/v26.12.2/checksums.txt
 sha256sum -c checksums.txt --ignore-missing
 mkdir -p "$HOME/.local/bin"
 install -m 0755 clawctl-linux-amd64 "$HOME/.local/bin/clawctl"
@@ -71,11 +72,11 @@ and checksums but does not claim macOS runtime execution on Linux runners.
 1. Merge a reviewed PR after its required `full-suite` check is green. Confirm
    the merged `main` SHA is the reviewed source; never retag a changed source.
 2. On the exact reviewed `main` commit, create and push the new annotated tag
-   `v26.12.1`. Never move or overwrite a tag or release.
+   `v26.12.2`. Never move or overwrite a tag or release.
 3. Before publication, the tag-only workflow validates the exact tag/ref/version,
    main ancestry, and that neither the GitHub release nor immutable image tag
    already exists. It then runs `make full-test` and the release-artifact gate.
-   Only then does it publish `ghcr.io/ric03uec/clawrium:26.12.1` for
+   Only then does it publish `ghcr.io/ric03uec/clawrium:26.12.2` for
    `linux/amd64,linux/arm64` and the four `clawctl-*` assets plus `checksums.txt`.
 4. Independently perform the clean-machine commands above and record the health
    version, client `version`, GUI footer version, image digest, asset checksum
@@ -83,6 +84,26 @@ and checksums but does not claim macOS runtime execution on Linux runners.
 
 The tag-trigger workflow has write permissions. CI for pull requests has only
 read permission and cannot publish packages or releases.
+
+## HTTPS source-free inputs
+
+For the managed HTTPS candidate, download every overlay input from the same
+immutable tag before Compose starts; never mix a tagged Compose file with a
+branch Caddyfile or validator. The managed mode accepts one bare DNS name
+(letters, digits, dots, and interior hyphens; no scheme, port, path, wildcard,
+or whitespace). Internal mode accepts that form, `localhost`, or a valid IPv4
+address.
+
+```bash
+curl -fLO https://raw.githubusercontent.com/ric03uec/clawrium/v26.12.2/compose.https.yaml
+curl -fLO https://raw.githubusercontent.com/ric03uec/clawrium/v26.12.2/compose.https.internal.yaml
+curl -fLO https://raw.githubusercontent.com/ric03uec/clawrium/v26.12.2/compose.https.supplied.yaml
+mkdir -p deploy/https
+for file in Caddyfile.managed Caddyfile.internal Caddyfile.supplied validate-and-run.sh; do
+  curl -fLo "deploy/https/$file" "https://raw.githubusercontent.com/ric03uec/clawrium/v26.12.2/deploy/https/$file"
+done
+chmod 0755 deploy/https/validate-and-run.sh
+```
 
 If publication stops after the immutable tag is pushed, do not force-push or
 move it. Inspect the failed workflow and existing release/image state; repair
