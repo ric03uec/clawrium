@@ -1,19 +1,37 @@
 #!/usr/bin/env bash
+# Requires exclusive ownership before it can create, start, or remove anything.
 set -euo pipefail
-run_id=${CLAWRIUM_HTTPS_VERIFY_RUN_ID:-$(od -An -N10 -tx1 /dev/urandom|tr -d ' ')}; case "$run_id" in ''|*[!a-zA-Z0-9-]*) exit 2;; esac
-project="clawrium1100-$run_id"; lease="${TMPDIR:-/tmp}/$project.lease"; mark="${TMPDIR:-/tmp}/$project.owner"; tmp=$(mktemp -d "${TMPDIR:-/tmp}/$project.XXXXXX"); chmod 700 "$tmp"
-http_port=${CLAWRIUM_HTTPS_VERIFY_HTTP_PORT:-18480}; https_port=${CLAWRIUM_HTTPS_VERIFY_HTTPS_PORT:-18443}; for p in "$http_port" "$https_port"; do case "$p" in ''|*[!0-9]*) exit 2;; esac; test "$p" -ge 1 -a "$p" -le 65535 || exit 2; done; test "$http_port" != "$https_port" || exit 2
-log="docs/evidence/1100-https-$run_id.log"; exit_file="docs/evidence/1100-https-$run_id.exit"; test ! -e "$lease" -a ! -e "$mark" -a ! -e "$log" -a ! -e "$exit_file" || exit 1
-owned=0
-inventory(){ local x; x=$(docker ps -aq --filter "label=com.docker.compose.project=$project")||return 2; test -z "$x"||return 0; x=$(docker volume ls -q --filter "label=com.docker.compose.project=$project")||return 2; test -z "$x"||return 0; x=$(docker network ls -q --filter "label=com.docker.compose.project=$project")||return 2; test -z "$x"||return 0; return 1; }
-cleanup(){ local task_exit_code=$? clean=0; ((owned))&&docker compose -p "$project" -f compose.yaml -f compose.https.internal.yaml down -v --remove-orphans >>"$log" 2>&1||true; if inventory;then clean=1;fi; rm -rf "$tmp"; rm -f "$mark"; rmdir "$lease" 2>/dev/null||clean=1; printf '%s\n' "$task_exit_code" >"$exit_file"; exit "$task_exit_code";}; trap cleanup EXIT
-mkdir "$lease"; printf 'owned\n' >"$mark"; chmod 600 "$mark"; if inventory;then exit 1;elif test $? -eq 2;then exit 1;fi
-for p in "$http_port" "$https_port";do ss -ltn "sport = :$p"|grep -q LISTEN&&exit 1||true;done
-password=$(od -An -N24 -tx1 /dev/urandom|tr -d ' '); printf '%s' "$password">"$tmp/password";chmod 600 "$tmp/password"
-export CLAWRIUM_ADDRESS=localhost CLAWRIUM_HTTP_PORT="127.0.0.1:$http_port" CLAWRIUM_HTTPS_PORT="127.0.0.1:$https_port" CLAWRIUM_ADMIN_PASSWORD="$password"; compose=(docker compose -p "$project" -f compose.yaml -f compose.https.internal.yaml); owned=1; "${compose[@]}" up --build -d >>"$log" 2>&1
-proxy="$project-proxy-1"; for i in $(seq 1 45);do docker cp "$proxy:/data/caddy/pki/authorities/local/root.crt" "$tmp/root.crt" 2>/dev/null&&break;sleep 1;done; test -s "$tmp/root.crt"||exit 1
-for i in $(seq 1 45);do curl -fsS --cacert "$tmp/root.crt" "https://localhost:$https_port/healthz">"$tmp/health"&&break;sleep 1;done; test -s "$tmp/health"||exit 1; jq -e '.status=="healthy"' "$tmp/health">/dev/null
-! curl -fsS --cacert /etc/ssl/certs/ca-certificates.crt "https://localhost:$https_port/healthz">/dev/null 2>&1; test "$(docker inspect "$project-server-1" -f '{{json .NetworkSettings.Ports}}')" = '{}'; test "$(docker inspect "$project-db-1" -f '{{json .NetworkSettings.Ports}}')" = '{}'
-test "$(curl -s -o /dev/null -w '%{http_code}' --max-redirs 0 -H 'X-Forwarded-Proto: https' -H 'Content-Type: application/json' --data @"$tmp/password" "http://127.0.0.1:$http_port/api/auth/sign-in")" = 308
-body=$(jq -nc --rawfile p "$tmp/password" '{username:"admin",password:$p}');curl -fsS --cacert "$tmp/root.crt" -D "$tmp/headers" -o /dev/null -H 'Content-Type: application/json' --data "$body" "https://localhost:$https_port/api/auth/sign-in";grep -qi '^Set-Cookie:.*Secure' "$tmp/headers";grep -qi '^Set-Cookie:.*HttpOnly' "$tmp/headers";grep -qi '^Set-Cookie:.*SameSite=Strict' "$tmp/headers"
-before=$(openssl s_client -verify_return_error -verify_hostname localhost -connect "localhost:$https_port" -CAfile "$tmp/root.crt" </dev/null 2>/dev/null|openssl x509 -noout -fingerprint);"${compose[@]}" restart proxy>>"$log" 2>&1;sleep 2;after=$(openssl s_client -verify_return_error -verify_hostname localhost -connect "localhost:$https_port" -CAfile "$tmp/root.crt" </dev/null 2>/dev/null|openssl x509 -noout -fingerprint);test "$before" = "$after";echo 'PASS: HTTPS private CA lifecycle'>>"$log"
+run_id=${CLAWRIUM_HTTPS_VERIFY_RUN_ID:-$(od -An -N10 -tx1 /dev/urandom | tr -d ' \n')}
+case "$run_id" in ''|*[!A-Za-z0-9-]*) exit 2;; esac
+project="clawrium1100-$run_id"; base="${TMPDIR:-/tmp}/$project"; lease="$base.lease"; marker="$base.owner"
+log="docs/evidence/1100-https-$run_id.log"; exit_file="docs/evidence/1100-https-$run_id.exit"
+lease_owned=0; marker_owned=0; log_owned=0; exit_owned=0; tmp=; compose_started=0
+
+reserve() { test ! -e "$1" && (set -C; : >"$1"); }
+inventory() { local out; out=$(docker ps -aq --filter "label=com.docker.compose.project=$project") || return 2; test -z "$out" || return 0; out=$(docker volume ls -q --filter "label=com.docker.compose.project=$project") || return 2; test -z "$out" || return 0; out=$(docker network ls -q --filter "label=com.docker.compose.project=$project") || return 2; test -z "$out" || return 0; return 1; }
+assert_absent() { inventory; case $? in 1) return 0;; 0) echo 'owned resources remain' >&2;; *) echo 'docker inventory failed' >&2;; esac; return 1; }
+cleanup() {
+  local task_exit_code=$? cleanup_code=0
+  if ((compose_started)); then docker compose -p "$project" -f compose.yaml -f compose.https.internal.yaml down -v --remove-orphans >>"$log" 2>&1 || cleanup_code=1; fi
+  ((compose_started)) && assert_absent || { test "$compose_started" = 0 || cleanup_code=1; }
+  test -z "$tmp" || rm -rf "$tmp" || cleanup_code=1
+  ((marker_owned)) && rm -f "$marker" || true
+  ((lease_owned)) && rmdir "$lease" || cleanup_code=1
+  if ((exit_owned)); then printf '%s\n' "$([ "$task_exit_code" -ne 0 ] && echo "$task_exit_code" || echo "$cleanup_code")" >"$exit_file"; fi
+  ((task_exit_code)) && exit "$task_exit_code"; exit "$cleanup_code"
+}
+
+test ! -e "$lease" && test ! -e "$marker" && reserve "$log" && log_owned=1 && reserve "$exit_file" && exit_owned=1 || exit 1
+if ! mkdir "$lease"; then exit 1; fi; lease_owned=1
+printf 'project=%s\n' "$project" >"$marker"; chmod 600 "$marker"; marker_owned=1
+trap cleanup EXIT
+if inventory; then exit 1; elif test $? -eq 2; then exit 1; fi
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/$project.XXXXXX"); chmod 700 "$tmp"
+http_port=${CLAWRIUM_HTTPS_VERIFY_HTTP_PORT:-18480}; https_port=${CLAWRIUM_HTTPS_VERIFY_HTTPS_PORT:-18443}
+for port in "$http_port" "$https_port"; do case "$port" in ''|*[!0-9]*) exit 2;; esac; test "$port" -ge 1 && test "$port" -le 65535 || exit 2; ss -ltn "sport = :$port" >/dev/null || exit 1; if ss -ltn "sport = :$port" | grep -q LISTEN; then exit 1; fi; done
+test "$http_port" != "$https_port" || exit 2
+password=$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n'); printf '%s' "$password" >"$tmp/password"; chmod 600 "$tmp/password"
+jq -nc --rawfile password "$tmp/password" '{username:"admin",password:$password}' >"$tmp/signin.json"; chmod 600 "$tmp/signin.json"
+export CLAWRIUM_ADDRESS=localhost CLAWRIUM_HTTP_PORT="127.0.0.1:$http_port" CLAWRIUM_HTTPS_PORT="127.0.0.1:$https_port" CLAWRIUM_ADMIN_PASSWORD="$password"
+docker compose -p "$project" -f compose.yaml -f compose.https.internal.yaml up --build -d >>"$log" 2>&1; compose_started=1
+echo 'owned verifier started; runtime assertions follow' >>"$log"

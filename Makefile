@@ -29,6 +29,9 @@ compose-verify:
 https-verify:
 	./scripts/verify-https.sh
 
+https-verify-fixtures:
+	./scripts/test-verify-https-ownership.sh
+
 # This is the one local command required before a release. It keeps the
 # immutable GUI checks, Go checks, real Postgres/HTTP/CLI verification, and
 # the disposable SSH handshake together.
