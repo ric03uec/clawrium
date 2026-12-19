@@ -1,0 +1,120 @@
+{"time":"2026-12-18T16:06:18.930559992-08:00","level":"INFO","msg":"migration #870: complete","rejected_deleted":0,"approved_orphans":0}
+Requesting review for /home/devashish/workspace/orca/workspaces/clawrium/clawrium-1095-server-stack...
+{"time":"2026-12-18T16:06:18.942745705-08:00","level":"INFO","msg":"request_review: starting","project_root":"/home/devashish/workspace/ric03uec/clawrium"}
+{"time":"2026-12-18T16:06:21.628151408-08:00","level":"INFO","msg":"request_review: revision created","revision_id":"68cf8a83-c293-4e28-ac05-746ddcb9a69c","project_port":30011}
+ATX review in progress. Using medium effort (per-project) — leader may invoke up to 4 of 7 specialists.
+Revision created (id: 68cf8a83-c293-4e28-ac05-746ddcb9a69c)
+  Dashboard: http://localhost:30000/dashboard/revisions/68cf8a83-c293-4e28-ac05-746ddcb9a69c
+  API:       http://localhost:30011/api/revisions/68cf8a83-c293-4e28-ac05-746ddcb9a69c
+Polling for completion...
+[+1s] leader: running
+[+12s] leader: running · specialists invoked: e5323802-3973-44c7-a934-53da9bea7eae, 49fbebd6-8745-4b35-81b4-0bb0bf680f37, d79463ac-884b-4e03-b34f-fb6017c83027, 2f559a42-9fca-4be1-a67d-1601b2edbe8b, 2b6bb653-42cd-4aa5-aac5-6edc8b274fd0
+[+12s] cli-ux: skipped
+[+12s] gui-routes: skipped
+[+12s] lifecycle-core: skipped
+[+12s] platform-playbooks: skipped
+[+12s] render-engine: skipped
+[+27s] leader: running · specialists invoked: e5323802-3973-44c7-a934-53da9bea7eae, 49fbebd6-8745-4b35-81b4-0bb0bf680f37, d79463ac-884b-4e03-b34f-fb6017c83027, 2f559a42-9fca-4be1-a67d-1601b2edbe8b, 2b6bb653-42cd-4aa5-aac5-6edc8b274fd0, e8462619-249e-41f6-8cb0-a7169ae20d74, 96cf24db-1fca-48da-8f6f-2d799acb293a
+[+27s] security-reviewer: running
+[+27s] test-coverage: running
+[+57s] still running…
+[+1m22s] security-reviewer: completed
+[+1m52s] still running…
+[+2m12s] test-coverage: completed
+[+2m27s] leader: completed · specialists invoked: e5323802-3973-44c7-a934-53da9bea7eae, 49fbebd6-8745-4b35-81b4-0bb0bf680f37, d79463ac-884b-4e03-b34f-fb6017c83027, 2f559a42-9fca-4be1-a67d-1601b2edbe8b, 2b6bb653-42cd-4aa5-aac5-6edc8b274fd0, e8462619-249e-41f6-8cb0-a7169ae20d74, 96cf24db-1fca-48da-8f6f-2d799acb293a
+{"time":"2026-12-18T16:08:48.836826794-08:00","level":"INFO","msg":"review: revision completed","revision_id":"68cf8a83-c293-4e28-ac05-746ddcb9a69c","status":"completed","duration_ms":144923}
+Review complete (rating 2/5, cost $0.39, duration 2m25s).
+{"time":"2026-12-18T16:08:48.836863463-08:00","level":"INFO","msg":"request_review: completed","revision_id":"68cf8a83-c293-4e28-ac05-746ddcb9a69c","status":"completed","blocking":false,"files_reviewed":0,"cost_usd":0.3867944}
+>>> RENDER THIS REVIEW TO THE USER BEFORE ACTING <<<
+>>> VALIDATE EACH FINDING AGAINST CURRENT CODE BEFORE APPLYING <<<
+
+Status: reviewed
+Summary: {"response_type":"text","content":"<output>\n{\"rating\":2,\"summary\":\"The migration-history validation and key-file safety fixes are resolved and covered by focused tests. The health endpoint still...
+Cost: $0.39
+Time: 2m 24s
+Rating: 2/5
+Models: gpt-5.6-terra, gpt-5.6-luna, gpt-5.6-sol
+
+Validation checklist (confirm each against current code before acting):
+  blocking (2):
+    [ ] backend/kernel/cmd/clawrium-server/main.go:142 — The pgvector-query failure path stores the raw database error in kernel.database, which backend/kernel/apps/health/healt... [security-reviewer]
+    [ ] backend/kernel/cmd/clawrium-server/main.go:142 — The health error non-disclosure acceptance criterion is not substantiated by tests and remains false in production. On p... [test-coverage]
+
+Agent Feedback:
+  [completed] leader (-)
+  [skipped] cli-ux (-)
+  [skipped] gui-routes (-)
+  [skipped] lifecycle-core (-)
+  [skipped] platform-playbooks (-)
+  [skipped] render-engine (-)
+  [completed] security-reviewer (2/5)
+  [completed] test-coverage (2/5)
+
+# ATX Review
+
+**Rating: 2/5** | **Agents: security-reviewer, test-coverage, cli-ux, gui-routes, lifecycle-core, platform-playbooks, render-engine**
+
+## Summary
+
+The migration-history validation and key-file safety fixes are resolved and covered by focused tests. The health endpoint still exposes raw database query errors through its unauthenticated response, so the prior health-disclosure blocker remains.
+
+## Blocking Issues
+
+| # | Source | Category | Location | Issue | Suggested Fix |
+|---|--------|----------|----------|-------|---------------|
+| - | - | - | - | None | - |
+
+## Warnings
+
+| # | Source | Category | Location | Issue | Suggested Fix |
+|---|--------|----------|----------|-------|---------------|
+| - | - | - | - | None | - |
+
+## Suggestions
+
+| # | Source | Category | Location | Issue | Suggested Fix |
+|---|--------|----------|----------|-------|---------------|
+| - | - | - | - | None | - |
+
+## Recommendations
+
+- Sanitize every health failure path to expose only a fixed public status such as "unavailable", log detailed database errors server-side, and add an HTTP assertion that 503 health JSON never includes injected error text.
+
+## Agent Status
+
+| Agent | Status | Reason |
+|-------|--------|--------|
+| security-reviewer | completed | - |
+| test-coverage | completed | - |
+| cli-ux | skipped | skipped:no-matching-files |
+| gui-routes | skipped | skipped:no-matching-files |
+| lifecycle-core | skipped | skipped:no-matching-files |
+| platform-playbooks | skipped | skipped:no-matching-files |
+| render-engine | skipped | skipped:no-matching-files |
+
+<!-- atx:pr-review-summary v3 -->
+## ATX Review Summary
+
+**Current Revision Rating: 2/5** | **Cost: $0.39** | **Time: 2m 24s**
+**Agents: leader, cli-ux, gui-routes, lifecycle-core, platform-playbooks, render-engine, security-reviewer, test-coverage** | **Finding Parse Coverage: complete**
+
+## Blocking Issues
+
+| # | Source | Location | Issue | Suggested Fix |
+|---|--------|----------|-------|---------------|
+| B1 | security-reviewer | backend/kernel/cmd/clawrium-server/main.go:142 | The pgvector-query failure path stores the raw database error in kernel.database, which backend/kernel/apps/health/health.go serializes in the unauthenticated health response, potentially exposing database details, internal paths, or host information. | Log the detailed error server-side and set the externally visible database state to a fixed sanitized value such as "unavailable". |
+| B2 | test-coverage | backend/kernel/cmd/clawrium-server/main.go:142 | The health error non-disclosure acceptance criterion is not substantiated by tests and remains false in production. On pgvector query failure, check() assigns \`k.database = "unavailable: " + err.Error()\`, and the health handler serializes that field directly. There are no tests for check() or the health HTTP handler, so this disclosure path is unverified. | Set the externally exposed database state to a fixed value such as \`unavailable\` for every failure path, retain detailed errors only in logs, and add tests that inject a representative database error and assert neither its message nor connection details appear in the 503 JSON response. |
+
+## Warnings
+
+| # | Source | Location | Issue | Suggested Fix |
+|---|--------|----------|-------|---------------|
+| - | - | - | None | - |
+
+## Suggestions
+
+| # | Source | Location | Issue | Suggested Fix |
+|---|--------|----------|-------|---------------|
+| - | - | - | None | - |
+
+Co-Authored-By: @atx-ci <269048218+atx-ci@users.noreply.github.com>

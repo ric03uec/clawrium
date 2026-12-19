@@ -1,0 +1,46 @@
+services:
+  db:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_USER: clawrium
+      POSTGRES_PASSWORD: clawrium
+      POSTGRES_DB: clawrium
+    volumes:
+      - clawrium-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U clawrium -d clawrium"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+    networks: [database]
+
+  server:
+    build:
+      context: .
+      args:
+        KERNEL_SCHEMA_VERSION: ${KERNEL_SCHEMA_VERSION:-2}
+    environment:
+      DATABASE_URL: postgres://clawrium:clawrium@db:5432/clawrium?sslmode=disable
+      CLAWRIUM_VERSION: ${CLAWRIUM_VERSION:-26.12.1}
+    volumes:
+      - clawrium-key:/var/lib/clawrium/key
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8080/healthz >/dev/null"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+    networks: [database, edge]
+
+networks:
+  database:
+    internal: true
+  edge: {}
+
+volumes:
+  clawrium-db:
+  clawrium-key:

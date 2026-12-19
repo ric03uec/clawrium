@@ -1,0 +1,134 @@
+{"time":"2026-12-18T15:58:44.340041723-08:00","level":"INFO","msg":"migration #870: complete","rejected_deleted":0,"approved_orphans":0}
+Requesting review for /home/devashish/workspace/orca/workspaces/clawrium/clawrium-1095-server-stack...
+{"time":"2026-12-18T15:58:44.351448001-08:00","level":"INFO","msg":"request_review: starting","project_root":"/home/devashish/workspace/ric03uec/clawrium"}
+{"time":"2026-12-18T15:58:50.739690985-08:00","level":"INFO","msg":"request_review: revision created","revision_id":"1cf1ac9d-c6b6-4196-996a-cc8267f90756","project_port":30011}
+ATX review in progress. Using medium effort (per-project) — leader may invoke up to 4 of 7 specialists.
+Revision created (id: 1cf1ac9d-c6b6-4196-996a-cc8267f90756)
+  Dashboard: http://localhost:30000/dashboard/revisions/1cf1ac9d-c6b6-4196-996a-cc8267f90756
+  API:       http://localhost:30011/api/revisions/1cf1ac9d-c6b6-4196-996a-cc8267f90756
+Polling for completion...
+[+1s] leader: running
+[+12s] leader: running · specialists invoked: e5323802-3973-44c7-a934-53da9bea7eae, 49fbebd6-8745-4b35-81b4-0bb0bf680f37, 2b6bb653-42cd-4aa5-aac5-6edc8b274fd0
+[+12s] cli-ux: skipped
+[+12s] gui-routes: skipped
+[+12s] render-engine: skipped
+[+32s] leader: running · specialists invoked: e5323802-3973-44c7-a934-53da9bea7eae, 49fbebd6-8745-4b35-81b4-0bb0bf680f37, 2b6bb653-42cd-4aa5-aac5-6edc8b274fd0, 96cf24db-1fca-48da-8f6f-2d799acb293a, 2f559a42-9fca-4be1-a67d-1601b2edbe8b, d79463ac-884b-4e03-b34f-fb6017c83027, e8462619-249e-41f6-8cb0-a7169ae20d74
+[+32s] test-coverage: running
+[+32s] platform-playbooks: running
+[+32s] lifecycle-core: running
+[+32s] security-reviewer: running
+[+57s] platform-playbooks: completed
+[+1m27s] still running…
+[+1m37s] lifecycle-core: completed
+[+1m37s] security-reviewer: completed
+[+1m47s] test-coverage: completed
+[+2m12s] leader: completed · specialists invoked: e5323802-3973-44c7-a934-53da9bea7eae, 49fbebd6-8745-4b35-81b4-0bb0bf680f37, 2b6bb653-42cd-4aa5-aac5-6edc8b274fd0, 96cf24db-1fca-48da-8f6f-2d799acb293a, 2f559a42-9fca-4be1-a67d-1601b2edbe8b, d79463ac-884b-4e03-b34f-fb6017c83027, e8462619-249e-41f6-8cb0-a7169ae20d74
+{"time":"2026-12-18T16:01:02.921646-08:00","level":"INFO","msg":"review: revision completed","revision_id":"1cf1ac9d-c6b6-4196-996a-cc8267f90756","status":"completed","duration_ms":127944}
+Review complete (rating 4/5, cost $0.30, duration 2m08s).
+{"time":"2026-12-18T16:01:02.921687939-08:00","level":"INFO","msg":"request_review: completed","status":"completed","blocking":true,"files_reviewed":0,"cost_usd":0.2970982,"revision_id":"1cf1ac9d-c6b6-4196-996a-cc8267f90756"}
+>>> RENDER THIS REVIEW TO THE USER BEFORE ACTING <<<
+>>> VALIDATE EACH FINDING AGAINST CURRENT CODE BEFORE APPLYING <<<
+
+Status: reviewed
+Blocking: YES
+Summary: {"response_type":"text","content":"<output>\n{\"rating\":2,\"summary\":\"The committed range covers the requested health, Compose persistence, migration, schema-refusal, and key-lifecycle scenarios, b...
+Cost: $0.30
+Time: 2m 7s
+Rating: 4/5
+Models: gpt-5.6-terra, gpt-5.6-luna, gpt-5.6-sol
+
+Validation checklist (confirm each against current code before acting):
+  blocking (6):
+    [ ] backend/kernel/system/crypto/key.go:20 — EnsureKey accepts any existing 32-byte path as key material without rejecting symlinks, non-regular files, or group/worl... [leader]
+    [ ] backend/kernel/cmd/clawrium-server/main.go:62 — Migration state is derived solely from MAX(version), then all versions at or below that value are skipped. A history con... [leader]
+    [ ] backend/kernel/cmd/clawrium-server/main.go:92 — Underlying database and migration errors are saved to health state and serialized by the unauthenticated health endpoint... [leader]
+    [ ] backend/kernel/system/crypto/key.go:20 — EnsureKey accepts any existing 32-byte key without validating that it is a regular file owned with restrictive permissio... [security-reviewer]
+    [ ] backend/kernel/cmd/clawrium-server/main.go:62 — Migration state is inferred solely from MAX(version), and line 73 then skips every migration at or below that value. A m... [security-reviewer]
+    [ ] backend/kernel/cmd/clawrium-server/main.go:92 — Raw database connection and migration errors are stored in the health snapshot, and backend/kernel/apps/health/health.go... [security-reviewer]
+
+Agent Feedback:
+  [completed] leader (-)
+  [skipped] cli-ux (-)
+  [skipped] gui-routes (-)
+  [skipped] render-engine (-)
+  [completed] test-coverage (5/5)
+  [completed] platform-playbooks (3/5)
+  [completed] lifecycle-core (5/5)
+  [completed] security-reviewer (2/5)
+
+# ATX Review
+
+**Rating: 2/5** | **Agents: lifecycle-core, platform-playbooks, security-reviewer, test-coverage, cli-ux, gui-routes, render-engine**
+
+## Summary
+
+The committed range covers the requested health, Compose persistence, migration, schema-refusal, and key-lifecycle scenarios, but it contains concrete blocking safety defects. In particular, existing key material is accepted without file-safety validation, and migration history is trusted based only on its maximum version, allowing an inconsistent schema state to be treated as upgraded.
+
+## Blocking Issues
+
+| # | Source | Category | Location | Issue | Suggested Fix |
+|---|--------|----------|----------|-------|---------------|
+| B1 | - | - | backend/kernel/cmd/clawrium-server/main.go:62 | Migration state is derived solely from MAX(version), then all versions at or below that value are skipped. A history containing version 2 but lacking version 1 is treated as fully migrated, so the service can start on a partial or inconsistent schema instead of refusing safely. | Validate the complete migration history as an exact contiguous sequence from version 1 through the supported current version; refuse gaps, duplicates, and unknown versions before serving or applying migrations. |
+| B2 | - | - | backend/kernel/cmd/clawrium-server/main.go:92 | Underlying database and migration errors are saved to health state and serialized by the unauthenticated health endpoint at backend/kernel/apps/health/health.go:30. This can expose database hostnames, topology, schema, or filesystem diagnostics to callers. | Log detailed internal errors server-side and return only a fixed non-sensitive unavailable/degraded message from the health API. |
+| B3 | - | - | backend/kernel/system/crypto/key.go:20 | EnsureKey accepts any existing 32-byte path as key material without rejecting symlinks, non-regular files, or group/world-readable permissions. An exposed or redirected key can therefore be accepted and used on startup rather than causing a safe failure. | Use Lstat to reject symlinks and non-regular files, and require restrictive permissions (and ownership validation where applicable) before accepting an existing key or marker. |
+
+## Warnings
+
+| # | Source | Category | Location | Issue | Suggested Fix |
+|---|--------|----------|----------|-------|---------------|
+| - | - | - | - | None | - |
+
+## Suggestions
+
+| # | Source | Category | Location | Issue | Suggested Fix |
+|---|--------|----------|----------|-------|---------------|
+| - | - | - | - | None | - |
+
+## Recommendations
+
+- Add committed tests for insecure-permission, symlinked, and non-regular key paths.
+- Add migration-refusal tests for gapped and duplicate migration histories.
+- Assert health responses never include underlying connection or migration error text.
+
+## Agent Status
+
+| Agent | Status | Reason |
+|-------|--------|--------|
+| lifecycle-core | completed | - |
+| platform-playbooks | completed | - |
+| security-reviewer | completed | - |
+| test-coverage | completed | - |
+| cli-ux | skipped | skipped:out-of-scope |
+| gui-routes | skipped | skipped:out-of-scope |
+| render-engine | skipped | skipped:no-matching-files |
+
+<!-- atx:pr-review-summary v3 -->
+## ATX Review Summary
+
+**Current Revision Rating: 4/5** | **Cost: $0.30** | **Time: 2m 7s**
+**Agents: leader, cli-ux, gui-routes, render-engine, test-coverage, platform-playbooks, lifecycle-core, security-reviewer** | **Finding Parse Coverage: complete**
+
+## Blocking Issues
+
+| # | Source | Location | Issue | Suggested Fix |
+|---|--------|----------|-------|---------------|
+| B1 | leader | backend/kernel/system/crypto/key.go:20 | EnsureKey accepts any existing 32-byte path as key material without rejecting symlinks, non-regular files, or group/world-readable permissions. An exposed or redirected key can therefore be accepted and used on startup rather than causing a safe failure. | Use Lstat to reject symlinks and non-regular files, and require restrictive permissions (and ownership validation where applicable) before accepting an existing key or marker. |
+| B2 | leader | backend/kernel/cmd/clawrium-server/main.go:62 | Migration state is derived solely from MAX(version), then all versions at or below that value are skipped. A history containing version 2 but lacking version 1 is treated as fully migrated, so the service can start on a partial or inconsistent schema instead of refusing safely. | Validate the complete migration history as an exact contiguous sequence from version 1 through the supported current version; refuse gaps, duplicates, and unknown versions before serving or applying migrations. |
+| B3 | leader | backend/kernel/cmd/clawrium-server/main.go:92 | Underlying database and migration errors are saved to health state and serialized by the unauthenticated health endpoint at backend/kernel/apps/health/health.go:30. This can expose database hostnames, topology, schema, or filesystem diagnostics to callers. | Log detailed internal errors server-side and return only a fixed non-sensitive unavailable/degraded message from the health API. |
+| B4 | security-reviewer | backend/kernel/system/crypto/key.go:20 | EnsureKey accepts any existing 32-byte key without validating that it is a regular file owned with restrictive permissions. A key whose mode has been changed to 0644, or a symlink to another 32-byte file, is accepted and used indefinitely, so startup does not detect an exposed or redirected installation secret. | Use Lstat to reject symlinks and non-regular files, validate ownership where supported, and require the existing key and marker to have no group/other permission bits. Fail closed or securely repair permissions before accepting the key. |
+| B5 | security-reviewer | backend/kernel/cmd/clawrium-server/main.go:62 | Migration state is inferred solely from MAX(version), and line 73 then skips every migration at or below that value. A malformed history containing only version 2 is treated as fully migrated even if migration 1 and its schema objects were never applied, allowing the kernel to run against a partial or inconsistent schema instead of refusing startup. | Read and validate the complete ordered migration history, require an exact contiguous sequence from 1 through the current version, and refuse startup on gaps, duplicates, or unknown versions before applying or serving anything. |
+| B6 | security-reviewer | backend/kernel/cmd/clawrium-server/main.go:92 | Raw database connection and migration errors are stored in the health snapshot, and backend/kernel/apps/health/health.go:30 serializes that value directly to the unauthenticated HTTP response. These errors can disclose internal database hostnames, network topology, schema details, and filesystem-related diagnostics. | Log detailed errors server-side and expose only a fixed state such as "unavailable" in the health response. |
+
+## Warnings
+
+| # | Source | Location | Issue | Suggested Fix |
+|---|--------|----------|-------|---------------|
+| - | - | - | None | - |
+
+## Suggestions
+
+| # | Source | Location | Issue | Suggested Fix |
+|---|--------|----------|-------|---------------|
+| - | - | - | None | - |
+
+Co-Authored-By: @atx-ci <269048218+atx-ci@users.noreply.github.com>
