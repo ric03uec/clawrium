@@ -34,7 +34,11 @@ not an ATX rating or a replacement for the later operator hand check.
 The full redacted stdout/stderr transcripts are retained at
 `/tmp/clawrium1096it9276-postgres-integration.log`,
 `/tmp/clawrium1096-final-gates.log`, and
-`/tmp/clawrium1096-compose-acceptance.log`. They contain no passwords,
+`/tmp/clawrium1096-compose-acceptance-final.log`. Their SHA-256 digests are,
+respectively, `e486613fc4616694e58d6421b59321935edd4dffe166cfca8eeaf5738fe5eac0`,
+`da8f53ab6839690ee46975ee9cbcc2ee825045c89a0752e4f0308def7422d2b0`, and
+`d8ef3e3c4b7ce9f23e63229b97fe8dc02a7d4e8b4b2079e1df462494dde03ef0`.
+They contain no passwords,
 request bodies, cookies, or installation-key bytes. The recorded exits were:
 
 - isolated real-Postgres integration: 0; its cleanup check reported zero
@@ -42,7 +46,9 @@ request bodies, cookies, or installation-key bytes. The recorded exits were:
 - diff check, `go test ./...`, `go vet ./...`, both Go builds, and Compose
   config: 0;
 - `./scripts/verify-compose.sh`: 0. Its random project was
-  `clawrium109621587`; its ending `down -v --remove-orphans` removed both
+  `clawrium109627600`; it ran and passed all five named
+  `TestPostgresAccountSerialization` subtests through the private Compose
+  database network, then its ending `down -v --remove-orphans` removed both
   containers and networks. A post-run `docker ps -a` and `docker volume ls`
   query for that exact project produced no results.
 
@@ -63,7 +69,11 @@ an assertion alone. Its two delivery-ordering warnings are addressed by
 runtime evidence.
 
 ITX remains prohibited by the owner, but that prohibition does not prohibit
-ATX. Review-enabled configuration is absent, so this ledger documents the
-manual fallback used while an explicit final ATX review is requested after the
-settled commit. No ATX rating is claimed here until that independent result is
-retained.
+ATX. Review-enabled configuration is absent. ATX revision
+`d4d8fd07-da47-471a-8115-e146f6a30308` independently reviewed the earlier
+committed range through `7854981c`, rendered 2/5 (wrapper 3/5), and correctly
+blocked release because the PostgreSQL test could skip and was not wired into
+the required Compose gate. The follow-up commit makes that test mandatory in
+`verify-compose.sh`, using the isolated private database network and an offline
+read-only Go module cache. A final sequential ATX review is required for the
+follow-up range; no final rating is claimed until it completes.

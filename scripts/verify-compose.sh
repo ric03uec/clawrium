@@ -140,6 +140,12 @@ if docker exec "${project}-db-1" psql -U clawrium -d clawrium -c "INSERT INTO ad
   exit 1
 fi
 echo 'PASS: auth bootstrap, one-time delivery, sign-in, revocation, expiry, throttling, immutable account, and local recovery'
+docker run --rm --network "${project}_database" \
+  -e 'CLAWRIUM_TEST_DATABASE_URL=postgres://clawrium:clawrium@db:5432/clawrium?sslmode=disable' \
+  -e GOMODCACHE=/gomodcache -e GOCACHE=/tmp/go-build -e GOPROXY=off \
+  -v "$PWD:/src:ro" -v "$(go env GOMODCACHE):/gomodcache:ro" -w /src golang:1.26-bookworm \
+  go test -count=1 -run '^TestPostgresAccountSerialization$' -v ./backend/kernel/apps/access
+echo 'PASS: mandatory real-Postgres access serialization integration suite'
 before=$(docker exec "${project}-db-1" psql -U clawrium -d clawrium -Atc "SELECT value FROM kernel_metadata WHERE key='installation_id'")
 "${compose[@]}" restart server
 sleep 3

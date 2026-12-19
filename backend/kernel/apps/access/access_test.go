@@ -14,6 +14,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"golang.org/x/crypto/bcrypt"
 )
 
 func TestConsumeInitialPasswordIsOneTimeAndPrivate(t *testing.T) {
@@ -149,8 +150,9 @@ func TestPasswordBoundsMatchBcrypt(t *testing.T) {
 }
 
 // TestPostgresAccountSerialization exercises the transaction boundaries against
-// PostgreSQL itself. Set CLAWRIUM_TEST_DATABASE_URL to run it; the Compose
-// verification command supplies an isolated database for this test.
+// PostgreSQL itself. It is intentionally skipped for ordinary unit-test
+// invocations, while scripts/verify-compose.sh supplies an isolated database
+// and fails if this suite does not run.
 func TestPostgresAccountSerialization(t *testing.T) {
 	dsn := os.Getenv("CLAWRIUM_TEST_DATABASE_URL")
 	if dsn == "" {
@@ -181,6 +183,13 @@ func TestPostgresAccountSerialization(t *testing.T) {
 		s := New(pool, filepath.Join(t.TempDir(), "initial-password"), []byte("01234567890123456789012345678901"))
 		if err := s.Bootstrap(ctx, original); err != nil {
 			t.Fatal(err)
+		}
+		var persistedHash string
+		if err := pool.QueryRow(ctx, "SELECT password_hash FROM admin_account WHERE id=true").Scan(&persistedHash); err != nil {
+			t.Fatal(err)
+		}
+		if persistedHash == original || bcrypt.CompareHashAndPassword([]byte(persistedHash), []byte(original)) != nil {
+			t.Fatal("bootstrap did not persist a valid bcrypt password hash")
 		}
 		return s
 	}
