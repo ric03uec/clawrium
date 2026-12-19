@@ -1,9 +1,14 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-project="clawrium1096$RANDOM"
+run_id=${CLAWRIUM_VERIFY_RUN_ID:-$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')}
+case "$run_id" in
+  *[!a-zA-Z0-9-]*|'') echo 'CLAWRIUM_VERIFY_RUN_ID must be alphanumeric or hyphenated' >&2; exit 2 ;;
+esac
+project="clawrium1096-${run_id}"
 verify_tmp=${CLAWRIUM_VERIFY_TMPDIR:-/tmp}
 mkdir -p "$verify_tmp"
+ownership_sentinel="$verify_tmp/${project}.owner"
 cookie_one=$(mktemp "$verify_tmp/${project}-cookie-one.XXXXXX")
 cookie_two=$(mktemp "$verify_tmp/${project}-cookie-two.XXXXXX")
 cookie_three=$(mktemp "$verify_tmp/${project}-cookie-three.XXXXXX")
@@ -18,6 +23,14 @@ change_file="$verify_tmp/${project}-change.json"
 reset_file="$verify_tmp/${project}-reset.txt"
 throttle_file="$verify_tmp/${project}-throttle.json"
 unreadable_log="$verify_tmp/${project}-unreadable-key.log"
+project_owned=0
+
+project_resources_exist() {
+  docker ps -aq --filter "label=com.docker.compose.project=${project}" | grep -q . ||
+    docker volume ls -q --filter "label=com.docker.compose.project=${project}" | grep -q . ||
+    docker network ls -q --filter "label=com.docker.compose.project=${project}" | grep -q .
+}
+
 cleanup() {
   local primary_status=$1 cleanup_status=0
   if docker inspect "$integration_container" >/dev/null 2>&1; then
@@ -26,12 +39,17 @@ cleanup() {
       cleanup_status=1
     fi
   fi
-  if ! docker compose -p "$project" down -v --remove-orphans; then
+  if (( project_owned )) && test -f "$ownership_sentinel" && grep -qx "project=${project}" "$ownership_sentinel"; then
+    if ! docker compose -p "$project" down -v --remove-orphans; then
+      cleanup_status=1
+    fi
+  elif project_resources_exist; then
+    echo "refusing teardown without ownership sentinel for ${project}" >&2
     cleanup_status=1
   fi
   rm -f "$cookie_one" "$cookie_two" "$cookie_three" "$integration_dsn_file" \
     "$health_file" "$down_health_file" "$unauthorized_file" "$wrong_file" "$login_file" \
-    "$change_file" "$reset_file" "$throttle_file" "$unreadable_log" || cleanup_status=1
+    "$change_file" "$reset_file" "$throttle_file" "$unreadable_log" "$ownership_sentinel" || cleanup_status=1
   if docker ps -aq --filter "name=^/${project}-" | grep -q .; then
     echo "test containers remain for ${project}" >&2
     cleanup_status=1
@@ -44,6 +62,13 @@ cleanup() {
   return "$cleanup_status"
 }
 trap 'status=$?; trap - EXIT; cleanup "$status"; exit $?' EXIT
+if project_resources_exist; then
+  echo "refusing pre-existing Compose project ${project}" >&2
+  exit 1
+fi
+printf 'project=%s\nrun_id=%s\n' "$project" "$run_id" > "$ownership_sentinel"
+chmod 600 "$ownership_sentinel"
+project_owned=1
 compose=(docker compose -p "$project")
 expected_version="26.12.1"
 expected_ansible="ansible [core 2.14.18]"

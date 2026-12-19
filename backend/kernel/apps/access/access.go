@@ -14,12 +14,11 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/crypto/bcrypt"
 )
@@ -36,12 +35,14 @@ var ErrPasswordTooShort = errors.New("password must be at least 12 characters")
 var ErrPasswordTooLong = errors.New("password is too long")
 
 type Service struct {
-	DB                  *pgxpool.Pool
-	InitialPasswordPath string
-	InstallationKey     []byte
-	Now                 func() time.Time
-	mu                  sync.Mutex
-	failures            map[string]failure
+	DB                    *pgxpool.Pool
+	InitialPasswordPath   string
+	InstallationKey       []byte
+	Now                   func() time.Time
+	bootstrapBeforeCommit func() error
+	bootstrapAfterCommit  func() error
+	mu                    sync.Mutex
+	failures              map[string]failure
 }
 
 type failure struct {
@@ -75,7 +76,12 @@ CREATE TABLE IF NOT EXISTS admin_sessions (
  expires_at timestamptz NOT NULL,
  created_at timestamptz NOT NULL DEFAULT now()
 );
-CREATE INDEX IF NOT EXISTS admin_sessions_expires_at_idx ON admin_sessions(expires_at);`
+CREATE INDEX IF NOT EXISTS admin_sessions_expires_at_idx ON admin_sessions(expires_at);
+CREATE TABLE IF NOT EXISTS admin_initial_delivery (
+ id boolean PRIMARY KEY DEFAULT true CHECK (id),
+ ciphertext bytea NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT now()
+);`
 }
 
 func validPassword(password string) error {
@@ -99,8 +105,10 @@ func randomToken(bytes int) (string, error) {
 func tokenHash(token string) []byte { sum := sha256.Sum256([]byte(token)); return sum[:] }
 
 // Bootstrap ensures the sole account exists. An explicitly supplied password
-// is consumed only at initial creation; otherwise a one-time local file is
-// created for clawrium-admin to reveal and delete.
+// is consumed only at initial creation; otherwise an encrypted, one-time
+// database delivery is created for the local clawrium-admin command to reveal.
+// Keeping it in the same transaction as the account prevents a crash from
+// publishing a delivery without an account (or an account without delivery).
 func (s *Service) Bootstrap(ctx context.Context, suppliedPassword string) error {
 	tx, err := s.DB.Begin(ctx)
 	if err != nil {
@@ -137,93 +145,77 @@ func (s *Service) Bootstrap(ctx context.Context, suppliedPassword string) error 
 	if err != nil {
 		return fmt.Errorf("hash admin password: %w", err)
 	}
+	if _, err = tx.Exec(ctx, "INSERT INTO admin_account(id, username, password_hash) VALUES(true, $1, $2)", AdminUsername, string(hash)); err != nil {
+		return err
+	}
 	if generated {
-		if err := writeInitialPassword(s.InitialPasswordPath, password, s.InstallationKey); err != nil {
+		ciphertext, err := encryptInitialPassword(password, s.InstallationKey)
+		if err != nil {
+			return err
+		}
+		if _, err = tx.Exec(ctx, "INSERT INTO admin_initial_delivery(id, ciphertext) VALUES(true, $1)", ciphertext); err != nil {
 			return err
 		}
 	}
-	if _, err = tx.Exec(ctx, "INSERT INTO admin_account(id, username, password_hash) VALUES(true, $1, $2)", AdminUsername, string(hash)); err != nil {
-		if generated {
-			_ = os.Remove(s.InitialPasswordPath)
+	if s.bootstrapBeforeCommit != nil {
+		if err := s.bootstrapBeforeCommit(); err != nil {
+			return err
 		}
-		return err
 	}
 	if err := tx.Commit(ctx); err != nil {
-		if generated {
-			_ = os.Remove(s.InitialPasswordPath)
-		}
 		return err
+	}
+	if s.bootstrapAfterCommit != nil {
+		return s.bootstrapAfterCommit()
 	}
 	return nil
 }
 
-func writeInitialPassword(path, password string, key []byte) error {
+func encryptInitialPassword(password string, key []byte) ([]byte, error) {
 	if len(key) != 32 {
-		return errors.New("installation key is invalid")
+		return nil, errors.New("installation key is invalid")
 	}
 	block, err := aes.NewCipher(key)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	gcm, err := cipher.NewGCM(block)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	nonce := make([]byte, gcm.NonceSize())
 	if _, err := rand.Read(nonce); err != nil {
-		return err
+		return nil, err
 	}
 	ciphertext := gcm.Seal(nil, nonce, []byte(password), nil)
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-		return err
-	}
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-	if err != nil {
-		return fmt.Errorf("write initial password file: %w", err)
-	}
-	if _, err := f.Write(append(nonce, ciphertext...)); err != nil {
-		f.Close()
-		return err
-	}
-	if err := f.Sync(); err != nil {
-		f.Close()
-		return err
-	}
-	return f.Close()
+	return append(nonce, ciphertext...), nil
 }
 
 // ConsumeInitialPassword prints the generated secret once and securely removes
-// its only persistent copy. It is intentionally callable only from the local
+// its only persistent copy. It holds the account lock through output: a reset
+// or password change either clears the delivery first, or waits until this
+// reveal completes before it returns. It is callable only from the local
 // container maintenance command, never over HTTP.
-func ConsumeInitialPassword(path string, key []byte, out io.Writer) error {
-	if len(key) != 32 {
+func (s *Service) ConsumeInitialPassword(ctx context.Context, out io.Writer) error {
+	if len(s.InstallationKey) != 32 {
 		return errors.New("installation key is invalid")
 	}
-	claim := path + ".claim"
-	if err := os.Rename(path, claim); err != nil {
-		if errors.Is(err, os.ErrNotExist) {
+	tx, err := s.DB.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, "SELECT 1 FROM admin_account WHERE id=true FOR UPDATE"); err != nil {
+		return err
+	}
+	var b []byte
+	if err := tx.QueryRow(ctx, "SELECT ciphertext FROM admin_initial_delivery WHERE id=true FOR UPDATE").Scan(&b); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
 			return errors.New("no unread initial password is available")
 		}
-		return fmt.Errorf("claim initial password delivery: %w", err)
-	}
-	restore := true
-	defer func() {
-		if restore {
-			_ = os.Rename(claim, path)
-		}
-	}()
-	info, err := os.Lstat(claim)
-	if err != nil {
 		return err
 	}
-	if !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 {
-		return errors.New("initial password file is unsafe")
-	}
-	b, err := os.ReadFile(claim)
-	if err != nil {
-		return err
-	}
-	block, err := aes.NewCipher(key)
+	block, err := aes.NewCipher(s.InstallationKey)
 	if err != nil {
 		return err
 	}
@@ -241,11 +233,10 @@ func ConsumeInitialPassword(path string, key []byte, out io.Writer) error {
 	if _, err = fmt.Fprintln(out, strings.TrimSpace(string(plain))); err != nil {
 		return err
 	}
-	if err := os.Remove(claim); err != nil {
+	if _, err := tx.Exec(ctx, "DELETE FROM admin_initial_delivery WHERE id=true"); err != nil {
 		return err
 	}
-	restore = false
-	return nil
+	return tx.Commit(ctx)
 }
 
 func (s *Service) issueSession(ctx context.Context) (string, error) {
@@ -327,10 +318,10 @@ func (s *Service) ChangePassword(ctx context.Context, token, current, next strin
 	if _, err = tx.Exec(ctx, "DELETE FROM admin_sessions WHERE token_hash <> $1", tokenHash(token)); err != nil {
 		return err
 	}
-	if err := tx.Commit(ctx); err != nil {
+	if _, err = tx.Exec(ctx, "DELETE FROM admin_initial_delivery WHERE id=true"); err != nil {
 		return err
 	}
-	return s.clearPendingDelivery()
+	return tx.Commit(ctx)
 }
 
 func (s *Service) ResetPassword(ctx context.Context, next string) error {
@@ -355,21 +346,10 @@ func (s *Service) ResetPassword(ctx context.Context, next string) error {
 	if _, err = tx.Exec(ctx, "DELETE FROM admin_sessions"); err != nil {
 		return err
 	}
-	if err := tx.Commit(ctx); err != nil {
+	if _, err = tx.Exec(ctx, "DELETE FROM admin_initial_delivery WHERE id=true"); err != nil {
 		return err
 	}
-	return s.clearPendingDelivery()
-}
-
-func (s *Service) clearPendingDelivery() error {
-	if s.InitialPasswordPath == "" {
-		return nil
-	}
-	err := os.Remove(s.InitialPasswordPath)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	return err
+	return tx.Commit(ctx)
 }
 
 func (s *Service) revoke(ctx context.Context, token string) error {

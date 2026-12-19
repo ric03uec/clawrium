@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -17,45 +18,14 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
-func TestConsumeInitialPasswordIsOneTimeAndPrivate(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "initial-password")
-	key := []byte("01234567890123456789012345678901")
-	if err := writeInitialPassword(path, "a-long-enough-test-secret", key); err != nil {
-		t.Fatal(err)
-	}
-	var output strings.Builder
-	stored, err := os.ReadFile(path)
+func TestEncryptInitialPasswordDoesNotPersistPlaintext(t *testing.T) {
+	password := "a-long-enough-test-secret"
+	ciphertext, err := encryptInitialPassword(password, []byte("01234567890123456789012345678901"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(stored), "a-long-enough-test-secret") {
+	if strings.Contains(string(ciphertext), password) {
 		t.Fatal("plaintext persisted")
-	}
-	if err := ConsumeInitialPassword(path, key, &output); err != nil {
-		t.Fatal(err)
-	}
-	if output.String() != "a-long-enough-test-secret\n" {
-		t.Fatalf("unexpected output %q", output.String())
-	}
-	if _, err := os.Stat(path); !os.IsNotExist(err) {
-		t.Fatalf("password file was not deleted: %v", err)
-	}
-	if err := ConsumeInitialPassword(path, key, &output); err == nil {
-		t.Fatal("second read unexpectedly succeeded")
-	}
-}
-
-func TestInitialPasswordDecryptFailureDoesNotConsumeDelivery(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "initial-password")
-	key := []byte("01234567890123456789012345678901")
-	if err := writeInitialPassword(path, "a-long-enough-test-secret", key); err != nil {
-		t.Fatal(err)
-	}
-	if err := ConsumeInitialPassword(path, []byte("11111111111111111111111111111111"), io.Discard); err == nil {
-		t.Fatal("wrong key accepted")
-	}
-	if _, err := os.Stat(path); err != nil {
-		t.Fatalf("delivery was lost: %v", err)
 	}
 }
 
@@ -63,43 +33,17 @@ type failingWriter struct{}
 
 func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("output unavailable") }
 
-func TestInitialPasswordOutputFailureDoesNotConsumeDelivery(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "initial-password")
-	key := []byte("01234567890123456789012345678901")
-	if err := writeInitialPassword(path, "a-long-enough-test-secret", key); err != nil {
-		t.Fatal(err)
-	}
-	if err := ConsumeInitialPassword(path, key, failingWriter{}); err == nil {
-		t.Fatal("failing output accepted")
-	}
-	var output strings.Builder
-	if err := ConsumeInitialPassword(path, key, &output); err != nil {
-		t.Fatalf("delivery was lost after output failure: %v", err)
-	}
-	if output.String() != "a-long-enough-test-secret\n" {
-		t.Fatalf("unexpected recovered output %q", output.String())
-	}
+type blockingWriter struct {
+	strings.Builder
+	started chan struct{}
+	release chan struct{}
+	once    sync.Once
 }
 
-func TestInitialPasswordIsClaimedByOnlyOneConsumer(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "initial-password")
-	key := []byte("01234567890123456789012345678901")
-	if err := writeInitialPassword(path, "a-long-enough-test-secret", key); err != nil {
-		t.Fatal(err)
-	}
-	results := make(chan error, 2)
-	for range 2 {
-		go func() { var out strings.Builder; results <- ConsumeInitialPassword(path, key, &out) }()
-	}
-	success := 0
-	for range 2 {
-		if <-results == nil {
-			success++
-		}
-	}
-	if success != 1 {
-		t.Fatalf("successes = %d, want 1", success)
-	}
+func (w *blockingWriter) Write(p []byte) (int, error) {
+	w.once.Do(func() { close(w.started) })
+	<-w.release
+	return w.Builder.Write(p)
 }
 
 func TestHealthIsOnlyUnauthenticatedRoute(t *testing.T) {
@@ -199,6 +143,20 @@ func TestPostgresAccountSerialization(t *testing.T) {
 		}
 		if persistedHash == original || bcrypt.CompareHashAndPassword([]byte(persistedHash), []byte(original)) != nil {
 			t.Fatal("bootstrap did not persist a valid bcrypt password hash")
+		}
+		return s
+	}
+	newGeneratedService := func(t *testing.T) *Service {
+		t.Helper()
+		if _, err := pool.Exec(ctx, Migration()); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, "TRUNCATE admin_initial_delivery, admin_sessions, admin_account"); err != nil {
+			t.Fatal(err)
+		}
+		s := New(pool, filepath.Join(t.TempDir(), "initial-password"), []byte("01234567890123456789012345678901"))
+		if err := s.Bootstrap(ctx, ""); err != nil {
+			t.Fatal(err)
 		}
 		return s
 	}
@@ -375,9 +333,122 @@ func TestPostgresAccountSerialization(t *testing.T) {
 		}
 	})
 
+	t.Run("bootstrap delivery is transactional across interrupted and ambiguous outcomes", func(t *testing.T) {
+		if _, err := pool.Exec(ctx, Migration()); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, "TRUNCATE admin_initial_delivery, admin_sessions, admin_account"); err != nil {
+			t.Fatal(err)
+		}
+		s := New(pool, filepath.Join(t.TempDir(), "initial-password"), []byte("01234567890123456789012345678901"))
+		s.bootstrapBeforeCommit = func() error { return errors.New("injected interruption") }
+		if err := s.Bootstrap(ctx, ""); err == nil {
+			t.Fatal("interrupted bootstrap unexpectedly succeeded")
+		}
+		var accounts, deliveries int
+		if err := pool.QueryRow(ctx, "SELECT count(*) FROM admin_account").Scan(&accounts); err != nil || accounts != 0 {
+			t.Fatalf("accounts after interrupted bootstrap = %d, error %v", accounts, err)
+		}
+		if err := pool.QueryRow(ctx, "SELECT count(*) FROM admin_initial_delivery").Scan(&deliveries); err != nil || deliveries != 0 {
+			t.Fatalf("deliveries after interrupted bootstrap = %d, error %v", deliveries, err)
+		}
+		s.bootstrapBeforeCommit = nil
+		s.bootstrapAfterCommit = func() error { return errors.New("injected ambiguous commit outcome") }
+		if err := s.Bootstrap(ctx, ""); err == nil {
+			t.Fatal("ambiguous committed bootstrap unexpectedly reported success")
+		}
+		s.bootstrapAfterCommit = nil
+		if err := s.Bootstrap(ctx, ""); err != nil {
+			t.Fatalf("retry after ambiguous commit: %v", err)
+		}
+		if err := pool.QueryRow(ctx, "SELECT count(*) FROM admin_account").Scan(&accounts); err != nil || accounts != 1 {
+			t.Fatalf("accounts after retry = %d, error %v", accounts, err)
+		}
+		if err := pool.QueryRow(ctx, "SELECT count(*) FROM admin_initial_delivery").Scan(&deliveries); err != nil || deliveries != 1 {
+			t.Fatalf("deliveries after retry = %d, error %v", deliveries, err)
+		}
+	})
+
+	t.Run("delivery output failure is recoverable and only one consumer succeeds", func(t *testing.T) {
+		s := newGeneratedService(t)
+		if err := s.ConsumeInitialPassword(ctx, failingWriter{}); err == nil {
+			t.Fatal("failing output accepted")
+		}
+		var deliveries int
+		if err := pool.QueryRow(ctx, "SELECT count(*) FROM admin_initial_delivery").Scan(&deliveries); err != nil || deliveries != 1 {
+			t.Fatalf("delivery after output failure = %d, error %v", deliveries, err)
+		}
+		results := make(chan error, 2)
+		for range 2 {
+			go func() { results <- s.ConsumeInitialPassword(ctx, io.Discard) }()
+		}
+		success := 0
+		for range 2 {
+			if <-results == nil {
+				success++
+			}
+		}
+		if success != 1 {
+			t.Fatalf("consumer successes = %d, want 1", success)
+		}
+	})
+
+	t.Run("reset and change wait for a claimed delivery before invalidating it", func(t *testing.T) {
+		for _, operation := range []struct {
+			name string
+			run  func(*Service) error
+		}{
+			{name: "change", run: func(s *Service) error {
+				token, err := s.Authenticate(ctx, AdminUsername, original)
+				if err != nil {
+					return err
+				}
+				return s.ChangePassword(ctx, token, original, changed)
+			}},
+			{name: "reset", run: func(s *Service) error { return s.ResetPassword(ctx, changed) }},
+		} {
+			t.Run(operation.name, func(t *testing.T) {
+				s := newService(t)
+				ciphertext, err := encryptInitialPassword("bootstrap-delivery-secret", s.InstallationKey)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := pool.Exec(ctx, "INSERT INTO admin_initial_delivery(id, ciphertext) VALUES(true, $1)", ciphertext); err != nil {
+					t.Fatal(err)
+				}
+				started := make(chan struct{})
+				release := make(chan struct{})
+				out := &blockingWriter{started: started, release: release}
+				consumeResult := make(chan error, 1)
+				go func() { consumeResult <- s.ConsumeInitialPassword(ctx, out) }()
+				<-started
+				operationResult := make(chan error, 1)
+				go func() { operationResult <- operation.run(s) }()
+				waitForBlockedSQL(t)
+				close(release)
+				if err := <-consumeResult; err != nil {
+					t.Fatal(err)
+				}
+				if err := <-operationResult; err != nil {
+					t.Fatal(err)
+				}
+				if !strings.Contains(out.String(), "bootstrap-delivery-secret") {
+					t.Fatal("claimed delivery did not finish before invalidation")
+				}
+				if err := s.ConsumeInitialPassword(ctx, io.Discard); err == nil {
+					t.Fatal("stale delivery was available after invalidation")
+				}
+			})
+		}
+	})
+
 	t.Run("password change and reset remove an unread bootstrap delivery", func(t *testing.T) {
 		s := newService(t)
-		if err := writeInitialPassword(s.InitialPasswordPath, "bootstrap-delivery-secret", s.InstallationKey); err != nil {
+		ciphertext, err := encryptInitialPassword("bootstrap-delivery-secret", s.InstallationKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, "INSERT INTO admin_initial_delivery(id, ciphertext) VALUES(true, $1)", ciphertext); err != nil {
 			t.Fatal(err)
 		}
 		token, err := s.Authenticate(ctx, AdminUsername, original)
@@ -387,17 +458,18 @@ func TestPostgresAccountSerialization(t *testing.T) {
 		if err := s.ChangePassword(ctx, token, original, changed); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := os.Stat(s.InitialPasswordPath); !errors.Is(err, os.ErrNotExist) {
-			t.Fatalf("change left pending delivery: %v", err)
+		var deliveries int
+		if err := pool.QueryRow(ctx, "SELECT count(*) FROM admin_initial_delivery").Scan(&deliveries); err != nil || deliveries != 0 {
+			t.Fatalf("change left pending delivery: %d, %v", deliveries, err)
 		}
-		if err := writeInitialPassword(s.InitialPasswordPath, "bootstrap-delivery-secret", s.InstallationKey); err != nil {
+		if _, err := pool.Exec(ctx, "INSERT INTO admin_initial_delivery(id, ciphertext) VALUES(true, $1)", ciphertext); err != nil {
 			t.Fatal(err)
 		}
 		if err := s.ResetPassword(ctx, changedAgain); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := os.Stat(s.InitialPasswordPath); !errors.Is(err, os.ErrNotExist) {
-			t.Fatalf("reset left pending delivery: %v", err)
+		if err := pool.QueryRow(ctx, "SELECT count(*) FROM admin_initial_delivery").Scan(&deliveries); err != nil || deliveries != 0 {
+			t.Fatalf("reset left pending delivery: %d, %v", deliveries, err)
 		}
 	})
 

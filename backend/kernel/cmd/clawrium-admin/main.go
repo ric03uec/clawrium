@@ -30,6 +30,14 @@ func main() {
 		usage()
 		os.Exit(2)
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	pool, err := pgxpool.New(ctx, env("DATABASE_URL", "postgres://clawrium:clawrium@db:5432/clawrium?sslmode=disable"))
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "connect database:", err)
+		os.Exit(1)
+	}
+	defer pool.Close()
 	if os.Args[1] == "initial-password" {
 		if len(os.Args) != 2 {
 			usage()
@@ -40,7 +48,7 @@ func main() {
 			fmt.Fprintln(os.Stderr, "read installation key:", err)
 			os.Exit(1)
 		}
-		if err := access.ConsumeInitialPassword(env("CLAWRIUM_INITIAL_PASSWORD_PATH", "/var/lib/clawrium/key/initial-admin-password"), key, os.Stdout); err != nil {
+		if err := access.New(pool, env("CLAWRIUM_INITIAL_PASSWORD_PATH", "/var/lib/clawrium/key/initial-admin-password"), key).ConsumeInitialPassword(ctx, os.Stdout); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
@@ -55,14 +63,6 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	pool, err := pgxpool.New(ctx, env("DATABASE_URL", "postgres://clawrium:clawrium@db:5432/clawrium?sslmode=disable"))
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "connect database:", err)
-		os.Exit(1)
-	}
-	defer pool.Close()
 	if err := access.New(pool, env("CLAWRIUM_INITIAL_PASSWORD_PATH", "/var/lib/clawrium/key/initial-admin-password"), nil).ResetPassword(ctx, string(password)); err != nil {
 		fmt.Fprintln(os.Stderr, "reset password:", err)
 		os.Exit(1)
