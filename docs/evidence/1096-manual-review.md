@@ -37,6 +37,10 @@ The acceptance run exercised all eleven listed real-Postgres subtests, including
 
 The integration runner stops its own disposable Compose server before its destructive suite and uses only that random project's private `database` network and `clawrium` database. It does not attach to or mutate an owner stack. No passwords, request bodies, cookies, DSNs, or key material occur in the committed evidence.
 
+## Manual self-attestation
+
+I inspected the final access lifecycle and verifier cleanup source for the reported B1/B2/B3 and coordinator defects. Generated passwords remain encrypted at rest with the installation key; account/delivery bootstrap is one transaction; delivery deletion commits before any terminal plaintext write; PostgreSQL advisory locking keeps reset/change from completing during an output attempt; and a failed delivery attempt is intentionally recovered by the documented local reset rather than retrying a possibly exposed credential. The verifier acquires an exclusive local lease before Docker mutation, refuses marker/resource/helper collisions and inventory errors, and removes only a helper carrying its own lease label; the passing local gates and rootless acceptance above are the manual quality/security validation. This is self-attestation, not an independent review or a claimed ATX score.
+
 ## Review history and next review scope
 
 Retained completed ATX results are: `6b740aed-0476-49f8-b529-b47925444c9b` rendered 2/5/wrapper 2.5/5; `d4d8fd07-da47-471a-8115-e146f6a30308` rendered 2/5/wrapper 3/5; `b6b9819d-4ddb-4b3a-b918-20aa9ea8c6c8` rendered 2/5/wrapper 2.5/5 with no blockers; `74e7018d-b35a-4775-9349-fdbca4644b55` rendered 3/5/wrapper 3/5 with no blockers; and `1c62ba5a-46b9-48d3-b198-a49f34bc356c` rendered 2/5/wrapper 2.5/5 with B1/B2/B3 above. None is relabeled as final or passing.
