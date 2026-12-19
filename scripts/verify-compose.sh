@@ -5,7 +5,8 @@ project="clawrium1096$RANDOM"
 cookie_one=$(mktemp)
 cookie_two=$(mktemp)
 cookie_three=$(mktemp)
-cleanup() { docker compose -p "$project" down -v --remove-orphans >/dev/null 2>&1 || true; rm -f "$cookie_one" "$cookie_two" "$cookie_three"; }
+integration_dsn_file=$(mktemp)
+cleanup() { docker compose -p "$project" down -v --remove-orphans >/dev/null 2>&1 || true; rm -f "$cookie_one" "$cookie_two" "$cookie_three" "$integration_dsn_file"; }
 trap cleanup EXIT
 compose=(docker compose -p "$project")
 health_file="/tmp/${project}-health.json"
@@ -140,11 +141,16 @@ if docker exec "${project}-db-1" psql -U clawrium -d clawrium -c "INSERT INTO ad
   exit 1
 fi
 echo 'PASS: auth bootstrap, one-time delivery, sign-in, revocation, expiry, throttling, immutable account, and local recovery'
+printf '%s' 'postgres://clawrium:clawrium@db:5432/clawrium?sslmode=disable' > "$integration_dsn_file"
+chmod 600 "$integration_dsn_file"
+"${compose[@]}" stop server
 docker run --rm --network "${project}_database" \
-  -e 'CLAWRIUM_TEST_DATABASE_URL=postgres://clawrium:clawrium@db:5432/clawrium?sslmode=disable' \
+  -e CLAWRIUM_TEST_DATABASE_URL_FILE=/run/secrets/integration-dsn \
   -e GOMODCACHE=/gomodcache -e GOCACHE=/tmp/go-build -e GOPROXY=off \
-  -v "$PWD:/src:ro" -v "$(go env GOMODCACHE):/gomodcache:ro" -w /src golang:1.26-bookworm \
+  -v "$PWD:/src:ro" -v "$(go env GOMODCACHE):/gomodcache:ro" -v "$integration_dsn_file:/run/secrets/integration-dsn:ro" -w /src golang:1.26-bookworm \
   go test -count=1 -run '^TestPostgresAccountSerialization$' -v ./backend/kernel/apps/access
+"${compose[@]}" start server
+wait_for_healthy
 echo 'PASS: mandatory real-Postgres access serialization integration suite'
 before=$(docker exec "${project}-db-1" psql -U clawrium -d clawrium -Atc "SELECT value FROM kernel_metadata WHERE key='installation_id'")
 "${compose[@]}" restart server

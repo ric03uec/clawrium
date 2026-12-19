@@ -156,6 +156,15 @@ func TestPasswordBoundsMatchBcrypt(t *testing.T) {
 func TestPostgresAccountSerialization(t *testing.T) {
 	dsn := os.Getenv("CLAWRIUM_TEST_DATABASE_URL")
 	if dsn == "" {
+		if path := os.Getenv("CLAWRIUM_TEST_DATABASE_URL_FILE"); path != "" {
+			contents, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatalf("read CLAWRIUM_TEST_DATABASE_URL_FILE: %v", err)
+			}
+			dsn = strings.TrimSpace(string(contents))
+		}
+	}
+	if dsn == "" {
 		t.Skip("CLAWRIUM_TEST_DATABASE_URL is not set")
 	}
 	ctx := context.Background()
