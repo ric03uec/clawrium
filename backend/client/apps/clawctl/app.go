@@ -4,6 +4,8 @@ package clawctl
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -46,7 +49,7 @@ func usage(w io.Writer) {
 	fmt.Fprint(w, `Usage: clawctl <command>
 
 Commands:
-  server set <URL>       select the Clawrium server
+  server set <URL> [--ca-file PEM] select the Clawrium server
   sign-in [--password-stdin]  sign in as the sole admin (username is admin)
   sign-out               revoke this local session
   status                 show server, versions, session, and database state
@@ -80,7 +83,35 @@ func newClient(s config.State) (*client, error) {
 	if err != nil {
 		return nil, fmt.Errorf("configured server URL is invalid: %w", err)
 	}
-	return &client{base, s.Token, &http.Client{Timeout: timeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, nil
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	if s.CAFile != "" {
+		pem, err := os.ReadFile(s.CAFile)
+		if err != nil {
+			return nil, fmt.Errorf("read private CA file: %w", err)
+		}
+		roots := x509.NewCertPool()
+		if !roots.AppendCertsFromPEM(pem) {
+			return nil, errors.New("private CA file contains no certificate")
+		}
+		transport.TLSClientConfig = &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
+	}
+	return &client{base, s.Token, &http.Client{Timeout: timeout, Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, nil
+}
+
+func privateCA(path string) (string, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", fmt.Errorf("resolve private CA file: %w", err)
+	}
+	pem, err := os.ReadFile(abs)
+	if err != nil {
+		return "", fmt.Errorf("read private CA file: %w", err)
+	}
+	roots := x509.NewCertPool()
+	if !roots.AppendCertsFromPEM(pem) {
+		return "", errors.New("private CA file contains no certificate")
+	}
+	return abs, nil
 }
 func (c *client) request(ctx context.Context, method, path string, body any, auth bool) (*http.Response, error) {
 	var r io.Reader
@@ -179,7 +210,7 @@ func Run() {
 		fmt.Fprintf(os.Stderr, "clawctl: %s is not available in %s\n", args[0], version.Release)
 		os.Exit(1)
 	}
-	if len(args) == 3 && args[0] == "server" && args[1] == "set" {
+	if len(args) >= 3 && args[0] == "server" && args[1] == "set" {
 		base, err := normalizeServerURL(args[2])
 		if err != nil {
 			fail("%v", err)
@@ -190,6 +221,20 @@ func Run() {
 		}
 		s.Server = base
 		s.Token = ""
+		s.CAFile = ""
+		if len(args) == 5 && args[3] == "--ca-file" && args[4] != "" {
+			if !strings.HasPrefix(base, "https://") {
+				fail("--ca-file requires an https server URL")
+			}
+			ca, caErr := privateCA(args[4])
+			if caErr != nil {
+				fail("%v", caErr)
+			}
+			s.CAFile = ca
+		} else if len(args) != 3 {
+			usage(os.Stderr)
+			os.Exit(2)
+		}
 		if err := config.Save(s); err != nil {
 			fail("save config: %v", err)
 		}

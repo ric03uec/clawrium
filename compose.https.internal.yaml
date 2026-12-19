@@ -1,0 +1,31 @@
+# Deliberate alternative for an IP address or internal hostname without a
+# public DNS name. This is not browser-public trust: each client must install
+# the Caddy local CA root exported by the operator before it connects.
+services:
+  server:
+    ports: !reset []
+    environment:
+      CLAWRIUM_SECURE_COOKIES: "true"
+  proxy:
+    image: caddy:2.11.9-alpine
+    restart: unless-stopped
+    environment:
+      CLAWRIUM_ADDRESS: ${CLAWRIUM_ADDRESS:?set the IP address or internal hostname}
+      CLAWRIUM_TLS_MODE: internal
+    entrypoint: ["/bin/sh", "/etc/caddy/validate-and-run.sh"]
+    ports:
+      - "${CLAWRIUM_HTTP_PORT:-80}:80"
+      - "${CLAWRIUM_HTTPS_PORT:-443}:443"
+    volumes:
+      - ./deploy/https/Caddyfile.internal:/etc/caddy/Caddyfile:ro
+      - ./deploy/https/validate-and-run.sh:/etc/caddy/validate-and-run.sh:ro
+      - clawrium-caddy-data:/data
+      - clawrium-caddy-config:/config
+    depends_on:
+      server:
+        condition: service_healthy
+    networks: [edge]
+
+volumes:
+  clawrium-caddy-data:
+  clawrium-caddy-config:

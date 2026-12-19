@@ -62,6 +62,18 @@ func env(key, fallback string) string {
 	return fallback
 }
 
+func secureCookiesFromEnv() (bool, error) {
+	value, present := os.LookupEnv("CLAWRIUM_SECURE_COOKIES")
+	if !present || value == "" {
+		return false, nil
+	}
+	secure, err := strconv.ParseBool(value)
+	if err != nil {
+		return false, fmt.Errorf("CLAWRIUM_SECURE_COOKIES must be true or false, got %q", value)
+	}
+	return secure, nil
+}
+
 func commandVersion(name string) string {
 	out, err := exec.Command(name, "--version").CombinedOutput()
 	if err != nil {
@@ -184,7 +196,7 @@ func (k *kernel) check(ctx context.Context) {
 // initialize applies migrations when the database is already available. A
 // missing database is non-fatal so /healthz can truthfully report it; a schema
 // incompatibility is fatal and must never leave a runnable kernel behind.
-func (k *kernel) initialize(ctx context.Context, suppliedPassword, keyPath string) (*access.Service, error) {
+func (k *kernel) initialize(ctx context.Context, suppliedPassword, keyPath string, secureCookies bool) (*access.Service, error) {
 	conn, err := pgx.Connect(ctx, k.dsn)
 	if err != nil {
 		return nil, nil
@@ -208,6 +220,7 @@ func (k *kernel) initialize(ctx context.Context, suppliedPassword, keyPath strin
 		return nil, err
 	}
 	service := access.New(pool, key)
+	service.SecureCookies = secureCookies
 	if err := service.Bootstrap(ctx, suppliedPassword); err != nil {
 		pool.Close()
 		return nil, err
@@ -216,6 +229,10 @@ func (k *kernel) initialize(ctx context.Context, suppliedPassword, keyPath strin
 }
 
 func main() {
+	secureCookies, err := secureCookiesFromEnv()
+	if err != nil {
+		log.Fatal(err)
+	}
 	if err := kernelcrypto.EnsureKey(env("CLAWRIUM_KEY_PATH", "/var/lib/clawrium/key/encryption.key")); err != nil {
 		log.Fatal(err)
 	}
@@ -223,7 +240,7 @@ func main() {
 	// would let one artifact falsely claim a different client/GUI release.
 	k := &kernel{dsn: env("DATABASE_URL", "postgres://clawrium:clawrium@db:5432/clawrium?sslmode=disable"), version: version.Release, ansible: commandVersion("ansible"), playbook: commandVersion("ansible-playbook")}
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
-	accessService, err := k.initialize(ctx, os.Getenv("CLAWRIUM_ADMIN_PASSWORD"), env("CLAWRIUM_KEY_PATH", "/var/lib/clawrium/key/encryption.key"))
+	accessService, err := k.initialize(ctx, os.Getenv("CLAWRIUM_ADMIN_PASSWORD"), env("CLAWRIUM_KEY_PATH", "/var/lib/clawrium/key/encryption.key"), secureCookies)
 	if err != nil {
 		cancel()
 		log.Fatal(err)
@@ -240,7 +257,7 @@ func main() {
 			cancel()
 			if accessRuntime.Load() == nil {
 				initCtx, initCancel := context.WithTimeout(context.Background(), 4*time.Second)
-				service, initErr := k.initialize(initCtx, os.Getenv("CLAWRIUM_ADMIN_PASSWORD"), env("CLAWRIUM_KEY_PATH", "/var/lib/clawrium/key/encryption.key"))
+				service, initErr := k.initialize(initCtx, os.Getenv("CLAWRIUM_ADMIN_PASSWORD"), env("CLAWRIUM_KEY_PATH", "/var/lib/clawrium/key/encryption.key"), secureCookies)
 				initCancel()
 				if initErr != nil {
 					log.Printf("access initialization failed: %v", initErr)

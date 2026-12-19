@@ -17,7 +17,7 @@ services:
     networks: [database]
 
   server:
-    image: ${CLAWRIUM_IMAGE:-ghcr.io/ric03uec/clawrium}:${CLAWRIUM_VERSION:-26.12.1}
+    image: ${CLAWRIUM_IMAGE:-ghcr.io/ric03uec/clawrium}:${CLAWRIUM_VERSION:-26.12.2}
     environment:
       DATABASE_URL: postgres://clawrium:${CLAWRIUM_DB_PASSWORD:?set CLAWRIUM_DB_PASSWORD in .env}@db:5432/clawrium?sslmode=disable
       CLAWRIUM_ADMIN_PASSWORD: ${CLAWRIUM_ADMIN_PASSWORD:-}

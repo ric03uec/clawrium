@@ -1,0 +1,191 @@
+project=clawrium1100-cycle-50806b1533
+ Image clawrium1100-cycle-50806b1533-server Building
+#1 [internal] load local bake definitions
+#1 reading from stdin 737B done
+#1 DONE 0.0s
+
+#2 [internal] load build definition from Dockerfile
+#2 transferring dockerfile: 1.36kB done
+#2 DONE 0.0s
+
+#3 [internal] load metadata for docker.io/library/golang:1.26-bookworm
+#3 DONE 0.0s
+
+#4 [internal] load metadata for docker.io/library/node:22-bookworm-slim
+#4 ...
+
+#5 [internal] load metadata for docker.io/library/debian:bookworm-slim
+#5 DONE 0.4s
+
+#4 [internal] load metadata for docker.io/library/node:22-bookworm-slim
+#4 DONE 0.4s
+
+#6 [internal] load .dockerignore
+#6 transferring context: 566B done
+#6 DONE 0.0s
+
+#7 [build 1/8] FROM docker.io/library/golang:1.26-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff
+#7 resolve docker.io/library/golang:1.26-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff 0.0s done
+#7 DONE 0.0s
+
+#8 [frontend 1/8] FROM docker.io/library/node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e
+#8 resolve docker.io/library/node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e 0.0s done
+#8 DONE 0.0s
+
+#9 [stage-2 1/4] FROM docker.io/library/debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
+#9 resolve docker.io/library/debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c 0.0s done
+#9 DONE 0.0s
+
+#10 [internal] load build context
+#10 transferring context: 31.00kB done
+#10 DONE 0.0s
+
+#11 [frontend 2/8] WORKDIR /src
+#11 CACHED
+
+#12 [frontend 7/8] COPY public ./public
+#12 CACHED
+
+#13 [frontend 5/8] COPY next.config.ts tsconfig.json postcss.config.mjs ./
+#13 CACHED
+
+#14 [frontend 4/8] RUN npm ci
+#14 CACHED
+
+#15 [frontend 6/8] COPY src ./src
+#15 CACHED
+
+#16 [frontend 3/8] COPY package.json package-lock.json ./
+#16 CACHED
+
+#17 [frontend 8/8] RUN NEXT_PUBLIC_CLAWRIUM_VERSION="26.12.2" npm run build
+#17 CACHED
+
+#18 [build 3/8] COPY go.mod go.sum* ./
+#18 CACHED
+
+#19 [build 2/8] WORKDIR /src
+#19 CACHED
+
+#20 [build 4/8] RUN go mod download
+#20 CACHED
+
+#21 [build 5/8] COPY . .
+#21 DONE 0.0s
+
+#22 [build 6/8] COPY --from=frontend /src/out ./backend/kernel/apps/gui/web
+#22 DONE 0.0s
+
+#23 [build 7/8] RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.schemaVersion=3 -X github.com/ric03uec/clawrium/backend/system/version.Release=26.12.2" -o /out/clawrium-server ./backend/kernel/cmd/clawrium-server
+#23 DONE 6.5s
+
+#24 [build 8/8] RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/clawrium-admin ./backend/kernel/cmd/clawrium-admin
+#24 DONE 0.4s
+
+#25 [stage-2 2/4] RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ansible openssh-client ca-certificates curl && rm -rf /var/lib/apt/lists/*
+#25 CACHED
+
+#26 [stage-2 3/4] COPY --from=build /out/clawrium-server /usr/local/bin/clawrium-server
+#26 CACHED
+
+#27 [stage-2 4/4] COPY --from=build /out/clawrium-admin /usr/local/bin/clawrium-admin
+#27 CACHED
+
+#28 exporting to image
+#28 exporting layers done
+#28 exporting manifest sha256:8c728739e20c02133e41da0cc70dd7258a506f578d9055e0516fc418d6e65891 done
+#28 exporting config sha256:35a97522b87074f5a74e0ed0474f2e1c57f6cd7e2e17c418bcb28dc6aaaa3621 done
+#28 exporting attestation manifest sha256:6064849ccd63dd1f5bbc00acaa2536f50d68416e94aa85f2076aa2e563afdb1c done
+#28 exporting manifest list sha256:8a02789491cec50c9b38e7066e69f20abb5c11c1bc87800f51738f623c1b9ecc done
+#28 naming to docker.io/library/clawrium1100-cycle-50806b1533-server:latest done
+#28 unpacking to docker.io/library/clawrium1100-cycle-50806b1533-server:latest done
+#28 DONE 0.1s
+
+#29 resolving provenance for metadata file
+#29 DONE 0.0s
+ Image clawrium1100-cycle-50806b1533-server Built
+ Volume clawrium1100-cycle-50806b1533_clawrium-caddy-config Creating
+ Network clawrium1100-cycle-50806b1533_database Creating
+ Volume clawrium1100-cycle-50806b1533_clawrium-key Creating
+ Volume clawrium1100-cycle-50806b1533_clawrium-caddy-data Creating
+ Volume clawrium1100-cycle-50806b1533_clawrium-db Creating
+ Network clawrium1100-cycle-50806b1533_edge Creating
+ Volume clawrium1100-cycle-50806b1533_clawrium-caddy-config Created
+ Volume clawrium1100-cycle-50806b1533_clawrium-key Created
+ Volume clawrium1100-cycle-50806b1533_clawrium-caddy-data Created
+ Volume clawrium1100-cycle-50806b1533_clawrium-db Created
+ Network clawrium1100-cycle-50806b1533_edge Created
+ Network clawrium1100-cycle-50806b1533_database Created
+ Container clawrium1100-cycle-50806b1533-db-1 Creating
+ Container clawrium1100-cycle-50806b1533-db-1 Created
+ Container clawrium1100-cycle-50806b1533-server-1 Creating
+ Container clawrium1100-cycle-50806b1533-server-1 Created
+ Container clawrium1100-cycle-50806b1533-proxy-1 Creating
+ Container clawrium1100-cycle-50806b1533-proxy-1 Created
+ Container clawrium1100-cycle-50806b1533-db-1 Starting
+ Container clawrium1100-cycle-50806b1533-db-1 Started
+ Container clawrium1100-cycle-50806b1533-db-1 Waiting
+ Container clawrium1100-cycle-50806b1533-db-1 Healthy
+ Container clawrium1100-cycle-50806b1533-server-1 Starting
+ Container clawrium1100-cycle-50806b1533-server-1 Started
+ Container clawrium1100-cycle-50806b1533-server-1 Waiting
+ Container clawrium1100-cycle-50806b1533-server-1 Healthy
+ Container clawrium1100-cycle-50806b1533-proxy-1 Starting
+ Container clawrium1100-cycle-50806b1533-proxy-1 Started
+ Container clawrium1100-cycle-50806b1533-proxy-1 Stopping
+ Container clawrium1100-cycle-50806b1533-proxy-1 Stopped
+ Container clawrium1100-cycle-50806b1533-proxy-1 Removing
+ Container clawrium1100-cycle-50806b1533-proxy-1 Removed
+ Container clawrium1100-cycle-50806b1533-server-1 Stopping
+ Container clawrium1100-cycle-50806b1533-server-1 Stopped
+ Container clawrium1100-cycle-50806b1533-server-1 Removing
+ Container clawrium1100-cycle-50806b1533-server-1 Removed
+ Container clawrium1100-cycle-50806b1533-db-1 Stopping
+ Container clawrium1100-cycle-50806b1533-db-1 Stopped
+ Container clawrium1100-cycle-50806b1533-db-1 Removing
+ Container clawrium1100-cycle-50806b1533-db-1 Removed
+ Network clawrium1100-cycle-50806b1533_edge Removing
+ Network clawrium1100-cycle-50806b1533_database Removing
+ Network clawrium1100-cycle-50806b1533_database Removed
+ Network clawrium1100-cycle-50806b1533_edge Removed
+ Network clawrium1100-cycle-50806b1533_edge Creating
+ Network clawrium1100-cycle-50806b1533_database Creating
+ Network clawrium1100-cycle-50806b1533_edge Created
+ Network clawrium1100-cycle-50806b1533_database Created
+ Container clawrium1100-cycle-50806b1533-db-1 Creating
+ Container clawrium1100-cycle-50806b1533-db-1 Created
+ Container clawrium1100-cycle-50806b1533-server-1 Creating
+ Container clawrium1100-cycle-50806b1533-server-1 Created
+ Container clawrium1100-cycle-50806b1533-proxy-1 Creating
+ Container clawrium1100-cycle-50806b1533-proxy-1 Created
+ Container clawrium1100-cycle-50806b1533-db-1 Starting
+ Container clawrium1100-cycle-50806b1533-db-1 Started
+ Container clawrium1100-cycle-50806b1533-db-1 Waiting
+ Container clawrium1100-cycle-50806b1533-db-1 Healthy
+ Container clawrium1100-cycle-50806b1533-server-1 Starting
+ Container clawrium1100-cycle-50806b1533-server-1 Started
+ Container clawrium1100-cycle-50806b1533-server-1 Waiting
+ Container clawrium1100-cycle-50806b1533-server-1 Healthy
+ Container clawrium1100-cycle-50806b1533-proxy-1 Starting
+ Container clawrium1100-cycle-50806b1533-proxy-1 Started
+ Container clawrium1100-cycle-50806b1533-proxy-1 Stopping
+ Container clawrium1100-cycle-50806b1533-proxy-1 Stopped
+ Container clawrium1100-cycle-50806b1533-proxy-1 Removing
+ Container clawrium1100-cycle-50806b1533-proxy-1 Removed
+ Container clawrium1100-cycle-50806b1533-server-1 Stopping
+ Container clawrium1100-cycle-50806b1533-server-1 Stopped
+ Container clawrium1100-cycle-50806b1533-server-1 Removing
+ Container clawrium1100-cycle-50806b1533-server-1 Removed
+ Container clawrium1100-cycle-50806b1533-db-1 Stopping
+ Container clawrium1100-cycle-50806b1533-db-1 Stopped
+ Container clawrium1100-cycle-50806b1533-db-1 Removing
+ Container clawrium1100-cycle-50806b1533-db-1 Removed
+ Volume clawrium1100-cycle-50806b1533_clawrium-db Removing
+ Volume clawrium1100-cycle-50806b1533_clawrium-key Removing
+ Network clawrium1100-cycle-50806b1533_edge Removing
+ Network clawrium1100-cycle-50806b1533_database Removing
+ Volume clawrium1100-cycle-50806b1533_clawrium-db Removed
+ Volume clawrium1100-cycle-50806b1533_clawrium-key Removed
+ Network clawrium1100-cycle-50806b1533_edge Removed
+ Network clawrium1100-cycle-50806b1533_database Removed
+owned compose resources remain

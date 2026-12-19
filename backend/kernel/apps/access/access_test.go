@@ -189,6 +189,33 @@ func TestPostgresAccountSerialization(t *testing.T) {
 		return s
 	}
 
+	t.Run("HTTPS handler emits and deletes Secure session cookies", func(t *testing.T) {
+		s := newService(t)
+		s.SecureCookies = true
+		req := httptest.NewRequest(http.MethodPost, "/api/auth/sign-in", strings.NewReader(`{"username":"admin","password":"original-password-value"}`))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		s.Handler(http.NotFoundHandler()).ServeHTTP(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("sign in = %d", w.Code)
+		}
+		cookies := w.Result().Cookies()
+		if len(cookies) != 1 || !cookies[0].Secure || !cookies[0].HttpOnly {
+			t.Fatalf("sign-in cookie = %#v, want secure HttpOnly", cookies)
+		}
+		logout := httptest.NewRequest(http.MethodPost, "/api/auth/logout", nil)
+		logout.AddCookie(cookies[0])
+		logoutW := httptest.NewRecorder()
+		s.Handler(http.NotFoundHandler()).ServeHTTP(logoutW, logout)
+		if logoutW.Code != http.StatusOK {
+			t.Fatalf("sign out = %d", logoutW.Code)
+		}
+		deleted := logoutW.Result().Cookies()
+		if len(deleted) != 1 || !deleted[0].Secure || deleted[0].MaxAge >= 0 {
+			t.Fatalf("logout cookie = %#v, want secure deletion", deleted)
+		}
+	})
+
 	// lockAdmin holds the same row that the service locks. waitForBlockedSQL
 	// observes PostgreSQL's lock wait, which makes the ordering below explicit
 	// instead of relying on scheduler sleeps.

@@ -19,10 +19,10 @@ run_guard() {
   local ref_type=$1 ref_name=$2 sha=$3
   (cd "$tmp" && GITHUB_REF_TYPE="$ref_type" GITHUB_REF_NAME="$ref_name" GITHUB_SHA="$sha" CLAWRIUM_RELEASE_MAIN_REF=main "$root/scripts/release-gate-guard.sh")
 }
-run_guard tag v26.12.1 "$main_sha"
-if run_guard branch v26.12.1 "$main_sha"; then echo 'branch ref was accepted' >&2; exit 1; fi
-if run_guard tag v26.12.2 "$main_sha"; then echo 'wrong release version was accepted' >&2; exit 1; fi
-if run_guard tag v26.12.1 "$side_sha"; then echo 'non-main commit was accepted' >&2; exit 1; fi
+run_guard tag v26.12.2 "$main_sha"
+if run_guard branch v26.12.2 "$main_sha"; then echo 'branch ref was accepted' >&2; exit 1; fi
+if run_guard tag v26.12.1 "$main_sha"; then echo 'wrong release version was accepted' >&2; exit 1; fi
+if run_guard tag v26.12.2 "$side_sha"; then echo 'non-main commit was accepted' >&2; exit 1; fi
 # This is structural review of GitHub scheduling, not a local simulation.
 grep -Fq 'needs: gate' "$root/.github/workflows/release.yml"
 if grep -A3 '^  publish:' "$root/.github/workflows/release.yml" | grep -Eq 'always\(|continue-on-error'; then

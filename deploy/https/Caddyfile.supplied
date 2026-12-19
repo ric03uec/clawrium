@@ -1,0 +1,5 @@
+# Supplying either path without the other is invalid and Caddy fails closed.
+{$CLAWRIUM_DOMAIN} {
+	tls /certs/tls.crt /certs/tls.key
+	reverse_proxy server:8080
+}

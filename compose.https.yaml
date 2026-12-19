@@ -1,0 +1,40 @@
+# Internet-facing HTTPS deployment overlay. Use only with compose.install.yaml
+# and a domain you control. Caddy obtains and renews a public ACME certificate;
+# its persistent volumes retain the ACME account and certificates across normal
+# restarts. The kernel has no host port in this mode.
+services:
+  server:
+    ports: !reset []
+    environment:
+      CLAWRIUM_SECURE_COOKIES: "true"
+    networks: [database, edge]
+
+  proxy:
+    image: caddy:2.11.9-alpine
+    restart: unless-stopped
+    environment:
+      CLAWRIUM_DOMAIN: ${CLAWRIUM_DOMAIN:?set a public domain you control}
+      CLAWRIUM_ACME_EMAIL: ${CLAWRIUM_ACME_EMAIL:?set an ACME contact email}
+      CLAWRIUM_TLS_MODE: managed
+    entrypoint: ["/bin/sh", "/etc/caddy/validate-and-run.sh"]
+    ports:
+      - "${CLAWRIUM_HTTP_PORT:-80}:80"
+      - "${CLAWRIUM_HTTPS_PORT:-443}:443"
+    volumes:
+      - ./deploy/https/Caddyfile.managed:/etc/caddy/Caddyfile:ro
+      - ./deploy/https/validate-and-run.sh:/etc/caddy/validate-and-run.sh:ro
+      - clawrium-caddy-data:/data
+      - clawrium-caddy-config:/config
+    depends_on:
+      server:
+        condition: service_healthy
+    networks: [edge]
+
+networks:
+  database:
+    internal: true
+  edge: {}
+
+volumes:
+  clawrium-caddy-data:
+  clawrium-caddy-config:

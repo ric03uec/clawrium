@@ -7,6 +7,30 @@ import (
 	"testing"
 )
 
+func TestSecureCookiesFromEnvFailsClosedOnMalformedValue(t *testing.T) {
+	for _, test := range []struct {
+		name, value        string
+		set, want, wantErr bool
+	}{
+		{"unset local default", "", false, false, false},
+		{"enabled", "true", true, true, false},
+		{"disabled", "false", true, false, false},
+		{"malformed", "definitely", true, false, true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if test.set {
+				t.Setenv("CLAWRIUM_SECURE_COOKIES", test.value)
+			} else {
+				t.Setenv("CLAWRIUM_SECURE_COOKIES", "")
+			}
+			got, err := secureCookiesFromEnv()
+			if (err != nil) != test.wantErr || got != test.want {
+				t.Fatalf("secureCookiesFromEnv() = %v, %v", got, err)
+			}
+		})
+	}
+}
+
 func TestValidateMigrationHistory(t *testing.T) {
 	tests := []struct {
 		name        string

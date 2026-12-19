@@ -14,6 +14,10 @@ import (
 type State struct {
 	Server string `json:"server"`
 	Token  string `json:"token,omitempty"`
+	// CAFile is an optional PEM root used only for a deliberately private TLS
+	// deployment. It is an operator supplied trust decision, never a bypass of
+	// certificate verification.
+	CAFile string `json:"ca_file,omitempty"`
 }
 
 func Dir() (string, error) {

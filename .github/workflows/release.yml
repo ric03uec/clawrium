@@ -56,7 +56,7 @@ jobs:
         run: |
           version="${GITHUB_REF_NAME#v}"
           test "$GITHUB_REF_NAME" = "v$version"
-          test "$version" = "26.12.1"
+          test "$version" = "26.12.2"
           printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
       - name: Authenticate registry inventory
         env:
