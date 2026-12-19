@@ -17,16 +17,24 @@ umask 077
 # Do not paste an arbitrary password here: characters such as @, :, /, ?, and
 # % need URI encoding and are deliberately not accepted by this simple path.
 db_password=$(od -An -N20 -tx1 /dev/urandom | tr -d ' \n')
+admin_password=$(od -An -N20 -tx1 /dev/urandom | tr -d ' \n')
 test "${#db_password}" -eq 40
+test "${#admin_password}" -eq 40
+test "$db_password" != "$admin_password"
 cat > .env <<EOF
 CLAWRIUM_IMAGE=ghcr.io/ric03uec/clawrium
 CLAWRIUM_DB_PASSWORD=$db_password
-# Optional on a brand-new installation; otherwise retrieve once with clawrium-admin.
-CLAWRIUM_ADMIN_PASSWORD=choose-a-separate-admin-password
+CLAWRIUM_ADMIN_PASSWORD=$admin_password
 EOF
 docker compose -f compose.install.yaml --env-file .env up -d --wait
 curl -fsS http://127.0.0.1:8080/healthz
 ```
+
+The generated values are never printed; `.env` is owner-readable only because
+of `umask 077`. Keep that local file private and do not commit or send it. The
+owner can read `CLAWRIUM_ADMIN_PASSWORD` from that local `.env` when first
+signing in (or later use the documented administrative recovery path); it is a
+credential, not an example value to share.
 
 The server is loopback-only and Postgres has no host port. The Compose file has
 no `build` entry: it pulls `ghcr.io/ric03uec/clawrium:26.12.1`. Upgrade only by

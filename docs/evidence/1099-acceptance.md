@@ -12,7 +12,7 @@ material.
 | Versioned server image and build-free Compose install | publication pending | `1099-artifacts-b9ecbab7.exit` is `0` for the source-free Compose verifier; the actual GHCR image is intentionally not published on this branch. |
 | Versioned Linux/macOS `clawctl` assets and checksums | publication pending | verifier exit `0` cross-builds four CGO-disabled artifacts and verifies `checksums.txt`; release assets await tag publication. |
 | Server, CLI, and GUI agree on release version | passed locally | artifact verifier exit `0` checks CLI `version`, `/healthz`, and an authenticated served GUI footer for `26.12.1`. |
-| Self-sufficient clean-machine instructions | documented; external hand check pending | `docs/release.md` covers URI-safe DB password generation, no-source Compose, architecture selection, checksums, and writable client installation. |
+| Self-sufficient clean-machine instructions | documented; external hand check pending | `docs/release.md` covers separate private URI/dotenv-safe DB/admin generation, no-source Compose, architecture selection, checksums, and writable client installation; `1099-install-doc-validation.md` records isolated `0600`/length/distinctness validation. |
 | One documented local full-suite command | passed | `1099-final-gates-b9ecbab7.log` records `make full-test exit=0`. |
 | Real server/database, sign-in/password/CLI end-to-end | passed | the full suite invokes the owned #1098 integration harness. |
 | Disposable SSH target | passed | the same harness proves the ephemeral key-only SSH target accepts the test key and rejects unauthorized/password access. |
