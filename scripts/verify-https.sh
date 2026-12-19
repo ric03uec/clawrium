@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Disposable, loopback-only acceptance test for the HTTPS Compose overlays.
 set -euo pipefail
-root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd); cd "$root"
 run_id=${CLAWRIUM_HTTPS_VERIFY_RUN_ID:-$(od -An -N10 -tx1 /dev/urandom | tr -d ' \n')}
 case "$run_id" in ''|*[!A-Za-z0-9-]*) echo 'invalid run id' >&2; exit 2;; esac
 project="clawrium1100-$run_id"; base="${TMPDIR:-/tmp}/$project"

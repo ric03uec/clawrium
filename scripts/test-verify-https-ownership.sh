@@ -29,6 +29,29 @@ id="lease-$RANDOM"; base="$tmp/clawrium1100-$id"; mkdir "$base.lease"; printf wi
 must_fail run "$id" env; test "$(cat "$base.owner")" = winner; test "$(cat "$(artifact "$id" log)")" = log; test "$(cat "$(artifact "$id" exit)")" = exit; test ! -s "$calls"
 rm -rf "$base.lease" "$base.owner" "$(artifact "$id" log)" "$(artifact "$id" exit)"
 
+# Two live processes use the exact same lease.  The winner acquires through
+# the production guard and waits on a bounded handshake; the loser must not
+# reach Docker or change any byte of the winner's evidence.
+id="live-lease-$RANDOM"; base="$tmp/clawrium1100-$id"; ready="$tmp/$id.ready"; release="$tmp/$id.release"
+: >"$calls"
+PATH="$fake:$PATH" TMPDIR="$tmp" FAKE_CALLS="$calls" FAKE_INVENTORY_COUNT_FILE="$tmp/inventory-count" \
+  CLAWRIUM_HTTPS_VERIFY_RUN_ID="$id" ROOT="$root" READY="$ready" RELEASE="$release" \
+  bash -c '
+    source "$ROOT/scripts/verify-https.sh"
+    acquire
+    printf ready >"$READY"
+    for _ in $(seq 1 100); do [[ -e "$RELEASE" ]] && exit 0; sleep 0.05; done
+    exit 70
+  ' &
+winner=$!
+for _ in $(seq 1 100); do [[ -e "$ready" ]] && break; sleep 0.05; done
+test -f "$ready" || { kill "$winner" 2>/dev/null || true; wait "$winner" || true; false; }
+winner_marker=$(cat "$base.owner"); winner_log=$(cat "$(artifact "$id" log)"); winner_exit=$(cat "$(artifact "$id" exit)")
+must_fail run "$id" env
+test ! -s "$calls"; test "$(cat "$base.owner")" = "$winner_marker"; test "$(cat "$(artifact "$id" log)")" = "$winner_log"; test "$(cat "$(artifact "$id" exit)")" = "$winner_exit"
+: >"$release"; wait "$winner"; test ! -e "$base.lease"; test ! -e "$base.owner"; test -f "$(artifact "$id" exit)"; test "$(cat "$(artifact "$id" exit)")" -eq 0
+rm -f "$(artifact "$id" log)" "$(artifact "$id" exit)"
+
 # Marker and each artifact collision is independent; symlinks are collisions.
 for kind in marker log exit symlink; do
   id="$kind-$RANDOM"; base="$tmp/clawrium1100-$id"; target="$tmp/target-$id"; : >"$target"
@@ -73,4 +96,28 @@ cleanup_case() {
 id="cleanup-ok-$RANDOM"; rm -f "$tmp/inventory-count"; test "$(cleanup_case "$id" env)" -eq 0; test "$(cat "$(artifact "$id" exit)")" -eq 0; grep -q 'compose .* down ' "$calls"; rm -f "$(artifact "$id" log)" "$(artifact "$id" exit)"
 id="cleanup-down-$RANDOM"; rm -f "$tmp/inventory-count"; test "$(cleanup_case "$id" env FAKE_DOWN_EXIT=23)" -ne 0; test "$(cat "$(artifact "$id" exit)")" -ne 0; rm -f "$(artifact "$id" log)" "$(artifact "$id" exit)"
 id="cleanup-inventory-$RANDOM"; rm -f "$tmp/inventory-count"; test "$(cleanup_case "$id" env FAKE_INVENTORY_FAIL_AT=2)" -ne 0; test "$(cat "$(artifact "$id" exit)")" -ne 0; rm -f "$(artifact "$id" log)" "$(artifact "$id" exit)"
+
+# Cleanup failures owned by this invocation must change an otherwise-successful
+# result.  Directories make rm -f / printf fail without touching another run.
+cleanup_owned_failure() {
+  local id=$1 mode=$2
+  : >"$calls"
+  set +e
+  PATH="$fake:$PATH" TMPDIR="$tmp" FAKE_CALLS="$calls" FAKE_INVENTORY_COUNT_FILE="$tmp/inventory-count" \
+    CLAWRIUM_HTTPS_VERIFY_RUN_ID="$id" MODE="$mode" bash -c '
+      source "$1/scripts/verify-https.sh"
+      log="$1/docs/evidence/1100-https-$CLAWRIUM_HTTPS_VERIFY_RUN_ID.log"; : >"$log"
+      project="clawrium1100-$CLAWRIUM_HTTPS_VERIFY_RUN_ID"; compose_attempted=0
+      lease="$TMPDIR/$project.lease"; mkdir "$lease"; lease_owned=1
+      marker="$TMPDIR/$project.owner"; exit_file="$1/docs/evidence/1100-https-$CLAWRIUM_HTTPS_VERIFY_RUN_ID.exit"
+      if [[ $MODE == marker ]]; then mkdir "$marker"; marker_owned=1; : >"$exit_file"; exit_owned=1
+      else : >"$marker"; marker_owned=1; mkdir "$exit_file"; exit_owned=1; fi
+      true; cleanup
+    ' _ "$root"
+  code=$?
+  set -e
+  printf '%s' "$code"
+}
+id="cleanup-marker-$RANDOM"; test "$(cleanup_owned_failure "$id" marker)" -ne 0; test -f "$(artifact "$id" exit)"; test "$(cat "$(artifact "$id" exit)")" -ne 0; rm -rf "$tmp/clawrium1100-$id.owner" "$(artifact "$id" log)" "$(artifact "$id" exit)"
+id="cleanup-exit-$RANDOM"; test "$(cleanup_owned_failure "$id" exit)" -ne 0; test -d "$(artifact "$id" exit)"; rm -rf "$tmp/clawrium1100-$id.owner" "$(artifact "$id" log)" "$(artifact "$id" exit)"
 echo 'HTTPS verifier ownership fixtures passed'

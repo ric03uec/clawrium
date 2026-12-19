@@ -1,39 +1,34 @@
 # #1100 HTTPS acceptance ledger
 
-This candidate is `26.12.2`; it does not alter the immutable `v26.12.1`
-release. Public-domain deployment is intentionally pending an owner-controlled
-domain and authorized host.
+Candidate `26.12.2` leaves the immutable `v26.12.1` release untouched. The
+final combined gate was `1100-final-final-cdcdf4c9eb53defe0c87` (exit `0`). It
+tested `fbe972b109332f47a3c9877d6abbf5ea8b6f83fc` plus the then-uncommitted
+sourceable-root and ownership-fixture diff preserved by this commit.
 
-| Acceptance criterion | Local evidence | Public/owner verification |
+| Acceptance criterion | Final local evidence | Public/owner boundary |
 | --- | --- | --- |
-| No configured domain stays local | `compose.install.yaml` remains loopback-only and has no Caddy service | Not required |
-| Domain obtains trusted certificate | Managed Caddy overlay selects automatic HTTPS and persists `/data` | Pending owner domain, reachable 80/443, browser and clawctl hand check |
-| Certificates persist and renew | `1100-https-cycle5-eef2465338.log` records identical normal internal certificate serial/fingerprint/expiry across proxy restart, then a fresh test-only Caddy storage with a changed serial/fingerprint and later expiry after automatic renewal. The test-only `30s` issuer lifetime and `2s` scan interval are generated only in the verifier. | Public managed-ACME renewal remains pending owner domain/host |
-| Only proxy is public | The same owned run inspected actual server/DB port maps (no nonempty host binding) and rendered only `127.0.0.1` proxy publications. Cleanup inventory recorded no owned containers, volumes, or networks. | Not required beyond owner deployment topology review |
-| HTTP redirects and no plaintext sign-in | Owned internal HTTPS exercised real sign-in/logout cookie attributes and captured-session revocation; HTTP sign-in with forged forwarding header redirected before authentication. | Public proxy/browser hand check pending |
-| Internal and supplied alternatives | The verifier trusted the internal root explicitly, rejected an unrelated valid root with curl exit 60, and exercised a valid private supplied certificate for `clawrium.test` using `--resolve`. | Public browser trust is not claimed for private CAs |
-| Issuance/load failures fail closed | Supplied missing-file and mismatched-key phases assert failed proxy diagnostics and no HTTP sign-in fallback; their ephemeral credentials and diagnostic files are removed during owned cleanup. | Managed public issuance failure remains owner-host dependent |
+| Managed mode is public-only | Domain validation rejects local suffixes and malformed names; internal names are only supported by the explicit internal overlay. | Owner must provide an authorized public domain and Linux host. |
+| TLS configuration is constrained | Caddy 2.11.9 renewal config and persistent `/data`/`/config` mounts are rendered; proxy `80/443` are loopback-only and server/DB have no host bindings. | Actual ACME issuance/reachability is not locally claimed. |
+| Trust and session lifecycle work | Internal-root trust succeeds; wrong root fails; HTTPS sign-in has `Secure`, `HttpOnly`, `SameSite=Strict`; logout revokes the captured session; trusted `clawctl` succeeds and untrusted trust fails. | Browser/default-`clawctl` trust against public issuance is an owner hand check. |
+| Certificate persistence and renewal work | Normal leaf bytes match across proxy restart; ephemeral 30-second issuer/2-second scan requires a changed leaf with later expiry. | This is not proof of public ACME renewal. |
+| Supplied certificate failures fail closed | Missing PEM requires nonzero Compose bind failure, exact diagnostic, nonrunning proxy, and refused-or-redirect/no-cookie HTTP. Mismatched key requires nonzero exited/restarting proxy, precise Caddy load diagnostic, and no plaintext fallback. | Ephemeral private credentials are removed and never committed. |
+| Ownership errors propagate | Fixtures prove same-ID live lease contention, collision/symlink preservation, partial-up cleanup, down/inventory errors, owned marker-removal failure, and owned exit-artifact write failure. | Only acquired owned resources are touched. |
+| Release artifact modes work | `26.12.2` and nondefault `26.12.3` runs validate four immutable client binaries/checksums, image/Compose health, authenticated GUI footer, and owned cleanup. | No image, tag, package, deployment, DNS, firewall, or certificate was published. |
 
-Manual self-attestation: the code and configuration changes were reviewed for
-host-port exposure, private key mounting, cookie flags, and immutable-release
-boundaries. No automated review-rating configuration was available; no review
-rating or third-party attribution is claimed.
+Final evidence: combined `1100-final-final-cdcdf4c9eb53defe0c87` exit `0`;
+TLS component `1100-https-09c11402ab11b81dabad` exit `0`; GUI component
+`1100-gui-full-0dc6c4aef4b698a0` exit `0`; default artifact
+`1099-artifacts-fbe972b1-b43ea119fbedb621769f81bf` exit `0`; nondefault
+artifact `1099-artifacts-fbe972b1-nondefault-d7a138fc452b1ef1` exit `0`.
+The original nondefault and full commands overlapped inadvertently but were
+preserved to independent terminal exits. The full-test tee wrapper recorded
+the `make` status but did not independently prove a tee write failure; retained
+component logs/exits provide the detailed completion record.
 
-The successful isolated lifecycle run is `cycle5-eef2465338` (exit `0`), with
-its sanitized transcript and exit artifact retained beside this ledger. Earlier
-`cycle*` verifier failures are retained as failed evidence; their project
-containers, networks, and volumes were independently confirmed absent before
-the successful run.
-
-Post-cycle source hardening additionally requires exact rendered renewal mount
-sources, nonzero exited proxy state plus precise PEM load diagnostics, and a
-connection-refusal-or-redirect/no-cookie HTTP negative. Those assertions were
-added after cycle5 and are deliberately not represented as cycle5 runtime
-evidence; they await the coordinator's later combined integration gate.
-
-`1100-final-final-5ed98868927e` is retained as a failed combined-gate run
-(exit `2`). Its ordinary lint/build/test and fixture stages completed before
-the isolated verifier reached the supplied negative phase; the verifier exit
-is `1` and its owned project inventory is empty. This failure is not claimed
-as acceptance evidence; the cleanup/state hardening that followed it is in
-source and still needs one non-overlapping final runtime gate.
+Earlier `1100-final-final-5ed98868927e` (exit `2`) and
+`1100-https-adb91354cb21cbada94d` (exit `1`) remain historical failures and
+are not release evidence. Manual self-attestation reviewed port exposure,
+supplied-key mounting, cookie flags, cleanup ownership, and immutable-release
+boundaries. No external review rating or co-author attribution is claimed.
+Issue #1100 remains open for the owner public-domain/authorized-host hand
+check; that is a separate public boundary, not a failed local gate.

@@ -1,0 +1,203 @@
+1099 release artifact acceptance (sanitized)
+source=fbe972b109332f47a3c9877d6abbf5ea8b6f83fc
+project=clawrium1099release-nondefault-d7a138fc452b1ef1 image=clawrium1099-release-nondefault-d7a138fc452b1ef1:26.12.3 port=18101
+#0 building with "default" instance using docker driver
+
+#1 [internal] load build definition from Dockerfile
+#1 transferring dockerfile: 1.36kB done
+#1 DONE 0.0s
+
+#2 [internal] load metadata for docker.io/library/golang:1.26-bookworm
+#2 DONE 0.0s
+
+#3 [internal] load metadata for docker.io/library/node:22-bookworm-slim
+#3 DONE 0.4s
+
+#4 [internal] load metadata for docker.io/library/debian:bookworm-slim
+#4 DONE 0.5s
+
+#5 [internal] load .dockerignore
+#5 transferring context: 566B done
+#5 DONE 0.0s
+
+#6 [build 1/8] FROM docker.io/library/golang:1.26-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff
+#6 resolve docker.io/library/golang:1.26-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff 0.0s done
+#6 DONE 0.0s
+
+#7 [frontend 1/8] FROM docker.io/library/node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e
+#7 resolve docker.io/library/node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e 0.0s done
+#7 DONE 0.0s
+
+#8 [stage-2 1/4] FROM docker.io/library/debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
+#8 resolve docker.io/library/debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c 0.0s done
+#8 DONE 0.0s
+
+#9 [internal] load build context
+#9 transferring context: 20.63kB done
+#9 DONE 0.0s
+
+#10 [frontend 2/8] WORKDIR /src
+#10 CACHED
+
+#11 [build 2/8] WORKDIR /src
+#11 CACHED
+
+#12 [frontend 3/8] COPY package.json package-lock.json ./
+#12 CACHED
+
+#13 [build 3/8] COPY go.mod go.sum* ./
+#13 CACHED
+
+#14 [frontend 4/8] RUN npm ci
+#14 2.460 npm warn deprecated whatwg-encoding@3.1.1: Use @exodus/bytes instead for a more spec-conformant and faster implementation
+#14 ...
+
+#15 [build 4/8] RUN go mod download
+#15 ...
+
+#14 [frontend 4/8] RUN npm ci
+#14 15.41 npm warn deprecated eslint@9.39.5: This version is no longer supported. Please see https://eslint.org/version-support for other options.
+#14 ...
+
+#15 [build 4/8] RUN go mod download
+#15 DONE 29.9s
+
+#16 [build 5/8] COPY . .
+#16 DONE 0.1s
+
+#14 [frontend 4/8] RUN npm ci
+#14 110.7 
+#14 110.7 added 569 packages, and audited 576 packages in 2m
+#14 110.7 
+#14 110.7 171 packages are looking for funding
+#14 110.7   run `npm fund` for details
+#14 110.7 
+#14 110.7 found 0 vulnerabilities
+#14 110.7 npm notice
+#14 110.7 npm notice New major version of npm available! 10.9.9 -> 12.2.3
+#14 110.7 npm notice Changelog: https://github.com/npm/cli/releases/tag/v12.2.3
+#14 110.7 npm notice To update run: npm install -g npm@12.2.3
+#14 110.7 npm notice
+#14 DONE 110.8s
+
+#17 [frontend 5/8] COPY next.config.ts tsconfig.json postcss.config.mjs ./
+#17 DONE 0.1s
+
+#18 [frontend 6/8] COPY src ./src
+#18 DONE 0.0s
+
+#19 [frontend 7/8] COPY public ./public
+#19 DONE 0.0s
+
+#20 [frontend 8/8] RUN NEXT_PUBLIC_CLAWRIUM_VERSION="26.12.3" npm run build
+#20 0.196 
+#20 0.196 > build
+#20 0.196 > next build
+#20 0.196 
+#20 0.353 ▲ Next.js 16.5.3 (Turbopack)
+#20 0.372 ✓ Running next.config.ts took 18ms
+#20 0.375 Attention: Next.js now collects completely anonymous telemetry regarding usage.
+#20 0.375 This information is used to shape Next.js' roadmap and prioritize features.
+#20 0.375 You can learn more, including how to opt-out if you'd not like to participate in this anonymous program, by visiting the following URL:
+#20 0.375 https://nextjs.org/telemetry
+#20 0.375 
+#20 0.398 
+#20 0.412   Creating an optimized production build ...
+#20 3.298 ✓ Compiled successfully in 2.9s
+#20 3.305   Running TypeScript ...
+#20 5.660   Finished TypeScript in 2.4s ...
+#20 5.663   Collecting page data using 11 workers ...
+#20 5.994   Generating static pages using 11 workers (0/10) ...
+#20 6.223   Generating static pages using 11 workers (2/10) 
+#20 6.223   Generating static pages using 11 workers (4/10) 
+#20 6.223   Generating static pages using 11 workers (7/10) 
+#20 6.262 ✓ Generating static pages using 11 workers (10/10) in 269ms
+#20 6.266   Finalizing page optimization ...
+#20 6.559 
+#20 6.561 Route (app)
+#20 6.561 ┌ ○ /
+#20 6.561 ├ ○ /_not-found
+#20 6.561 ├ ○ /agents
+#20 6.561 ├ ○ /catalogue
+#20 6.561 ├ ○ /hosts
+#20 6.561 ├ ○ /integrations
+#20 6.561 ├ ○ /providers
+#20 6.561 ├ ○ /settings
+#20 6.561 └ ○ /sign-in
+#20 6.561 
+#20 6.561 
+#20 6.561 ○  (Static)  prerendered as static content
+#20 6.561 
+#20 DONE 6.6s
+
+#21 [build 6/8] COPY --from=frontend /src/out ./backend/kernel/apps/gui/web
+#21 DONE 0.0s
+
+#22 [build 7/8] RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.schemaVersion=3 -X github.com/ric03uec/clawrium/backend/system/version.Release=26.12.3" -o /out/clawrium-server ./backend/kernel/cmd/clawrium-server
+#22 DONE 7.5s
+
+#23 [build 8/8] RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/clawrium-admin ./backend/kernel/cmd/clawrium-admin
+#23 DONE 0.5s
+
+#24 [stage-2 2/4] RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ansible openssh-client ca-certificates curl && rm -rf /var/lib/apt/lists/*
+#24 CACHED
+
+#25 [stage-2 3/4] COPY --from=build /out/clawrium-server /usr/local/bin/clawrium-server
+#25 DONE 0.0s
+
+#26 [stage-2 4/4] COPY --from=build /out/clawrium-admin /usr/local/bin/clawrium-admin
+#26 DONE 0.0s
+
+#27 exporting to image
+#27 exporting layers
+#27 exporting layers 1.0s done
+#27 exporting manifest sha256:beaf05acffdd8c39369bfd947391a910512066468277c82ded64e4a194826a91 0.0s done
+#27 exporting config sha256:c91bfdd491b7192544e9dcf2da87eda24e8a6d1a3080c9e758936d0331196f93 done
+#27 exporting attestation manifest sha256:a4bb64dd841c5f878de52af44a86380bfd291ba465241b833d1e4e6da78cb519 0.0s done
+#27 exporting manifest list sha256:267d4d5bce5eaec4d6e187bbc8d2fc01943e81440ce6c469fc42f72cfa2fa108 0.0s done
+#27 naming to docker.io/library/clawrium1099-release-nondefault-d7a138fc452b1ef1:26.12.3 done
+#27 unpacking to docker.io/library/clawrium1099-release-nondefault-d7a138fc452b1ef1:26.12.3 0.1s done
+#27 DONE 1.1s
+
+ [33m1 warning found (use docker --debug to expand):
+[0m - SecretsUsedInArgOrEnv: Do not use ARG or ENV instructions for sensitive data (ENV "CLAWRIUM_KEY_PATH") (line 26)
+ Volume clawrium1099release-nondefault-d7a138fc452b1ef1_clawrium-key Creating 
+ Network clawrium1099release-nondefault-d7a138fc452b1ef1_edge Creating 
+ Network clawrium1099release-nondefault-d7a138fc452b1ef1_database Creating 
+ Volume clawrium1099release-nondefault-d7a138fc452b1ef1_clawrium-db Creating 
+ Volume clawrium1099release-nondefault-d7a138fc452b1ef1_clawrium-key Created 
+ Volume clawrium1099release-nondefault-d7a138fc452b1ef1_clawrium-db Created 
+ Network clawrium1099release-nondefault-d7a138fc452b1ef1_database Created 
+ Container clawrium1099release-nondefault-d7a138fc452b1ef1-db-1 Creating 
+ Network clawrium1099release-nondefault-d7a138fc452b1ef1_edge Created 
+ Container clawrium1099release-nondefault-d7a138fc452b1ef1-db-1 Created 
+ Container clawrium1099release-nondefault-d7a138fc452b1ef1-server-1 Creating 
+ Container clawrium1099release-nondefault-d7a138fc452b1ef1-server-1 Created 
+ Container clawrium1099release-nondefault-d7a138fc452b1ef1-db-1 Starting 
+ Container clawrium1099release-nondefault-d7a138fc452b1ef1-db-1 Started 
+ Container clawrium1099release-nondefault-d7a138fc452b1ef1-db-1 Waiting 
+ Container clawrium1099release-nondefault-d7a138fc452b1ef1-db-1 Healthy 
+ Container clawrium1099release-nondefault-d7a138fc452b1ef1-server-1 Starting 
+ Container clawrium1099release-nondefault-d7a138fc452b1ef1-server-1 Started 
+ Container clawrium1099release-nondefault-d7a138fc452b1ef1-db-1 Waiting 
+ Container clawrium1099release-nondefault-d7a138fc452b1ef1-server-1 Waiting 
+ Container clawrium1099release-nondefault-d7a138fc452b1ef1-db-1 Healthy 
+ Container clawrium1099release-nondefault-d7a138fc452b1ef1-server-1 Healthy 
+PASS: image, four CGO-disabled client artifacts, checksums, health, and authenticated GUI footer report 26.12.3
+ Container clawrium1099release-nondefault-d7a138fc452b1ef1-server-1 Stopping 
+ Container clawrium1099release-nondefault-d7a138fc452b1ef1-server-1 Stopped 
+ Container clawrium1099release-nondefault-d7a138fc452b1ef1-server-1 Removing 
+ Container clawrium1099release-nondefault-d7a138fc452b1ef1-server-1 Removed 
+ Container clawrium1099release-nondefault-d7a138fc452b1ef1-db-1 Stopping 
+ Container clawrium1099release-nondefault-d7a138fc452b1ef1-db-1 Stopped 
+ Container clawrium1099release-nondefault-d7a138fc452b1ef1-db-1 Removing 
+ Container clawrium1099release-nondefault-d7a138fc452b1ef1-db-1 Removed 
+ Volume clawrium1099release-nondefault-d7a138fc452b1ef1_clawrium-key Removing 
+ Volume clawrium1099release-nondefault-d7a138fc452b1ef1_clawrium-db Removing 
+ Network clawrium1099release-nondefault-d7a138fc452b1ef1_edge Removing 
+ Network clawrium1099release-nondefault-d7a138fc452b1ef1_database Removing 
+ Volume clawrium1099release-nondefault-d7a138fc452b1ef1_clawrium-db Removed 
+ Volume clawrium1099release-nondefault-d7a138fc452b1ef1_clawrium-key Removed 
+ Network clawrium1099release-nondefault-d7a138fc452b1ef1_database Removed 
+ Network clawrium1099release-nondefault-d7a138fc452b1ef1_edge Removed 
+PASS: cleanup proof confirmed owned containers, volumes, and networks are absent
