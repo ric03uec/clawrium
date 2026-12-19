@@ -17,6 +17,7 @@ import {
 } from "@/design-system/app-shell";
 import { Brand } from "@/design-system/brand";
 import { Icon } from "@/design-system/icon";
+import { releaseVersion } from "@/lib/release";
 
 export function PreviewShell({
   title,
@@ -121,7 +122,7 @@ export function PreviewShell({
         <AppTopbar title={title} subtitle={subtitle} />
         <AppPage>{children}</AppPage>
         {signOutError && <p role="alert">{signOutError}</p>}
-        <AppFooter>Clawrium administration</AppFooter>
+        <AppFooter>Clawrium administration · {releaseVersion}</AppFooter>
       </AppMain>
     </AppShell>
   );

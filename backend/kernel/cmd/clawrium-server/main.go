@@ -20,6 +20,7 @@ import (
 	"github.com/ric03uec/clawrium/backend/kernel/apps/gui"
 	"github.com/ric03uec/clawrium/backend/kernel/apps/health"
 	kernelcrypto "github.com/ric03uec/clawrium/backend/kernel/system/crypto"
+	"github.com/ric03uec/clawrium/backend/system/version"
 )
 
 var schemaVersion = "3" // Set at image build time; a server never accepts a newer database schema.
@@ -218,7 +219,9 @@ func main() {
 	if err := kernelcrypto.EnsureKey(env("CLAWRIUM_KEY_PATH", "/var/lib/clawrium/key/encryption.key")); err != nil {
 		log.Fatal(err)
 	}
-	k := &kernel{dsn: env("DATABASE_URL", "postgres://clawrium:clawrium@db:5432/clawrium?sslmode=disable"), version: env("CLAWRIUM_VERSION", "26.12.1"), ansible: commandVersion("ansible"), playbook: commandVersion("ansible-playbook")}
+	// Version is compiled into the server image. Accepting a runtime override
+	// would let one artifact falsely claim a different client/GUI release.
+	k := &kernel{dsn: env("DATABASE_URL", "postgres://clawrium:clawrium@db:5432/clawrium?sslmode=disable"), version: version.Release, ansible: commandVersion("ansible"), playbook: commandVersion("ansible-playbook")}
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	accessService, err := k.initialize(ctx, os.Getenv("CLAWRIUM_ADMIN_PASSWORD"), env("CLAWRIUM_KEY_PATH", "/var/lib/clawrium/key/encryption.key"))
 	if err != nil {

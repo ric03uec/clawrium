@@ -1,0 +1,109 @@
+name: Release
+
+on:
+  push:
+    tags: ['v[0-9][0-9].[0-9][0-9].[0-9]']
+
+# This workflow can publish only from a reviewed tag. Pull requests never run
+# it and therefore never receive package or release write permissions.
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    name: release-gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.0'
+          check-latest: true
+      - name: Validate trusted tag, version, and main ancestry
+        run: |
+          git fetch origin main
+          ./scripts/release-gate-guard.sh
+      - name: Run complete release gate
+        run: |
+          make full-test
+          run_id="release-gate-$(od -An -N8 -tx1 /dev/urandom | tr -d ' ')"
+          CLAWRIUM_RELEASE_VERIFY_RUN_ID="$run_id" CLAWRIUM_RELEASE_VERIFY_PORT=18099 ./scripts/verify-release-artifacts.sh
+
+  publish:
+    needs: gate
+    permissions:
+      contents: write
+      packages: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.0'
+          check-latest: true
+      - name: Derive and validate release identity
+        id: release
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          test "$GITHUB_REF_NAME" = "v$version"
+          test "$version" = "26.12.1"
+          printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
+      - name: Authenticate registry inventory
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+      - name: Refuse pre-existing immutable release artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="$GITHUB_REF_NAME"
+          version="${{ steps.release.outputs.version }}"
+          # A successful lookup means the immutable artifact exists. Any lookup
+          # failure other than GitHub's explicit 404 is a failed preflight, not
+          # evidence that publication is safe.
+          err=$(mktemp)
+          if gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" >/dev/null 2>"$err"; then
+            echo "refusing existing GitHub release $tag" >&2; exit 1
+          elif ! grep -q 'HTTP 404' "$err"; then
+            cat "$err" >&2; echo 'unable to inventory GitHub release' >&2; exit 1
+          fi
+          if docker buildx imagetools inspect "ghcr.io/$GITHUB_REPOSITORY:$version" >/dev/null 2>"$err"; then
+            echo "refusing existing image ghcr.io/$GITHUB_REPOSITORY:$version" >&2; exit 1
+          elif ! grep -Eqi 'not found|manifest unknown|name unknown' "$err"; then
+            cat "$err" >&2; echo 'unable to inventory image tag' >&2; exit 1
+          fi
+      - name: Build checksummed clients
+        run: |
+          mkdir -p dist
+          for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
+            os="${target%/*}"; arch="${target#*/}"
+            CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -trimpath -ldflags="-s -w -X github.com/ric03uec/clawrium/backend/system/version.Release=${{ steps.release.outputs.version }}" -o "dist/clawctl-${os}-${arch}" ./backend/client/cmd/clawctl
+          done
+          (cd dist && sha256sum clawctl-* > checksums.txt && sha256sum -c checksums.txt)
+      - name: Set up hosted multi-platform emulation
+        uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64
+      - name: Publish multi-architecture server image
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Hosted runner emulation only; no local daemon/binfmt mutation is a
+          # prerequisite for validating this repository.
+          docker buildx create --use --name clawrium-release-builder
+          docker buildx build --platform linux/amd64,linux/arm64 --build-arg "CLAWRIUM_VERSION=${{ steps.release.outputs.version }}" --tag "ghcr.io/${{ github.repository }}:${{ steps.release.outputs.version }}" --push .
+      - name: Create GitHub release with client artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes

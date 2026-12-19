@@ -1,0 +1,1 @@
+release guard fixtures: valid main tag accepted; branch, wrong-version, and non-main refs rejected; publish dependency structurally reviewed

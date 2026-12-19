@@ -1,20 +1,22 @@
 FROM node:22-bookworm-slim AS frontend
+ARG CLAWRIUM_VERSION=26.12.1
 WORKDIR /src
 COPY package.json package-lock.json ./
 RUN npm ci
 COPY next.config.ts tsconfig.json postcss.config.mjs ./
 COPY src ./src
 COPY public ./public
-RUN npm run build
+RUN NEXT_PUBLIC_CLAWRIUM_VERSION="$CLAWRIUM_VERSION" npm run build
 
 FROM golang:1.26-bookworm AS build
 ARG KERNEL_SCHEMA_VERSION=3
+ARG CLAWRIUM_VERSION=26.12.1
 WORKDIR /src
 COPY go.mod go.sum* ./
 RUN go mod download
 COPY . .
 COPY --from=frontend /src/out ./backend/kernel/apps/gui/web
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.schemaVersion=${KERNEL_SCHEMA_VERSION}" -o /out/clawrium-server ./backend/kernel/cmd/clawrium-server
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.schemaVersion=${KERNEL_SCHEMA_VERSION} -X github.com/ric03uec/clawrium/backend/system/version.Release=${CLAWRIUM_VERSION}" -o /out/clawrium-server ./backend/kernel/cmd/clawrium-server
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/clawrium-admin ./backend/kernel/cmd/clawrium-admin
 
 FROM debian:bookworm-slim

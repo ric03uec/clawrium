@@ -15,10 +15,10 @@ import (
 	"time"
 
 	"github.com/ric03uec/clawrium/backend/client/system/config"
+	"github.com/ric03uec/clawrium/backend/system/version"
 	"golang.org/x/term"
 )
 
-const version = "26.12.1"
 const timeout = 5 * time.Second
 
 type client struct {
@@ -172,11 +172,11 @@ func Run() {
 		return
 	}
 	if args[0] == "version" {
-		fmt.Println(version)
+		fmt.Println(version.Release)
 		return
 	}
 	if args[0] == "hosts" || args[0] == "providers" || args[0] == "agents" {
-		fmt.Fprintf(os.Stderr, "clawctl: %s is not available in %s\n", args[0], version)
+		fmt.Fprintf(os.Stderr, "clawctl: %s is not available in %s\n", args[0], version.Release)
 		os.Exit(1)
 	}
 	if len(args) == 3 && args[0] == "server" && args[1] == "set" {
@@ -265,9 +265,9 @@ func Run() {
 			}
 			r.Body.Close()
 		}
-		fmt.Printf("Server: %s\nClient version: %s\nServer version: %s\nSession: %s\nDatabase: %s\n", s.Server, version, h.Version, session, h.Database)
-		if !compatible(version, h.Version) {
-			fmt.Fprintf(os.Stderr, "warning: client %s may be incompatible with server %s\n", version, h.Version)
+		fmt.Printf("Server: %s\nClient version: %s\nServer version: %s\nSession: %s\nDatabase: %s\n", s.Server, version.Release, h.Version, session, h.Database)
+		if !compatible(version.Release, h.Version) {
+			fmt.Fprintf(os.Stderr, "warning: client %s may be incompatible with server %s\n", version.Release, h.Version)
 		}
 		if session != "signed in" {
 			fmt.Fprintln(os.Stderr, "clawctl: not signed in; run 'clawctl sign-in'")

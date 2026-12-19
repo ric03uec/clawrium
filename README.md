@@ -88,8 +88,11 @@ At first start the kernel uses Go's `crypto/rand` to generate a 32-byte encrypti
 ## Development
 
 ```bash
-go test ./...
-go vet ./...
-docker compose -f compose.yaml config
-./scripts/verify-compose.sh
+make full-test
 ```
+
+`make full-test` runs the immutable GUI/tracking checks, TypeScript and Go
+checks, real Compose/Postgres/auth/CLI integration, and a disposable
+loopback-only SSH target. It is the required local release gate. For a
+source-free production installation and the repeatable tag-based publication
+process, see [docs/release.md](docs/release.md).

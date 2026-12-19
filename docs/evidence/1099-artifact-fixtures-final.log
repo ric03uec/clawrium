@@ -1,0 +1,6 @@
+failed to inventory Compose project clawrium1099release-fixture-inventory
+refusing pre-existing Compose project clawrium1099release-fixture-project
+refusing pre-existing image clawrium1099-release-fixture-image:26.12.1
+failed to inspect image ownership during cleanup: clawrium1099-release-fixture-image:26.12.1
+refusing existing ownership marker for clawrium1099release-fixture-marker
+release-artifact ownership fixtures: collisions and inventory failures preserve prior resources; partial startup requests owned teardown
