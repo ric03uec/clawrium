@@ -48,4 +48,29 @@ done
 
 # compose up can create resources before failing: cleanup still calls down.
 id="partial-$RANDOM"; : >"$calls"; must_fail run "$id" env FAKE_UP_EXIT=19; grep -q 'compose .* up ' "$calls"; grep -q 'compose .* down ' "$calls"; test "$(cat "$(artifact "$id" exit)")" -eq 19; rm -f "$(artifact "$id" log)" "$(artifact "$id" exit)"
+
+# Source the guarded verifier and drive its real cleanup function.  This
+# isolates cleanup precedence without faking acceptance runtime success.
+cleanup_case() {
+  local id=$1; shift
+  : >"$calls"
+  set +e
+  PATH="$fake:$PATH" TMPDIR="$tmp" FAKE_CALLS="$calls" FAKE_INVENTORY_COUNT_FILE="$tmp/inventory-count" \
+    CLAWRIUM_HTTPS_VERIFY_RUN_ID="$id" "$@" bash -c '
+      source "$1/scripts/verify-https.sh"
+      log="$1/docs/evidence/1100-https-$CLAWRIUM_HTTPS_VERIFY_RUN_ID.log"
+      exit_file="$1/docs/evidence/1100-https-$CLAWRIUM_HTTPS_VERIFY_RUN_ID.exit"
+      : >"$log"; : >"$exit_file"; exit_owned=1; compose_attempted=1
+      project="clawrium1100-$CLAWRIUM_HTTPS_VERIFY_RUN_ID"; compose_files=()
+      lease="$TMPDIR/$project.lease"; mkdir "$lease"; lease_owned=1
+      true; cleanup
+    ' _ "$root"
+  code=$?
+  set -e
+  printf '%s' "$code"
+}
+
+id="cleanup-ok-$RANDOM"; rm -f "$tmp/inventory-count"; test "$(cleanup_case "$id" env)" -eq 0; test "$(cat "$(artifact "$id" exit)")" -eq 0; grep -q 'compose .* down ' "$calls"; rm -f "$(artifact "$id" log)" "$(artifact "$id" exit)"
+id="cleanup-down-$RANDOM"; rm -f "$tmp/inventory-count"; test "$(cleanup_case "$id" env FAKE_DOWN_EXIT=23)" -ne 0; test "$(cat "$(artifact "$id" exit)")" -ne 0; rm -f "$(artifact "$id" log)" "$(artifact "$id" exit)"
+id="cleanup-inventory-$RANDOM"; rm -f "$tmp/inventory-count"; test "$(cleanup_case "$id" env FAKE_INVENTORY_FAIL_AT=2)" -ne 0; test "$(cat "$(artifact "$id" exit)")" -ne 0; rm -f "$(artifact "$id" log)" "$(artifact "$id" exit)"
 echo 'HTTPS verifier ownership fixtures passed'

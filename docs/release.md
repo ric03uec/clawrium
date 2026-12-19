@@ -91,8 +91,10 @@ For the managed HTTPS candidate, download every overlay input from the same
 immutable tag before Compose starts; never mix a tagged Compose file with a
 branch Caddyfile or validator. The managed mode accepts one bare DNS name
 (letters, digits, dots, and interior hyphens; no scheme, port, path, wildcard,
-or whitespace). Internal mode accepts that form, `localhost`, or a valid IPv4
-address.
+or whitespace), and rejects Caddy-local suffixes such as `.localhost`,
+`.local`, `.internal`, and `.home.arpa` rather than silently selecting a
+private issuer. Internal mode accepts that form, a single-label internal name,
+`localhost`, or a valid IPv4 address.
 
 ```bash
 curl -fLO https://raw.githubusercontent.com/ric03uec/clawrium/v26.12.2/compose.https.yaml

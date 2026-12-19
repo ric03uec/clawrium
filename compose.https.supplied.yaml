@@ -19,8 +19,18 @@ services:
     volumes:
       - ./deploy/https/Caddyfile.supplied:/etc/caddy/Caddyfile:ro
       - ./deploy/https/validate-and-run.sh:/etc/caddy/validate-and-run.sh:ro
-      - ${CLAWRIUM_TLS_CERT_FILE:?set an absolute certificate PEM path}:/certs/tls.crt:ro
-      - ${CLAWRIUM_TLS_KEY_FILE:?set an absolute private-key PEM path}:/certs/tls.key:ro
+      - type: bind
+        source: ${CLAWRIUM_TLS_CERT_FILE:?set an absolute certificate PEM path}
+        target: /certs/tls.crt
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${CLAWRIUM_TLS_KEY_FILE:?set an absolute private-key PEM path}
+        target: /certs/tls.key
+        read_only: true
+        bind:
+          create_host_path: false
       - clawrium-caddy-data:/data
       - clawrium-caddy-config:/config
     depends_on:
