@@ -8,7 +8,9 @@ export default function Layout({
 }: Readonly<{ children: React.ReactNode }>) {
   return (
     <html lang="en">
-      <body className="iteration-design-system">{children}</body>
+      <body className="iteration-design-system" style={{ padding: 0 }}>
+        {children}
+      </body>
     </html>
   );
 }
