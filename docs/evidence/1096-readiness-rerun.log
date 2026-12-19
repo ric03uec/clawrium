@@ -1,0 +1,24 @@
+Issue #1096 readiness rerun (sanitized)
+Code under test: 9d29069da01d4821e29c60836528a80d78683a88
+Host: Linux; Docker Engine and Compose were used. No request bodies, passwords,
+cookies, session tokens, DSN contents, or key material are recorded here.
+
+Passed before this commit:
+- `go test ./...` exit 0.
+- Earlier full isolated Compose execution for the runner design passed (project
+  `clawrium10966858`), including all named PostgreSQL serialization subtests
+  and cleanup.
+
+Current affected Compose reruns:
+- `/tmp/clawrium1096-compose-readiness.log`: exit 1 before services started.
+- `/tmp/clawrium1096-compose-readiness-retry.log`: exit 1 before services
+  started.
+- Both failed while Docker rebuilt Debian Bookworm: `apt-get update` rejected
+  Bookworm Updates and Security repository signatures (exit 100). Both trap
+  cleanups reported no resource for their generated Compose projects; no
+  containers or volumes were created by either failed attempt.
+
+Scope note: this artifact documents the execution outcomes exactly. The
+successful earlier Compose log does not execute commit 9d29069d; that commit's
+Go suite passed, while its full Compose rerun remains blocked by the external
+Debian repository-signature failure above.
