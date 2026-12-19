@@ -51,6 +51,37 @@ are live evidence for transactional ordering. Source inspection above records
 which code provides each property rather than treating either script as proof
 by itself.
 
+### Exact implementation provenance
+
+The successful rootless runtime gate tested
+`6fbd74065bf155341f0ed4750b2b1d0750a5f835`. The subsequent evidence commit
+`e9b3202bd681ac2f083a0a6bf1b7ede48ca2dd49` changes only the three files in
+`docs/evidence/` listed by `git diff --name-status 6fbd740..e9b3202`; the
+non-evidence diff exits 0. The implementation-tree identities are equal at
+both commits: `backend` is `e3a9a081c22b8bb54ac14eb29b9da61a20c7a7a7`,
+`scripts` is `8901dde9626e1f97f7f3ba9f3f6888ea3860c205`, and `compose.yaml`
+is `5fb38227de7b3bb2f85ec2d8556611d0a490381a`. Thus the local runtime record
+is evidence for the exact source/build/test tree reviewed at `e9b3202`; it is
+not represented as an independent ATX execution.
+
+The integration runner stops its own disposable Compose server before the
+destructive suite. The suite connects only to that random project's private
+`database` network and `clawrium` database, then the script removes that
+project's containers, networks, and volumes. It does not connect to a running
+owner stack or persist mutations outside its task-owned project. A separate
+database and least-privilege role could further narrow a test-isolation
+boundary, but there is no concrete shared-production-data safety issue in the
+executed runner.
+
+The bootstrap bcrypt recommendation is partly already covered: the real
+PostgreSQL `newService` helper selects `admin_account.password_hash` after
+`Bootstrap` and checks `bcrypt.CompareHashAndPassword`; its subtests
+authenticate the persisted original password, while the Compose acceptance
+uses the generated delivery for correct and wrong sign-in and the unit suite
+covers one-time delivery, decrypt/output recovery, and atomic claiming. What
+is not present is one single database-backed test that asserts every one of
+those bootstrap/delivery properties as one combined invariant.
+
 ## Review reconciliation and scope
 
 The retained ATX revision `6b740aed-0476-49f8-b529-b47925444c9b` is completed
@@ -82,3 +113,14 @@ handle and its attribution are retained above. A single full-range ATX request
 for the exact settled source and committed artifacts remains required; its
 result must be recorded without inventing a rating. The owner/operator hand
 check remains a later, separate action.
+
+ATX revision `74e7018d-b35a-4775-9349-fdbca4644b55` completed on 2026-12-19
+against `7ebdd7f..e9b3202`, rendered 3/5 (wrapper 3/5), with no blockers and
+one warning (W1) about the evidence commit hash. The provenance proof above
+addresses that evidence-only distinction without claiming an independent ATX
+runtime execution. Its recommendations about a dedicated test database and a
+combined bootstrap invariant are retained as recommendations, not relabeled
+as supported blockers. The applicable final threshold is greater than 3/5 and
+no blockers, so this 3/5 result is not a passing final result. One sequential
+reevaluation of the exact settled range is requested to assess the documented
+equivalence and source correctness; its rating must be recorded verbatim.
