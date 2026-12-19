@@ -1,6 +1,7 @@
 package access
 
 import (
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -35,6 +36,20 @@ func TestConsumeInitialPasswordIsOneTimeAndPrivate(t *testing.T) {
 	}
 	if err := ConsumeInitialPassword(path, key, &output); err == nil {
 		t.Fatal("second read unexpectedly succeeded")
+	}
+}
+
+func TestInitialPasswordDecryptFailureDoesNotConsumeDelivery(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "initial-password")
+	key := []byte("01234567890123456789012345678901")
+	if err := writeInitialPassword(path, "a-long-enough-test-secret", key); err != nil {
+		t.Fatal(err)
+	}
+	if err := ConsumeInitialPassword(path, []byte("11111111111111111111111111111111"), io.Discard); err == nil {
+		t.Fatal("wrong key accepted")
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("delivery was lost: %v", err)
 	}
 }
 

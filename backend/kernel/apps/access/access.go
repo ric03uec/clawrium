@@ -148,7 +148,13 @@ func (s *Service) Bootstrap(ctx context.Context, suppliedPassword string) error 
 		}
 		return err
 	}
-	return tx.Commit(ctx)
+	if err := tx.Commit(ctx); err != nil {
+		if generated {
+			_ = os.Remove(s.InitialPasswordPath)
+		}
+		return err
+	}
+	return nil
 }
 
 func writeInitialPassword(path, password string, key []byte) error {
@@ -207,9 +213,6 @@ func ConsumeInitialPassword(path string, key []byte, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if err := os.Remove(path); err != nil {
-		return err
-	}
 	block, err := aes.NewCipher(key)
 	if err != nil {
 		return err
@@ -225,8 +228,10 @@ func ConsumeInitialPassword(path string, key []byte, out io.Writer) error {
 	if err != nil {
 		return errors.New("initial password delivery is invalid")
 	}
-	_, err = fmt.Fprintln(out, strings.TrimSpace(string(plain)))
-	return err
+	if _, err = fmt.Fprintln(out, strings.TrimSpace(string(plain))); err != nil {
+		return err
+	}
+	return os.Remove(path)
 }
 
 func (s *Service) issueSession(ctx context.Context) (string, error) {
