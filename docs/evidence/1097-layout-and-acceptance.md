@@ -20,7 +20,7 @@ The reference repository was inspected read-only and was not modified.
 
 | Criterion | Evidence |
 | --- | --- |
-| Native operator client | Go source only; `go build` and Linux amd64/arm64 plus macOS amd64/arm64 cross-build commands run. Cross-build proves compilation, not native runtime. |
+| Native operator client | `make client-build` uses `CGO_ENABLED=0`; all four target builds were inspected. Linux amd64/arm64 are statically linked with `ldd` reporting no dynamic executable; macOS targets are cross-build-only evidence, not native runtime. |
 | Server selection and local credentials | `server set`, atomic `0600` config, and config permission tests. |
 | Status | `status` reads health plus protected `/api/auth/session`; it shows address, both versions, session state, and DB state. |
 | Unauthenticated failure | `status` prints its diagnostics but exits nonzero with a sign-in hint for absent or invalid sessions. Setup/help/version remain bootstrap exceptions. |
@@ -61,9 +61,37 @@ The complete isolated Compose verifier ran as project
 PostgreSQL serialization, key, and outage checks; its retained terminal handle
 was `term_cdcf78fc-4292-4690-89ab-b65aaa67d52d`.
 
+## Static client build evidence
+
+Tested executable source: `c834061ab8c0281fb8353bce933c9b06280b954f`.
+The successor evidence-only commit changes no executable source. Commands and
+redacted captured output are retained in `/tmp/1097-static-crossbuild.log`:
+
+| Target | Output path | `file` / dependency evidence |
+| --- | --- | --- |
+| Linux amd64 | `/tmp/clawctl-linux-amd64` | ELF x86-64, statically linked; `ldd`: `not a dynamic executable` |
+| Linux arm64 | `/tmp/clawctl-linux-arm64` | ELF ARM aarch64, statically linked; `ldd`: `not a dynamic executable` |
+| macOS amd64 | `/tmp/clawctl-darwin-amd64` | Mach-O x86_64 cross-build only |
+| macOS arm64 | `/tmp/clawctl-darwin-arm64` | Mach-O arm64 cross-build only |
+
+Every command was `CGO_ENABLED=0 GOOS=<target-os> GOARCH=<target-arch> go
+build -o <output-path> ./backend/client/cmd/clawctl`, exit 0. The native Linux
+static binary was exercised by `TestCLIAuthenticationAndStatusRegressions`
+against an `httptest` transport; that executable-level test passed and includes
+stale-cookie, expired, unavailable, malformed-response, and version-warning
+cases.
+
+`docs/evidence/1097-compose-final.log` is the unmodified retained terminal
+transcript from the already-passed verifier, including all eleven PostgreSQL
+subtests visible in its retained window and `COMPOSE_EXIT=0`; its header
+truthfully records that the terminal's earlier scrollback was unavailable when
+captured.
+
 ## Review attestation
 
 No `.claude/itx-config.json` is present, so automated review is not enabled.
-Manual review covered URL validation, redirect suppression, finite timeouts,
-private atomic credential persistence, no password arguments/output, actual
-server-side session validation, and session revocation semantics.
+Manual review covered the final range's static CGO-disabled build contract,
+URL validation, redirect suppression, finite timeouts, private atomic
+credential persistence, no password arguments/output, actual server-side
+session validation, stale-cookie sign-in rejection, honest status failures,
+version warnings, and session revocation semantics.

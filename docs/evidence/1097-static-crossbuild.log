@@ -1,0 +1,10 @@
+exit=0 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o /tmp/clawctl-linux-amd64 ./backend/client/cmd/clawctl
+/tmp/clawctl-linux-amd64: ELF 64-bit LSB executable, x86-64, version 1 (SYSV), statically linked, Go BuildID=dMebS-FcPGseV06ea-QB/5_6gYlLuPDzRyQr1l4Il/sVyVqF-fe4XSspip4K9V/DnceT2YLkgro6H0MBWxa, BuildID[sha1]=e2ea8b6adf4d9545117fe79107b9456510aca79e, with debug_info, not stripped
+	not a dynamic executable
+exit=0 CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o /tmp/clawctl-linux-arm64 ./backend/client/cmd/clawctl
+/tmp/clawctl-linux-arm64: ELF 64-bit LSB executable, ARM aarch64, version 1 (SYSV), statically linked, Go BuildID=kkHh8q57DrXULUsRb242/gKsoTX7aoImvNyPFHn5E/GTGq7qbRpg7krWo4Nohh/ELUg-_C2LSTvGWJBWmFv, BuildID[sha1]=2fd6752a3a546aa19541b68cd82d0e334dc787e2, with debug_info, not stripped
+	not a dynamic executable
+exit=0 CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go build -o /tmp/clawctl-darwin-amd64 ./backend/client/cmd/clawctl
+/tmp/clawctl-darwin-amd64: Mach-O 64-bit x86_64 executable, flags:<|DYLDLINK|PIE>
+exit=0 CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -o /tmp/clawctl-darwin-arm64 ./backend/client/cmd/clawctl
+/tmp/clawctl-darwin-arm64: Mach-O 64-bit arm64 executable, flags:<|DYLDLINK|PIE>
