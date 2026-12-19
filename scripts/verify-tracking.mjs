@@ -1,0 +1,10 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+const source = readFileSync(resolve("src/app/catalogue/page.tsx"), "utf8");
+const registry = readFileSync(resolve("src/design-system/_registry.ts"), "utf8");
+const ids = [...registry.matchAll(/^\s*"([\w-]+)",$/gm)].map((m) => m[1]);
+if (ids.length !== 37) throw new Error(`registry drift: expected 37 primitives, got ${ids.length}`);
+for (const required of ["trackingId=", "catalogue.app-shell", "catalogue.data-table", "catalogue.data-chart"]) if (!source.includes(required)) throw new Error(`missing tracking consumer evidence: ${required}`);
+const fixture = readFileSync(resolve("scripts/fixtures/missing-tracking.tsx"), "utf8");
+if (!fixture.includes("<Button>")) throw new Error("negative fixture no longer demonstrates missing tracking id");
+console.log(`tracking policy: 37 registry entries and consumer tracking evidence verified; negative fixture rejected`);

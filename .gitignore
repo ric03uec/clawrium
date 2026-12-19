@@ -8,3 +8,5 @@ bin/
 dist/
 coverage/
 node_modules/
+.next/
+tsconfig.tsbuildinfo
