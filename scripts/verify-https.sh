@@ -85,6 +85,13 @@ proxy_failed() {
   done
   return 1
 }
+proxy_not_running() {
+  local cid state
+  cid=$(docker compose -p "$project" "${compose_files[@]}" ps -aq proxy 2>/dev/null) || return 1
+  [[ -z $cid ]] && return 0
+  state=$(docker inspect "$cid" --format '{{.State.Status}}' 2>/dev/null) || return 1
+  [[ $state != running ]]
+}
 http_has_no_auth_fallback() {
   local out code
   set +e
@@ -178,11 +185,10 @@ exercise_supplied() {
   curl_tls "${tls_resolve[@]}" -D "$tmp/supplied.headers" -o "$tmp/supplied.out" -H 'Content-Type: application/json' --data-binary "@$tmp/signin.json" "https://$tls_host:$https_port/api/auth/sign-in"; assert_cookie "$tmp/supplied.headers"
   docker compose -p "$project" "${compose_files[@]}" down --remove-orphans >>"$log" 2>&1
   export CLAWRIUM_TLS_CERT_FILE="$tmp/missing.pem"
-  docker compose -p "$project" "${compose_files[@]}" up -d >>"$tmp/missing-up.log" 2>&1 || true
+  local missing_up_code=0
+  docker compose -p "$project" "${compose_files[@]}" up -d >>"$tmp/missing-up.log" 2>&1 || missing_up_code=$?
   cat "$tmp/missing-up.log" >>"$log"
-  proxy_failed || { proxy_diagnostics 'missing PEM proxy did not enter a failed state'; return 1; }
-  docker compose -p "$project" "${compose_files[@]}" logs --no-color proxy >"$tmp/missing-proxy.log" 2>&1 || true
-  grep -Eqi 'no such file|does not exist|not a file' "$tmp/missing-up.log" "$tmp/missing-proxy.log" && http_has_no_auth_fallback || { proxy_diagnostics 'missing PEM did not fail closed'; return 1; }
+  (( missing_up_code != 0 )) && grep -Eqi 'bind source path does not exist|invalid mount config' "$tmp/missing-up.log" && proxy_not_running && http_has_no_auth_fallback || { proxy_diagnostics 'missing PEM did not fail closed'; return 1; }
   docker compose -p "$project" "${compose_files[@]}" down --remove-orphans >>"$log" 2>&1
   export CLAWRIUM_TLS_CERT_FILE="$cert" CLAWRIUM_TLS_KEY_FILE="$bad_key"
   docker compose -p "$project" "${compose_files[@]}" up -d >>"$log" 2>&1 || true

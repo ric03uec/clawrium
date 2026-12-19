@@ -30,3 +30,10 @@ sources, nonzero exited proxy state plus precise PEM load diagnostics, and a
 connection-refusal-or-redirect/no-cookie HTTP negative. Those assertions were
 added after cycle5 and are deliberately not represented as cycle5 runtime
 evidence; they await the coordinator's later combined integration gate.
+
+`1100-final-final-5ed98868927e` is retained as a failed combined-gate run
+(exit `2`). Its ordinary lint/build/test and fixture stages completed before
+the isolated verifier reached the supplied negative phase; the verifier exit
+is `1` and its owned project inventory is empty. This failure is not claimed
+as acceptance evidence; the cleanup/state hardening that followed it is in
+source and still needs one non-overlapping final runtime gate.
