@@ -77,3 +77,12 @@ the required Compose gate. The follow-up commit makes that test mandatory in
 `verify-compose.sh`, using the isolated private database network and an offline
 read-only Go module cache. A final sequential ATX review is required for the
 follow-up range; no final rating is claimed until it completes.
+
+ATX follow-up `b6b9819d-4ddb-4b3a-b918-20aa9ea8c6c8` completed against
+`7ebdd7f..f083bee9`, rendered 2/5 (wrapper 2.5/5), and reported no blocking
+issues. Its retained warnings identified shared live-server database state and
+DSN-in-container metadata; `7045e9c5` stops the server during the destructive
+suite and mounts the DSN as a mode-0600 temporary secret file instead. No new
+ATX rating is claimed for that last narrow remediation; the completed review
+handle and its attribution are retained above. The owner/operator hand check
+remains a later, separate action.
