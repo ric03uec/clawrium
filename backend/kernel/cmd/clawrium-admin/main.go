@@ -35,7 +35,12 @@ func main() {
 			usage()
 			os.Exit(2)
 		}
-		if err := access.ConsumeInitialPassword(env("CLAWRIUM_INITIAL_PASSWORD_PATH", "/var/lib/clawrium/key/initial-admin-password"), os.Stdout); err != nil {
+		key, err := os.ReadFile(env("CLAWRIUM_KEY_PATH", "/var/lib/clawrium/key/encryption.key"))
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "read installation key:", err)
+			os.Exit(1)
+		}
+		if err := access.ConsumeInitialPassword(env("CLAWRIUM_INITIAL_PASSWORD_PATH", "/var/lib/clawrium/key/initial-admin-password"), key, os.Stdout); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
@@ -58,7 +63,7 @@ func main() {
 		os.Exit(1)
 	}
 	defer pool.Close()
-	if err := access.New(pool, "").ResetPassword(ctx, string(password)); err != nil {
+	if err := access.New(pool, env("CLAWRIUM_INITIAL_PASSWORD_PATH", "/var/lib/clawrium/key/initial-admin-password"), nil).ResetPassword(ctx, string(password)); err != nil {
 		fmt.Fprintln(os.Stderr, "reset password:", err)
 		os.Exit(1)
 	}

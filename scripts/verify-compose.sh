@@ -77,7 +77,10 @@ test -z "$("${compose[@]}" ps --status running -q server)"
 echo 'PASS: schema-v1 image refused newer schema-v3 database'
 KERNEL_SCHEMA_VERSION=3 "${compose[@]}" up --build -d --force-recreate server
 wait_for_healthy
-docker port "${project}-db-1" 5432 && exit 1 || true
+if docker port "${project}-db-1" 5432 >/dev/null 2>&1; then
+  echo 'database port was unexpectedly published' >&2
+  exit 1
+fi
 test "$(docker inspect -f '{{range .NetworkSettings.Ports}}{{range .}}{{.HostIp}}{{end}}{{end}}' "${project}-server-1")" = 127.0.0.1
 test "$(docker network inspect "${project}_edge" -f '{{len .Containers}}')" = 1
 test "$(docker network inspect "${project}_database" -f '{{len .Containers}}')" = 2

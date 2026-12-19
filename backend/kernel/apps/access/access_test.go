@@ -12,11 +12,19 @@ import (
 
 func TestConsumeInitialPasswordIsOneTimeAndPrivate(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "initial-password")
-	if err := writeInitialPassword(path, "a-long-enough-test-secret"); err != nil {
+	key := []byte("01234567890123456789012345678901")
+	if err := writeInitialPassword(path, "a-long-enough-test-secret", key); err != nil {
 		t.Fatal(err)
 	}
 	var output strings.Builder
-	if err := ConsumeInitialPassword(path, &output); err != nil {
+	stored, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(stored), "a-long-enough-test-secret") {
+		t.Fatal("plaintext persisted")
+	}
+	if err := ConsumeInitialPassword(path, key, &output); err != nil {
 		t.Fatal(err)
 	}
 	if output.String() != "a-long-enough-test-secret\n" {
@@ -25,13 +33,13 @@ func TestConsumeInitialPasswordIsOneTimeAndPrivate(t *testing.T) {
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatalf("password file was not deleted: %v", err)
 	}
-	if err := ConsumeInitialPassword(path, &output); err == nil {
+	if err := ConsumeInitialPassword(path, key, &output); err == nil {
 		t.Fatal("second read unexpectedly succeeded")
 	}
 }
 
 func TestHealthIsOnlyUnauthenticatedRoute(t *testing.T) {
-	s := New(nil, "")
+	s := New(nil, "", nil)
 	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) })
 	for _, path := range []string{"/api/anything", "/", "/api/auth/password"} {
 		r := httptest.NewRequest(http.MethodGet, path, nil)
@@ -51,7 +59,7 @@ func TestHealthIsOnlyUnauthenticatedRoute(t *testing.T) {
 
 func TestFiveFailuresTemporarilyBlockAnAddress(t *testing.T) {
 	now := time.Now()
-	s := New(nil, "")
+	s := New(nil, "", nil)
 	s.Now = func() time.Time { return now }
 	for i := 0; i < 5; i++ {
 		s.failed("127.0.0.1")
@@ -62,5 +70,17 @@ func TestFiveFailuresTemporarilyBlockAnAddress(t *testing.T) {
 	now = now.Add(time.Minute + time.Second)
 	if s.blocked("127.0.0.1") {
 		t.Fatal("throttle did not expire")
+	}
+}
+
+func TestPasswordBoundsMatchBcrypt(t *testing.T) {
+	if err := validPassword(strings.Repeat("a", 11)); err == nil {
+		t.Fatal("accepted short password")
+	}
+	if err := validPassword(strings.Repeat("a", 72)); err != nil {
+		t.Fatalf("rejected bcrypt-safe password: %v", err)
+	}
+	if err := validPassword(strings.Repeat("a", 73)); err == nil {
+		t.Fatal("accepted bcrypt-unsafe password")
 	}
 }

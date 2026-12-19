@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -160,7 +161,7 @@ func (k *kernel) check(ctx context.Context) {
 // initialize applies migrations when the database is already available. A
 // missing database is non-fatal so /healthz can truthfully report it; a schema
 // incompatibility is fatal and must never leave a runnable kernel behind.
-func (k *kernel) initialize(ctx context.Context, suppliedPassword, initialPasswordPath string) (*access.Service, error) {
+func (k *kernel) initialize(ctx context.Context, suppliedPassword, initialPasswordPath, keyPath string) (*access.Service, error) {
 	conn, err := pgx.Connect(ctx, k.dsn)
 	if err != nil {
 		return nil, nil
@@ -175,11 +176,15 @@ func (k *kernel) initialize(ctx context.Context, suppliedPassword, initialPasswo
 		return nil, err
 	}
 	conn.Close(ctx)
+	key, err := os.ReadFile(keyPath)
+	if err != nil {
+		return nil, fmt.Errorf("read installation key: %w", err)
+	}
 	pool, err := pgxpool.New(ctx, k.dsn)
 	if err != nil {
 		return nil, err
 	}
-	service := access.New(pool, initialPasswordPath)
+	service := access.New(pool, initialPasswordPath, key)
 	if err := service.Bootstrap(ctx, suppliedPassword); err != nil {
 		pool.Close()
 		return nil, err
@@ -193,17 +198,31 @@ func main() {
 	}
 	k := &kernel{dsn: env("DATABASE_URL", "postgres://clawrium:clawrium@db:5432/clawrium?sslmode=disable"), version: env("CLAWRIUM_VERSION", "26.12.1"), ansible: commandVersion("ansible"), playbook: commandVersion("ansible-playbook")}
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
-	accessService, err := k.initialize(ctx, os.Getenv("CLAWRIUM_ADMIN_PASSWORD"), env("CLAWRIUM_INITIAL_PASSWORD_PATH", "/var/lib/clawrium/key/initial-admin-password"))
+	accessService, err := k.initialize(ctx, os.Getenv("CLAWRIUM_ADMIN_PASSWORD"), env("CLAWRIUM_INITIAL_PASSWORD_PATH", "/var/lib/clawrium/key/initial-admin-password"), env("CLAWRIUM_KEY_PATH", "/var/lib/clawrium/key/encryption.key"))
 	if err != nil {
 		cancel()
 		log.Fatal(err)
 	}
 	cancel()
+	var accessRuntime atomic.Pointer[access.Service]
+	if accessService != nil {
+		accessRuntime.Store(accessService)
+	}
 	go func() {
 		for {
 			ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 			k.check(ctx)
 			cancel()
+			if accessRuntime.Load() == nil {
+				initCtx, initCancel := context.WithTimeout(context.Background(), 4*time.Second)
+				service, initErr := k.initialize(initCtx, os.Getenv("CLAWRIUM_ADMIN_PASSWORD"), env("CLAWRIUM_INITIAL_PASSWORD_PATH", "/var/lib/clawrium/key/initial-admin-password"), env("CLAWRIUM_KEY_PATH", "/var/lib/clawrium/key/encryption.key"))
+				initCancel()
+				if initErr != nil {
+					log.Printf("access initialization failed: %v", initErr)
+				} else if service != nil {
+					accessRuntime.Store(service)
+				}
+			}
 			time.Sleep(2 * time.Second)
 		}
 	}()
@@ -213,10 +232,18 @@ func main() {
 		defer k.mu.RUnlock()
 		return health.Snapshot{Version: k.version, Database: k.database, Pgvector: k.vector, Ansible: k.ansible, AnsiblePlay: k.playbook}
 	}))
-	var handler http.Handler = mux
-	if accessService != nil {
-		handler = accessService.Handler(mux)
-	}
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/healthz" {
+			mux.ServeHTTP(w, r)
+			return
+		}
+		service := accessRuntime.Load()
+		if service == nil {
+			http.Error(w, `{"error":"authentication temporarily unavailable"}`, http.StatusServiceUnavailable)
+			return
+		}
+		service.Handler(mux).ServeHTTP(w, r)
+	})
 	server := &http.Server{Addr: env("CLAWRIUM_LISTEN", "0.0.0.0:8080"), Handler: handler, ReadHeaderTimeout: 5 * time.Second}
 	log.Printf("clawrium kernel %s listening on %s", k.version, server.Addr)
 	log.Fatal(server.ListenAndServe())

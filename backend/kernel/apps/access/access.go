@@ -3,6 +3,8 @@ package access
 
 import (
 	"context"
+	"crypto/aes"
+	"crypto/cipher"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -33,6 +35,7 @@ var ErrInvalidCredentials = errors.New("invalid username or password")
 type Service struct {
 	DB                  *pgxpool.Pool
 	InitialPasswordPath string
+	InstallationKey     []byte
 	Now                 func() time.Time
 	mu                  sync.Mutex
 	failures            map[string]failure
@@ -51,8 +54,8 @@ type passwordRequest struct {
 	NewPassword     string `json:"new_password"`
 }
 
-func New(db *pgxpool.Pool, initialPasswordPath string) *Service {
-	return &Service{DB: db, InitialPasswordPath: initialPasswordPath, Now: time.Now, failures: make(map[string]failure)}
+func New(db *pgxpool.Pool, initialPasswordPath string, installationKey []byte) *Service {
+	return &Service{DB: db, InitialPasswordPath: initialPasswordPath, InstallationKey: installationKey, Now: time.Now, failures: make(map[string]failure)}
 }
 
 // Migration returns the schema owned by this app. The check constraint makes
@@ -76,7 +79,7 @@ func validPassword(password string) error {
 	if len(password) < 12 {
 		return errors.New("password must be at least 12 characters")
 	}
-	if len(password) > 1024 {
+	if len(password) > 72 {
 		return errors.New("password is too long")
 	}
 	return nil
@@ -96,12 +99,20 @@ func tokenHash(token string) []byte { sum := sha256.Sum256([]byte(token)); retur
 // is consumed only at initial creation; otherwise a one-time local file is
 // created for clawrium-admin to reveal and delete.
 func (s *Service) Bootstrap(ctx context.Context, suppliedPassword string) error {
+	tx, err := s.DB.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(1096)"); err != nil {
+		return err
+	}
 	var count int
-	if err := s.DB.QueryRow(ctx, "SELECT count(*) FROM admin_account").Scan(&count); err != nil {
+	if err := tx.QueryRow(ctx, "SELECT count(*) FROM admin_account").Scan(&count); err != nil {
 		return err
 	}
 	if count == 1 {
-		return nil
+		return tx.Commit(ctx)
 	}
 	if count != 0 {
 		return errors.New("invalid admin account state")
@@ -124,20 +135,36 @@ func (s *Service) Bootstrap(ctx context.Context, suppliedPassword string) error 
 		return fmt.Errorf("hash admin password: %w", err)
 	}
 	if generated {
-		if err := writeInitialPassword(s.InitialPasswordPath, password); err != nil {
+		if err := writeInitialPassword(s.InitialPasswordPath, password, s.InstallationKey); err != nil {
 			return err
 		}
 	}
-	if _, err = s.DB.Exec(ctx, "INSERT INTO admin_account(id, username, password_hash) VALUES(true, $1, $2)", AdminUsername, string(hash)); err != nil {
+	if _, err = tx.Exec(ctx, "INSERT INTO admin_account(id, username, password_hash) VALUES(true, $1, $2)", AdminUsername, string(hash)); err != nil {
 		if generated {
 			_ = os.Remove(s.InitialPasswordPath)
 		}
 		return err
 	}
-	return nil
+	return tx.Commit(ctx)
 }
 
-func writeInitialPassword(path, password string) error {
+func writeInitialPassword(path, password string, key []byte) error {
+	if len(key) != 32 {
+		return errors.New("installation key is invalid")
+	}
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return err
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		return err
+	}
+	nonce := make([]byte, gcm.NonceSize())
+	if _, err := rand.Read(nonce); err != nil {
+		return err
+	}
+	ciphertext := gcm.Seal(nil, nonce, []byte(password), nil)
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return err
 	}
@@ -145,7 +172,7 @@ func writeInitialPassword(path, password string) error {
 	if err != nil {
 		return fmt.Errorf("write initial password file: %w", err)
 	}
-	if _, err := io.WriteString(f, password+"\n"); err != nil {
+	if _, err := f.Write(append(nonce, ciphertext...)); err != nil {
 		f.Close()
 		return err
 	}
@@ -159,7 +186,10 @@ func writeInitialPassword(path, password string) error {
 // ConsumeInitialPassword prints the generated secret once and securely removes
 // its only persistent copy. It is intentionally callable only from the local
 // container maintenance command, never over HTTP.
-func ConsumeInitialPassword(path string, out io.Writer) error {
+func ConsumeInitialPassword(path string, key []byte, out io.Writer) error {
+	if len(key) != 32 {
+		return errors.New("installation key is invalid")
+	}
 	info, err := os.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return errors.New("no unread initial password is available")
@@ -177,7 +207,22 @@ func ConsumeInitialPassword(path string, out io.Writer) error {
 	if err := os.Remove(path); err != nil {
 		return err
 	}
-	_, err = fmt.Fprintln(out, strings.TrimSpace(string(b)))
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return err
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		return err
+	}
+	if len(b) < gcm.NonceSize() {
+		return errors.New("initial password delivery is invalid")
+	}
+	plain, err := gcm.Open(nil, b[:gcm.NonceSize()], b[gcm.NonceSize():], nil)
+	if err != nil {
+		return errors.New("initial password delivery is invalid")
+	}
+	_, err = fmt.Fprintln(out, strings.TrimSpace(string(plain)))
 	return err
 }
 
@@ -195,12 +240,30 @@ func (s *Service) issueSession(ctx context.Context) (string, error) {
 }
 
 func (s *Service) Authenticate(ctx context.Context, username, password string) (string, error) {
+	tx, err := s.DB.Begin(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer tx.Rollback(ctx)
 	var hash string
-	err := s.DB.QueryRow(ctx, "SELECT password_hash FROM admin_account WHERE username = $1", username).Scan(&hash)
+	err = tx.QueryRow(ctx, "SELECT password_hash FROM admin_account WHERE username = $1 FOR UPDATE", username).Scan(&hash)
 	if err != nil || bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) != nil {
 		return "", ErrInvalidCredentials
 	}
-	return s.issueSession(ctx)
+	token, err := randomToken(32)
+	if err != nil {
+		return "", err
+	}
+	if _, err = tx.Exec(ctx, "DELETE FROM admin_sessions WHERE expires_at <= $1", s.Now()); err != nil {
+		return "", err
+	}
+	if _, err = tx.Exec(ctx, "INSERT INTO admin_sessions(token_hash, expires_at) VALUES($1, $2)", tokenHash(token), s.Now().Add(SessionLifetime)); err != nil {
+		return "", err
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return "", err
+	}
+	return token, nil
 }
 
 func (s *Service) session(ctx context.Context, token string) (bool, error) {
@@ -213,13 +276,6 @@ func (s *Service) ChangePassword(ctx context.Context, token, current, next strin
 	if err := validPassword(next); err != nil {
 		return err
 	}
-	var hash string
-	if err := s.DB.QueryRow(ctx, "SELECT password_hash FROM admin_account WHERE id=true").Scan(&hash); err != nil {
-		return err
-	}
-	if bcrypt.CompareHashAndPassword([]byte(hash), []byte(current)) != nil {
-		return ErrInvalidCredentials
-	}
 	newHash, err := bcrypt.GenerateFromPassword([]byte(next), passwordCost)
 	if err != nil {
 		return err
@@ -229,13 +285,23 @@ func (s *Service) ChangePassword(ctx context.Context, token, current, next strin
 		return err
 	}
 	defer tx.Rollback(ctx)
+	var hash string
+	if err := tx.QueryRow(ctx, "SELECT password_hash FROM admin_account WHERE id=true FOR UPDATE").Scan(&hash); err != nil {
+		return err
+	}
+	if bcrypt.CompareHashAndPassword([]byte(hash), []byte(current)) != nil {
+		return ErrInvalidCredentials
+	}
 	if _, err = tx.Exec(ctx, "UPDATE admin_account SET password_hash=$1 WHERE id=true", string(newHash)); err != nil {
 		return err
 	}
 	if _, err = tx.Exec(ctx, "DELETE FROM admin_sessions WHERE token_hash <> $1", tokenHash(token)); err != nil {
 		return err
 	}
-	return tx.Commit(ctx)
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	return s.clearPendingDelivery()
 }
 
 func (s *Service) ResetPassword(ctx context.Context, next string) error {
@@ -251,13 +317,30 @@ func (s *Service) ResetPassword(ctx context.Context, next string) error {
 		return err
 	}
 	defer tx.Rollback(ctx)
+	if _, err = tx.Exec(ctx, "SELECT 1 FROM admin_account WHERE id=true FOR UPDATE"); err != nil {
+		return err
+	}
 	if _, err = tx.Exec(ctx, "UPDATE admin_account SET password_hash=$1 WHERE id=true", string(hash)); err != nil {
 		return err
 	}
 	if _, err = tx.Exec(ctx, "DELETE FROM admin_sessions"); err != nil {
 		return err
 	}
-	return tx.Commit(ctx)
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	return s.clearPendingDelivery()
+}
+
+func (s *Service) clearPendingDelivery() error {
+	if s.InitialPasswordPath == "" {
+		return nil
+	}
+	err := os.Remove(s.InitialPasswordPath)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
 }
 
 func (s *Service) revoke(ctx context.Context, token string) error {
@@ -319,7 +402,10 @@ func (s *Service) Handler(next http.Handler) http.Handler {
 			return
 		}
 		if r.URL.Path == "/api/auth/logout" && r.Method == http.MethodPost {
-			_ = s.revoke(r.Context(), tokenCookie.Value)
+			if err := s.revoke(r.Context(), tokenCookie.Value); err != nil {
+				writeJSON(w, 503, map[string]string{"error": "sign-out is temporarily unavailable"})
+				return
+			}
 			http.SetCookie(w, &http.Cookie{Name: "clawrium_session", MaxAge: -1, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode})
 			writeJSON(w, http.StatusOK, map[string]string{"status": "signed out"})
 			return
@@ -362,8 +448,10 @@ func (s *Service) changePassword(w http.ResponseWriter, r *http.Request, token s
 	if err := s.ChangePassword(r.Context(), token, request.CurrentPassword, request.NewPassword); err != nil {
 		if errors.Is(err, ErrInvalidCredentials) {
 			writeJSON(w, 401, map[string]string{"error": "current password is incorrect"})
-		} else {
+		} else if strings.Contains(err.Error(), "password") {
 			writeJSON(w, 400, map[string]string{"error": err.Error()})
+		} else {
+			writeJSON(w, 503, map[string]string{"error": "password change is temporarily unavailable"})
 		}
 		return
 	}
