@@ -45,6 +45,42 @@ read -rsp 'New admin password: ' pw; printf '%s' "$pw" | docker compose exec -T 
 
 Use at least 12 characters. The command reads the password on standard input rather than a command-line argument; it does not print it.
 
+## Terminal client
+
+`clawctl` is a self-contained Go binary for operator Linux and macOS systems;
+it does not require Python, Ansible, or a system C runtime. Build it with
+`make client-build` (which uses `CGO_ENABLED=0`; release artifact packaging is
+a later milestone).
+
+```bash
+clawctl server set http://127.0.0.1:8080
+clawctl sign-in                 # hidden password prompt
+clawctl status
+clawctl password change         # hidden current/new password prompts
+clawctl sign-out
+```
+
+For noninteractive use, `clawctl sign-in --password-stdin` reads one password
+from standard input. `clawctl password change --password-stdin` reads current
+and new passwords as two lines. Passwords are never command-line arguments,
+output, or persistent local data. The local server address and opaque session
+cookie are atomically stored in the OS configuration directory (typically
+`~/.config/clawrium/clawctl.json` on Linux and
+`~/Library/Application Support/clawrium/clawctl.json` on macOS) with
+owner-only permissions (override the directory for automation with
+`CLAWRIUM_CONFIG_DIR`). Unsafe credential-file permissions are rejected.
+
+Setup, help, and version remain available before sign-in. `status` prints
+useful health diagnostics before sign-in, but deliberately exits nonzero with
+a `clawctl sign-in` hint until the protected server session check succeeds; a
+saved cookie is never considered proof of a valid session. `hosts`,
+`providers`, and `agents` intentionally report unavailable and exit nonzero
+until later milestones implement fleet behavior.
+
+The compatibility rule is explicit: client and server must share their
+`YY.MM` release prefix (for example, `26.12.x`). `status` warns for a
+different or malformed server version while still showing diagnostics.
+
 At first start the kernel uses Go's `crypto/rand` to generate a 32-byte encryption key in its persistent key volume with mode `0600`. If the initialized key later becomes missing, unreadable, or malformed, startup fails deliberately rather than replacing it.
 
 ## Development

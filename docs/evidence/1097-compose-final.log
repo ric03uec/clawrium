@@ -1,0 +1,100 @@
+handle: term_cdcf78fc-4292-4690-89ab-b65aaa67d52d
+status: running
+source: screen
+cursor: 2685
+oldest cursor: 685
+latest cursor: 2685
+warning: older output is no longer retained
+
+ => resolving provenance for metadata file                                                                                               0.0s
+[+] up 3/3
+ ✔ Image clawrium1096-1097composefinal-server       Built                                                                                 0.4s
+ ✔ Container clawrium1096-1097composefinal-db-1     Healthy                                                                               0.1s
+ ✔ Container clawrium1096-1097composefinal-server-1 Started                                                                               0.2s
+PASS: loopback exposure and private database network
+[+] stop 2/2
+ ✔ Container clawrium1096-1097composefinal-server-1 Stopped                                                                               0.2s
+ ✔ Container clawrium1096-1097composefinal-db-1     Stopped                                                                               0.1s
+[+] up 1/1
+ ✔ Container clawrium1096-1097composefinal-server-1 Started                                                                               0.1s
+[+] start 1/1
+ ✔ Container clawrium1096-1097composefinal-db-1 Started                                                                                   0.1s
+PASS: server started without database failed closed and initialized access after recovery
+PASS: auth bootstrap, one-time delivery, sign-in, revocation, expiry, throttling, immutable account, and local recovery
+[+] stop 1/1
+ ✔ Container clawrium1096-1097composefinal-server-1 Stopped                                                                               0.2s
+=== RUN   TestPostgresAccountSerialization
+=== RUN   TestPostgresAccountSerialization/old_password_sign-in_cannot_survive_a_queued_password_change
+=== RUN   TestPostgresAccountSerialization/old_password_sign-in_cannot_survive_a_queued_reset
+=== RUN   TestPostgresAccountSerialization/parallel_password_updates_serialize_and_revalidate
+=== RUN   TestPostgresAccountSerialization/current_session_survives_and_other_sessions_are_revoked
+=== RUN   TestPostgresAccountSerialization/revoked_in-flight_session_cannot_mutate_after_waiting_for_account_lock
+=== RUN   TestPostgresAccountSerialization/bootstrap_delivery_is_transactional_across_interrupted_and_ambiguous_outcomes
+=== RUN   TestPostgresAccountSerialization/delivery_is_at_most_once_across_output_and_ambiguous_commit_failures
+=== RUN   TestPostgresAccountSerialization/reset_and_change_wait_for_a_claimed_delivery_before_invalidating_it
+=== RUN   TestPostgresAccountSerialization/reset_and_change_wait_for_a_claimed_delivery_before_invalidating_it/change
+=== RUN   TestPostgresAccountSerialization/reset_and_change_wait_for_a_claimed_delivery_before_invalidating_it/reset
+=== RUN   TestPostgresAccountSerialization/password_change_and_reset_remove_an_unread_bootstrap_delivery
+--- PASS: TestPostgresAccountSerialization (2.19s)
+    --- PASS: TestPostgresAccountSerialization/old_password_sign-in_cannot_survive_a_queued_password_change (0.27s)
+    --- PASS: TestPostgresAccountSerialization/old_password_sign-in_cannot_survive_a_queued_reset (0.17s)
+    --- PASS: TestPostgresAccountSerialization/parallel_password_updates_serialize_and_revalidate (0.34s)
+    --- PASS: TestPostgresAccountSerialization/current_session_survives_and_other_sessions_are_revoked (0.25s)
+    --- PASS: TestPostgresAccountSerialization/revoked_in-flight_session_cannot_mutate_after_waiting_for_account_lock (0.22s)
+    --- PASS: TestPostgresAccountSerialization/bootstrap_delivery_is_transactional_across_interrupted_and_ambiguous_outcomes (0.12s)
+    --- PASS: TestPostgresAccountSerialization/delivery_is_at_most_once_across_output_and_ambiguous_commit_failures (0.22s)
+    --- PASS: TestPostgresAccountSerialization/reset_and_change_wait_for_a_claimed_delivery_before_invalidating_it (0.35s)
+        --- PASS: TestPostgresAccountSerialization/reset_and_change_wait_for_a_claimed_delivery_before_invalidating_it/change (0.22s)
+        --- PASS: TestPostgresAccountSerialization/reset_and_change_wait_for_a_claimed_delivery_before_invalidating_it/reset (0.13s)
+    --- PASS: TestPostgresAccountSerialization/password_change_and_reset_remove_an_unread_bootstrap_delivery (0.25s)
+PASS
+ok      github.com/ric03uec/clawrium/backend/kernel/apps/access 2.189s
+[+] start 2/2
+ ✔ Container clawrium1096-1097composefinal-db-1     Healthy                                                                               0.0s
+ ✔ Container clawrium1096-1097composefinal-server-1 Started                                                                               0.1s
+PASS: mandatory real-Postgres access serialization integration suite
+[+] restart 0/1
+ ⠸ Container clawrium1096-1097composefinal-server-1 Restarting                                                                            0.3s
+PASS: server restart retained database data
+[+] down 4/4
+ ✔ Container clawrium1096-1097composefinal-server-1 Removed                                                                               0.2s
+ ✔ Container clawrium1096-1097composefinal-db-1     Removed                                                                               0.1s
+ ✔ Network clawrium1096-1097composefinal_database   Removed                                                                               0.1s
+ ✔ Network clawrium1096-1097composefinal_edge       Removed                                                                               0.2s
+[+] up 4/4
+ ✔ Network clawrium1096-1097composefinal_database   Created                                                                               0.0s
+ ✔ Network clawrium1096-1097composefinal_edge       Created                                                                               0.1s
+ ✔ Container clawrium1096-1097composefinal-db-1     Healthy                                                                               2.7s
+ ✔ Container clawrium1096-1097composefinal-server-1 Started                                                                               2.8s
+PASS: ordinary compose down/up retained seeded database data and initialized key
+PASS: unreadable regular initialized key refused without modification
+[+] stop 1/1
+ ✔ Container clawrium1096-1097composefinal-db-1 Stopped                                                                                   0.1s
+[+] start 1/1
+ ✔ Container clawrium1096-1097composefinal-db-1 Started                                                                                   0.1s
+PASS: database outage reported unhealthy and recovered
+[+] stop 1/1
+ ✔ Container clawrium1096-1097composefinal-server-1 Stopped                                                                               0.2s
+[+] start 2/2
+ ✔ Container clawrium1096-1097composefinal-db-1     Healthy                                                                               0.5s
+ ✔ Container clawrium1096-1097composefinal-server-1 Started                                                                               0.1s
+PASS: missing initialized key refused
+[+] start 2/2
+ ✔ Container clawrium1096-1097composefinal-db-1     Healthy                                                                               0.0s
+ ✔ Container clawrium1096-1097composefinal-server-1 Started                                                                               0.2s
+PASS: non-regular initialized key refused
+[+] start 2/2
+ ✔ Container clawrium1096-1097composefinal-db-1     Healthy                                                                               0.0s
+ ✔ Container clawrium1096-1097composefinal-server-1 Started                                                                               0.1s
+PASS: malformed initialized key refused without replacement
+[+] down 4/4
+ ✔ Container clawrium1096-1097composefinal-server-1 Removed                                                                               0.0s
+ ✔ Container clawrium1096-1097composefinal-db-1     Removed                                                                               0.1s
+ ✔ Network clawrium1096-1097composefinal_edge       Removed                                                                               0.1s
+ ✔ Network clawrium1096-1097composefinal_database   Removed                                                                               0.2s
+compose acceptance checks passed
+[+] down 2/2
+ ✔ Volume clawrium1096-1097composefinal_clawrium-key Removed                                                                              0.0s
+ ✔ Volume clawrium1096-1097composefinal_clawrium-db  Removed                                                                              0.0s
+COMPOSE_EXIT=0
+devashish@ibex:~/workspace/orca/workspaces/clawrium/clawrium-1097-server-client$
