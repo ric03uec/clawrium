@@ -89,6 +89,15 @@ wait_for_healthy
 test "$(docker exec "${project}-db-1" psql -U clawrium -d clawrium -Atc "SELECT value || ':' || kind FROM kernel_metadata WHERE key='upgrade_probe'")" = 'preserve-me:system'
 test "$key_before_down" = "$(docker run --rm -v "${project}_clawrium-key:/key" --entrypoint /bin/sh "${project}-server" -c 'sha256sum /key/encryption.key')"
 echo 'PASS: ordinary compose down/up retained seeded database data and initialized key'
+key_before_unreadable=$(docker run --rm -v "${project}_clawrium-key:/key" --entrypoint /bin/sh "${project}-server" -c 'sha256sum /key/encryption.key')
+unreadable_log="/tmp/${project}-unreadable-key.log"
+if docker run --rm --user 65534:65534 -e CLAWRIUM_KEY_PATH=/key/encryption.key -v "${project}_clawrium-key:/key" --entrypoint /usr/local/bin/clawrium-server "${project}-server" >"$unreadable_log" 2>&1; then
+  echo 'unprivileged process unexpectedly read initialized key' >&2
+  exit 1
+fi
+grep -q 'encryption key is unreadable' "$unreadable_log"
+test "$key_before_unreadable" = "$(docker run --rm -v "${project}_clawrium-key:/key" --entrypoint /bin/sh "${project}-server" -c 'sha256sum /key/encryption.key')"
+echo 'PASS: unreadable regular initialized key refused without modification'
 "${compose[@]}" stop db
 wait_for_unhealthy_db
 "${compose[@]}" start db

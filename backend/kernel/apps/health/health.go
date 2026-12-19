@@ -24,6 +24,9 @@ func Handler(snapshot func() Snapshot) http.Handler {
 			h.Status = "healthy"
 			w.WriteHeader(http.StatusOK)
 		} else {
+			// The health endpoint is unauthenticated. Never pass an internal
+			// database error through this public boundary.
+			h.Database = "unavailable"
 			w.WriteHeader(http.StatusServiceUnavailable)
 		}
 		_ = json.NewEncoder(w).Encode(h)

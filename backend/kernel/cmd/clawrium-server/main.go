@@ -146,7 +146,8 @@ func (k *kernel) check(ctx context.Context) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	if err != nil {
-		k.database = "unavailable: " + err.Error()
+		log.Printf("pgvector health check failed: %v", err)
+		k.database = "unavailable"
 		k.vector = false
 		return
 	}
