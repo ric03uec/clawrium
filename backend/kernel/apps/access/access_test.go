@@ -48,7 +48,7 @@ func (w *blockingWriter) Write(p []byte) (int, error) {
 func TestHealthIsOnlyUnauthenticatedRoute(t *testing.T) {
 	s := New(nil, nil)
 	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) })
-	for _, path := range []string{"/api/anything", "/", "/api/auth/password"} {
+	for _, path := range []string{"/api/anything", "/api/auth/password"} {
 		r := httptest.NewRequest(http.MethodGet, path, nil)
 		w := httptest.NewRecorder()
 		s.Handler(next).ServeHTTP(w, r)
@@ -56,8 +56,14 @@ func TestHealthIsOnlyUnauthenticatedRoute(t *testing.T) {
 			t.Fatalf("%s got %d, want 401", path, w.Code)
 		}
 	}
-	r := httptest.NewRequest(http.MethodGet, "/healthz", nil)
+	r := httptest.NewRequest(http.MethodGet, "/", nil)
 	w := httptest.NewRecorder()
+	s.Handler(next).ServeHTTP(w, r)
+	if w.Code != http.StatusFound || w.Header().Get("Location") != "/sign-in" {
+		t.Fatalf("page got %d location %q", w.Code, w.Header().Get("Location"))
+	}
+	r = httptest.NewRequest(http.MethodGet, "/healthz", nil)
+	w = httptest.NewRecorder()
 	s.Handler(next).ServeHTTP(w, r)
 	if w.Code != http.StatusNoContent {
 		t.Fatalf("health got %d", w.Code)
@@ -99,6 +105,16 @@ func TestPasswordBoundsMatchBcrypt(t *testing.T) {
 	}
 	if err := validPassword(strings.Repeat("a", 73)); err == nil {
 		t.Fatal("accepted bcrypt-unsafe password")
+	}
+}
+
+func TestBrowserStateChangesRejectCrossSiteRequests(t *testing.T) {
+	for site, want := range map[string]bool{"": true, "same-origin": true, "same-site": true, "none": true, "cross-site": false} {
+		r := httptest.NewRequest(http.MethodPost, "/api/auth/sign-in", nil)
+		r.Header.Set("Sec-Fetch-Site", site)
+		if got := sameSiteStateChange(r); got != want {
+			t.Fatalf("site %q got %v want %v", site, got, want)
+		}
 	}
 }
 

@@ -74,16 +74,13 @@ describe("GUI preview DOM composition", () => {
       "aria-current",
       "page",
     );
-    expect(screen.getByText(/fleet management is out of scope/)).toBeVisible();
+    expect(screen.getAllByText(/Host management is not available yet/).length).toBeGreaterThan(0);
     expect(
       document.querySelector('[data-i7n-name="preview.sidebar.settings"]'),
     ).toBeTruthy();
     rerender(<SettingsPreview />);
-    expect(
-      screen.getByText(
-        "No account-management or password action is wired on this route.",
-      ),
-    ).toBeVisible();
+    expect(screen.getByLabelText("Current password")).toBeVisible();
+    expect(screen.getByText("Change password")).toBeVisible();
     rerender(<SignInPreview />);
     expect(screen.getByLabelText("Administrator username")).toHaveAttribute(
       "autocomplete",
@@ -94,7 +91,7 @@ describe("GUI preview DOM composition", () => {
       "password",
     );
     expect(
-      screen.getByRole("button", { name: "Sign in (preview only)" }),
-    ).toBeDisabled();
+      screen.getByRole("button", { name: "Sign in" }),
+    ).toBeEnabled();
   });
 });

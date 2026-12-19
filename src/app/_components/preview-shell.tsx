@@ -1,4 +1,7 @@
+"use client";
+
 import type { ReactNode } from "react";
+import { useState } from "react";
 import {
   AppFooter,
   AppMain,
@@ -26,13 +29,24 @@ export function PreviewShell({
   active?: string;
   children: ReactNode;
 }) {
+  const [signingOut, setSigningOut] = useState(false);
+  async function signOut() {
+    setSigningOut(true);
+    try {
+      const response = await fetch("/api/auth/logout", { method: "POST", credentials: "same-origin" });
+      if (!response.ok) throw new Error("Sign out failed.");
+      window.location.replace("/sign-in");
+    } finally {
+      setSigningOut(false);
+    }
+  }
   return (
     <AppShell trackingId="preview.app-shell.root">
       <AppSidebar>
         <AppSidebarHeader>
           <Brand
             title="Clawrium"
-            subtitle="GUI preview"
+            subtitle="Administration"
             trackingId="preview.brand.sidebar"
           />
         </AppSidebarHeader>
@@ -77,12 +91,18 @@ export function PreviewShell({
           >
             <a href="/settings" />
           </AppSidebarAction>
+          <AppSidebarAction
+            icon={<Icon name="arrow-right" trackingId="app.icon.logout" />}
+            label={signingOut ? "Signing out…" : "Sign out"}
+            onClick={signOut}
+            trackingId="app.sidebar.logout"
+          />
         </AppSidebarFooter>
       </AppSidebar>
       <AppMain>
         <AppTopbar title={title} subtitle={subtitle} />
         <AppPage>{children}</AppPage>
-        <AppFooter>Clawrium GUI reference preview</AppFooter>
+        <AppFooter>Clawrium administration</AppFooter>
       </AppMain>
     </AppShell>
   );

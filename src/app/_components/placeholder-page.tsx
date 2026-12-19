@@ -11,7 +11,7 @@ export function PlaceholderPage({
   children: ReactNode;
 }) {
   return (
-    <PreviewShell title={title} subtitle="Preview" active={route}>
+    <PreviewShell title={title} subtitle="Not available yet" active={route}>
       {children}
     </PreviewShell>
   );

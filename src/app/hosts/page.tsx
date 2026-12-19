@@ -7,17 +7,16 @@ export default function HostsPage() {
     <PlaceholderPage title="Hosts" route="/hosts">
       <PageHeader
         trackingId="preview.page-header.hosts"
-        eyebrow="Preview"
+        eyebrow="Coming soon"
         title="Hosts"
-        description="This visual surface has no fleet or account actions."
+        description="Host management is not available yet."
       />
       <Card trackingId="preview.card.hosts">
         <Callout
           trackingId="preview.callout.hosts"
-          title="Visual reference only"
+          title="Not available yet"
         >
-          This milestone provides navigation and visual reference only; fleet
-          management is out of scope.
+          Host management is not available yet.
         </Callout>
       </Card>
     </PlaceholderPage>

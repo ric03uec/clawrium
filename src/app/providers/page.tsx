@@ -7,17 +7,16 @@ export default function ProvidersPage() {
     <PlaceholderPage title="Providers" route="/providers">
       <PageHeader
         trackingId="preview.page-header.providers"
-        eyebrow="Preview"
+        eyebrow="Coming soon"
         title="Providers"
-        description="This visual surface has no fleet or account actions."
+        description="Provider management is not available yet."
       />
       <Card trackingId="preview.card.providers">
         <Callout
           trackingId="preview.callout.providers"
-          title="Visual reference only"
+          title="Not available yet"
         >
-          This milestone provides navigation and visual reference only; fleet
-          management is out of scope.
+          Provider management is not available yet.
         </Callout>
       </Card>
     </PlaceholderPage>

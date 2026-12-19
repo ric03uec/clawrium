@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net"
 	"net/http"
 	"strings"
@@ -413,30 +414,65 @@ func writeJSON(w http.ResponseWriter, status int, value any) {
 }
 func decode(r *http.Request, value any) error {
 	defer r.Body.Close()
+	contentType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || contentType != "application/json" {
+		return errors.New("expected application/json")
+	}
 	return json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(value)
+}
+
+// Browser state changes must be same-site. CLI clients do not send
+// Fetch-Metadata and remain supported; browsers do, so reject cross-site
+// requests before cookies or request bodies are acted on.
+func sameSiteStateChange(r *http.Request) bool {
+	site := r.Header.Get("Sec-Fetch-Site")
+	return site == "" || site == "same-origin" || site == "same-site" || site == "none"
+}
+
+func browserRequest(r *http.Request) bool {
+	// Application documents redirect regardless of a client-provided Accept
+	// header. API paths remain JSON-only for clawctl and other machine clients.
+	return r.Method == http.MethodGet && !strings.HasPrefix(r.URL.Path, "/api/")
+}
+
+func unauthorized(w http.ResponseWriter, r *http.Request, message string) {
+	if browserRequest(r) {
+		w.Header().Set("Cache-Control", "no-store")
+		http.Redirect(w, r, "/sign-in", http.StatusFound)
+		return
+	}
+	writeJSON(w, http.StatusUnauthorized, map[string]string{"error": message})
 }
 
 func (s *Service) Handler(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/auth/sign-in" && r.Method == http.MethodPost {
+			if !sameSiteStateChange(r) {
+				writeJSON(w, http.StatusForbidden, map[string]string{"error": "cross-site request rejected"})
+				return
+			}
 			s.signIn(w, r)
 			return
 		}
-		if r.URL.Path == "/healthz" {
+		if r.URL.Path == "/healthz" || r.URL.Path == "/sign-in" || r.URL.Path == "/sign-in/" || strings.HasPrefix(r.URL.Path, "/_next/") || r.URL.Path == "/favicon.ico" {
 			next.ServeHTTP(w, r)
 			return
 		}
 		tokenCookie, err := r.Cookie("clawrium_session")
 		if err != nil || tokenCookie.Value == "" {
-			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
+			unauthorized(w, r, "authentication required")
 			return
 		}
 		ok, err := s.session(r.Context(), tokenCookie.Value)
 		if err != nil || !ok {
-			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "session is invalid or expired"})
+			unauthorized(w, r, "session is invalid or expired")
 			return
 		}
 		if r.URL.Path == "/api/auth/logout" && r.Method == http.MethodPost {
+			if !sameSiteStateChange(r) {
+				writeJSON(w, http.StatusForbidden, map[string]string{"error": "cross-site request rejected"})
+				return
+			}
 			if err := s.revoke(r.Context(), tokenCookie.Value); err != nil {
 				writeJSON(w, 503, map[string]string{"error": "sign-out is temporarily unavailable"})
 				return
@@ -452,6 +488,10 @@ func (s *Service) Handler(next http.Handler) http.Handler {
 			return
 		}
 		if r.URL.Path == "/api/auth/password" && r.Method == http.MethodPost {
+			if !sameSiteStateChange(r) {
+				writeJSON(w, http.StatusForbidden, map[string]string{"error": "cross-site request rejected"})
+				return
+			}
 			s.changePassword(w, r, tokenCookie.Value)
 			return
 		}

@@ -9,4 +9,10 @@ dist/
 coverage/
 node_modules/
 .next/
+out/
+# The GUI export is copied into this ignored directory immediately before a
+# kernel build. Only .gitkeep is source controlled so direct development builds
+# cannot accidentally look like a production GUI.
+backend/kernel/apps/gui/web/*
+!backend/kernel/apps/gui/web/.gitkeep
 tsconfig.tsbuildinfo

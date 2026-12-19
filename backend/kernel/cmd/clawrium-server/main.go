@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/ric03uec/clawrium/backend/kernel/apps/access"
+	"github.com/ric03uec/clawrium/backend/kernel/apps/gui"
 	"github.com/ric03uec/clawrium/backend/kernel/apps/health"
 	kernelcrypto "github.com/ric03uec/clawrium/backend/kernel/system/crypto"
 )
@@ -227,6 +228,7 @@ func main() {
 		}
 	}()
 	mux := http.NewServeMux()
+	mux.Handle("/", gui.Handler())
 	mux.Handle("/healthz", health.Handler(func() health.Snapshot {
 		k.mu.RLock()
 		defer k.mu.RUnlock()
@@ -239,6 +241,14 @@ func main() {
 		}
 		service := accessRuntime.Load()
 		if service == nil {
+			if r.URL.Path == "/sign-in" || strings.HasPrefix(r.URL.Path, "/_next/") || r.URL.Path == "/favicon.ico" {
+				mux.ServeHTTP(w, r)
+				return
+			}
+			if r.Method == http.MethodGet && !strings.HasPrefix(r.URL.Path, "/api/") && strings.Contains(r.Header.Get("Accept"), "text/html") {
+				http.Redirect(w, r, "/sign-in", http.StatusFound)
+				return
+			}
 			http.Error(w, `{"error":"authentication temporarily unavailable"}`, http.StatusServiceUnavailable)
 			return
 		}
