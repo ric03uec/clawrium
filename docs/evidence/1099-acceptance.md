@@ -1,19 +1,23 @@
 # #1099 release acceptance evidence
 
-Source under review: `b9ecbab7001b3ec799d7f7250602e8dd356fb5d6`. Evidence logs
-are sanitized: they contain no passwords, cookies, DSNs, or key material.
+Final source under review: `c9009ead0dced4dc56efb80fdb2d1d64e05519a9`.
+The expensive runtime suite was recorded at
+`b9ecbab7001b3ec799d7f7250602e8dd356fb5d6`; the final delta is limited to the
+release-identity guard and evidence, which have their own retained fixtures.
+Evidence logs are sanitized: they contain no passwords, cookies, DSNs, or key
+material.
 
-| AC | Status before publication | Evidence / boundary |
+| #1099 acceptance criterion | Status before publication | Evidence / boundary |
 | --- | --- | --- |
-| 1. Complete local suite | passed | `1099-final-gates-b9ecbab7.log` records `make full-test exit=0`. |
-| 2. Frontend and Go checks | passed | `make full-test` ran npm lint/test/build, vet, tests and both Go builds. |
-| 3. Real Compose, GUI, clawctl, SSH | passed | `make full-test` invoked the owned #1098 integration harness. |
-| 4. Release-shaped clients/checksums | implemented; release gate pending | artifact verifier cross-builds four CGO-disabled clients and checks checksums. |
-| 5. Source-free install and version agreement | implemented; release gate pending | verifier builds a labelled image, uses copied `compose.install.yaml`, then checks health and authenticated GUI footer. |
-| 6. Ownership and failure paths | passed | `scripts/test-verify-release-artifacts.sh` covers existing project/image/marker, inventory failure, and partial startup cleanup without Docker. |
-| 7. Publication trust gate | implemented; publication pending | workflow validates tag/ref/version/main ancestry, runs full and artifact gates, then preflights immutable artifacts. |
-| 8. Immutable publication behavior | implemented; publication pending | workflow refuses existing release/image; docs prohibit force tags and describe a same-tag, absent-only retry. |
-| 9. Operator install and hand check | documentation complete; runtime/publication pending | `docs/release.md` supplies URI-safe password generation, selected-platform client download, checksum, writable install location, and post-merge checks. |
+| Versioned server image and build-free Compose install | publication pending | `1099-artifacts-b9ecbab7.exit` is `0` for the source-free Compose verifier; the actual GHCR image is intentionally not published on this branch. |
+| Versioned Linux/macOS `clawctl` assets and checksums | publication pending | verifier exit `0` cross-builds four CGO-disabled artifacts and verifies `checksums.txt`; release assets await tag publication. |
+| Server, CLI, and GUI agree on release version | passed locally | artifact verifier exit `0` checks CLI `version`, `/healthz`, and an authenticated served GUI footer for `26.12.1`. |
+| Self-sufficient clean-machine instructions | documented; external hand check pending | `docs/release.md` covers URI-safe DB password generation, no-source Compose, architecture selection, checksums, and writable client installation. |
+| One documented local full-suite command | passed | `1099-final-gates-b9ecbab7.log` records `make full-test exit=0`. |
+| Real server/database, sign-in/password/CLI end-to-end | passed | the full suite invokes the owned #1098 integration harness. |
+| Disposable SSH target | passed | the same harness proves the ephemeral key-only SSH target accepts the test key and rejects unauthorized/password access. |
+| Automatic proposed-change suite; failure blocks release | implemented; matching CI pending | CI runs `make full-test`; executable local guard fixtures reject branch, wrong-version, and non-main refs. GitHub `needs: gate` blocking is structurally reviewed, not locally simulated. |
+| Repeatable documented release process | implemented; publication pending | release workflow performs trusted-tag guard, full/artifact gates, immutable preflight, multiarch build; docs prohibit tag/image/release overwrite and describe retry boundaries. |
 
 Linux runtime coverage is exercised locally and in CI. macOS client artifacts are
 cross-compiled and checksum-verified on Linux; macOS runtime installation remains
@@ -22,7 +26,8 @@ asset visibility, external clean-machine install, and maintainer review are
 intentionally pending: no image, tag, release, or asset is published from this
 feature branch.
 
-Manual review fallback: no repository review-rating configuration was found, so
-the maintainer must record a normal PR review against the final commit and verify
-the workflow URL, image digest, all asset checksums, health version, client
-version, and authenticated GUI footer after merge/tag publication.
+Manual self-attestation/coordinator review applies because no repository
+review-rating configuration was found. The issue-mandated final owner hand
+verification remains pending after merged-tag publication: workflow URL, image
+digest, asset checksums, health/client/authenticated-GUI versions, and a clean
+no-source install must be recorded without claiming publication from this branch.

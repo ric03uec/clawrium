@@ -28,11 +28,8 @@ jobs:
           check-latest: true
       - name: Validate trusted tag, version, and main ancestry
         run: |
-          test "${GITHUB_REF_TYPE}" = tag
-          case "$GITHUB_REF_NAME" in v[0-9][0-9].[0-9][0-9].[0-9]) ;; *) exit 1;; esac
-          test "${GITHUB_REF_NAME#v}" = "26.12.1"
           git fetch origin main
-          git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+          ./scripts/release-gate-guard.sh
       - name: Run complete release gate
         run: |
           make full-test
