@@ -37,13 +37,13 @@ func TestEnsureKeyCreatesOnceAndRejectsReplacement(t *testing.T) {
 	}
 }
 
-func TestEnsureKeyRejectsUnreadableKey(t *testing.T) {
+func TestEnsureKeyRejectsNonRegularKey(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "encryption.key")
 	if err := os.Mkdir(path, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := EnsureKey(path); err == nil || !strings.Contains(err.Error(), "unreadable") {
-		t.Fatalf("unreadable key error = %v", err)
+	if err := EnsureKey(path); err == nil || !strings.Contains(err.Error(), "regular file") {
+		t.Fatalf("non-regular key error = %v", err)
 	}
 }
 
@@ -54,5 +54,28 @@ func TestEnsureKeyRejectsUnmarkedExistingKey(t *testing.T) {
 	}
 	if err := EnsureKey(path); err == nil || !strings.Contains(err.Error(), "marker is missing") {
 		t.Fatalf("unmarked key error = %v", err)
+	}
+}
+
+func TestEnsureKeyRejectsInsecureOrRedirectedKey(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "encryption.key")
+	if err := EnsureKey(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := EnsureKey(path); err == nil || !strings.Contains(err.Error(), "permissions are too broad") {
+		t.Fatalf("broad key permissions error = %v", err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(dir, "target"), path); err != nil {
+		t.Fatal(err)
+	}
+	if err := EnsureKey(path); err == nil || !strings.Contains(err.Error(), "regular file") {
+		t.Fatalf("symlink key error = %v", err)
 	}
 }

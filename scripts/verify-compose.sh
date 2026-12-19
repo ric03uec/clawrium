@@ -109,9 +109,9 @@ docker run --rm -v "${project}_clawrium-key:/key" --entrypoint /bin/sh "${projec
 "${compose[@]}" start server
 sleep 2
 test -z "$("${compose[@]}" ps --status running -q server)"
-"${compose[@]}" logs server | grep -q 'encryption key is unreadable'
-echo 'PASS: unreadable initialized key refused'
-docker run --rm -v "${project}_clawrium-key:/key" --entrypoint /bin/sh "${project}-server" -c 'rmdir /key/encryption.key; head -c 31 /dev/zero > /key/encryption.key'
+"${compose[@]}" logs server | grep -q 'encryption key must be a regular file'
+echo 'PASS: non-regular initialized key refused'
+docker run --rm -v "${project}_clawrium-key:/key" --entrypoint /bin/sh "${project}-server" -c 'rmdir /key/encryption.key; head -c 31 /dev/zero > /key/encryption.key; chmod 600 /key/encryption.key'
 "${compose[@]}" start server
 sleep 2
 test -z "$("${compose[@]}" ps --status running -q server)"

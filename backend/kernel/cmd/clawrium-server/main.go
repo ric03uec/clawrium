@@ -52,6 +52,19 @@ func targetSchema() (int, error) {
 	return target, nil
 }
 
+func validateMigrationHistory(versions []int, target int) (int, error) {
+	for index, version := range versions {
+		expected := index + 1
+		if version > target {
+			return 0, fmt.Errorf("%w: database schema %d is newer than server schema %d", errNewerSchema, version, target)
+		}
+		if version != expected {
+			return 0, fmt.Errorf("invalid migration history: expected version %d, found %d", expected, version)
+		}
+	}
+	return len(versions), nil
+}
+
 func migrate(ctx context.Context, conn *pgx.Conn) error {
 	if _, err := conn.Exec(ctx, "CREATE TABLE IF NOT EXISTS schema_migrations (version integer PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())"); err != nil {
 		return err
@@ -60,12 +73,25 @@ func migrate(ctx context.Context, conn *pgx.Conn) error {
 	if err != nil {
 		return err
 	}
-	var current int
-	if err := conn.QueryRow(ctx, "SELECT COALESCE(MAX(version), 0) FROM schema_migrations").Scan(&current); err != nil {
+	rows, err := conn.Query(ctx, "SELECT version FROM schema_migrations ORDER BY version")
+	if err != nil {
 		return err
 	}
-	if current > target {
-		return fmt.Errorf("%w: database schema %d is newer than server schema %d; refusing to start", errNewerSchema, current, target)
+	defer rows.Close()
+	var versions []int
+	for rows.Next() {
+		var version int
+		if err := rows.Scan(&version); err != nil {
+			return err
+		}
+		versions = append(versions, version)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	current, err := validateMigrationHistory(versions, target)
+	if err != nil {
+		return err
 	}
 	migrations := []string{
 		"CREATE EXTENSION IF NOT EXISTS vector; CREATE TABLE IF NOT EXISTS kernel_metadata (key text PRIMARY KEY, value text NOT NULL, updated_at timestamptz NOT NULL DEFAULT now()); INSERT INTO kernel_metadata(key, value) VALUES ('installation_id', md5(random()::text || clock_timestamp()::text)) ON CONFLICT (key) DO NOTHING",
@@ -96,8 +122,9 @@ func migrate(ctx context.Context, conn *pgx.Conn) error {
 func (k *kernel) check(ctx context.Context) {
 	conn, err := pgx.Connect(ctx, k.dsn)
 	if err != nil {
+		log.Printf("database connection failed: %v", err)
 		k.mu.Lock()
-		k.database = "unavailable: " + err.Error()
+		k.database = "unavailable"
 		k.vector = false
 		k.mu.Unlock()
 		return
@@ -107,8 +134,9 @@ func (k *kernel) check(ctx context.Context) {
 		if errors.Is(err, errNewerSchema) {
 			log.Fatal(err)
 		}
+		log.Printf("database health check failed: %v", err)
 		k.mu.Lock()
-		k.database = "unavailable: " + err.Error()
+		k.database = "unavailable"
 		k.vector = false
 		k.mu.Unlock()
 		return

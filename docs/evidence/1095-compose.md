@@ -24,4 +24,4 @@ The same run built a schema-v1 image, inserted the `upgrade_probe` v1 row, then 
 | Local-only server; private DB | Resolved Compose config plus live port and network assertions |
 | DB outage and recovery | Live HTTP 503 followed by recovered health |
 | Clean shutdown/persistent normal data | Live ordinary `down` then `up` proves no services remain and seeded DB data plus identical key survive; README documents normal `down` versus `down -v` |
-| Encryption-key lifecycle | Unit tests plus live missing, unreadable, and malformed initialized-key refusal checks |
+| Encryption-key lifecycle | Unit tests plus live missing, non-regular, and malformed initialized-key refusal checks |
