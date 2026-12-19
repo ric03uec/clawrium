@@ -2,16 +2,36 @@
 set -euo pipefail
 
 project="clawrium1096$RANDOM"
-cookie_one=$(mktemp)
-cookie_two=$(mktemp)
-cookie_three=$(mktemp)
-integration_dsn_file=$(mktemp)
+verify_tmp=${CLAWRIUM_VERIFY_TMPDIR:-/tmp}
+mkdir -p "$verify_tmp"
+cookie_one=$(mktemp "$verify_tmp/${project}-cookie-one.XXXXXX")
+cookie_two=$(mktemp "$verify_tmp/${project}-cookie-two.XXXXXX")
+cookie_three=$(mktemp "$verify_tmp/${project}-cookie-three.XXXXXX")
+integration_dsn_file=$(mktemp "$verify_tmp/${project}-integration-dsn.XXXXXX")
+integration_container="${project}-access-integration"
+health_file="$verify_tmp/${project}-health.json"
+down_health_file="$verify_tmp/${project}-down-health.json"
+unauthorized_file="$verify_tmp/${project}-unauthorized.json"
+wrong_file="$verify_tmp/${project}-wrong.json"
+login_file="$verify_tmp/${project}-login.json"
+change_file="$verify_tmp/${project}-change.json"
+reset_file="$verify_tmp/${project}-reset.txt"
+throttle_file="$verify_tmp/${project}-throttle.json"
+unreadable_log="$verify_tmp/${project}-unreadable-key.log"
 cleanup() {
   local primary_status=$1 cleanup_status=0
+  if docker inspect "$integration_container" >/dev/null 2>&1; then
+    if ! docker rm -f "$integration_container"; then
+      echo "failed to remove integration container ${integration_container}" >&2
+      cleanup_status=1
+    fi
+  fi
   if ! docker compose -p "$project" down -v --remove-orphans; then
     cleanup_status=1
   fi
-  rm -f "$cookie_one" "$cookie_two" "$cookie_three" "$integration_dsn_file" || cleanup_status=1
+  rm -f "$cookie_one" "$cookie_two" "$cookie_three" "$integration_dsn_file" \
+    "$health_file" "$down_health_file" "$unauthorized_file" "$wrong_file" "$login_file" \
+    "$change_file" "$reset_file" "$throttle_file" "$unreadable_log" || cleanup_status=1
   if docker ps -aq --filter "name=^/${project}-" | grep -q .; then
     echo "test containers remain for ${project}" >&2
     cleanup_status=1
@@ -25,8 +45,6 @@ cleanup() {
 }
 trap 'status=$?; trap - EXIT; cleanup "$status"; exit $?' EXIT
 compose=(docker compose -p "$project")
-health_file="/tmp/${project}-health.json"
-down_health_file="/tmp/${project}-down-health.json"
 expected_version="26.12.1"
 expected_ansible="ansible [core 2.14.18]"
 expected_ansible_playbook="ansible-playbook [core 2.14.18]"
@@ -108,17 +126,17 @@ if "${compose[@]}" exec -T server clawrium-admin initial-password >/dev/null 2>&
   echo 'initial password was readable more than once' >&2
   exit 1
 fi
-test "$(curl -s -o /tmp/${project}-unauthorized.json -w '%{http_code}' http://127.0.0.1:8080/api/protected)" = 401
-test "$(jq -r .error /tmp/${project}-unauthorized.json)" = 'authentication required'
+test "$(curl -s -o "$unauthorized_file" -w '%{http_code}' http://127.0.0.1:8080/api/protected)" = 401
+test "$(jq -r .error "$unauthorized_file")" = 'authentication required'
 wrong_body='{"username":"admin","password":"wrong-password-value"}'
-test "$(curl -s -o /tmp/${project}-wrong.json -w '%{http_code}' -H 'Content-Type: application/json' --data "$wrong_body" http://127.0.0.1:8080/api/auth/sign-in)" = 401
-test "$(jq -r .error /tmp/${project}-wrong.json)" = 'invalid username or password'
+test "$(curl -s -o "$wrong_file" -w '%{http_code}' -H 'Content-Type: application/json' --data "$wrong_body" http://127.0.0.1:8080/api/auth/sign-in)" = 401
+test "$(jq -r .error "$wrong_file")" = 'invalid username or password'
 login_body=$(jq -nc --arg password "$initial_password" '{username:"admin",password:$password}')
-test "$(curl -s -c "$cookie_one" -o /tmp/${project}-login.json -w '%{http_code}' -H 'Content-Type: application/json' --data "$login_body" http://127.0.0.1:8080/api/auth/sign-in)" = 200
+test "$(curl -s -c "$cookie_one" -o "$login_file" -w '%{http_code}' -H 'Content-Type: application/json' --data "$login_body" http://127.0.0.1:8080/api/auth/sign-in)" = 200
 test "$(curl -s -c "$cookie_two" -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' --data "$login_body" http://127.0.0.1:8080/api/auth/sign-in)" = 200
 next_password='another-long-local-test-password'
 change_body=$(jq -nc --arg current "$initial_password" --arg next "$next_password" '{current_password:$current,new_password:$next}')
-test "$(curl -s -b "$cookie_one" -o /tmp/${project}-change.json -w '%{http_code}' -H 'Content-Type: application/json' --data "$change_body" http://127.0.0.1:8080/api/auth/password)" = 200
+test "$(curl -s -b "$cookie_one" -o "$change_file" -w '%{http_code}' -H 'Content-Type: application/json' --data "$change_body" http://127.0.0.1:8080/api/auth/password)" = 200
 test "$(curl -s -b "$cookie_two" -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/api/protected)" = 401
 test "$(curl -s -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' --data "$login_body" http://127.0.0.1:8080/api/auth/sign-in)" = 401
 new_login_body=$(jq -nc --arg password "$next_password" '{username:"admin",password:$password}')
@@ -126,7 +144,7 @@ test "$(curl -s -c "$cookie_three" -o /dev/null -w '%{http_code}' -H 'Content-Ty
 test "$(curl -s -b "$cookie_one" -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:8080/api/auth/logout)" = 200
 test "$(curl -s -b "$cookie_one" -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/api/protected)" = 401
 recovery_password='recovered-admin-password-value'
-printf '%s' "$recovery_password" | "${compose[@]}" exec -T server clawrium-admin reset-password --password-stdin >/tmp/${project}-reset.txt
+printf '%s' "$recovery_password" | "${compose[@]}" exec -T server clawrium-admin reset-password --password-stdin >"$reset_file"
 test "$(curl -s -b "$cookie_three" -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/api/protected)" = 401
 test "$(curl -s -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' --data "$new_login_body" http://127.0.0.1:8080/api/auth/sign-in)" = 401
 recovery_login_body=$(jq -nc --arg password "$recovery_password" '{username:"admin",password:$password}')
@@ -149,8 +167,8 @@ echo 'PASS: server started without database failed closed and initialized access
 docker exec "${project}-db-1" psql -U clawrium -d clawrium -c "UPDATE admin_sessions SET expires_at = now() - interval '1 second'" >/dev/null
 test "$(curl -s -b "$cookie_three" -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/api/protected)" = 401
 for attempt in 1 2 3 4 5; do curl -s -o /dev/null -H 'Content-Type: application/json' --data "$wrong_body" http://127.0.0.1:8080/api/auth/sign-in; done
-test "$(curl -s -o /tmp/${project}-throttle.json -w '%{http_code}' -H 'Content-Type: application/json' --data "$wrong_body" http://127.0.0.1:8080/api/auth/sign-in)" = 429
-test "$(jq -r .error /tmp/${project}-throttle.json)" = 'too many failed sign-in attempts; try again later'
+test "$(curl -s -o "$throttle_file" -w '%{http_code}' -H 'Content-Type: application/json' --data "$wrong_body" http://127.0.0.1:8080/api/auth/sign-in)" = 429
+test "$(jq -r .error "$throttle_file")" = 'too many failed sign-in attempts; try again later'
 test "$(docker exec "${project}-db-1" psql -U clawrium -d clawrium -Atc "SELECT count(*) FROM admin_account WHERE username='admin'")" = 1
 if docker exec "${project}-db-1" psql -U clawrium -d clawrium -c "INSERT INTO admin_account(id, username, password_hash) VALUES(false, 'other', 'x')" >/dev/null 2>&1; then
   echo 'database allowed a second account' >&2
@@ -160,7 +178,7 @@ echo 'PASS: auth bootstrap, one-time delivery, sign-in, revocation, expiry, thro
 printf '%s' 'postgres://clawrium:clawrium@db:5432/clawrium?sslmode=disable' > "$integration_dsn_file"
 chmod 600 "$integration_dsn_file"
 "${compose[@]}" stop server
-docker run --rm --name "${project}-access-integration" --network "${project}_database" \
+docker run --rm --name "$integration_container" --network "${project}_database" \
   -e CLAWRIUM_TEST_DATABASE_URL_FILE=/run/secrets/integration-dsn \
   -e GOMODCACHE=/gomodcache -e GOCACHE=/tmp/go-build -e GOPROXY=off \
   -v "$PWD:/src:ro" -v "$(go env GOMODCACHE):/gomodcache:ro" -v "$integration_dsn_file:/run/secrets/integration-dsn:ro" -w /src golang:1.26-bookworm \
@@ -183,7 +201,6 @@ test "$(docker exec "${project}-db-1" psql -U clawrium -d clawrium -Atc "SELECT 
 test "$key_before_down" = "$(docker run --rm -v "${project}_clawrium-key:/key" --entrypoint /bin/sh "${project}-server" -c 'sha256sum /key/encryption.key')"
 echo 'PASS: ordinary compose down/up retained seeded database data and initialized key'
 key_before_unreadable=$(docker run --rm -v "${project}_clawrium-key:/key" --entrypoint /bin/sh "${project}-server" -c 'sha256sum /key/encryption.key')
-unreadable_log="/tmp/${project}-unreadable-key.log"
 if docker run --rm --user 65534:65534 -e CLAWRIUM_KEY_PATH=/key/encryption.key -v "${project}_clawrium-key:/key" --entrypoint /usr/local/bin/clawrium-server "${project}-server" >"$unreadable_log" 2>&1; then
   echo 'unprivileged process unexpectedly read initialized key' >&2
   exit 1
