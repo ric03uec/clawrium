@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 import { AuthCard } from "@/design-system/auth-card";
 import { Field } from "@/design-system/field";
 import { Input } from "@/design-system/input";
@@ -9,16 +9,17 @@ export default function SignIn() {
   const [password, setPassword] = useState("");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
+  const submitting = useRef(false);
   useEffect(() => { fetch("/api/auth/session").then((r) => { if (r.ok) window.location.replace("/hosts"); }).catch(() => undefined); }, []);
   async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault(); setPending(true); setError("");
+    event.preventDefault(); if (submitting.current) return; submitting.current = true; setPending(true); setError("");
     try {
       const response = await fetch("/api/auth/sign-in", { method: "POST", headers: { "Content-Type": "application/json" }, credentials: "same-origin", body: JSON.stringify({ username: "admin", password }) });
       if (!response.ok) throw new Error("Unable to sign in. Check your password and try again.");
       // A full navigation discards any unauthenticated static-page state.
       // eslint-disable-next-line @next/next/no-location-assign-relative-destination
       window.location.href = "/hosts";
-    } catch (cause) { setError(cause instanceof Error ? cause.message : "Unable to sign in."); setPending(false); }
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "Unable to sign in."); setPending(false); submitting.current = false; }
   }
   return <AuthCard trackingId="sign-in.auth-card.root" title="Admin sign in" subtitle="Sign in to manage Clawrium">
     <form onSubmit={submit} aria-describedby={error ? "sign-in-error" : undefined}>

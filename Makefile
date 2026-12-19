@@ -15,7 +15,7 @@ build: kernel-build
 client-build:
 	CGO_ENABLED=0 go build ./backend/client/cmd/clawctl
 
-test:
+test: gui-build
 	go test ./...
 
 vet:

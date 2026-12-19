@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 import { Callout } from "@/design-system/callout";
 import { Card } from "@/design-system/card";
 import { PageHeader } from "@/design-system/page-header";
@@ -15,14 +15,19 @@ export default function Settings() {
   const [healthError, setHealthError] = useState(false);
   const [current, setCurrent] = useState(""); const [next, setNext] = useState("");
   const [result, setResult] = useState<Result>(null); const [pending, setPending] = useState(false);
+  const submitting = useRef(false);
   useEffect(() => { fetch("/healthz").then((r) => { if (!r.ok) throw new Error(); return r.json(); }).then(setHealth).catch(() => setHealthError(true)); }, []);
   async function submit(event: FormEvent<HTMLFormElement>) {
-    if (pending) return; event.preventDefault(); setPending(true); setResult(null);
+    event.preventDefault(); if (submitting.current) return; submitting.current = true; setPending(true); setResult(null);
     try {
       const r = await fetch("/api/auth/password", { method: "POST", headers: { "Content-Type": "application/json" }, credentials: "same-origin", body: JSON.stringify({ current_password: current, new_password: next }) });
-      if (!r.ok) { const body = await r.json().catch(() => null); throw new Error(body?.error || "Password change failed."); }
+      if (!r.ok) {
+        // API error details are for machine clients.  Keep browser feedback
+        // stable and safe even when an intermediary returns arbitrary text.
+        throw new Error(r.status === 401 ? "Current password is incorrect." : "Unable to change password. Please try again.");
+      }
       setCurrent(""); setNext(""); setResult({ kind: "success", text: "Password changed. Other sessions have been signed out." });
-    } catch (e) { setResult({ kind: "error", text: e instanceof Error ? e.message : "Password change failed." }); } finally { setPending(false); }
+    } catch (e) { setResult({ kind: "error", text: e instanceof Error ? e.message : "Password change failed." }); } finally { setPending(false); submitting.current = false; }
   }
   return (
     <PreviewShell title="Settings" subtitle="Administration" active="/settings">

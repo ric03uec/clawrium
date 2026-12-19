@@ -18,6 +18,13 @@ func Handler() http.Handler {
 	if err != nil {
 		panic(err)
 	}
+	return handler(files)
+}
+
+// handler is split out so routing semantics can be exercised with both small
+// fixtures and the embedded production export.  The production entry point is
+// Handler above; callers cannot replace its filesystem at runtime.
+func handler(files fs.FS) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			http.NotFound(w, r)

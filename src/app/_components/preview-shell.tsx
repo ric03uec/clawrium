@@ -1,7 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   AppFooter,
   AppMain,
@@ -31,8 +31,20 @@ export function PreviewShell({
 }) {
   const [signingOut, setSigningOut] = useState(false);
   const [signOutError, setSignOutError] = useState("");
+  const signingOutRef = useRef(false);
+  useEffect(() => {
+    const verifySession = () => {
+      fetch("/api/auth/session", { credentials: "same-origin" })
+        .then((response) => { if (!response.ok) window.location.replace("/sign-in"); })
+        .catch(() => window.location.replace("/sign-in"));
+    };
+    verifySession();
+    window.addEventListener("pageshow", verifySession);
+    return () => window.removeEventListener("pageshow", verifySession);
+  }, []);
   async function signOut() {
-    if (signingOut) return;
+    if (signingOutRef.current) return;
+    signingOutRef.current = true;
     setSigningOut(true);
     setSignOutError("");
     try {
@@ -42,7 +54,7 @@ export function PreviewShell({
     } catch {
       setSignOutError("Unable to sign out. Please try again.");
     } finally {
-      setSigningOut(false);
+      setSigningOut(false); signingOutRef.current = false;
     }
   }
   return (
