@@ -188,7 +188,7 @@ func TestPostgresAccountSerialization(t *testing.T) {
 			var blocked int
 			err := pool.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity
 				WHERE datname=current_database() AND wait_event_type='Lock'
-				AND query LIKE '%admin_account%'`).Scan(&blocked)
+				AND (query LIKE '%admin_account%' OR query LIKE '%pg_advisory_xact_lock(1097)%')`).Scan(&blocked)
 			if err != nil {
 				t.Fatal(err)
 			}
