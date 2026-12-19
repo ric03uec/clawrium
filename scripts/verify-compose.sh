@@ -6,8 +6,24 @@ cookie_one=$(mktemp)
 cookie_two=$(mktemp)
 cookie_three=$(mktemp)
 integration_dsn_file=$(mktemp)
-cleanup() { docker compose -p "$project" down -v --remove-orphans >/dev/null 2>&1 || true; rm -f "$cookie_one" "$cookie_two" "$cookie_three" "$integration_dsn_file"; }
-trap cleanup EXIT
+cleanup() {
+  local primary_status=$1 cleanup_status=0
+  if ! docker compose -p "$project" down -v --remove-orphans; then
+    cleanup_status=1
+  fi
+  rm -f "$cookie_one" "$cookie_two" "$cookie_three" "$integration_dsn_file" || cleanup_status=1
+  if docker ps -aq --filter "name=^/${project}-" | grep -q .; then
+    echo "test containers remain for ${project}" >&2
+    cleanup_status=1
+  fi
+  if docker volume ls -q --filter "name=^${project}_" | grep -q .; then
+    echo "test volumes remain for ${project}" >&2
+    cleanup_status=1
+  fi
+  if (( primary_status != 0 )); then return "$primary_status"; fi
+  return "$cleanup_status"
+}
+trap 'status=$?; trap - EXIT; cleanup "$status"; exit $?' EXIT
 compose=(docker compose -p "$project")
 health_file="/tmp/${project}-health.json"
 down_health_file="/tmp/${project}-down-health.json"
@@ -144,7 +160,7 @@ echo 'PASS: auth bootstrap, one-time delivery, sign-in, revocation, expiry, thro
 printf '%s' 'postgres://clawrium:clawrium@db:5432/clawrium?sslmode=disable' > "$integration_dsn_file"
 chmod 600 "$integration_dsn_file"
 "${compose[@]}" stop server
-docker run --rm --network "${project}_database" \
+docker run --rm --name "${project}-access-integration" --network "${project}_database" \
   -e CLAWRIUM_TEST_DATABASE_URL_FILE=/run/secrets/integration-dsn \
   -e GOMODCACHE=/gomodcache -e GOCACHE=/tmp/go-build -e GOPROXY=off \
   -v "$PWD:/src:ro" -v "$(go env GOMODCACHE):/gomodcache:ro" -v "$integration_dsn_file:/run/secrets/integration-dsn:ro" -w /src golang:1.26-bookworm \

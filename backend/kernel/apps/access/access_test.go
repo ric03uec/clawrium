@@ -282,6 +282,28 @@ func TestPostgresAccountSerialization(t *testing.T) {
 		}
 	})
 
+	t.Run("old password sign-in cannot survive a queued reset", func(t *testing.T) {
+		s := newService(t)
+		tx, conn := lockAdmin(t)
+		resetResult := make(chan error, 1)
+		go func() { resetResult <- s.ResetPassword(ctx, changed) }()
+		waitForBlockedSQL(t)
+		signInResult := make(chan error, 1)
+		go func() { _, err := s.Authenticate(ctx, AdminUsername, original); signInResult <- err }()
+		waitForBlockedSQL(t)
+		unlock(t, tx, conn)
+		if err := <-resetResult; err != nil {
+			t.Fatal(err)
+		}
+		if err := <-signInResult; !errors.Is(err, ErrInvalidCredentials) {
+			t.Fatalf("old password sign-in after reset: %v", err)
+		}
+		var sessions int
+		if err := pool.QueryRow(ctx, "SELECT count(*) FROM admin_sessions").Scan(&sessions); err != nil || sessions != 0 {
+			t.Fatalf("sessions after reset = %d, error %v", sessions, err)
+		}
+	})
+
 	t.Run("parallel password updates serialize and revalidate", func(t *testing.T) {
 		s := newService(t)
 		first, err := s.Authenticate(ctx, AdminUsername, original)
