@@ -1,0 +1,837 @@
+npm ci
+npm warn deprecated whatwg-encoding@3.1.1: Use @exodus/bytes instead for a more spec-conformant and faster implementation
+npm warn deprecated eslint@9.39.5: This version is no longer supported. Please see https://eslint.org/version-support for other options.
+
+added 569 packages, and audited 576 packages in 5s
+
+171 packages are looking for funding
+  run `npm fund` for details
+
+found 0 vulnerabilities
+npm run lint
+
+> lint
+> eslint src scripts --max-warnings=0
+
+npm run test
+
+> test
+> npm run verify:bundle && npm run verify:tracking && npm run typecheck && npm run test:dom
+
+
+> verify:bundle
+> node scripts/verify-design-system.mjs
+
+design-system bundle: 48 immutable files verified; changed, missing, manifest, and symlink fixtures rejected
+
+> verify:tracking
+> node scripts/verify-tracking.mjs
+
+tracking policy: 11 application consumers pass; four alternate import forms pass and seven import/value bypass fixtures reject
+
+> typecheck
+> tsc --noEmit
+
+
+> test:dom
+> vitest run
+
+
+ RUN  v5.1.2 /home/devashish/workspace/orca/workspaces/clawrium/clawrium-1099-release-suite
+
+Error: Not implemented: navigation (except hash changes)
+    at module.exports (/home/devashish/workspace/orca/workspaces/clawrium/clawrium-1099-release-suite/node_modules/jsdom/lib/jsdom/browser/not-implemented.js:9:17)
+    at navigateFetch (/home/devashish/workspace/orca/workspaces/clawrium/clawrium-1099-release-suite/node_modules/jsdom/lib/jsdom/living/window/navigation.js:77:3)
+    at exports.navigate (/home/devashish/workspace/orca/workspaces/clawrium/clawrium-1099-release-suite/node_modules/jsdom/lib/jsdom/living/window/navigation.js:55:3)
+    at LocationImpl._locationObjectNavigate (/home/devashish/workspace/orca/workspaces/clawrium/clawrium-1099-release-suite/node_modules/jsdom/lib/jsdom/living/window/Location-impl.js:30:5)
+    at LocationImpl.replace (/home/devashish/workspace/orca/workspaces/clawrium/clawrium-1099-release-suite/node_modules/jsdom/lib/jsdom/living/window/Location-impl.js:220:10)
+    at Location.replace (/home/devashish/workspace/orca/workspaces/clawrium/clawrium-1099-release-suite/node_modules/jsdom/lib/jsdom/living/generated/Location.js:94:36)
+    at /home/devashish/workspace/orca/workspaces/clawrium/clawrium-1099-release-suite/src/app/_components/preview-shell.tsx:40:38
+    at process.processTicksAndRejections (node:internal/process/task_queues:103:5) undefined
+Error: Not implemented: navigation (except hash changes)
+    at module.exports (/home/devashish/workspace/orca/workspaces/clawrium/clawrium-1099-release-suite/node_modules/jsdom/lib/jsdom/browser/not-implemented.js:9:17)
+    at navigateFetch (/home/devashish/workspace/orca/workspaces/clawrium/clawrium-1099-release-suite/node_modules/jsdom/lib/jsdom/living/window/navigation.js:77:3)
+    at exports.navigate (/home/devashish/workspace/orca/workspaces/clawrium/clawrium-1099-release-suite/node_modules/jsdom/lib/jsdom/living/window/navigation.js:55:3)
+    at LocationImpl._locationObjectNavigate (/home/devashish/workspace/orca/workspaces/clawrium/clawrium-1099-release-suite/node_modules/jsdom/lib/jsdom/living/window/Location-impl.js:30:5)
+    at LocationImpl.replace (/home/devashish/workspace/orca/workspaces/clawrium/clawrium-1099-release-suite/node_modules/jsdom/lib/jsdom/living/window/Location-impl.js:220:10)
+    at Location.replace (/home/devashish/workspace/orca/workspaces/clawrium/clawrium-1099-release-suite/node_modules/jsdom/lib/jsdom/living/generated/Location.js:94:36)
+    at /home/devashish/workspace/orca/workspaces/clawrium/clawrium-1099-release-suite/src/app/_components/preview-shell.tsx:40:38 undefined
+Error: Not implemented: navigation (except hash changes)
+    at module.exports (/home/devashish/workspace/orca/workspaces/clawrium/clawrium-1099-release-suite/node_modules/jsdom/lib/jsdom/browser/not-implemented.js:9:17)
+    at navigateFetch (/home/devashish/workspace/orca/workspaces/clawrium/clawrium-1099-release-suite/node_modules/jsdom/lib/jsdom/living/window/navigation.js:77:3)
+    at exports.navigate (/home/devashish/workspace/orca/workspaces/clawrium/clawrium-1099-release-suite/node_modules/jsdom/lib/jsdom/living/window/navigation.js:55:3)
+    at LocationImpl._locationObjectNavigate (/home/devashish/workspace/orca/workspaces/clawrium/clawrium-1099-release-suite/node_modules/jsdom/lib/jsdom/living/window/Location-impl.js:30:5)
+    at LocationImpl.replace (/home/devashish/workspace/orca/workspaces/clawrium/clawrium-1099-release-suite/node_modules/jsdom/lib/jsdom/living/window/Location-impl.js:220:10)
+    at Location.replace (/home/devashish/workspace/orca/workspaces/clawrium/clawrium-1099-release-suite/node_modules/jsdom/lib/jsdom/living/generated/Location.js:94:36)
+    at /home/devashish/workspace/orca/workspaces/clawrium/clawrium-1099-release-suite/src/app/_components/preview-shell.tsx:40:38 undefined
+Error: Not implemented: navigation (except hash changes)
+    at module.exports (/home/devashish/workspace/orca/workspaces/clawrium/clawrium-1099-release-suite/node_modules/jsdom/lib/jsdom/browser/not-implemented.js:9:17)
+    at navigateFetch (/home/devashish/workspace/orca/workspaces/clawrium/clawrium-1099-release-suite/node_modules/jsdom/lib/jsdom/living/window/navigation.js:77:3)
+    at exports.navigate (/home/devashish/workspace/orca/workspaces/clawrium/clawrium-1099-release-suite/node_modules/jsdom/lib/jsdom/living/window/navigation.js:55:3)
+    at LocationImpl._locationObjectNavigate (/home/devashish/workspace/orca/workspaces/clawrium/clawrium-1099-release-suite/node_modules/jsdom/lib/jsdom/living/window/Location-impl.js:30:5)
+    at LocationImpl.replace (/home/devashish/workspace/orca/workspaces/clawrium/clawrium-1099-release-suite/node_modules/jsdom/lib/jsdom/living/window/Location-impl.js:220:10)
+    at Location.replace (/home/devashish/workspace/orca/workspaces/clawrium/clawrium-1099-release-suite/node_modules/jsdom/lib/jsdom/living/generated/Location.js:94:36)
+    at /home/devashish/workspace/orca/workspaces/clawrium/clawrium-1099-release-suite/src/app/_components/preview-shell.tsx:40:38 undefined
+Error: Not implemented: navigation (except hash changes)
+    at module.exports (/home/devashish/workspace/orca/workspaces/clawrium/clawrium-1099-release-suite/node_modules/jsdom/lib/jsdom/browser/not-implemented.js:9:17)
+    at navigateFetch (/home/devashish/workspace/orca/workspaces/clawrium/clawrium-1099-release-suite/node_modules/jsdom/lib/jsdom/living/window/navigation.js:77:3)
+    at exports.navigate (/home/devashish/workspace/orca/workspaces/clawrium/clawrium-1099-release-suite/node_modules/jsdom/lib/jsdom/living/window/navigation.js:55:3)
+    at LocationImpl._locationObjectNavigate (/home/devashish/workspace/orca/workspaces/clawrium/clawrium-1099-release-suite/node_modules/jsdom/lib/jsdom/living/window/Location-impl.js:30:5)
+    at LocationImpl.replace (/home/devashish/workspace/orca/workspaces/clawrium/clawrium-1099-release-suite/node_modules/jsdom/lib/jsdom/living/window/Location-impl.js:220:10)
+    at Location.replace (/home/devashish/workspace/orca/workspaces/clawrium/clawrium-1099-release-suite/node_modules/jsdom/lib/jsdom/living/generated/Location.js:94:36)
+    at /home/devashish/workspace/orca/workspaces/clawrium/clawrium-1099-release-suite/src/app/_components/preview-shell.tsx:39:65 undefined
+Error: Not implemented: navigation (except hash changes)
+    at module.exports (/home/devashish/workspace/orca/workspaces/clawrium/clawrium-1099-release-suite/node_modules/jsdom/lib/jsdom/browser/not-implemented.js:9:17)
+    at navigateFetch (/home/devashish/workspace/orca/workspaces/clawrium/clawrium-1099-release-suite/node_modules/jsdom/lib/jsdom/living/window/navigation.js:77:3)
+    at exports.navigate (/home/devashish/workspace/orca/workspaces/clawrium/clawrium-1099-release-suite/node_modules/jsdom/lib/jsdom/living/window/navigation.js:55:3)
+    at LocationImpl._locationObjectNavigate (/home/devashish/workspace/orca/workspaces/clawrium/clawrium-1099-release-suite/node_modules/jsdom/lib/jsdom/living/window/Location-impl.js:30:5)
+    at LocationImpl.replace (/home/devashish/workspace/orca/workspaces/clawrium/clawrium-1099-release-suite/node_modules/jsdom/lib/jsdom/living/window/Location-impl.js:220:10)
+    at Location.replace (/home/devashish/workspace/orca/workspaces/clawrium/clawrium-1099-release-suite/node_modules/jsdom/lib/jsdom/living/generated/Location.js:94:36)
+    at /home/devashish/workspace/orca/workspaces/clawrium/clawrium-1099-release-suite/src/app/_components/preview-shell.tsx:39:65 undefined
+
+ Test Files  2 passed | 1 skipped (3)
+      Tests  11 passed | 2 skipped (13)
+   Start at  13:23:27
+   Duration  1.27s (tests 33%, environment 24%, import 22%, transform 11%, setup 9%)
+
+make gui-build
+make[1]: Entering directory '/home/devashish/workspace/orca/workspaces/clawrium/clawrium-1099-release-suite'
+npm ci
+npm warn deprecated whatwg-encoding@3.1.1: Use @exodus/bytes instead for a more spec-conformant and faster implementation
+npm warn deprecated eslint@9.39.5: This version is no longer supported. Please see https://eslint.org/version-support for other options.
+
+added 569 packages in 14s
+
+171 packages are looking for funding
+  run `npm fund` for details
+npm run build
+
+> build
+> next build
+
+▲ Next.js 16.5.3 (Turbopack)
+✓ Running next.config.ts took 16ms
+
+  Creating an optimized production build ...
+✓ Compiled successfully in 445ms
+  Running TypeScript ...
+  Finished TypeScript in 1622ms ...
+  Collecting page data using 11 workers ...
+  Generating static pages using 11 workers (0/10) ...
+  Generating static pages using 11 workers (2/10) 
+  Generating static pages using 11 workers (4/10) 
+  Generating static pages using 11 workers (7/10) 
+✓ Generating static pages using 11 workers (10/10) in 250ms
+  Finalizing page optimization ...
+
+Route (app)
+┌ ○ /
+├ ○ /_not-found
+├ ○ /agents
+├ ○ /catalogue
+├ ○ /hosts
+├ ○ /integrations
+├ ○ /providers
+├ ○ /settings
+└ ○ /sign-in
+
+
+○  (Static)  prerendered as static content
+
+rm -rf backend/kernel/apps/gui/web/*
+cp -a out/. backend/kernel/apps/gui/web/
+make[1]: Leaving directory '/home/devashish/workspace/orca/workspaces/clawrium/clawrium-1099-release-suite'
+go vet ./...
+go test ./...
+ok  	github.com/ric03uec/clawrium/backend/client/apps/clawctl	0.694s
+?   	github.com/ric03uec/clawrium/backend/client/cmd/clawctl	[no test files]
+ok  	github.com/ric03uec/clawrium/backend/client/system/config	(cached)
+ok  	github.com/ric03uec/clawrium/backend/kernel/apps/access	(cached)
+ok  	github.com/ric03uec/clawrium/backend/kernel/apps/gui	0.020s
+ok  	github.com/ric03uec/clawrium/backend/kernel/apps/health	(cached)
+?   	github.com/ric03uec/clawrium/backend/kernel/cmd/clawrium-admin	[no test files]
+ok  	github.com/ric03uec/clawrium/backend/kernel/cmd/clawrium-server	(cached)
+ok  	github.com/ric03uec/clawrium/backend/kernel/system/crypto	(cached)
+ok  	github.com/ric03uec/clawrium/backend/system/version	(cached)
+?   	github.com/ric03uec/clawrium/node_modules/flatted/golang/pkg/flatted	[no test files]
+go build ./backend/kernel/cmd/clawrium-server
+CGO_ENABLED=0 go build ./backend/client/cmd/clawctl
+./scripts/test-docker-context.sh
+#0 building with "default" instance using docker driver
+
+#1 [internal] load build definition from Dockerfile.context-proof
+#1 transferring dockerfile: 284B done
+#1 DONE 0.0s
+
+#2 [internal] load metadata for docker.io/library/busybox:1.36
+#2 DONE 1.2s
+
+#3 [internal] load .dockerignore
+#3 transferring context: 566B done
+#3 DONE 0.0s
+
+#4 [1/4] FROM docker.io/library/busybox:1.36@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662
+#4 resolve docker.io/library/busybox:1.36@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662 0.0s done
+#4 DONE 0.0s
+
+#5 [2/4] WORKDIR /src
+#5 CACHED
+
+#6 [internal] load build context
+#6 transferring context: 1.16kB done
+#6 DONE 0.0s
+
+#7 [3/4] COPY . .
+#7 DONE 0.0s
+
+#8 [4/4] RUN test ! -e out/.clawrium-1098-stale-context-marker && test ! -e backend/kernel/apps/gui/web/.clawrium-1098-stale-context-marker && test -f package.json && test -f src/app/sign-in/page.tsx
+#8 DONE 0.1s
+
+#9 exporting to image
+#9 exporting layers 0.1s done
+#9 exporting manifest sha256:165cf223ea7d812ade458443b12e77434e36a860e7cedddba40e9fccab2b49c3 done
+#9 exporting config sha256:11ff268cfbce2e03baab6195c7af27d2676c38896e299e6ca4863ad35ecba6c6 done
+#9 exporting attestation manifest sha256:3bfe17649102a06829f0e913ebb2631a1e1973998338c1b5563f95bfd1a467eb done
+#9 exporting manifest list sha256:c4a1ef4e350ff794589f6cc91ef94a715cba3fad4a6c7f29ea4514216a1650d3 done
+#9 naming to docker.io/library/clawrium1098-context-proof-45e1088973f43fd4:latest done
+#9 unpacking to docker.io/library/clawrium1098-context-proof-45e1088973f43fd4:latest 0.0s done
+#9 DONE 0.1s
+Docker context proof: stale generated markers excluded; frontend source remains available for its in-image build
+./scripts/test-verify-gui-integration.sh
+failed to inventory Compose project clawrium1098gui-fixture-inventory
+/home/devashish/workspace/orca/workspaces/clawrium/clawrium-1099-release-suite/scripts/verify-gui-integration.sh: line 85: /tmp/clawrium1098-verifier-fixture.lYo77C/collision.log: cannot overwrite existing file
+refusing existing log evidence artifact
+/home/devashish/workspace/orca/workspaces/clawrium/clawrium-1099-release-suite/scripts/verify-gui-integration.sh: line 87: /tmp/clawrium1098-verifier-fixture.lYo77C/exit-only.exit: cannot overwrite existing file
+refusing existing exit evidence artifact
+refusing existing ownership marker for clawrium1098gui-fixture-marker
+verify-gui-integration ownership fixtures: partial up cleans; inventory and collision failures preserve prior artifacts and refuse mutation
+./scripts/test-verify-release-artifacts.sh
+failed to inventory Compose project clawrium1099release-fixture-inventory
+refusing pre-existing Compose project clawrium1099release-fixture-project
+refusing pre-existing image clawrium1099-release-fixture-image:26.12.1
+refusing existing ownership marker for clawrium1099release-fixture-marker
+release-artifact ownership fixtures: collisions and inventory failures preserve prior resources; partial startup requests owned teardown
+run_id=full-$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n'); CLAWRIUM_VERIFY_RUN_ID=$run_id CLAWRIUM_VERIFY_PORT=18097 ./scripts/verify-compose.sh
+ Image clawrium1096-full-7f6961588b53e247-server Building 
+#1 [internal] load local bake definitions
+#1 reading from stdin 763B done
+#1 DONE 0.0s
+
+#2 [internal] load build definition from Dockerfile
+#2 transferring dockerfile: 1.36kB done
+#2 DONE 0.0s
+
+#3 [internal] load metadata for docker.io/library/golang:1.26-bookworm
+#3 DONE 0.0s
+
+#4 [internal] load metadata for docker.io/library/debian:bookworm-slim
+#4 DONE 1.6s
+
+#5 [internal] load metadata for docker.io/library/node:22-bookworm-slim
+#5 DONE 1.7s
+
+#6 [internal] load .dockerignore
+#6 transferring context: 566B done
+#6 DONE 0.0s
+
+#7 [build 1/8] FROM docker.io/library/golang:1.26-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff
+#7 resolve docker.io/library/golang:1.26-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff 0.0s done
+#7 DONE 0.0s
+
+#8 [frontend 1/8] FROM docker.io/library/node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e
+#8 resolve docker.io/library/node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e 0.0s done
+#8 DONE 0.0s
+
+#9 [stage-2 1/4] FROM docker.io/library/debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
+#9 resolve docker.io/library/debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c 0.0s done
+#9 DONE 0.0s
+
+#10 [internal] load build context
+#10 transferring context: 26.17MB 0.1s done
+#10 DONE 0.1s
+
+#11 [build 2/8] WORKDIR /src
+#11 CACHED
+
+#12 [frontend 3/8] COPY package.json package-lock.json ./
+#12 CACHED
+
+#13 [frontend 4/8] RUN npm ci
+#13 CACHED
+
+#14 [frontend 2/8] WORKDIR /src
+#14 CACHED
+
+#15 [build 3/8] COPY go.mod go.sum* ./
+#15 CACHED
+
+#16 [frontend 5/8] COPY next.config.ts tsconfig.json postcss.config.mjs ./
+#16 CACHED
+
+#17 [frontend 6/8] COPY src ./src
+#17 DONE 0.1s
+
+#18 [build 4/8] RUN go mod download
+#18 ...
+
+#19 [frontend 7/8] COPY public ./public
+#19 DONE 0.0s
+
+#20 [frontend 8/8] RUN NEXT_PUBLIC_CLAWRIUM_VERSION="26.12.1" npm run build
+#20 0.223 
+#20 0.223 > build
+#20 0.223 > next build
+#20 0.223 
+#20 0.465 ▲ Next.js 16.5.3 (Turbopack)
+#20 0.529 ✓ Running next.config.ts took 64ms
+#20 0.532 Attention: Next.js now collects completely anonymous telemetry regarding usage.
+#20 0.532 This information is used to shape Next.js' roadmap and prioritize features.
+#20 0.532 You can learn more, including how to opt-out if you'd not like to participate in this anonymous program, by visiting the following URL:
+#20 0.532 https://nextjs.org/telemetry
+#20 0.533 
+#20 0.557 
+#20 0.573   Creating an optimized production build ...
+#20 3.397 ✓ Compiled successfully in 2.8s
+#20 3.400   Running TypeScript ...
+#20 6.020   Finished TypeScript in 2.6s ...
+#20 6.022   Collecting page data using 11 workers ...
+#20 6.307   Generating static pages using 11 workers (0/10) ...
+#20 6.519   Generating static pages using 11 workers (2/10) 
+#20 6.521   Generating static pages using 11 workers (4/10) 
+#20 6.521   Generating static pages using 11 workers (7/10) 
+#20 6.545 ✓ Generating static pages using 11 workers (10/10) in 238ms
+#20 6.549   Finalizing page optimization ...
+#20 12.07 
+#20 12.07 Route (app)
+#20 12.07 ┌ ○ /
+#20 12.07 ├ ○ /_not-found
+#20 12.07 ├ ○ /agents
+#20 12.07 ├ ○ /catalogue
+#20 12.07 ├ ○ /hosts
+#20 12.07 ├ ○ /integrations
+#20 12.07 ├ ○ /providers
+#20 12.07 ├ ○ /settings
+#20 12.07 └ ○ /sign-in
+#20 12.07 
+#20 12.07 
+#20 12.07 ○  (Static)  prerendered as static content
+#20 12.07 
+#20 DONE 12.9s
+
+#18 [build 4/8] RUN go mod download
+#18 DONE 70.3s
+
+#21 [build 5/8] COPY . .
+#21 DONE 0.1s
+
+#22 [build 6/8] COPY --from=frontend /src/out ./backend/kernel/apps/gui/web
+#22 DONE 0.0s
+
+#23 [build 7/8] RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.schemaVersion=1 -X github.com/ric03uec/clawrium/backend/system/version.Release=26.12.1" -o /out/clawrium-server ./backend/kernel/cmd/clawrium-server
+#23 DONE 6.6s
+
+#24 [build 8/8] RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/clawrium-admin ./backend/kernel/cmd/clawrium-admin
+#24 DONE 0.4s
+
+#25 [stage-2 2/4] RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ansible openssh-client ca-certificates curl && rm -rf /var/lib/apt/lists/*
+#25 CACHED
+
+#26 [stage-2 3/4] COPY --from=build /out/clawrium-server /usr/local/bin/clawrium-server
+#26 DONE 0.0s
+
+#27 [stage-2 4/4] COPY --from=build /out/clawrium-admin /usr/local/bin/clawrium-admin
+#27 DONE 0.0s
+
+#28 exporting to image
+#28 exporting layers
+#28 exporting layers 0.4s done
+#28 exporting manifest sha256:44b9790f85a327a5bf28b168936aa920179d5c29029f8d4f05ba11c4f03e6fe0 done
+#28 exporting config sha256:8f1fd3426610f958323a22a4ac73532c696e20fdbb8b14ecef96fba6f487ea25 done
+#28 exporting attestation manifest sha256:8418320a3a1fc2e36e0f52d7a223b5d6bf48e0b0d29e55930868429c68930b2a done
+#28 exporting manifest list sha256:cf2b5b8d1e99ce3a11a36d9a763649210ad569393afd64a26da449809a8c0f1d done
+#28 naming to docker.io/library/clawrium1096-full-7f6961588b53e247-server:latest done
+#28 unpacking to docker.io/library/clawrium1096-full-7f6961588b53e247-server:latest 0.1s done
+#28 DONE 0.5s
+
+#29 resolving provenance for metadata file
+#29 DONE 0.0s
+ Image clawrium1096-full-7f6961588b53e247-server Built 
+ Volume clawrium1096-full-7f6961588b53e247_clawrium-db Creating 
+ Volume clawrium1096-full-7f6961588b53e247_clawrium-key Creating 
+ Network clawrium1096-full-7f6961588b53e247_database Creating 
+ Network clawrium1096-full-7f6961588b53e247_edge Creating 
+ Volume clawrium1096-full-7f6961588b53e247_clawrium-db Created 
+ Volume clawrium1096-full-7f6961588b53e247_clawrium-key Created 
+ Network clawrium1096-full-7f6961588b53e247_edge Created 
+ Network clawrium1096-full-7f6961588b53e247_database Created 
+ Container clawrium1096-full-7f6961588b53e247-db-1 Creating 
+ Container clawrium1096-full-7f6961588b53e247-db-1 Created 
+ Container clawrium1096-full-7f6961588b53e247-server-1 Creating 
+ Container clawrium1096-full-7f6961588b53e247-server-1 Created 
+ Container clawrium1096-full-7f6961588b53e247-db-1 Starting 
+ Container clawrium1096-full-7f6961588b53e247-db-1 Started 
+ Container clawrium1096-full-7f6961588b53e247-db-1 Waiting 
+ Container clawrium1096-full-7f6961588b53e247-db-1 Healthy 
+ Container clawrium1096-full-7f6961588b53e247-server-1 Starting 
+ Container clawrium1096-full-7f6961588b53e247-server-1 Started 
+PASS: distinct schema-v1 image bootstrapped schema 1
+INSERT 0 1
+ Image clawrium1096-full-7f6961588b53e247-server Building 
+#1 [internal] load local bake definitions
+#1 reading from stdin 763B done
+#1 DONE 0.0s
+
+#2 [internal] load build definition from Dockerfile
+#2 transferring dockerfile: 1.36kB done
+#2 DONE 0.0s
+
+#3 [internal] load metadata for docker.io/library/golang:1.26-bookworm
+#3 DONE 0.0s
+
+#4 [internal] load metadata for docker.io/library/debian:bookworm-slim
+#4 ...
+
+#5 [internal] load metadata for docker.io/library/node:22-bookworm-slim
+#5 DONE 0.4s
+
+#4 [internal] load metadata for docker.io/library/debian:bookworm-slim
+#4 DONE 0.4s
+
+#6 [internal] load .dockerignore
+#6 transferring context: 566B done
+#6 DONE 0.0s
+
+#7 [frontend 1/8] FROM docker.io/library/node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e
+#7 resolve docker.io/library/node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e 0.0s done
+#7 DONE 0.0s
+
+#8 [stage-2 1/4] FROM docker.io/library/debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
+#8 resolve docker.io/library/debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c 0.0s done
+#8 DONE 0.0s
+
+#9 [build 1/8] FROM docker.io/library/golang:1.26-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff
+#9 resolve docker.io/library/golang:1.26-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff 0.0s done
+#9 DONE 0.0s
+
+#10 [internal] load build context
+#10 transferring context: 31.49kB done
+#10 DONE 0.0s
+
+#11 [build 2/8] WORKDIR /src
+#11 CACHED
+
+#12 [build 3/8] COPY go.mod go.sum* ./
+#12 CACHED
+
+#13 [build 4/8] RUN go mod download
+#13 CACHED
+
+#14 [frontend 2/8] WORKDIR /src
+#14 CACHED
+
+#15 [frontend 7/8] COPY public ./public
+#15 CACHED
+
+#16 [frontend 3/8] COPY package.json package-lock.json ./
+#16 CACHED
+
+#17 [frontend 6/8] COPY src ./src
+#17 CACHED
+
+#18 [frontend 5/8] COPY next.config.ts tsconfig.json postcss.config.mjs ./
+#18 CACHED
+
+#19 [frontend 4/8] RUN npm ci
+#19 CACHED
+
+#20 [frontend 8/8] RUN NEXT_PUBLIC_CLAWRIUM_VERSION="26.12.1" npm run build
+#20 CACHED
+
+#21 [build 5/8] COPY . .
+#21 DONE 0.0s
+
+#22 [build 6/8] COPY --from=frontend /src/out ./backend/kernel/apps/gui/web
+#22 DONE 0.0s
+
+#23 [build 7/8] RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.schemaVersion=3 -X github.com/ric03uec/clawrium/backend/system/version.Release=26.12.1" -o /out/clawrium-server ./backend/kernel/cmd/clawrium-server
+#23 DONE 6.3s
+
+#24 [build 8/8] RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/clawrium-admin ./backend/kernel/cmd/clawrium-admin
+#24 DONE 0.4s
+
+#25 [stage-2 2/4] RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ansible openssh-client ca-certificates curl && rm -rf /var/lib/apt/lists/*
+#25 CACHED
+
+#26 [stage-2 3/4] COPY --from=build /out/clawrium-server /usr/local/bin/clawrium-server
+#26 DONE 0.0s
+
+#27 [stage-2 4/4] COPY --from=build /out/clawrium-admin /usr/local/bin/clawrium-admin
+#27 DONE 0.0s
+
+#28 exporting to image
+#28 exporting layers
+#28 exporting layers 0.3s done
+#28 exporting manifest sha256:97f6cebbc40af9949948fa51eb260f604af292e4fa1f2c732ca0b4139491207d done
+#28 exporting config sha256:5cba0408d5cea982653525338e9de9cad4df14516860835ed0c9403ae4180f23 done
+#28 exporting attestation manifest sha256:cf9a7bd7c80be4b15ffa37d07b96bc3c63b2ce38a1465cc23feec8b1c60ae4d3 done
+#28 exporting manifest list sha256:b9a012b27e625af39c99d631dedeeb97fc8527b0fd859695a7516c14ec2a4a72 done
+#28 naming to docker.io/library/clawrium1096-full-7f6961588b53e247-server:latest done
+#28 unpacking to docker.io/library/clawrium1096-full-7f6961588b53e247-server:latest 0.1s done
+#28 DONE 0.5s
+
+#29 resolving provenance for metadata file
+#29 DONE 0.0s
+ Image clawrium1096-full-7f6961588b53e247-server Built 
+ Container clawrium1096-full-7f6961588b53e247-db-1 Running 
+ Container clawrium1096-full-7f6961588b53e247-server-1 Recreate 
+ Container clawrium1096-full-7f6961588b53e247-server-1 Recreated 
+ Container clawrium1096-full-7f6961588b53e247-db-1 Waiting 
+ Container clawrium1096-full-7f6961588b53e247-db-1 Healthy 
+ Container clawrium1096-full-7f6961588b53e247-server-1 Starting 
+ Container clawrium1096-full-7f6961588b53e247-server-1 Started 
+PASS: distinct schema-v3 image upgraded existing data from schema 1 and bootstrapped immutable admin
+ Image clawrium1096-full-7f6961588b53e247-server Building 
+#1 [internal] load local bake definitions
+#1 reading from stdin 763B done
+#1 DONE 0.0s
+
+#2 [internal] load build definition from Dockerfile
+#2 transferring dockerfile: 1.36kB done
+#2 DONE 0.0s
+
+#3 [internal] load metadata for docker.io/library/golang:1.26-bookworm
+#3 DONE 0.0s
+
+#4 [internal] load metadata for docker.io/library/node:22-bookworm-slim
+#4 ...
+
+#5 [internal] load metadata for docker.io/library/debian:bookworm-slim
+#5 DONE 0.2s
+
+#4 [internal] load metadata for docker.io/library/node:22-bookworm-slim
+#4 DONE 0.2s
+
+#6 [internal] load .dockerignore
+#6 transferring context: 566B done
+#6 DONE 0.0s
+
+#7 [build 1/8] FROM docker.io/library/golang:1.26-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff
+#7 resolve docker.io/library/golang:1.26-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff 0.0s done
+#7 DONE 0.0s
+
+#8 [frontend 1/8] FROM docker.io/library/node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e
+#8 resolve docker.io/library/node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e 0.0s done
+#8 DONE 0.0s
+
+#9 [stage-2 1/4] FROM docker.io/library/debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
+#9 resolve docker.io/library/debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c 0.0s done
+#9 DONE 0.0s
+
+#10 [internal] load build context
+#10 transferring context: 35.91kB done
+#10 DONE 0.0s
+
+#11 [build 3/8] COPY go.mod go.sum* ./
+#11 CACHED
+
+#12 [build 2/8] WORKDIR /src
+#12 CACHED
+
+#13 [frontend 2/8] WORKDIR /src
+#13 CACHED
+
+#14 [frontend 4/8] RUN npm ci
+#14 CACHED
+
+#15 [frontend 5/8] COPY next.config.ts tsconfig.json postcss.config.mjs ./
+#15 CACHED
+
+#16 [frontend 6/8] COPY src ./src
+#16 CACHED
+
+#17 [frontend 3/8] COPY package.json package-lock.json ./
+#17 CACHED
+
+#18 [frontend 7/8] COPY public ./public
+#18 CACHED
+
+#19 [build 4/8] RUN go mod download
+#19 CACHED
+
+#20 [frontend 8/8] RUN NEXT_PUBLIC_CLAWRIUM_VERSION="26.12.1" npm run build
+#20 CACHED
+
+#21 [build 5/8] COPY . .
+#21 DONE 0.0s
+
+#22 [build 6/8] COPY --from=frontend /src/out ./backend/kernel/apps/gui/web
+#22 DONE 0.0s
+
+#23 [build 7/8] RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.schemaVersion=1 -X github.com/ric03uec/clawrium/backend/system/version.Release=26.12.1" -o /out/clawrium-server ./backend/kernel/cmd/clawrium-server
+#23 DONE 6.9s
+
+#24 [build 8/8] RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/clawrium-admin ./backend/kernel/cmd/clawrium-admin
+#24 DONE 0.4s
+
+#25 [stage-2 3/4] COPY --from=build /out/clawrium-server /usr/local/bin/clawrium-server
+#25 CACHED
+
+#26 [stage-2 2/4] RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ansible openssh-client ca-certificates curl && rm -rf /var/lib/apt/lists/*
+#26 CACHED
+
+#27 [stage-2 4/4] COPY --from=build /out/clawrium-admin /usr/local/bin/clawrium-admin
+#27 CACHED
+
+#28 exporting to image
+#28 exporting layers done
+#28 exporting manifest sha256:44b9790f85a327a5bf28b168936aa920179d5c29029f8d4f05ba11c4f03e6fe0 done
+#28 exporting config sha256:8f1fd3426610f958323a22a4ac73532c696e20fdbb8b14ecef96fba6f487ea25 done
+#28 exporting attestation manifest sha256:bc5e74f42c7cb1191a9df6be57573b3e1e8dd24793e43300c5627a78b5cb93c1 0.0s done
+#28 exporting manifest list sha256:536a304c4c0a39cee3f8836c6d75323cfcf4f0589478e28fb42e1f4301ae17e4 done
+#28 naming to docker.io/library/clawrium1096-full-7f6961588b53e247-server:latest done
+#28 unpacking to docker.io/library/clawrium1096-full-7f6961588b53e247-server:latest
+#28 unpacking to docker.io/library/clawrium1096-full-7f6961588b53e247-server:latest 0.2s done
+#28 DONE 0.2s
+
+#29 resolving provenance for metadata file
+#29 DONE 0.0s
+ Image clawrium1096-full-7f6961588b53e247-server Built 
+ Container clawrium1096-full-7f6961588b53e247-db-1 Running 
+ Container clawrium1096-full-7f6961588b53e247-server-1 Recreate 
+ Container clawrium1096-full-7f6961588b53e247-server-1 Recreated 
+ Container clawrium1096-full-7f6961588b53e247-db-1 Waiting 
+ Container clawrium1096-full-7f6961588b53e247-db-1 Healthy 
+ Container clawrium1096-full-7f6961588b53e247-server-1 Starting 
+ Container clawrium1096-full-7f6961588b53e247-server-1 Started 
+PASS: schema-v1 image refused newer schema-v3 database
+ Image clawrium1096-full-7f6961588b53e247-server Building 
+#1 [internal] load local bake definitions
+#1 reading from stdin 763B done
+#1 DONE 0.0s
+
+#2 [internal] load build definition from Dockerfile
+#2 transferring dockerfile:
+#2 transferring dockerfile: 1.36kB done
+#2 DONE 0.1s
+
+#3 [internal] load metadata for docker.io/library/golang:1.26-bookworm
+#3 DONE 0.1s
+
+#4 [internal] load metadata for docker.io/library/node:22-bookworm-slim
+#4 DONE 0.5s
+
+#5 [internal] load metadata for docker.io/library/debian:bookworm-slim
+#5 DONE 0.5s
+
+#6 [internal] load .dockerignore
+#6 transferring context: 566B done
+#6 DONE 0.1s
+
+#7 [internal] load build context
+#7 DONE 0.0s
+
+#8 [build 1/8] FROM docker.io/library/golang:1.26-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff
+#8 resolve docker.io/library/golang:1.26-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff
+#8 resolve docker.io/library/golang:1.26-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff 0.4s done
+#8 DONE 0.5s
+
+#9 [stage-2 1/4] FROM docker.io/library/debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
+#9 resolve docker.io/library/debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c 0.4s done
+#9 DONE 0.4s
+
+#10 [frontend 1/8] FROM docker.io/library/node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e
+#10 resolve docker.io/library/node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e 0.4s done
+#10 DONE 0.5s
+
+#7 [internal] load build context
+#7 transferring context: 48.33kB done
+#7 DONE 0.1s
+
+#11 [build 3/8] COPY go.mod go.sum* ./
+#11 CACHED
+
+#12 [build 2/8] WORKDIR /src
+#12 CACHED
+
+#13 [frontend 2/8] WORKDIR /src
+#13 CACHED
+
+#14 [frontend 3/8] COPY package.json package-lock.json ./
+#14 CACHED
+
+#15 [frontend 6/8] COPY src ./src
+#15 CACHED
+
+#16 [frontend 5/8] COPY next.config.ts tsconfig.json postcss.config.mjs ./
+#16 CACHED
+
+#17 [frontend 4/8] RUN npm ci
+#17 CACHED
+
+#18 [frontend 7/8] COPY public ./public
+#18 CACHED
+
+#19 [build 4/8] RUN go mod download
+#19 CACHED
+
+#20 [frontend 8/8] RUN NEXT_PUBLIC_CLAWRIUM_VERSION="26.12.1" npm run build
+#20 CACHED
+
+#21 [build 5/8] COPY . .
+#21 DONE 0.4s
+
+#22 [build 6/8] COPY --from=frontend /src/out ./backend/kernel/apps/gui/web
+#22 DONE 0.2s
+
+#23 [build 7/8] RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.schemaVersion=3 -X github.com/ric03uec/clawrium/backend/system/version.Release=26.12.1" -o /out/clawrium-server ./backend/kernel/cmd/clawrium-server
+#23 DONE 6.9s
+
+#24 [build 8/8] RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/clawrium-admin ./backend/kernel/cmd/clawrium-admin
+#24 DONE 0.4s
+
+#25 [stage-2 2/4] RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ansible openssh-client ca-certificates curl && rm -rf /var/lib/apt/lists/*
+#25 CACHED
+
+#26 [stage-2 3/4] COPY --from=build /out/clawrium-server /usr/local/bin/clawrium-server
+#26 CACHED
+
+#27 [stage-2 4/4] COPY --from=build /out/clawrium-admin /usr/local/bin/clawrium-admin
+#27 CACHED
+
+#28 exporting to image
+#28 exporting layers done
+#28 exporting manifest sha256:97f6cebbc40af9949948fa51eb260f604af292e4fa1f2c732ca0b4139491207d done
+#28 exporting config sha256:5cba0408d5cea982653525338e9de9cad4df14516860835ed0c9403ae4180f23 done
+#28 exporting attestation manifest sha256:02f89b024ab799312a5629be82399321c420a83ff858d828ff70090860fa4f0d done
+#28 exporting manifest list sha256:29153e267e8752dae610228f3f38178935cc7b8a87133835d7c58f9c3894cc80 done
+#28 naming to docker.io/library/clawrium1096-full-7f6961588b53e247-server:latest done
+#28 unpacking to docker.io/library/clawrium1096-full-7f6961588b53e247-server:latest 0.1s done
+#28 DONE 0.1s
+
+#29 resolving provenance for metadata file
+#29 DONE 0.0s
+ Image clawrium1096-full-7f6961588b53e247-server Built 
+ Container clawrium1096-full-7f6961588b53e247-db-1 Running 
+ Container clawrium1096-full-7f6961588b53e247-server-1 Recreate 
+ Container clawrium1096-full-7f6961588b53e247-server-1 Recreated 
+ Container clawrium1096-full-7f6961588b53e247-db-1 Waiting 
+ Container clawrium1096-full-7f6961588b53e247-db-1 Healthy 
+ Container clawrium1096-full-7f6961588b53e247-server-1 Starting 
+ Container clawrium1096-full-7f6961588b53e247-server-1 Started 
+PASS: loopback exposure and private database network
+ Container clawrium1096-full-7f6961588b53e247-server-1 Stopping 
+ Container clawrium1096-full-7f6961588b53e247-server-1 Stopped 
+ Container clawrium1096-full-7f6961588b53e247-db-1 Stopping 
+ Container clawrium1096-full-7f6961588b53e247-db-1 Stopped 
+ Container clawrium1096-full-7f6961588b53e247-server-1 Starting 
+ Container clawrium1096-full-7f6961588b53e247-server-1 Started 
+ Container clawrium1096-full-7f6961588b53e247-db-1 Starting 
+ Container clawrium1096-full-7f6961588b53e247-db-1 Started 
+PASS: server started without database failed closed and initialized access after recovery
+PASS: auth bootstrap, one-time delivery, sign-in, revocation, expiry, throttling, immutable account, and local recovery
+ Container clawrium1096-full-7f6961588b53e247-server-1 Stopping 
+ Container clawrium1096-full-7f6961588b53e247-server-1 Stopped 
+=== RUN   TestPostgresAccountSerialization
+=== RUN   TestPostgresAccountSerialization/old_password_sign-in_cannot_survive_a_queued_password_change
+=== RUN   TestPostgresAccountSerialization/old_password_sign-in_cannot_survive_a_queued_reset
+=== RUN   TestPostgresAccountSerialization/parallel_password_updates_serialize_and_revalidate
+=== RUN   TestPostgresAccountSerialization/current_session_survives_and_other_sessions_are_revoked
+=== RUN   TestPostgresAccountSerialization/revoked_in-flight_session_cannot_mutate_after_waiting_for_account_lock
+=== RUN   TestPostgresAccountSerialization/bootstrap_delivery_is_transactional_across_interrupted_and_ambiguous_outcomes
+=== RUN   TestPostgresAccountSerialization/delivery_is_at_most_once_across_output_and_ambiguous_commit_failures
+=== RUN   TestPostgresAccountSerialization/reset_and_change_wait_for_a_claimed_delivery_before_invalidating_it
+=== RUN   TestPostgresAccountSerialization/reset_and_change_wait_for_a_claimed_delivery_before_invalidating_it/change
+=== RUN   TestPostgresAccountSerialization/reset_and_change_wait_for_a_claimed_delivery_before_invalidating_it/reset
+=== RUN   TestPostgresAccountSerialization/password_change_and_reset_remove_an_unread_bootstrap_delivery
+--- PASS: TestPostgresAccountSerialization (2.35s)
+    --- PASS: TestPostgresAccountSerialization/old_password_sign-in_cannot_survive_a_queued_password_change (0.31s)
+    --- PASS: TestPostgresAccountSerialization/old_password_sign-in_cannot_survive_a_queued_reset (0.19s)
+    --- PASS: TestPostgresAccountSerialization/parallel_password_updates_serialize_and_revalidate (0.39s)
+    --- PASS: TestPostgresAccountSerialization/current_session_survives_and_other_sessions_are_revoked (0.26s)
+    --- PASS: TestPostgresAccountSerialization/revoked_in-flight_session_cannot_mutate_after_waiting_for_account_lock (0.21s)
+    --- PASS: TestPostgresAccountSerialization/bootstrap_delivery_is_transactional_across_interrupted_and_ambiguous_outcomes (0.09s)
+    --- PASS: TestPostgresAccountSerialization/delivery_is_at_most_once_across_output_and_ambiguous_commit_failures (0.24s)
+    --- PASS: TestPostgresAccountSerialization/reset_and_change_wait_for_a_claimed_delivery_before_invalidating_it (0.40s)
+        --- PASS: TestPostgresAccountSerialization/reset_and_change_wait_for_a_claimed_delivery_before_invalidating_it/change (0.25s)
+        --- PASS: TestPostgresAccountSerialization/reset_and_change_wait_for_a_claimed_delivery_before_invalidating_it/reset (0.15s)
+    --- PASS: TestPostgresAccountSerialization/password_change_and_reset_remove_an_unread_bootstrap_delivery (0.25s)
+PASS
+ok  	github.com/ric03uec/clawrium/backend/kernel/apps/access	2.356s
+ Container clawrium1096-full-7f6961588b53e247-db-1 Waiting 
+ Container clawrium1096-full-7f6961588b53e247-db-1 Healthy 
+ Container clawrium1096-full-7f6961588b53e247-server-1 Starting 
+ Container clawrium1096-full-7f6961588b53e247-server-1 Started 
+PASS: mandatory real-Postgres access serialization integration suite
+ Container clawrium1096-full-7f6961588b53e247-server-1 Restarting 
+ Container clawrium1096-full-7f6961588b53e247-server-1 Started 
+PASS: server restart retained database data
+ Container clawrium1096-full-7f6961588b53e247-server-1 Stopping 
+ Container clawrium1096-full-7f6961588b53e247-server-1 Stopped 
+ Container clawrium1096-full-7f6961588b53e247-server-1 Removing 
+ Container clawrium1096-full-7f6961588b53e247-server-1 Removed 
+ Container clawrium1096-full-7f6961588b53e247-db-1 Stopping 
+ Container clawrium1096-full-7f6961588b53e247-db-1 Stopped 
+ Container clawrium1096-full-7f6961588b53e247-db-1 Removing 
+ Container clawrium1096-full-7f6961588b53e247-db-1 Removed 
+ Network clawrium1096-full-7f6961588b53e247_database Removing 
+ Network clawrium1096-full-7f6961588b53e247_edge Removing 
+ Network clawrium1096-full-7f6961588b53e247_edge Removed 
+ Network clawrium1096-full-7f6961588b53e247_database Removed 
+ Network clawrium1096-full-7f6961588b53e247_database Creating 
+ Network clawrium1096-full-7f6961588b53e247_edge Creating 
+ Network clawrium1096-full-7f6961588b53e247_database Created 
+ Container clawrium1096-full-7f6961588b53e247-db-1 Creating 
+ Network clawrium1096-full-7f6961588b53e247_edge Created 
+ Container clawrium1096-full-7f6961588b53e247-db-1 Created 
+ Container clawrium1096-full-7f6961588b53e247-server-1 Creating 
+ Container clawrium1096-full-7f6961588b53e247-server-1 Created 
+ Container clawrium1096-full-7f6961588b53e247-db-1 Starting 
+ Container clawrium1096-full-7f6961588b53e247-db-1 Started 
+ Container clawrium1096-full-7f6961588b53e247-db-1 Waiting 
+ Container clawrium1096-full-7f6961588b53e247-db-1 Healthy 
+ Container clawrium1096-full-7f6961588b53e247-server-1 Starting 
+ Container clawrium1096-full-7f6961588b53e247-server-1 Started 
+PASS: ordinary compose down/up retained seeded database data and initialized key
+PASS: unreadable regular initialized key refused without modification
+ Container clawrium1096-full-7f6961588b53e247-db-1 Stopping 
+ Container clawrium1096-full-7f6961588b53e247-db-1 Stopped 
+ Container clawrium1096-full-7f6961588b53e247-db-1 Starting 
+ Container clawrium1096-full-7f6961588b53e247-db-1 Started 
+PASS: database outage reported unhealthy and recovered
+ Container clawrium1096-full-7f6961588b53e247-server-1 Stopping 
+ Container clawrium1096-full-7f6961588b53e247-server-1 Stopped 
+ Container clawrium1096-full-7f6961588b53e247-db-1 Waiting 
+ Container clawrium1096-full-7f6961588b53e247-db-1 Healthy 
+ Container clawrium1096-full-7f6961588b53e247-server-1 Starting 
+ Container clawrium1096-full-7f6961588b53e247-server-1 Started 
+PASS: missing initialized key refused
+ Container clawrium1096-full-7f6961588b53e247-db-1 Waiting 
+ Container clawrium1096-full-7f6961588b53e247-db-1 Healthy 
+ Container clawrium1096-full-7f6961588b53e247-server-1 Starting 
+ Container clawrium1096-full-7f6961588b53e247-server-1 Started 
+PASS: non-regular initialized key refused
+ Container clawrium1096-full-7f6961588b53e247-db-1 Waiting 
+ Container clawrium1096-full-7f6961588b53e247-db-1 Healthy 
+ Container clawrium1096-full-7f6961588b53e247-server-1 Starting 
+ Container clawrium1096-full-7f6961588b53e247-server-1 Started 
+PASS: malformed initialized key refused without replacement
+ Container clawrium1096-full-7f6961588b53e247-server-1 Stopping 
+ Container clawrium1096-full-7f6961588b53e247-server-1 Stopped 
+ Container clawrium1096-full-7f6961588b53e247-server-1 Removing 
+ Container clawrium1096-full-7f6961588b53e247-server-1 Removed 
+ Container clawrium1096-full-7f6961588b53e247-db-1 Stopping 
+ Container clawrium1096-full-7f6961588b53e247-db-1 Stopped 
+ Container clawrium1096-full-7f6961588b53e247-db-1 Removing 
+ Container clawrium1096-full-7f6961588b53e247-db-1 Removed 
+ Network clawrium1096-full-7f6961588b53e247_database Removing 
+ Network clawrium1096-full-7f6961588b53e247_edge Removing 
+ Network clawrium1096-full-7f6961588b53e247_edge Removed 
+ Network clawrium1096-full-7f6961588b53e247_database Removed 
+compose acceptance checks passed
+ Volume clawrium1096-full-7f6961588b53e247_clawrium-db Removing 
+ Volume clawrium1096-full-7f6961588b53e247_clawrium-key Removing 
+ Volume clawrium1096-full-7f6961588b53e247_clawrium-db Removed 
+ Volume clawrium1096-full-7f6961588b53e247_clawrium-key Removed 
+run_id=full-$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n'); CLAWRIUM_GUI_VERIFY_RUN_ID=$run_id CLAWRIUM_GUI_VERIFY_PORT=18096 CLAWRIUM_GUI_VERIFY_SSH_PORT=18226 CLAWRIUM_GUI_VERIFY_LOG=${TMPDIR:-/tmp}/clawrium-$run_id.log CLAWRIUM_GUI_VERIFY_EXIT=${TMPDIR:-/tmp}/clawrium-$run_id.exit ./scripts/verify-gui-integration.sh
+
+make full-test exit=0

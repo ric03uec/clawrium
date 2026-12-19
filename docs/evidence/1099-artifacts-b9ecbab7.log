@@ -1,0 +1,141 @@
+1099 release artifact acceptance (sanitized)
+source=b9ecbab7001b3ec799d7f7250602e8dd356fb5d6
+project=clawrium1099release-artifact-final-b9ecbab7 image=clawrium1099-release-artifact-final-b9ecbab7:26.12.1 port=18109
+#0 building with "default" instance using docker driver
+
+#1 [internal] load build definition from Dockerfile
+#1 transferring dockerfile: 1.36kB done
+#1 DONE 0.0s
+
+#2 [internal] load metadata for docker.io/library/golang:1.26-bookworm
+#2 DONE 0.0s
+
+#3 [internal] load metadata for docker.io/library/node:22-bookworm-slim
+#3 DONE 1.3s
+
+#4 [internal] load metadata for docker.io/library/debian:bookworm-slim
+#4 DONE 1.4s
+
+#5 [internal] load .dockerignore
+#5 transferring context: 566B done
+#5 DONE 0.0s
+
+#6 [stage-2 1/4] FROM docker.io/library/debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
+#6 resolve docker.io/library/debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c 0.0s done
+#6 DONE 0.0s
+
+#7 [frontend 1/8] FROM docker.io/library/node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e
+#7 resolve docker.io/library/node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e 0.0s done
+#7 DONE 0.0s
+
+#8 [build 1/8] FROM docker.io/library/golang:1.26-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff
+#8 resolve docker.io/library/golang:1.26-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff 0.0s done
+#8 DONE 0.0s
+
+#9 [internal] load build context
+#9 transferring context: 55.00kB done
+#9 DONE 0.0s
+
+#10 [build 2/8] WORKDIR /src
+#10 CACHED
+
+#11 [build 3/8] COPY go.mod go.sum* ./
+#11 CACHED
+
+#12 [frontend 4/8] RUN npm ci
+#12 CACHED
+
+#13 [frontend 5/8] COPY next.config.ts tsconfig.json postcss.config.mjs ./
+#13 CACHED
+
+#14 [frontend 2/8] WORKDIR /src
+#14 CACHED
+
+#15 [frontend 7/8] COPY public ./public
+#15 CACHED
+
+#16 [frontend 3/8] COPY package.json package-lock.json ./
+#16 CACHED
+
+#17 [frontend 6/8] COPY src ./src
+#17 CACHED
+
+#18 [build 4/8] RUN go mod download
+#18 CACHED
+
+#19 [frontend 8/8] RUN NEXT_PUBLIC_CLAWRIUM_VERSION="26.12.1" npm run build
+#19 CACHED
+
+#20 [build 5/8] COPY . .
+#20 DONE 0.0s
+
+#21 [build 6/8] COPY --from=frontend /src/out ./backend/kernel/apps/gui/web
+#21 DONE 0.0s
+
+#22 [build 7/8] RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.schemaVersion=3 -X github.com/ric03uec/clawrium/backend/system/version.Release=26.12.1" -o /out/clawrium-server ./backend/kernel/cmd/clawrium-server
+#22 DONE 6.7s
+
+#23 [build 8/8] RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/clawrium-admin ./backend/kernel/cmd/clawrium-admin
+#23 DONE 0.4s
+
+#24 [stage-2 2/4] RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ansible openssh-client ca-certificates curl && rm -rf /var/lib/apt/lists/*
+#24 CACHED
+
+#25 [stage-2 3/4] COPY --from=build /out/clawrium-server /usr/local/bin/clawrium-server
+#25 CACHED
+
+#26 [stage-2 4/4] COPY --from=build /out/clawrium-admin /usr/local/bin/clawrium-admin
+#26 CACHED
+
+#27 exporting to image
+#27 exporting layers done
+#27 exporting manifest sha256:8061c1ab01701b43f64c39f5aac7596848e7a954ea12ded9d1a2f22778f87c10 done
+#27 exporting config sha256:f6e2f576531c555f74d37b9034aa6cb24308ec92945ae589e122de1facc26a53 done
+#27 exporting attestation manifest sha256:da6a1a7e61beee3a33df26fc62ccd4ee30646f9965ec573ad3a542571ec338ff done
+#27 exporting manifest list sha256:7a8298aaab14d334e1d38b8518e04e2018bfa297b13d327fda3b4fec9f5e6a7d done
+#27 naming to docker.io/library/clawrium1099-release-artifact-final-b9ecbab7:26.12.1 done
+#27 unpacking to docker.io/library/clawrium1099-release-artifact-final-b9ecbab7:26.12.1 done
+#27 DONE 0.1s
+
+ [33m1 warning found (use docker --debug to expand):
+[0m - SecretsUsedInArgOrEnv: Do not use ARG or ENV instructions for sensitive data (ENV "CLAWRIUM_KEY_PATH") (line 26)
+ Volume clawrium1099release-artifact-final-b9ecbab7_clawrium-db Creating 
+ Network clawrium1099release-artifact-final-b9ecbab7_edge Creating 
+ Network clawrium1099release-artifact-final-b9ecbab7_database Creating 
+ Volume clawrium1099release-artifact-final-b9ecbab7_clawrium-key Creating 
+ Volume clawrium1099release-artifact-final-b9ecbab7_clawrium-db Created 
+ Volume clawrium1099release-artifact-final-b9ecbab7_clawrium-key Created 
+ Network clawrium1099release-artifact-final-b9ecbab7_edge Created 
+ Network clawrium1099release-artifact-final-b9ecbab7_database Created 
+ Container clawrium1099release-artifact-final-b9ecbab7-db-1 Creating 
+ Container clawrium1099release-artifact-final-b9ecbab7-db-1 Created 
+ Container clawrium1099release-artifact-final-b9ecbab7-server-1 Creating 
+ Container clawrium1099release-artifact-final-b9ecbab7-server-1 Created 
+ Container clawrium1099release-artifact-final-b9ecbab7-db-1 Starting 
+ Container clawrium1099release-artifact-final-b9ecbab7-db-1 Started 
+ Container clawrium1099release-artifact-final-b9ecbab7-db-1 Waiting 
+ Container clawrium1099release-artifact-final-b9ecbab7-db-1 Healthy 
+ Container clawrium1099release-artifact-final-b9ecbab7-server-1 Starting 
+ Container clawrium1099release-artifact-final-b9ecbab7-server-1 Started 
+ Container clawrium1099release-artifact-final-b9ecbab7-db-1 Waiting 
+ Container clawrium1099release-artifact-final-b9ecbab7-server-1 Waiting 
+ Container clawrium1099release-artifact-final-b9ecbab7-db-1 Healthy 
+ Container clawrium1099release-artifact-final-b9ecbab7-server-1 Healthy 
+PASS: image, four CGO-disabled client artifacts, checksums, health, and authenticated GUI footer report 26.12.1
+ Container clawrium1099release-artifact-final-b9ecbab7-server-1 Stopping 
+ Container clawrium1099release-artifact-final-b9ecbab7-server-1 Stopped 
+ Container clawrium1099release-artifact-final-b9ecbab7-server-1 Removing 
+ Container clawrium1099release-artifact-final-b9ecbab7-server-1 Removed 
+ Container clawrium1099release-artifact-final-b9ecbab7-db-1 Stopping 
+ Container clawrium1099release-artifact-final-b9ecbab7-db-1 Stopped 
+ Container clawrium1099release-artifact-final-b9ecbab7-db-1 Removing 
+ Container clawrium1099release-artifact-final-b9ecbab7-db-1 Removed 
+ Volume clawrium1099release-artifact-final-b9ecbab7_clawrium-key Removing 
+ Volume clawrium1099release-artifact-final-b9ecbab7_clawrium-db Removing 
+ Network clawrium1099release-artifact-final-b9ecbab7_edge Removing 
+ Network clawrium1099release-artifact-final-b9ecbab7_database Removing 
+ Volume clawrium1099release-artifact-final-b9ecbab7_clawrium-key Removed 
+ Volume clawrium1099release-artifact-final-b9ecbab7_clawrium-db Removed 
+ Network clawrium1099release-artifact-final-b9ecbab7_database Removed 
+ Network clawrium1099release-artifact-final-b9ecbab7_edge Removed 
+PASS: cleanup proof confirmed owned containers, volumes, and networks are absent
