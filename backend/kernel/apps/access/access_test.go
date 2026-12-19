@@ -1,6 +1,8 @@
 package access
 
 import (
+	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -9,6 +11,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 func TestConsumeInitialPasswordIsOneTimeAndPrivate(t *testing.T) {
@@ -50,6 +55,28 @@ func TestInitialPasswordDecryptFailureDoesNotConsumeDelivery(t *testing.T) {
 	}
 	if _, err := os.Stat(path); err != nil {
 		t.Fatalf("delivery was lost: %v", err)
+	}
+}
+
+type failingWriter struct{}
+
+func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("output unavailable") }
+
+func TestInitialPasswordOutputFailureDoesNotConsumeDelivery(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "initial-password")
+	key := []byte("01234567890123456789012345678901")
+	if err := writeInitialPassword(path, "a-long-enough-test-secret", key); err != nil {
+		t.Fatal(err)
+	}
+	if err := ConsumeInitialPassword(path, key, failingWriter{}); err == nil {
+		t.Fatal("failing output accepted")
+	}
+	var output strings.Builder
+	if err := ConsumeInitialPassword(path, key, &output); err != nil {
+		t.Fatalf("delivery was lost after output failure: %v", err)
+	}
+	if output.String() != "a-long-enough-test-secret\n" {
+		t.Fatalf("unexpected recovered output %q", output.String())
 	}
 }
 
@@ -119,4 +146,219 @@ func TestPasswordBoundsMatchBcrypt(t *testing.T) {
 	if err := validPassword(strings.Repeat("a", 73)); err == nil {
 		t.Fatal("accepted bcrypt-unsafe password")
 	}
+}
+
+// TestPostgresAccountSerialization exercises the transaction boundaries against
+// PostgreSQL itself. Set CLAWRIUM_TEST_DATABASE_URL to run it; the Compose
+// verification command supplies an isolated database for this test.
+func TestPostgresAccountSerialization(t *testing.T) {
+	dsn := os.Getenv("CLAWRIUM_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("CLAWRIUM_TEST_DATABASE_URL is not set")
+	}
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if err := pool.Ping(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	const original = "original-password-value"
+	const changed = "changed-password-value"
+	const changedAgain = "changed-again-password-value"
+
+	newService := func(t *testing.T) *Service {
+		t.Helper()
+		if _, err := pool.Exec(ctx, Migration()); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, "TRUNCATE admin_sessions, admin_account"); err != nil {
+			t.Fatal(err)
+		}
+		s := New(pool, filepath.Join(t.TempDir(), "initial-password"), []byte("01234567890123456789012345678901"))
+		if err := s.Bootstrap(ctx, original); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+
+	// lockAdmin holds the same row that the service locks. waitForBlockedSQL
+	// observes PostgreSQL's lock wait, which makes the ordering below explicit
+	// instead of relying on scheduler sleeps.
+	lockAdmin := func(t *testing.T) (pgx.Tx, *pgxpool.Conn) {
+		t.Helper()
+		conn, err := pool.Acquire(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tx, err := conn.Begin(ctx)
+		if err != nil {
+			conn.Release()
+			t.Fatal(err)
+		}
+		if _, err := tx.Exec(ctx, "SELECT 1 FROM admin_account WHERE id=true FOR UPDATE"); err != nil {
+			_ = tx.Rollback(ctx)
+			conn.Release()
+			t.Fatal(err)
+		}
+		return tx, conn
+	}
+	waitForBlockedSQL := func(t *testing.T) {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			var blocked int
+			err := pool.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity
+				WHERE datname=current_database() AND wait_event_type='Lock'
+				AND query LIKE '%admin_account%'`).Scan(&blocked)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if blocked > 0 {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatal("operation did not reach PostgreSQL account-row lock wait")
+	}
+	unlock := func(t *testing.T, tx pgx.Tx, conn *pgxpool.Conn) {
+		t.Helper()
+		if err := tx.Commit(ctx); err != nil {
+			t.Fatal(err)
+		}
+		conn.Release()
+	}
+
+	t.Run("old password sign-in cannot survive a queued password change", func(t *testing.T) {
+		s := newService(t)
+		current, err := s.Authenticate(ctx, AdminUsername, original)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tx, conn := lockAdmin(t)
+		changeResult := make(chan error, 1)
+		go func() { changeResult <- s.ChangePassword(ctx, current, original, changed) }()
+		waitForBlockedSQL(t)
+		signInResult := make(chan struct {
+			token string
+			err   error
+		}, 1)
+		go func() {
+			token, err := s.Authenticate(ctx, AdminUsername, original)
+			signInResult <- struct {
+				token string
+				err   error
+			}{token, err}
+		}()
+		waitForBlockedSQL(t)
+		unlock(t, tx, conn)
+		if err := <-changeResult; err != nil {
+			t.Fatal(err)
+		}
+		result := <-signInResult
+		if !errors.Is(result.err, ErrInvalidCredentials) || result.token != "" {
+			t.Fatalf("old password sign-in result = token %q, error %v", result.token, result.err)
+		}
+	})
+
+	t.Run("parallel password updates serialize and revalidate", func(t *testing.T) {
+		s := newService(t)
+		first, err := s.Authenticate(ctx, AdminUsername, original)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tx, conn := lockAdmin(t)
+		firstResult := make(chan error, 1)
+		go func() { firstResult <- s.ChangePassword(ctx, first, original, changed) }()
+		waitForBlockedSQL(t)
+		secondResult := make(chan error, 1)
+		go func() { secondResult <- s.ChangePassword(ctx, first, original, changedAgain) }()
+		waitForBlockedSQL(t)
+		unlock(t, tx, conn)
+		if err := <-firstResult; err != nil {
+			t.Fatal(err)
+		}
+		if err := <-secondResult; !errors.Is(err, ErrInvalidCredentials) {
+			t.Fatalf("second concurrent update error = %v, want stale current password", err)
+		}
+		if _, err := s.Authenticate(ctx, AdminUsername, changed); err != nil {
+			t.Fatalf("first password was not retained: %v", err)
+		}
+		if _, err := s.Authenticate(ctx, AdminUsername, changedAgain); !errors.Is(err, ErrInvalidCredentials) {
+			t.Fatalf("second password unexpectedly persisted: %v", err)
+		}
+	})
+
+	t.Run("current session survives and other sessions are revoked", func(t *testing.T) {
+		s := newService(t)
+		current, err := s.Authenticate(ctx, AdminUsername, original)
+		if err != nil {
+			t.Fatal(err)
+		}
+		other, err := s.Authenticate(ctx, AdminUsername, original)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.ChangePassword(ctx, current, original, changed); err != nil {
+			t.Fatal(err)
+		}
+		if ok, err := s.session(ctx, current); err != nil || !ok {
+			t.Fatalf("current session active = %t, error %v", ok, err)
+		}
+		if ok, err := s.session(ctx, other); err != nil || ok {
+			t.Fatalf("other session active = %t, error %v", ok, err)
+		}
+	})
+
+	t.Run("revoked in-flight session cannot mutate after waiting for account lock", func(t *testing.T) {
+		s := newService(t)
+		token, err := s.Authenticate(ctx, AdminUsername, original)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tx, conn := lockAdmin(t)
+		result := make(chan error, 1)
+		go func() { result <- s.ChangePassword(ctx, token, original, changed) }()
+		waitForBlockedSQL(t)
+		if err := s.revoke(ctx, token); err != nil {
+			t.Fatal(err)
+		}
+		unlock(t, tx, conn)
+		if err := <-result; !errors.Is(err, ErrInvalidSession) {
+			t.Fatalf("revoked in-flight update error = %v, want %v", err, ErrInvalidSession)
+		}
+		if _, err := s.Authenticate(ctx, AdminUsername, original); err != nil {
+			t.Fatalf("revoked in-flight update changed password: %v", err)
+		}
+	})
+
+	t.Run("password change and reset remove an unread bootstrap delivery", func(t *testing.T) {
+		s := newService(t)
+		if err := writeInitialPassword(s.InitialPasswordPath, "bootstrap-delivery-secret", s.InstallationKey); err != nil {
+			t.Fatal(err)
+		}
+		token, err := s.Authenticate(ctx, AdminUsername, original)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.ChangePassword(ctx, token, original, changed); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(s.InitialPasswordPath); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("change left pending delivery: %v", err)
+		}
+		if err := writeInitialPassword(s.InitialPasswordPath, "bootstrap-delivery-secret", s.InstallationKey); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.ResetPassword(ctx, changedAgain); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(s.InitialPasswordPath); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("reset left pending delivery: %v", err)
+		}
+	})
+
 }
