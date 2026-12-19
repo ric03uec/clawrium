@@ -18,6 +18,8 @@ gui_password='isolated-gui-password-1098'
 cli_password='isolated-cli-password-1098'
 owned=0
 lease_acquired=0
+log_owned=0
+exit_owned=0
 lease_dir="${TMPDIR:-/tmp}/${project}.lease"
 ownership_sentinel="${TMPDIR:-/tmp}/${project}.owner"
 lease_token=
@@ -67,12 +69,21 @@ cleanup() {
   fi
   if test "$lease_acquired" = 1; then rm -f "$ownership_sentinel" && rmdir "$lease_dir" || status=1; fi
   rm -rf "$tmp" || status=1
-  printf '%s\n' "$status" >"$exit_file"
+  # A colliding evidence path is never ours to modify. If log creation
+  # succeeded but exit-file creation did not, remove only our empty log.
+  if test "$exit_owned" = 1; then
+    printf '%s\n' "$status" >"$exit_file"
+  elif test "$log_owned" = 1; then
+    rm -f "$log" || status=1
+  fi
   trap - EXIT; exit "$status"
 }
 trap cleanup EXIT
 
-test ! -e "$log" && test ! -e "$exit_file" || { echo 'refusing stale evidence artifact path' >&2; exit 1; }
+if ! (set -o noclobber; : >"$log"); then echo 'refusing existing log evidence artifact' >&2; exit 1; fi
+log_owned=1
+if ! (set -o noclobber; : >"$exit_file"); then echo 'refusing existing exit evidence artifact' >&2; exit 1; fi
+exit_owned=1
 test ! -e "$lease_dir" && test ! -e "$ownership_sentinel" || { echo "refusing existing ownership marker for $project" >&2; exit 1; }
 if ! mkdir "$lease_dir"; then echo "refusing unable to acquire ownership lease for $project" >&2; exit 1; fi
 lease_acquired=1
@@ -83,7 +94,7 @@ if project_resources_exist; then echo "refusing pre-existing Compose project $pr
 # From this point every resource with this project name is covered by our
 # exclusive lease, including a partial `compose up` failure.
 owned=1
-exec >"$log" 2>&1
+exec >>"$log" 2>&1
 echo '1098 GUI integration acceptance (sanitized)'
 echo "source=$(git -C "$root" rev-parse HEAD)"
 echo "project=$project port=$port"
