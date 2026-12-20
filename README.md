@@ -50,6 +50,11 @@ machine at `http://127.0.0.1:8080` and Postgres has no host port. To use a
 different local port, set `CLAWRIUM_PORT` in the private `.env` to a free port
 number before starting; the binding remains `127.0.0.1:PORT`.
 
+Run each shell block below directly in an **interactive Bash terminal**. Each
+uses a parenthesized subshell: errors abort that block, while your terminal's
+stdin remains available for password prompts and its working directory/PATH are
+not changed. Every later block explicitly returns to the known install path.
+
 Create an empty, private install directory. The generated database and initial
 admin passwords are distinct hexadecimal values, are never printed, and the
 owner-only `.env` file is not something to commit, share, `source`, or feed to
@@ -57,9 +62,10 @@ untrusted shell code. The bootstrap dotenv is only an initial input: after an
 admin password change it is not authoritative.
 
 ```bash
-bash <<'BASH'
+(
 set -euo pipefail
 install_dir="$HOME/clawrium-26.12.2"
+server_port=8080                   # use the same chosen port in later local URLs
 mkdir -m 0700 -- "$install_dir"       # fails if this path already exists
 cd -- "$install_dir"                  # failure stops before .env is written
 curl -fLO https://raw.githubusercontent.com/ric03uec/clawrium/v26.12.2/compose.install.yaml
@@ -73,15 +79,15 @@ test "$db_password" != "$admin_password"
 {
   printf '%s\n' 'CLAWRIUM_IMAGE=ghcr.io/ric03uec/clawrium'
   printf '%s\n' 'CLAWRIUM_VERSION=26.12.2'
-  printf '%s\n' 'CLAWRIUM_PORT=8080'
+  printf 'CLAWRIUM_PORT=%s\n' "$server_port"
   printf 'CLAWRIUM_DB_PASSWORD=%s\n' "$db_password"
   printf 'CLAWRIUM_ADMIN_PASSWORD=%s\n' "$admin_password"
 } > .env
 unset db_password admin_password
 
 docker compose -f compose.install.yaml --env-file .env up -d --wait
-curl -fsS http://127.0.0.1:8080/healthz
-BASH
+curl -fsS "http://127.0.0.1:$server_port/healthz"
+)
 ```
 
 `CLAWRIUM_IMAGE` is the repository name only; `compose.install.yaml` appends
@@ -89,7 +95,8 @@ BASH
 `ghcr.io/ric03uec/clawrium:26.12.2`. Do not replace that tag with a mutable tag.
 The health response should identify version `26.12.2` and a connected database.
 
-Open `http://127.0.0.1:8080` in a browser, choose **Sign in**, enter username
+Open `http://127.0.0.1:PORT` in a browser (replace `PORT` with the
+`CLAWRIUM_PORT` chosen above), choose **Sign in**, enter username
 `admin`, and read the initial password from the private `.env` you just
 created. Change it after first sign-in. The GUI and `clawctl` use the same
 admin account but have independent sessions; signing out revokes only the
@@ -107,13 +114,17 @@ This command reads a replacement on standard input, never in an argument or
 output, and revokes all sessions:
 
 ```bash
-bash <<'BASH'
+(
 set -euo pipefail
+install_dir="$HOME/clawrium-26.12.2"
+cd -- "$install_dir"
+test -f compose.install.yaml && test -f .env
+pw=''
+trap 'unset pw' EXIT
 read -rsp 'New admin password: ' pw
 printf '\n'
 printf '%s' "$pw" | docker compose -f compose.install.yaml --env-file .env exec -T server clawrium-admin reset-password --password-stdin
-unset pw
-BASH
+)
 ```
 
 ## Install and use `clawctl`
@@ -123,8 +134,10 @@ following block supports `x86_64`/`amd64` and `aarch64`/`arm64`, verifies the
 published checksum, and installs the binary without a source build:
 
 ```bash
-bash <<'BASH'
+(
 set -euo pipefail
+install_dir="$HOME/clawrium-26.12.2"
+cd -- "$install_dir"
 case "$(uname -m)" in
   x86_64|amd64) clawctl_arch=amd64 ;;
   aarch64|arm64) clawctl_arch=arm64 ;;
@@ -136,9 +149,8 @@ curl -fLO https://github.com/ric03uec/clawrium/releases/download/v26.12.2/checks
 grep "  $clawctl_asset$" checksums.txt | sha256sum -c -
 install -d -m 0755 "$HOME/.local/bin"
 install -m 0755 "$clawctl_asset" "$HOME/.local/bin/clawctl"
-export PATH="$HOME/.local/bin:$PATH"
-clawctl version
-BASH
+"$HOME/.local/bin/clawctl" version
+)
 ```
 
 It should print `26.12.2`. For a client on the same machine, use an isolated,
@@ -146,16 +158,21 @@ owner-only client state directory rather than changing an existing default
 configuration; `CLAWRIUM_CONFIG_DIR` is the supported override.
 
 ```bash
-bash <<'BASH'
+(
 set -euo pipefail
+install_dir="$HOME/clawrium-26.12.2"
+server_port=8080                   # match CLAWRIUM_PORT in the private .env
+cd -- "$install_dir"
 install -d -m 0700 .clawctl-config
 export CLAWRIUM_CONFIG_DIR="$PWD/.clawctl-config"
-clawctl server set http://127.0.0.1:8080
-clawctl sign-in
-clawctl status
-clawctl password change
-clawctl sign-out
-BASH
+clawctl_bin="$HOME/.local/bin/clawctl"
+test -x "$clawctl_bin"
+"$clawctl_bin" server set "http://127.0.0.1:$server_port"
+"$clawctl_bin" sign-in
+"$clawctl_bin" status
+"$clawctl_bin" password change
+"$clawctl_bin" sign-out
+)
 ```
 
 `sign-in` and `password change` prompt without echo. For automation, the
@@ -181,8 +198,10 @@ For a real deployment, first fetch every overlay input from the same immutable
 tag. Do this in the install directory, then use exactly one mode below:
 
 ```bash
-bash <<'BASH'
+(
 set -euo pipefail
+install_dir="$HOME/clawrium-26.12.2"
+cd -- "$install_dir"
 curl -fLO https://raw.githubusercontent.com/ric03uec/clawrium/v26.12.2/compose.https.yaml
 curl -fLO https://raw.githubusercontent.com/ric03uec/clawrium/v26.12.2/compose.https.internal.yaml
 curl -fLO https://raw.githubusercontent.com/ric03uec/clawrium/v26.12.2/compose.https.supplied.yaml
@@ -191,7 +210,7 @@ for file in Caddyfile.managed Caddyfile.internal Caddyfile.supplied validate-and
   curl -fLo "deploy/https/$file" "https://raw.githubusercontent.com/ric03uec/clawrium/v26.12.2/deploy/https/$file"
 done
 chmod 0755 deploy/https/validate-and-run.sh
-BASH
+)
 ```
 
 - **Managed public HTTPS:** for a DNS name you control, with its A/AAAA records
@@ -200,8 +219,12 @@ BASH
   has not been verified here by issuing a public certificate.
 
   ```bash
+  (
+  set -euo pipefail
+  cd -- "$HOME/clawrium-26.12.2"
   CLAWRIUM_DOMAIN=clawrium.example.net CLAWRIUM_ACME_EMAIL=ops@example.net \
-  docker compose -f compose.install.yaml -f compose.https.yaml --env-file .env up -d --wait
+    docker compose -f compose.install.yaml -f compose.https.yaml --env-file .env up -d --wait
+  )
   ```
 
 - **Internal HTTPS:** for an IP address or internal hostname without public
@@ -210,8 +233,12 @@ BASH
   and configure `clawctl server set https://host:443 --ca-file /path/to/root.pem`.
 
   ```bash
+  (
+  set -euo pipefail
+  cd -- "$HOME/clawrium-26.12.2"
   CLAWRIUM_ADDRESS=10.0.0.5 \
-  docker compose -f compose.install.yaml -f compose.https.internal.yaml --env-file .env up -d --wait
+    docker compose -f compose.install.yaml -f compose.https.internal.yaml --env-file .env up -d --wait
+  )
   ```
 
 - **Supplied certificate:** provide an operator-managed DNS certificate and
@@ -219,10 +246,14 @@ BASH
   operator renews them.
 
   ```bash
+  (
+  set -euo pipefail
+  cd -- "$HOME/clawrium-26.12.2"
   CLAWRIUM_DOMAIN=clawrium.example.net \
-  CLAWRIUM_TLS_CERT_FILE=/secure/path/fullchain.pem \
-  CLAWRIUM_TLS_KEY_FILE=/secure/path/privkey.pem \
-  docker compose -f compose.install.yaml -f compose.https.supplied.yaml --env-file .env up -d --wait
+    CLAWRIUM_TLS_CERT_FILE=/secure/path/fullchain.pem \
+    CLAWRIUM_TLS_KEY_FILE=/secure/path/privkey.pem \
+    docker compose -f compose.install.yaml -f compose.https.supplied.yaml --env-file .env up -d --wait
+  )
   ```
 
 For every HTTPS overlay, `CLAWRIUM_HTTP_PORT` and `CLAWRIUM_HTTPS_PORT` accept
@@ -238,7 +269,11 @@ in `clawrium-caddy-data` and `clawrium-caddy-config`. A normal, scoped stop
 removes containers but retains those volumes:
 
 ```bash
+(
+set -euo pipefail
+cd -- "$HOME/clawrium-26.12.2"
 docker compose -f compose.install.yaml --env-file .env down
+)
 ```
 
 Use the same file list when stopping an HTTPS mode. Removing volumes destroys

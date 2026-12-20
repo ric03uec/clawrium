@@ -27,16 +27,28 @@ contain a rendered Compose configuration, passwords, cookies, private keys, or
 
 ## Copy-paste failure checks
 
-The documented setup/client blocks run in an explicit `bash` child with
-`set -euo pipefail`; success does not alter the caller's shell. These local,
-no-Docker checks each exited `1` and asserted no credential or client-install
-write beyond their private test fixture:
+The executable no-Docker fixture
+[`1102-readme-fail-closed-fixture.sh`](1102-readme-fail-closed-fixture.sh)
+exercises the documented `set -euo pipefail` setup/client patterns. Its
+recorded output was `existing_path_exit=1 cd_failure_exit=1
+checksum_failure_exit=1 no_unrelated_write=passed`:
 
 | Case | Command boundary exercised | Exit | Assertion |
 | --- | --- | ---: | --- |
 | Existing install path | `mkdir -m 0700 -- "$install_dir"` | 1 | No `.env` appeared in the existing path. |
 | Failed `cd` | a test-local `cd` function returned failure after exclusive `mkdir` | 1 | No `.env` appeared in the new directory. |
 | Bad release checksum | `grep ... | sha256sum -c -` under `pipefail` | 1 | No client install target appeared. |
+
+The executable bounded-PTY fixture
+[`1102-readme-pty-fixture.sh`](1102-readme-pty-fixture.sh) starts from an
+unrelated directory with no preexisting `clawctl` on `PATH`, stubs only curl,
+Docker, and random generation, and runs the README's parenthesized walkthrough
+patterns. It supplies four dummy passwords only over PTY stdin (never argv),
+asserts each group leaves the caller in the unrelated directory, asserts the
+installed client path is used, and records every Compose stub cwd. Its exit was
+`0` with `README PTY walkthrough fixture passed`; all three captured Compose
+calls used the private install directory. It is a shell/terminal behavior
+fixture, not a live-install or owner browser hand-check.
 
 ## Published-artifact local run
 
