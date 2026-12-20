@@ -1,9 +1,8 @@
 # Clawrium
 
-> **Refactor in progress — do not use this repository yet.** This notice stays
-> until the README rewrite is reviewed and merged. Clawrium is under active
-> rebuild; the instructions below describe the released scaffold, not a fleet
-> management product.
+> **Refactor in progress — do not use this repository yet.** Clawrium is under
+> active rebuild; the instructions below describe the released scaffold, not a
+> fleet management product.
 
 Clawrium is a self-hosted control plane in its first usable release. It runs a
 server whose **kernel** stores state in Postgres, serves an authenticated
@@ -31,17 +30,25 @@ product.
 Hosts, providers, agents, integrations, additional users, and roles are not
 available in this release. `clawctl hosts`, `clawctl providers`, and `clawctl
 agents` intentionally report unavailable. In the terminology used here, a
-**host** would run an **agent**; a **provider** would supply an agent or model.
-Neither is implemented. The server/kernel/control plane currently provides
-only its own access and administration boundary.
+**host** would run an **agent**; a **provider** is an external model or API
+backend. Host, provider, and agent management are all unavailable. The
+server/kernel/control plane currently provides only its own access and
+administration boundary.
 
 ## Install a local Linux server
 
 These instructions use only immutable published inputs for `v26.12.2`. They
-are for a Linux machine with Docker Engine and the Docker Compose plugin; no
-source checkout, Python, Node, or local build is needed. The default binds the
-server to loopback only, so it is reachable on this machine at
-`http://127.0.0.1:8080` and Postgres has no host port.
+are for a Linux machine with Bash, `curl`, `od`, `tr`, `printf`, `mkdir`,
+`install`, `grep`, `sha256sum`, Docker Engine, and the Docker Compose plugin.
+The optional HTTPS download block also uses `chmod`. No source checkout,
+Python, Node, or local build is needed. The ordinary local install does not
+require the HTTPS overlays; those overlays require Compose plugin v2.24.4 or
+newer because they use Compose `!reset`.
+
+The default binds the server to loopback only, so it is reachable on this
+machine at `http://127.0.0.1:8080` and Postgres has no host port. To use a
+different local port, set `CLAWRIUM_PORT` in the private `.env` to a free port
+number before starting; the binding remains `127.0.0.1:PORT`.
 
 Create an empty, private install directory. The generated database and initial
 admin passwords are distinct hexadecimal values, are never printed, and the
@@ -50,10 +57,11 @@ untrusted shell code. The bootstrap dotenv is only an initial input: after an
 admin password change it is not authoritative.
 
 ```bash
+bash <<'BASH'
+set -euo pipefail
 install_dir="$HOME/clawrium-26.12.2"
-test ! -e "$install_dir"
-mkdir -m 0700 "$install_dir"
-cd "$install_dir"
+mkdir -m 0700 -- "$install_dir"       # fails if this path already exists
+cd -- "$install_dir"                  # failure stops before .env is written
 curl -fLO https://raw.githubusercontent.com/ric03uec/clawrium/v26.12.2/compose.install.yaml
 
 umask 077
@@ -65,6 +73,7 @@ test "$db_password" != "$admin_password"
 {
   printf '%s\n' 'CLAWRIUM_IMAGE=ghcr.io/ric03uec/clawrium'
   printf '%s\n' 'CLAWRIUM_VERSION=26.12.2'
+  printf '%s\n' 'CLAWRIUM_PORT=8080'
   printf 'CLAWRIUM_DB_PASSWORD=%s\n' "$db_password"
   printf 'CLAWRIUM_ADMIN_PASSWORD=%s\n' "$admin_password"
 } > .env
@@ -72,6 +81,7 @@ unset db_password admin_password
 
 docker compose -f compose.install.yaml --env-file .env up -d --wait
 curl -fsS http://127.0.0.1:8080/healthz
+BASH
 ```
 
 `CLAWRIUM_IMAGE` is the repository name only; `compose.install.yaml` appends
@@ -82,16 +92,28 @@ The health response should identify version `26.12.2` and a connected database.
 Open `http://127.0.0.1:8080` in a browser, choose **Sign in**, enter username
 `admin`, and read the initial password from the private `.env` you just
 created. Change it after first sign-in. The GUI and `clawctl` use the same
-account and sessions; signing out revokes the current session.
+admin account but have independent sessions; signing out revokes only the
+current session.
+
+Sessions expire after 12 hours. Five failed sign-in attempts from one address
+cause a one-minute block. Passwords must be 12 through 72 bytes. A password
+change immediately makes the old password unusable, keeps the caller's session,
+and revokes every other session. A machine-local reset revokes all sessions.
+Changing or resetting the password does not update `.env`: its bootstrap admin
+value is then stale and must not be used as an authority.
 
 If the password is lost, recover it only from the machine that runs Compose.
 This command reads a replacement on standard input, never in an argument or
 output, and revokes all sessions:
 
 ```bash
+bash <<'BASH'
+set -euo pipefail
 read -rsp 'New admin password: ' pw
+printf '\n'
 printf '%s' "$pw" | docker compose -f compose.install.yaml --env-file .env exec -T server clawrium-admin reset-password --password-stdin
 unset pw
+BASH
 ```
 
 ## Install and use `clawctl`
@@ -101,6 +123,8 @@ following block supports `x86_64`/`amd64` and `aarch64`/`arm64`, verifies the
 published checksum, and installs the binary without a source build:
 
 ```bash
+bash <<'BASH'
+set -euo pipefail
 case "$(uname -m)" in
   x86_64|amd64) clawctl_arch=amd64 ;;
   aarch64|arm64) clawctl_arch=arm64 ;;
@@ -114,6 +138,7 @@ install -d -m 0755 "$HOME/.local/bin"
 install -m 0755 "$clawctl_asset" "$HOME/.local/bin/clawctl"
 export PATH="$HOME/.local/bin:$PATH"
 clawctl version
+BASH
 ```
 
 It should print `26.12.2`. For a client on the same machine, use an isolated,
@@ -121,6 +146,8 @@ owner-only client state directory rather than changing an existing default
 configuration; `CLAWRIUM_CONFIG_DIR` is the supported override.
 
 ```bash
+bash <<'BASH'
+set -euo pipefail
 install -d -m 0700 .clawctl-config
 export CLAWRIUM_CONFIG_DIR="$PWD/.clawctl-config"
 clawctl server set http://127.0.0.1:8080
@@ -128,14 +155,17 @@ clawctl sign-in
 clawctl status
 clawctl password change
 clawctl sign-out
+BASH
 ```
 
 `sign-in` and `password change` prompt without echo. For automation, the
-documented `--password-stdin` forms read secrets from standard input; never put
-passwords in command-line arguments. `clawctl` stores only the selected server
-and opaque session cookie in its owner-only local configuration. Client and
-server must share a `YY.MM` release prefix; this README uses matching `26.12.2`
-artifacts.
+documented forms are `clawctl sign-in --password-stdin` (one password line) and
+`clawctl password change --password-stdin` (current password, then new
+password, on two lines). Never put passwords in command-line arguments.
+`clawctl` stores the selected server, opaque session cookie, and, only for a
+deliberately private-CA server, the optional CA-file path in owner-only local
+configuration. Client and server must share a `YY.MM` release prefix; this
+README uses matching `26.12.2` artifacts.
 
 The browser GUI is the same URL, `http://127.0.0.1:8080`. It has no separate
 Node service or GUI container.
@@ -151,6 +181,8 @@ For a real deployment, first fetch every overlay input from the same immutable
 tag. Do this in the install directory, then use exactly one mode below:
 
 ```bash
+bash <<'BASH'
+set -euo pipefail
 curl -fLO https://raw.githubusercontent.com/ric03uec/clawrium/v26.12.2/compose.https.yaml
 curl -fLO https://raw.githubusercontent.com/ric03uec/clawrium/v26.12.2/compose.https.internal.yaml
 curl -fLO https://raw.githubusercontent.com/ric03uec/clawrium/v26.12.2/compose.https.supplied.yaml
@@ -159,6 +191,7 @@ for file in Caddyfile.managed Caddyfile.internal Caddyfile.supplied validate-and
   curl -fLo "deploy/https/$file" "https://raw.githubusercontent.com/ric03uec/clawrium/v26.12.2/deploy/https/$file"
 done
 chmod 0755 deploy/https/validate-and-run.sh
+BASH
 ```
 
 - **Managed public HTTPS:** for a DNS name you control, with its A/AAAA records
