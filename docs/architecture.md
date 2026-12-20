@@ -1,12 +1,34 @@
 # Kernel scaffold architecture
 
-Issue #1095 introduces the smallest server-side boundary for the rebuilt product:
+Clawrium is an actively rebuilt, self-hosted control-plane scaffold. The
+current boundary deliberately implements server access and administration, not
+host, provider, or agent operations.
 
-- `backend/kernel/cmd/clawrium-server` is the Go kernel process and the future owner of all persisted state and host actions.
-- Like the reference platform's `backend/api`, the kernel separates HTTP boundaries under `apps/` from reusable infrastructure under `system/`: this issue establishes `apps/health` and `system/crypto`. Future server features add sibling apps rather than accumulating route logic in the executable.
-- `compose.yaml` owns two services: the loopback-published kernel and an internal-only Postgres 17 image with pgvector. Postgres is attached only to the private `database` network; the server alone also joins the `edge` network for its loopback-published health endpoint.
-- `clawrium-db` and `clawrium-key` are named volumes. Normal `docker compose down` retains them; only `down -v` removes them.
-- Schema migration is versioned in the `schema_migrations` table and is applied transactionally by the kernel at startup. The image embeds the schema compatibility version at build time; it upgrades older schemas and refuses to run against a newer database schema.
-- The encryption-key volume has a durable initialization marker. An empty volume creates a 32-byte Go `crypto/rand` key once; a later missing or unreadable key is fatal rather than silently replaced.
+- `backend/kernel/cmd/clawrium-server` starts the Go kernel. The kernel's
+  `apps/` package owns HTTP boundaries: `apps/health` reports service state,
+  `apps/access` owns the sole-admin account and session boundary, and
+  `apps/gui` serves the built browser export. Reusable primitives live in
+  `system/`, including encryption-key lifecycle and versioning.
+- `backend/kernel/cmd/clawrium-admin` is a machine-local administrative
+  command used for initial-password delivery and password recovery; it is not
+  a network recovery API.
+- `backend/client/cmd/clawctl` and `backend/client/apps/clawctl` provide the
+  released HTTP client. It selects a server, signs in as `admin`, reports
+  status, changes the password, and signs out. Host/provider/agent commands
+  intentionally report unavailable.
+- The Compose installation runs the kernel and Postgres. Postgres is on the
+  private `database` network with no host port; the kernel joins the `edge`
+  network and, in the default install, binds its HTTP port to loopback. The
+  browser GUI is static content embedded in the kernel image, not a separate
+  Node service.
+- `clawrium-db` retains Postgres state and `clawrium-key` retains the kernel
+  encryption key. Normal `docker compose down` retains them. The key volume has
+  a durable initialization marker: a missing, unreadable, or malformed
+  initialized key is fatal rather than silently replaced.
+- Schema migration is versioned in `schema_migrations` and applied
+  transactionally at kernel startup. A server upgrades older schemas and
+  refuses a newer database schema.
 
-There are deliberately no users, API clients, host operations, playbook execution, command-line client, or browser UI in this issue. The image packages Ansible only so later kernel work can depend on a known runtime; `/healthz` reports the discovered executables.
+Future work may add operation-specific apps and control-plane behavior, but it
+does not exist in this release. The image includes Ansible as a prepared
+runtime dependency; this scaffold does not execute playbooks.

@@ -1,8 +1,9 @@
 # Release and installation
 
-This document is the release runbook for the candidate v26.12.2. It is not
-published yet; v26.12.1 remains immutable historical release evidence. A release is made from a
-reviewed commit on `main`; do not publish from a pull request or a local tree.
+This document records the v26.12.2 release and its installation inputs.
+v26.12.1 remains immutable historical release evidence. Future releases are
+made from a reviewed commit on `main`; do not publish from a pull request or a
+local tree.
 
 ## Clean-machine installation (Linux server)
 
@@ -38,14 +39,14 @@ signing in (or later use the documented administrative recovery path); it is a
 credential, not an example value to share.
 
 The server is loopback-only and Postgres has no host port. The Compose file has
-no `build` entry: the candidate will pull `ghcr.io/ric03uec/clawrium:26.12.2`. Upgrade only by
+no `build` entry: it pulls `ghcr.io/ric03uec/clawrium:26.12.2`. Upgrade only by
 changing the image tag deliberately, then running
 `docker compose -f compose.install.yaml --env-file .env up -d`.
 
 ## Client installation
 
 Download exactly one matching `clawctl-<os>-<arch>` asset and `checksums.txt`
-from the candidate `v26.12.2` GitHub release once published. Select `linux-amd64`, `linux-arm64`,
+from the published `v26.12.2` GitHub release. Select `linux-amd64`, `linux-arm64`,
 `darwin-amd64`, or `darwin-arm64` to match `uname -s` and `uname -m`; no source
 checkout or local build is required. Install to a directory you can write (use
 `$HOME/.local/bin` below, and add it to `PATH` if necessary):
@@ -87,7 +88,7 @@ read permission and cannot publish packages or releases.
 
 ## HTTPS source-free inputs
 
-For the managed HTTPS candidate, download every overlay input from the same
+For managed HTTPS, download every overlay input from the same
 immutable tag before Compose starts; never mix a tagged Compose file with a
 branch Caddyfile or validator. The managed mode accepts one bare DNS name
 (letters, digits, dots, and interior hyphens; no scheme, port, path, wildcard,
