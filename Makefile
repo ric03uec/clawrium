@@ -66,12 +66,13 @@ test-ui:
 	./scripts/run-test-tier.sh ui npm run build
 	./scripts/run-test-tier.sh ui ./scripts/test-docker-context.sh
 	./scripts/run-test-tier.sh ui ./scripts/test-verify-gui-integration.sh
-	./scripts/run-test-tier.sh ui env CLAWRIUM_GUI_VERIFY_RUN_ID=ui-$$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n') CLAWRIUM_GUI_VERIFY_PORT=18096 CLAWRIUM_GUI_VERIFY_SSH_PORT=18226 CLAWRIUM_GUI_VERIFY_LOG=$${TMPDIR:-/tmp}/clawrium-ui-$$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n').log CLAWRIUM_GUI_VERIFY_EXIT=$${TMPDIR:-/tmp}/clawrium-ui-$$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n').exit ./scripts/verify-gui-integration.sh
+	./scripts/run-test-tier.sh ui ./scripts/test-browser-export.sh
 
 # Checks that protect tag publication but are not a pull-request product tier.
 test-release:
 	./scripts/run-test-tier.sh release ./scripts/test-verify-release-artifacts.sh
 	./scripts/run-test-tier.sh release ./scripts/test-release-workflow.sh
+	./scripts/run-test-tier.sh release env CLAWRIUM_GUI_VERIFY_RUN_ID=release-$$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n') CLAWRIUM_GUI_VERIFY_PORT=18096 CLAWRIUM_GUI_VERIFY_SSH_PORT=18226 CLAWRIUM_GUI_VERIFY_LOG=$${TMPDIR:-/tmp}/clawrium-release-$$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n').log CLAWRIUM_GUI_VERIFY_EXIT=$${TMPDIR:-/tmp}/clawrium-release-$$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n').exit ./scripts/verify-gui-integration.sh
 
 full-test: test-unit test-api test-cli test-ui test-release
 
