@@ -10,6 +10,7 @@
     "verify:bundle": "node scripts/verify-design-system.mjs",
     "verify:tracking": "node scripts/verify-tracking.mjs",
     "test:dom": "vitest run",
+    "test:browser": "playwright test",
     "test": "npm run verify:bundle && npm run verify:tracking && npm run typecheck && npm run test:dom"
   },
   "dependencies": {
@@ -25,6 +26,7 @@
     "tailwind-merge": "^3.3.1"
   },
   "devDependencies": {
+    "@playwright/test": "^1.58.0",
     "@tailwindcss/postcss": "^4",
     "@testing-library/jest-dom": "^6.9.1",
     "@testing-library/react": "^16.3.3",

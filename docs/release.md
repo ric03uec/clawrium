@@ -70,14 +70,17 @@ and checksums but does not claim macOS runtime execution on Linux runners.
 
 ## Maintainer release procedure
 
-1. Merge a reviewed PR after its required `full-suite` check is green. Confirm
+1. Merge a reviewed PR after the four required `test-*` checks are green. Confirm
    the merged `main` SHA is the reviewed source; never retag a changed source.
 2. On the exact reviewed `main` commit, create and push the new annotated tag
    `v26.12.2`. Never move or overwrite a tag or release.
 3. Before publication, the tag-only workflow validates the exact tag/ref/version,
    main ancestry, and that neither the GitHub release nor immutable image tag
    already exists. It then runs `make full-test` and the release-artifact gate.
-   Only then does it publish `ghcr.io/ric03uec/clawrium:26.12.2` for
+   The one complete local/release command is `make full-test`; it runs the four
+   independently runnable tiers (`make test-unit`, `make test-api`, `make test-cli`,
+   and `make test-ui`) plus the release-only checks. Only then does it publish
+   `ghcr.io/ric03uec/clawrium:26.12.2` for
    `linux/amd64,linux/arm64` and the four `clawctl-*` assets plus `checksums.txt`.
 4. Independently perform the clean-machine commands above and record the health
    version, client `version`, GUI footer version, image digest, asset checksum

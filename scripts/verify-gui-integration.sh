@@ -138,6 +138,11 @@ test "$(curl -s -o /dev/null -w '%{http_code}' "$base/api/no-such-route")" = 401
 test "$(docker inspect -f '{{.Path}} {{join .Args " "}}' "${project}-server-1")" = '/usr/local/bin/clawrium-server '
 echo 'PASS: Go-served sign-in/export assets, auth boundary, JSON API boundary, no Node service'
 
+# This is a painted browser check against the same isolated server, rather
+# than a DOM-only approximation of the operator surface.
+CLAWRIUM_LIVE_BASE_URL="$base" npm run test:browser
+echo 'PASS: Playwright Chromium rendered sign-in and protected-route redirect'
+
 cookie="$tmp/cookie"
 curl -fsS -c "$cookie" -H 'Content-Type: application/json' --data "{\"username\":\"admin\",\"password\":\"$admin_password\"}" "$base/api/auth/sign-in" >/dev/null
 for path in /hosts /agents /providers /integrations /settings /catalogue; do curl -fsS -b "$cookie" "$base$path" | grep -q 'Clawrium'; done

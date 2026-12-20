@@ -9,10 +9,12 @@ permissions:
   contents: read
 
 jobs:
-  full-suite:
-    name: full-suite
+  test:
+    name: test-${{ matrix.tier }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    env:
+      NPM_CI: ${{ matrix.tier == 'ui' && ':' || 'npm ci' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -23,5 +25,14 @@ jobs:
         with:
           go-version: '1.26.0'
           check-latest: true
-      - name: Run the release gate
-        run: make full-test
+      - name: Install UI dependencies and Chromium for the browser tier
+        if: matrix.tier == 'ui'
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+      - name: Run ${{ matrix.tier }} tier (180 second budget per step)
+        run: make test-${{ matrix.tier }}
+    strategy:
+      fail-fast: false
+      matrix:
+        tier: [unit, api, cli, ui]
