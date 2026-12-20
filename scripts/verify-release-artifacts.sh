@@ -74,7 +74,7 @@ cleanup() {
   if test "$owned" = 1; then
     if ! test -f "$ownership_sentinel" || ! grep -qx "lease=$lease_token" "$ownership_sentinel"; then
       echo "refusing teardown without ownership sentinel for $project" >&2; status=1
-    elif ! docker compose -p "$project" -f "$tmp/compose.yaml" down -v --remove-orphans; then
+    elif ! docker compose -p "$project" -f "$tmp/compose.yaml" --env-file "$tmp/.env" down -v --remove-orphans; then
       status=1
     elif ! assert_no_project_resources; then
       status=1
@@ -122,7 +122,7 @@ test "$("$tmp/bin/clawctl-linux-amd64" version)" = "$version"
 (cd "$tmp/bin" && sha256sum -c checksums.txt >/dev/null)
 docker build --label "org.clawrium.release-verifier=$lease_token" --build-arg "CLAWRIUM_VERSION=$version" -t "$image_ref" .
 image_is_ours || { echo 'built image lacks verifier ownership label' >&2; exit 1; }
-cp compose.install.yaml "$tmp/compose.yaml"
+cp "$root/build/docker-compose.install.yml" "$tmp/compose.yaml"
 cat >"$tmp/.env" <<EOF
 CLAWRIUM_IMAGE=$image
 CLAWRIUM_VERSION=$version

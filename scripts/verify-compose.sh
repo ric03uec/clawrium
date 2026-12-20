@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+root=$(cd "$(dirname "$0")/.." && pwd)
+compose_file="$root/build/docker-compose.yml"
 run_id=${CLAWRIUM_VERIFY_RUN_ID:-$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')}
 case "$run_id" in
   *[!a-zA-Z0-9-]*|'') echo 'CLAWRIUM_VERIFY_RUN_ID must be alphanumeric or hyphenated' >&2; exit 2 ;;
@@ -70,7 +72,7 @@ cleanup() {
       echo "failed to remove integration container ${integration_container}" >&2
       cleanup_status=1
     fi
-    if ! docker compose -p "$project" down -v --remove-orphans; then
+    if ! docker compose -p "$project" -f "$compose_file" --env-file /dev/null down -v --remove-orphans; then
       cleanup_status=1
     fi
   elif (( lease_acquired )); then
@@ -165,7 +167,7 @@ verify_port=${CLAWRIUM_VERIFY_PORT:-18098}
 case "$verify_port" in *[!0-9]*|'') echo 'CLAWRIUM_VERIFY_PORT must be numeric' >&2; exit 2;; esac
 export CLAWRIUM_PORT="$verify_port"
 base_url="http://127.0.0.1:${verify_port}"
-compose=(docker compose -p "$project")
+compose=(docker compose -p "$project" -f "$compose_file" --env-file /dev/null)
 expected_version="26.12.2"
 expected_ansible="ansible [core 2.14.18]"
 expected_ansible_playbook="ansible-playbook [core 2.14.18]"
@@ -316,7 +318,7 @@ test "$before" = "$after"
 echo 'PASS: server restart retained database data'
 key_before_down=$(docker run --rm -v "${project}_clawrium-key:/key" --entrypoint /bin/sh "${project}-server" -c 'sha256sum /key/encryption.key')
 "${compose[@]}" down
-test -z "$(docker compose -p "$project" ps -q)"
+test -z "$(docker compose -p "$project" -f "$compose_file" --env-file /dev/null ps -q)"
 KERNEL_SCHEMA_VERSION=3 "${compose[@]}" up -d
 wait_for_healthy
 test "$(docker exec "${project}-db-1" psql -U clawrium -d clawrium -Atc "SELECT value || ':' || kind FROM kernel_metadata WHERE key='upgrade_probe'")" = 'preserve-me:system'
@@ -360,5 +362,5 @@ test -z "$("${compose[@]}" ps --status running -q server)"
 test "$(docker run --rm -v "${project}_clawrium-key:/key" --entrypoint /bin/sh "${project}-server" -c 'wc -c < /key/encryption.key')" = 31
 echo 'PASS: malformed initialized key refused without replacement'
 "${compose[@]}" down
-test -z "$(docker compose -p "$project" ps -q)"
+test -z "$(docker compose -p "$project" -f "$compose_file" --env-file /dev/null ps -q)"
 echo "compose acceptance checks passed"

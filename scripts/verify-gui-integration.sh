@@ -61,7 +61,7 @@ cleanup() {
     if ! test -f "$ownership_sentinel" || ! grep -qx "lease=$lease_token" "$ownership_sentinel"; then
       echo "refusing teardown without ownership sentinel for $project" >&2
       status=1
-    elif ! docker compose -p "$project" -f "$root/compose.yaml" down -v --remove-orphans; then
+    elif ! docker compose -p "$project" -f "$root/build/docker-compose.yml" --env-file /dev/null down -v --remove-orphans; then
       status=1
     elif ! assert_no_project_resources; then
       status=1
@@ -102,7 +102,7 @@ echo "source=$(git -C "$root" rev-parse HEAD)"
 echo "project=$project port=$port"
 
 cd "$root"
-CLAWRIUM_PORT="$port" CLAWRIUM_VERSION="$version" CLAWRIUM_ADMIN_PASSWORD="$admin_password" docker compose -p "$project" up -d --build --wait
+CLAWRIUM_PORT="$port" CLAWRIUM_VERSION="$version" CLAWRIUM_ADMIN_PASSWORD="$admin_password" docker compose -p "$project" -f "$root/build/docker-compose.yml" --env-file /dev/null up -d --build --wait
 # This is deliberately a real Postgres loop rather than the normal skipped
 # unit-test path.  The database has no host-published port; Docker's private
 # address is used only by this local, disposable test process.
@@ -112,12 +112,12 @@ echo 'PASS: TestPostgresAccountSerialization against isolated Postgres, count=10
 # The serialization test deliberately truncates its fixture tables.  Recreate
 # this same owned project without rebuilding so the subsequent GUI account has
 # a pristine, known bootstrap state.
-docker compose -p "$project" down -v --remove-orphans
+docker compose -p "$project" -f "$root/build/docker-compose.yml" --env-file /dev/null down -v --remove-orphans
 assert_no_project_resources
 ssh-keygen -q -t ed25519 -N '' -f "$tmp/ssh_key"
 export CLAWRIUM_TEST_SSH_AUTHORIZED_KEY
 CLAWRIUM_TEST_SSH_AUTHORIZED_KEY=$(cat "$tmp/ssh_key.pub")
-CLAWRIUM_PORT="$port" CLAWRIUM_VERSION="$version" CLAWRIUM_TEST_SSH_PORT="$ssh_port" CLAWRIUM_ADMIN_PASSWORD="$admin_password" docker compose -p "$project" -f compose.yaml -f compose.test.yaml up -d --wait
+CLAWRIUM_PORT="$port" CLAWRIUM_VERSION="$version" CLAWRIUM_TEST_SSH_PORT="$ssh_port" CLAWRIUM_ADMIN_PASSWORD="$admin_password" docker compose -p "$project" -f "$root/build/docker-compose.yml" -f "$root/build/docker-compose.test.yml" --env-file /dev/null up -d --wait
 for _ in $(seq 1 30); do curl -fsS "$base/healthz" >/dev/null && break; sleep 1; done
 
 # One Go process serves public export assets; protected documents are never leaked.
@@ -168,7 +168,7 @@ if ssh -o BatchMode=yes -o PreferredAuthentications=password -o PubkeyAuthentica
 echo 'PASS: disposable loopback SSH target accepted the ephemeral key and rejected a second key and password authentication'
 
 before_restart=$(curl -fsS "$base/healthz" | jq -r .version)
-docker compose -p "$project" restart server >/dev/null
+docker compose -p "$project" -f "$root/build/docker-compose.yml" --env-file /dev/null restart server >/dev/null
 for _ in $(seq 1 20); do
   if curl -fsS "$base/healthz" | jq -e '.database == "connected"' >/dev/null 2>&1; then break; fi
   sleep 1

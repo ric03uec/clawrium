@@ -35,6 +35,76 @@ backend. Host, provider, and agent management are all unavailable. The
 server/kernel/control plane currently provides only its own access and
 administration boundary.
 
+## Run a fresh local source checkout
+
+Use this only for a fresh local project created from this checkout. It is
+separate from any existing install and its Compose state: do not run these
+commands in, copy into, or reuse an existing install directory. The tracked
+[`build/.env.example`](build/.env.example) is a starter file; `build/.env` is ignored by Git and
+must remain owner-only.
+
+From the checkout root, make the private file without replacing an existing
+configuration, then edit it in a trusted local editor. Set
+`CLAWRIUM_ADMIN_PASSWORD` to a private password of 12--72 bytes before the
+first start. The default port is loopback-only at `127.0.0.1:8080`; choose a
+free number for `CLAWRIUM_PORT` if needed. `CLAWRIUM_DB_PASSWORD` is not used
+by the source Compose file, but must be a distinct private value that is safe
+in both dotenv and PostgreSQL URI syntax if you later use
+`build/docker-compose.install.yml`. Do not put either password in a command
+argument.
+
+```bash
+(
+set -euo pipefail
+cd build
+test ! -e .env || { printf '%s\n' 'Refusing to overwrite existing .env' >&2; exit 1; }
+umask 077
+cp .env.example .env
+chmod 0600 .env
+${EDITOR:-vi} .env
+)
+```
+
+Use one explicit project name for this source checkout in every lifecycle
+command. The first start builds the server and GUI from the current checkout:
+
+```bash
+(
+set -euo pipefail
+cd build
+project=clawrium-source
+docker compose -p "$project" -f docker-compose.yml --env-file .env up -d --build --wait
+docker compose -p "$project" -f docker-compose.yml --env-file .env ps
+)
+```
+
+Open `http://127.0.0.1:8080` (or the selected `CLAWRIUM_PORT`) in a browser,
+choose **Sign in**, and use username `admin` with the bootstrap password from
+the private `.env`. Change it after first sign-in: a later password change does
+not update `.env`, so its original bootstrap value can become stale and must
+not be treated as authoritative. For the same source project, use these
+commands to inspect, stop, and start it again:
+
+```bash
+(
+set -euo pipefail
+cd build
+docker compose -p clawrium-source -f docker-compose.yml --env-file .env ps
+docker compose -p clawrium-source -f docker-compose.yml --env-file .env stop
+docker compose -p clawrium-source -f docker-compose.yml --env-file .env start --wait
+)
+```
+
+To remove this fresh source project’s containers while retaining its named
+volumes, from the checkout root run `(cd build && docker compose -p
+clawrium-source -f docker-compose.yml --env-file .env down)`. Run the
+first-start command again when a rebuild is wanted.
+
+The immutable `v26.12.2` release predates this source-checkout template and
+the `build/` layout. Do not try to download `build/.env.example` or these
+current-checkout Compose paths from that tag; the released-install instructions
+below intentionally retain their historical filenames and URLs.
+
 ## Install a local Linux server
 
 These instructions use only immutable published inputs for `v26.12.2`. They

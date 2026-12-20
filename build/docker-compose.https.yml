@@ -1,4 +1,4 @@
-# Internet-facing HTTPS deployment overlay. Use only with compose.install.yaml
+# Internet-facing HTTPS deployment overlay. Use only with docker-compose.install.yml
 # and a domain you control. Caddy obtains and renews a public ACME certificate;
 # its persistent volumes retain the ACME account and certificates across normal
 # restarts. The kernel has no host port in this mode.
@@ -21,8 +21,8 @@ services:
       - "${CLAWRIUM_HTTP_PORT:-80}:80"
       - "${CLAWRIUM_HTTPS_PORT:-443}:443"
     volumes:
-      - ./deploy/https/Caddyfile.managed:/etc/caddy/Caddyfile:ro
-      - ./deploy/https/validate-and-run.sh:/etc/caddy/validate-and-run.sh:ro
+      - ../deploy/https/Caddyfile.managed:/etc/caddy/Caddyfile:ro
+      - ../deploy/https/validate-and-run.sh:/etc/caddy/validate-and-run.sh:ro
       - clawrium-caddy-data:/data
       - clawrium-caddy-config:/config
     depends_on:

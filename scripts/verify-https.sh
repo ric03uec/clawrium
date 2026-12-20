@@ -7,7 +7,7 @@ case "$run_id" in ''|*[!A-Za-z0-9-]*) echo 'invalid run id' >&2; exit 2;; esac
 project="clawrium1100-$run_id"; base="${TMPDIR:-/tmp}/$project"
 lease="$base.lease"; marker="$base.owner"; log="docs/evidence/1100-https-$run_id.log"; exit_file="docs/evidence/1100-https-$run_id.exit"
 lease_owned=0; marker_owned=0; log_owned=0; exit_owned=0; tmp=''; compose_attempted=0
-compose_files=( -f compose.yaml -f compose.https.internal.yaml )
+compose_files=( -f build/docker-compose.yml -f build/docker-compose.https.internal.yml )
 exists() { [[ -e "$1" || -L "$1" ]]; }
 reserve_file() { ! exists "$1" && (set -C; : >"$1"); }
 note() { printf '%s\n' "$*" >>"$log"; }
@@ -26,7 +26,7 @@ cleanup() {
   local task_exit_code=$? cleanup_code=0 final_code
   trap - EXIT
   if (( compose_attempted )); then
-    docker compose -p "$project" "${compose_files[@]}" down -v --remove-orphans >>"$log" 2>&1 || cleanup_code=1
+    docker compose --env-file /dev/null -p "$project" "${compose_files[@]}" down -v --remove-orphans >>"$log" 2>&1 || cleanup_code=1
     local volumes; volumes=$(docker volume ls -q --filter "label=com.docker.compose.project=$project") || cleanup_code=1
     [[ -z ${volumes:-} ]] || docker volume rm $volumes >>"$log" 2>&1 || cleanup_code=1
     assert_absent || cleanup_code=1
@@ -53,13 +53,13 @@ wait_for_tls() { local i; for i in $(seq 1 45); do curl_tls -o "$tmp/health.json
 assert_cookie() { local header=$1; grep -qi '^Set-Cookie: clawrium_session=' "$header" && grep -qi '^Set-Cookie: clawrium_session=.*;.*[[:space:]]Secure[;[:space:]]' "$header" && grep -qi '^Set-Cookie: clawrium_session=.*;.*[[:space:]]HttpOnly[;[:space:]]' "$header" && grep -qi '^Set-Cookie: clawrium_session=.*;.*SameSite=Strict' "$header"; }
 assert_no_host_bindings() {
   local service cid ports
-  for service in server db; do cid=$(docker compose -p "$project" -f compose.yaml -f compose.https.internal.yaml ps -q "$service") || return 1; [[ -n "$cid" ]] || return 1; ports=$(docker inspect "$cid" --format '{{json .NetworkSettings.Ports}}') || return 1; jq -e '[to_entries[] | select(.value != null and (.value | length) > 0)] | length == 0' <<<"$ports" >/dev/null || return 1; done
-  cid=$(docker compose -p "$project" -f compose.yaml -f compose.https.internal.yaml ps -q proxy) || return 1; ports=$(docker inspect "$cid" --format '{{json .NetworkSettings.Ports}}') || return 1; jq -e '(."80/tcp" | type == "array" and length > 0) and (."443/tcp" | type == "array" and length > 0) and all(to_entries[] | select(.value != null) | .value[]; .HostIp == "127.0.0.1")' <<<"$ports" >/dev/null
+  for service in server db; do cid=$(docker compose --env-file /dev/null -p "$project" -f build/docker-compose.yml -f build/docker-compose.https.internal.yml ps -q "$service") || return 1; [[ -n "$cid" ]] || return 1; ports=$(docker inspect "$cid" --format '{{json .NetworkSettings.Ports}}') || return 1; jq -e '[to_entries[] | select(.value != null and (.value | length) > 0)] | length == 0' <<<"$ports" >/dev/null || return 1; done
+  cid=$(docker compose --env-file /dev/null -p "$project" -f build/docker-compose.yml -f build/docker-compose.https.internal.yml ps -q proxy) || return 1; ports=$(docker inspect "$cid" --format '{{json .NetworkSettings.Ports}}') || return 1; jq -e '(."80/tcp" | type == "array" and length > 0) and (."443/tcp" | type == "array" and length > 0) and all(to_entries[] | select(.value != null) | .value[]; .HostIp == "127.0.0.1")' <<<"$ports" >/dev/null
 }
-proxy_diagnostics() { note "proxy diagnostics: $1"; docker compose -p "$project" "${compose_files[@]}" logs --no-color proxy >>"$log" 2>&1 || true; }
+proxy_diagnostics() { note "proxy diagnostics: $1"; docker compose --env-file /dev/null -p "$project" "${compose_files[@]}" logs --no-color proxy >>"$log" 2>&1 || true; }
 rendered_proxy_mounts() {
   local rendered="$tmp/rendered-compose.json"
-  docker compose -p "$project" "${compose_files[@]}" config --format json >"$rendered" || return 1
+  docker compose --env-file /dev/null -p "$project" "${compose_files[@]}" config --format json >"$rendered" || return 1
   jq -e --arg config "$1" --arg data "$2" --arg state "$3" '
     (.services.proxy.volumes | length == 3) and
     (any(.services.proxy.volumes[]; .type == "bind" and .source == $config and .target == "/etc/caddy/renewal.json" and .read_only == true)) and
@@ -75,7 +75,7 @@ rendered_proxy_mounts() {
 proxy_failed() {
   local state cid i
   for i in $(seq 1 15); do
-    cid=$(docker compose -p "$project" "${compose_files[@]}" ps -aq proxy 2>/dev/null) || return 1
+    cid=$(docker compose --env-file /dev/null -p "$project" "${compose_files[@]}" ps -aq proxy 2>/dev/null) || return 1
     [[ -n $cid ]] || { sleep 1; continue; }
     state=$(docker inspect "$cid" --format '{{json .State}}' 2>/dev/null) || return 1
     if jq -e '(.Status == "exited" or .Status == "restarting") and (.ExitCode | tonumber != 0)' <<<"$state" >/dev/null; then
@@ -87,7 +87,7 @@ proxy_failed() {
 }
 proxy_not_running() {
   local cid state
-  cid=$(docker compose -p "$project" "${compose_files[@]}" ps -aq proxy 2>/dev/null) || return 1
+  cid=$(docker compose --env-file /dev/null -p "$project" "${compose_files[@]}" ps -aq proxy 2>/dev/null) || return 1
   [[ -z $cid ]] && return 0
   state=$(docker inspect "$cid" --format '{{.State.Status}}' 2>/dev/null) || return 1
   [[ $state != running ]]
@@ -105,7 +105,7 @@ http_has_no_auth_fallback() {
 }
 exercise_runtime() {
   tls_host=localhost; tls_resolve=(); ca_root="$tmp/caddy-root.pem"; local i
-  for i in $(seq 1 45); do docker compose -p "$project" -f compose.yaml -f compose.https.internal.yaml exec -T proxy sh -c 'cat /data/caddy/pki/authorities/local/root.crt' >"$ca_root" 2>/dev/null && break; sleep 1; done
+  for i in $(seq 1 45); do docker compose --env-file /dev/null -p "$project" -f build/docker-compose.yml -f build/docker-compose.https.internal.yml exec -T proxy sh -c 'cat /data/caddy/pki/authorities/local/root.crt' >"$ca_root" 2>/dev/null && break; sleep 1; done
   test -s "$ca_root" || return 1; chmod 600 "$ca_root"; wait_for_tls
   openssl req -x509 -newkey rsa:2048 -nodes -keyout "$tmp/wrong.key" -out "$tmp/wrong-root.pem" -subj /CN=wrong-root -days 1 >/dev/null 2>&1
   set +e
@@ -114,7 +114,7 @@ exercise_runtime() {
   set -e
   [[ $wrong_root_code == 60 ]] || return 1
   read_leaf "$tmp/persist-before.pem"; certificate_identity "$tmp/persist-before.pem" >"$tmp/persist-before.txt"
-  docker compose -p "$project" "${compose_files[@]}" restart proxy >>"$log" 2>&1; wait_for_tls; read_leaf "$tmp/persist-after.pem"; cmp -s "$tmp/persist-before.pem" "$tmp/persist-after.pem"; certificate_identity "$tmp/persist-after.pem" >"$tmp/persist-after.txt"
+  docker compose --env-file /dev/null -p "$project" "${compose_files[@]}" restart proxy >>"$log" 2>&1; wait_for_tls; read_leaf "$tmp/persist-after.pem"; cmp -s "$tmp/persist-before.pem" "$tmp/persist-after.pem"; certificate_identity "$tmp/persist-after.pem" >"$tmp/persist-after.txt"
   note 'normal certificate persistence before restart'; cat "$tmp/persist-before.txt" >>"$log"; note 'normal certificate persistence after restart'; cat "$tmp/persist-after.txt" >>"$log"
   assert_no_host_bindings
   curl_tls -D "$tmp/signin.headers" -c "$tmp/cookies" -o "$tmp/signin.out" -H 'Content-Type: application/json' --data-binary "@$tmp/signin.json" "https://localhost:$https_port/api/auth/sign-in"; assert_cookie "$tmp/signin.headers"
@@ -154,12 +154,12 @@ volumes:
   clawrium-caddy-renewal-data:
   clawrium-caddy-renewal-config:
 EOF
-  docker compose -p "$project" "${compose_files[@]}" down --remove-orphans >>"$log" 2>&1
-  compose_files=( -f compose.yaml -f compose.https.internal.yaml -f "$override" )
+  docker compose --env-file /dev/null -p "$project" "${compose_files[@]}" down --remove-orphans >>"$log" 2>&1
+  compose_files=( -f build/docker-compose.yml -f build/docker-compose.https.internal.yml -f "$override" )
   rendered_proxy_mounts "$renewal" clawrium-caddy-renewal-data clawrium-caddy-renewal-config || { proxy_diagnostics 'renewal rendered mount assertion failed'; return 1; }
-  docker compose -p "$project" "${compose_files[@]}" up -d >>"$log" 2>&1
+  docker compose --env-file /dev/null -p "$project" "${compose_files[@]}" up -d >>"$log" 2>&1
   tls_host=localhost; tls_resolve=(); ca_root="$tmp/caddy-root.pem"; local i
-  for i in $(seq 1 45); do docker compose -p "$project" "${compose_files[@]}" exec -T proxy sh -c 'cat /data/caddy/pki/authorities/local/root.crt' >"$ca_root" 2>/dev/null && break; sleep 1; done
+  for i in $(seq 1 45); do docker compose --env-file /dev/null -p "$project" "${compose_files[@]}" exec -T proxy sh -c 'cat /data/caddy/pki/authorities/local/root.crt' >"$ca_root" 2>/dev/null && break; sleep 1; done
   test -s "$ca_root" || { proxy_diagnostics 'renewal root was not written'; return 1; }
   wait_for_tls || { proxy_diagnostics 'renewal HTTPS readiness failed'; return 1; }
   read_leaf "$before" || { proxy_diagnostics 'renewal leaf read failed'; return 1; }
@@ -175,24 +175,24 @@ exercise_supplied() {
   openssl req -newkey rsa:2048 -nodes -keyout "$key" -out "$tmp/supplied.csr" -subj /CN=localhost >/dev/null 2>&1
   printf 'subjectAltName=DNS:localhost\n' >"$tmp/ext.cnf"; openssl x509 -req -in "$tmp/supplied.csr" -CA "$supplied_ca" -CAkey "$supplied_key" -CAcreateserial -out "$cert" -days 1 -extfile "$tmp/ext.cnf" >/dev/null 2>&1
   openssl genrsa -out "$bad_key" 2048 >/dev/null 2>&1; chmod 600 "$supplied_key" "$key" "$bad_key"
-  docker compose -p "$project" "${compose_files[@]}" down --remove-orphans >>"$log" 2>&1
-  compose_files=( -f compose.yaml -f compose.https.supplied.yaml )
+  docker compose --env-file /dev/null -p "$project" "${compose_files[@]}" down --remove-orphans >>"$log" 2>&1
+  compose_files=( -f build/docker-compose.yml -f build/docker-compose.https.supplied.yml )
   tls_host=clawrium.test; tls_resolve=( --resolve "$tls_host:$https_port:127.0.0.1" )
   printf 'subjectAltName=DNS:%s\n' "$tls_host" >"$tmp/ext.cnf"; openssl x509 -req -in "$tmp/supplied.csr" -CA "$supplied_ca" -CAkey "$supplied_key" -CAcreateserial -out "$cert" -days 1 -extfile "$tmp/ext.cnf" >/dev/null 2>&1
   export CLAWRIUM_DOMAIN="$tls_host" CLAWRIUM_TLS_CERT_FILE="$cert" CLAWRIUM_TLS_KEY_FILE="$key"
-  docker compose -p "$project" "${compose_files[@]}" up -d >>"$log" 2>&1
+  docker compose --env-file /dev/null -p "$project" "${compose_files[@]}" up -d >>"$log" 2>&1
   ca_root="$supplied_ca"; wait_for_tls
   curl_tls "${tls_resolve[@]}" -D "$tmp/supplied.headers" -o "$tmp/supplied.out" -H 'Content-Type: application/json' --data-binary "@$tmp/signin.json" "https://$tls_host:$https_port/api/auth/sign-in"; assert_cookie "$tmp/supplied.headers"
-  docker compose -p "$project" "${compose_files[@]}" down --remove-orphans >>"$log" 2>&1
+  docker compose --env-file /dev/null -p "$project" "${compose_files[@]}" down --remove-orphans >>"$log" 2>&1
   export CLAWRIUM_TLS_CERT_FILE="$tmp/missing.pem"
   local missing_up_code=0
-  docker compose -p "$project" "${compose_files[@]}" up -d >>"$tmp/missing-up.log" 2>&1 || missing_up_code=$?
+  docker compose --env-file /dev/null -p "$project" "${compose_files[@]}" up -d >>"$tmp/missing-up.log" 2>&1 || missing_up_code=$?
   cat "$tmp/missing-up.log" >>"$log"
   (( missing_up_code != 0 )) && grep -Eqi 'bind source path does not exist|invalid mount config' "$tmp/missing-up.log" && proxy_not_running && http_has_no_auth_fallback || { proxy_diagnostics 'missing PEM did not fail closed'; return 1; }
-  docker compose -p "$project" "${compose_files[@]}" down --remove-orphans >>"$log" 2>&1
+  docker compose --env-file /dev/null -p "$project" "${compose_files[@]}" down --remove-orphans >>"$log" 2>&1
   export CLAWRIUM_TLS_CERT_FILE="$cert" CLAWRIUM_TLS_KEY_FILE="$bad_key"
-  docker compose -p "$project" "${compose_files[@]}" up -d >>"$log" 2>&1 || true
-  proxy_failed; docker compose -p "$project" "${compose_files[@]}" logs --no-color proxy >"$tmp/mismatch-proxy.log" 2>&1 || true
+  docker compose --env-file /dev/null -p "$project" "${compose_files[@]}" up -d >>"$log" 2>&1 || true
+  proxy_failed; docker compose --env-file /dev/null -p "$project" "${compose_files[@]}" logs --no-color proxy >"$tmp/mismatch-proxy.log" 2>&1 || true
   grep -Eqi 'private key.*does not match|certificate.*private key|key.*does not match' "$tmp/mismatch-proxy.log" && http_has_no_auth_fallback || { proxy_diagnostics 'mismatched PEM did not fail closed'; return 1; }
 }
 main() {
@@ -201,7 +201,7 @@ main() {
   http_port=${CLAWRIUM_HTTPS_VERIFY_HTTP_PORT:-18480}; https_port=${CLAWRIUM_HTTPS_VERIFY_HTTPS_PORT:-18443}; validate_port "$http_port" && validate_port "$https_port" && [[ "$http_port" != "$https_port" ]] || { fail 'test ports must be distinct, free, and inventory-visible'; return 1; }
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/$project.XXXXXX"); chmod 700 "$tmp"; password=$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n'); printf '%s' "$password" >"$tmp/password"; chmod 600 "$tmp/password"; jq -nc --rawfile password "$tmp/password" '{username:"admin",password:$password}' >"$tmp/signin.json"; chmod 600 "$tmp/signin.json"
   export CLAWRIUM_ADDRESS=localhost CLAWRIUM_HTTP_PORT="127.0.0.1:$http_port" CLAWRIUM_HTTPS_PORT="127.0.0.1:$https_port" CLAWRIUM_ADMIN_PASSWORD="$password"
-  compose_attempted=1; docker compose -p "$project" "${compose_files[@]}" up --build -d >>"$log" 2>&1
+  compose_attempted=1; docker compose --env-file /dev/null -p "$project" "${compose_files[@]}" up --build -d >>"$log" 2>&1
   exercise_runtime; exercise_renewal; exercise_supplied; note 'HTTPS acceptance passed'
 }
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
