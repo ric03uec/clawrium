@@ -42,6 +42,8 @@ https-verify-fixtures:
 # These targets are intentionally disjoint. Each one is independently runnable
 # on a checkout; full-test remains the complete local and release gate.
 test-unit:
+	# Kernel GUI embed contracts require the generated production export.
+	./scripts/run-test-tier.sh unit $(MAKE) gui-build
 	./scripts/run-test-tier.sh unit go vet ./backend/kernel/...
 	./scripts/run-test-tier.sh unit go test ./backend/kernel/...
 
@@ -61,7 +63,7 @@ test-ui:
 	./scripts/run-test-tier.sh ui $(NPM_CI)
 	./scripts/run-test-tier.sh ui npm run lint
 	./scripts/run-test-tier.sh ui npm run test
-	./scripts/run-test-tier.sh ui $(MAKE) NPM_CI=: gui-build
+	./scripts/run-test-tier.sh ui npm run build
 	./scripts/run-test-tier.sh ui ./scripts/test-docker-context.sh
 	./scripts/run-test-tier.sh ui ./scripts/test-verify-gui-integration.sh
 	./scripts/run-test-tier.sh ui env CLAWRIUM_GUI_VERIFY_RUN_ID=ui-$$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n') CLAWRIUM_GUI_VERIFY_PORT=18096 CLAWRIUM_GUI_VERIFY_SSH_PORT=18226 CLAWRIUM_GUI_VERIFY_LOG=$${TMPDIR:-/tmp}/clawrium-ui-$$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n').log CLAWRIUM_GUI_VERIFY_EXIT=$${TMPDIR:-/tmp}/clawrium-ui-$$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n').exit ./scripts/verify-gui-integration.sh
