@@ -1,169 +1,217 @@
 # Clawrium
 
-> **Refactor in progress — do not use this repository yet.**
+> **Refactor in progress — do not use this repository yet.** This notice stays
+> until the README rewrite is reviewed and merged. Clawrium is under active
+> rebuild; the instructions below describe the released scaffold, not a fleet
+> management product.
 
-Clawrium is being rebuilt as a client-server product. The previous Python
-product is [legacy and unsupported](https://github.com/ric03uec/clawrium/tree/legacy-v26.11.0).
+Clawrium is a self-hosted control plane in its first usable release. It runs a
+server whose **kernel** stores state in Postgres, serves an authenticated
+browser GUI, and exposes the same access boundary to the `clawctl` HTTP client.
+There is one bootstrap administrator (`admin`).
 
-The legacy source, its full Git history, and its published packages remain
-available at the [`legacy-v26.11.0`](https://github.com/ric03uec/clawrium/tree/legacy-v26.11.0)
-tag. No new legacy release is planned.
+The previous Python product is **legacy and unsupported**. Its source and
+history remain at the immutable
+[`legacy-v26.11.0`](https://github.com/ric03uec/clawrium/tree/legacy-v26.11.0)
+tag; its Python installation and commands are not instructions for this
+product.
 
-This repository intentionally contains only the starting point for the new
-project. The new server, CLI, GUI, documentation, and deployment stack will
-arrive in later v26.12.1 issues.
+## What is available now
 
-## Run the server locally (Linux)
+- A Docker Compose Linux server with persistent Postgres state and a persistent
+  kernel encryption key.
+- The browser GUI, served by the kernel at the server URL.
+- One `admin` account: bootstrap sign-in, password change, logout, and
+  machine-local password recovery.
+- The released `clawctl` client for Linux and macOS, which can select a server,
+  sign in, inspect status, change the password, and sign out.
+- Optional HTTPS: managed public certificates, an explicitly trusted internal
+  CA, or operator-supplied PEM files.
 
-With Docker Engine and Docker Compose installed, start the complete stack with one command:
+Hosts, providers, agents, integrations, additional users, and roles are not
+available in this release. `clawctl hosts`, `clawctl providers`, and `clawctl
+agents` intentionally report unavailable. In the terminology used here, a
+**host** would run an **agent**; a **provider** would supply an agent or model.
+Neither is implemented. The server/kernel/control plane currently provides
+only its own access and administration boundary.
 
-```bash
-docker compose up --build -d
-```
+## Install a local Linux server
 
-The kernel is reachable only on the local machine at `http://127.0.0.1:8080/healthz`. Postgres has no published host port. Compose creates persistent named volumes for Postgres and the kernel encryption key; `docker compose down` stops and removes the services while retaining that data. To deliberately discard all data and create a fresh install, use `docker compose down -v`.
+These instructions use only immutable published inputs for `v26.12.2`. They
+are for a Linux machine with Docker Engine and the Docker Compose plugin; no
+source checkout, Python, Node, or local build is needed. The default binds the
+server to loopback only, so it is reachable on this machine at
+`http://127.0.0.1:8080` and Postgres has no host port.
 
-The browser GUI is a static Next export embedded in the kernel image, so production needs no Node or separate GUI process. Building an image requires the Node dependencies declared in `package-lock.json`; use `npm ci && npm run build` to validate the export locally before `docker compose build`.
-
-The health response includes the kernel version, database state, pgvector status, and the actual installed `ansible` and `ansible-playbook` versions. The image includes Ansible for later milestones but this scaffold runs no playbooks.
-
-## HTTPS deployment
-
-The normal `compose.install.yaml` installation remains local-only and publishes
-the kernel only on loopback. To expose Clawrium to the internet, use the HTTPS
-overlay with a DNS name that you control, whose A/AAAA records already point to
-the host, and with external ports 80 and 443 reachable:
-
-```bash
-CLAWRIUM_DOMAIN=clawrium.example.net \
-CLAWRIUM_ACME_EMAIL=ops@example.net \
-CLAWRIUM_VERSION=26.12.2 \
-docker compose -f compose.install.yaml -f compose.https.yaml up -d
-```
-
-The overlay removes the kernel host port and publishes only Caddy on 80/443.
-Caddy obtains and renews a publicly trusted ACME certificate automatically;
-the named Caddy volumes retain the certificate and ACME account across normal
-restarts. Plain HTTP is redirected before credentials reach the kernel. Do not
-put another proxy in front of this stack unless it is configured to preserve
-HTTPS end-to-end and you have separately reviewed that boundary.
-
-If issuance fails, Caddy remains unavailable rather than falling back to an
-unencrypted sign-in route. Inspect its logs with `docker compose logs proxy`;
-common safe causes are a DNS record not pointing at this host, ports 80/443 not
-being reachable, or an invalid/uncontrolled domain. This overlay uses the
-Compose `!reset` tag and requires Docker Compose plugin v2.24.4 or newer. Never test a client with
-TLS verification disabled: browsers and `clawctl` should use
-`https://clawrium.example.net` normally once public issuance succeeds.
-
-For an IP address or an internal hostname with no public domain, choose the
-explicit private-CA mode instead:
+Create an empty, private install directory. The generated database and initial
+admin passwords are distinct hexadecimal values, are never printed, and the
+owner-only `.env` file is not something to commit, share, `source`, or feed to
+untrusted shell code. The bootstrap dotenv is only an initial input: after an
+admin password change it is not authoritative.
 
 ```bash
-CLAWRIUM_ADDRESS=10.0.0.5 docker compose -f compose.install.yaml -f compose.https.internal.yaml up -d
-```
-
-This uses Caddy's internal CA. It is encrypted but not publicly trusted; every
-browser and `clawctl` host must explicitly trust the operator-exported Caddy CA
-root before connecting. It is not evidence that a public-domain deployment is
-trusted.
-
-For an operator-managed certificate and key, use the supplied-PEM overlay:
-
-```bash
-CLAWRIUM_DOMAIN=clawrium.example.net \
-CLAWRIUM_TLS_CERT_FILE=/secure/path/fullchain.pem \
-CLAWRIUM_TLS_KEY_FILE=/secure/path/privkey.pem \
-docker compose -f compose.install.yaml -f compose.https.supplied.yaml up -d
-```
-
-Both PEM paths are required and are mounted read-only. In this mode the
-operator, not Caddy, is responsible for certificate renewal and replacement.
-
-For a source-free installation, download the install overlay and its Caddyfile
-from the same immutable release tag before starting; do not use a branch URL:
-
-```bash
+install_dir="$HOME/clawrium-26.12.2"
+test ! -e "$install_dir"
+mkdir -m 0700 "$install_dir"
+cd "$install_dir"
 curl -fLO https://raw.githubusercontent.com/ric03uec/clawrium/v26.12.2/compose.install.yaml
-curl -fLO https://raw.githubusercontent.com/ric03uec/clawrium/v26.12.2/compose.https.yaml
-mkdir -p deploy/https
-curl -fLo deploy/https/Caddyfile.managed https://raw.githubusercontent.com/ric03uec/clawrium/v26.12.2/deploy/https/Caddyfile.managed
-curl -fLo deploy/https/validate-and-run.sh https://raw.githubusercontent.com/ric03uec/clawrium/v26.12.2/deploy/https/validate-and-run.sh
-chmod 0755 deploy/https/validate-and-run.sh
+
+umask 077
+db_password=$(od -An -N20 -tx1 /dev/urandom | tr -d ' \n')
+admin_password=$(od -An -N20 -tx1 /dev/urandom | tr -d ' \n')
+test "${#db_password}" -eq 40
+test "${#admin_password}" -eq 40
+test "$db_password" != "$admin_password"
+{
+  printf '%s\n' 'CLAWRIUM_IMAGE=ghcr.io/ric03uec/clawrium'
+  printf '%s\n' 'CLAWRIUM_VERSION=26.12.2'
+  printf 'CLAWRIUM_DB_PASSWORD=%s\n' "$db_password"
+  printf 'CLAWRIUM_ADMIN_PASSWORD=%s\n' "$admin_password"
+} > .env
+unset db_password admin_password
+
+docker compose -f compose.install.yaml --env-file .env up -d --wait
+curl -fsS http://127.0.0.1:8080/healthz
 ```
 
-## Initial admin access and recovery
+`CLAWRIUM_IMAGE` is the repository name only; `compose.install.yaml` appends
+`CLAWRIUM_VERSION` to form
+`ghcr.io/ric03uec/clawrium:26.12.2`. Do not replace that tag with a mutable tag.
+The health response should identify version `26.12.2` and a connected database.
 
-The first successful database bootstrap creates exactly one account, named `admin`. By default its random password is encrypted with the persistent installation key and held as a one-time pending delivery in the private application database. From the machine running Compose, reveal it once after the stack is healthy:
+Open `http://127.0.0.1:8080` in a browser, choose **Sign in**, enter username
+`admin`, and read the initial password from the private `.env` you just
+created. Change it after first sign-in. The GUI and `clawctl` use the same
+account and sessions; signing out revokes the current session.
+
+If the password is lost, recover it only from the machine that runs Compose.
+This command reads a replacement on standard input, never in an argument or
+output, and revokes all sessions:
 
 ```bash
-docker compose exec -T server clawrium-admin initial-password
+read -rsp 'New admin password: ' pw
+printf '%s' "$pw" | docker compose -f compose.install.yaml --env-file .env exec -T server clawrium-admin reset-password --password-stdin
+unset pw
 ```
 
-The machine-local command commits consumption before attempting terminal output, so a generated password is never retried after an output or ambiguous-commit failure. Terminal I/O and database commit cannot be made atomic: if the command reports a delivery failure, treat that generated password as unavailable and use the machine-local reset command below to establish a known password. Password changes and resets serialize with delivery attempts and clear any unread delivery. No readable password is persisted or written to service logs. To set the initial password yourself instead, export `CLAWRIUM_ADMIN_PASSWORD` before the very first `docker compose up` (use a secret manager or an untracked environment file, never a checked-in Compose value).
+## Install and use `clawctl`
 
-All routes except `GET /healthz` and `POST /api/auth/sign-in` require the `clawrium_session` HttpOnly cookie issued by sign-in. Sessions expire after 12 hours. `POST /api/auth/password` accepts `current_password` and `new_password`, retains the caller's session, and revokes every other session. `POST /api/auth/logout` revokes the caller's session. Five failed sign-ins from an address cause a one-minute temporary block.
-
-If the password is lost, a machine-local operator can reset it and revoke every session without exposing a network recovery route:
+Download exactly one released client matching the Linux architecture. The
+following block supports `x86_64`/`amd64` and `aarch64`/`arm64`, verifies the
+published checksum, and installs the binary without a source build:
 
 ```bash
-read -rsp 'New admin password: ' pw; printf '%s' "$pw" | docker compose exec -T server clawrium-admin reset-password --password-stdin; unset pw
+case "$(uname -m)" in
+  x86_64|amd64) clawctl_arch=amd64 ;;
+  aarch64|arm64) clawctl_arch=arm64 ;;
+  *) printf 'Unsupported Linux architecture: %s\n' "$(uname -m)" >&2; exit 1 ;;
+esac
+clawctl_asset="clawctl-linux-$clawctl_arch"
+curl -fLO "https://github.com/ric03uec/clawrium/releases/download/v26.12.2/$clawctl_asset"
+curl -fLO https://github.com/ric03uec/clawrium/releases/download/v26.12.2/checksums.txt
+grep "  $clawctl_asset$" checksums.txt | sha256sum -c -
+install -d -m 0755 "$HOME/.local/bin"
+install -m 0755 "$clawctl_asset" "$HOME/.local/bin/clawctl"
+export PATH="$HOME/.local/bin:$PATH"
+clawctl version
 ```
 
-Use at least 12 characters. The command reads the password on standard input rather than a command-line argument; it does not print it.
-
-## Terminal client
-
-`clawctl` is a self-contained Go binary for operator Linux and macOS systems;
-it does not require Python, Ansible, or a system C runtime. Build it with
-`make client-build` (which uses `CGO_ENABLED=0`; release artifact packaging is
-a later milestone).
+It should print `26.12.2`. For a client on the same machine, use an isolated,
+owner-only client state directory rather than changing an existing default
+configuration; `CLAWRIUM_CONFIG_DIR` is the supported override.
 
 ```bash
+install -d -m 0700 .clawctl-config
+export CLAWRIUM_CONFIG_DIR="$PWD/.clawctl-config"
 clawctl server set http://127.0.0.1:8080
-clawctl sign-in                 # hidden password prompt
+clawctl sign-in
 clawctl status
-clawctl password change         # hidden current/new password prompts
+clawctl password change
 clawctl sign-out
 ```
 
-For the deliberate internal-CA mode only, retain normal certificate validation
-and name the exported Caddy root explicitly: `clawctl server set
-https://host:443 --ca-file /secure/caddy-root.pem`. Do not use this option for
-the managed public-DNS mode; its normal public trust needs no extra client
-configuration.
+`sign-in` and `password change` prompt without echo. For automation, the
+documented `--password-stdin` forms read secrets from standard input; never put
+passwords in command-line arguments. `clawctl` stores only the selected server
+and opaque session cookie in its owner-only local configuration. Client and
+server must share a `YY.MM` release prefix; this README uses matching `26.12.2`
+artifacts.
 
-For noninteractive use, `clawctl sign-in --password-stdin` reads one password
-from standard input. `clawctl password change --password-stdin` reads current
-and new passwords as two lines. Passwords are never command-line arguments,
-output, or persistent local data. The local server address and opaque session
-cookie are atomically stored in the OS configuration directory (typically
-`~/.config/clawrium/clawctl.json` on Linux and
-`~/Library/Application Support/clawrium/clawctl.json` on macOS) with
-owner-only permissions (override the directory for automation with
-`CLAWRIUM_CONFIG_DIR`). Unsafe credential-file permissions are rejected.
+The browser GUI is the same URL, `http://127.0.0.1:8080`. It has no separate
+Node service or GUI container.
 
-Setup, help, and version remain available before sign-in. `status` prints
-useful health diagnostics before sign-in, but deliberately exits nonzero with
-a `clawctl sign-in` hint until the protected server session check succeeds; a
-saved cookie is never considered proof of a valid session. `hosts`,
-`providers`, and `agents` intentionally report unavailable and exit nonzero
-until later milestones implement fleet behavior.
+## HTTPS (optional)
 
-The compatibility rule is explicit: client and server must share their
-`YY.MM` release prefix (for example, `26.12.x`). `status` warns for a
-different or malformed server version while still showing diagnostics.
+HTTPS is configuration support, not a reason to expose a local test install.
+Do not change DNS, firewalls, trust stores, or request a public certificate
+just to test this project. The default loopback installation above is the
+recommended local setup.
 
-At first start the kernel uses Go's `crypto/rand` to generate a 32-byte encryption key in its persistent key volume with mode `0600`. If the initialized key later becomes missing, unreadable, or malformed, startup fails deliberately rather than replacing it.
-
-## Development
+For a real deployment, first fetch every overlay input from the same immutable
+tag. Do this in the install directory, then use exactly one mode below:
 
 ```bash
-make full-test
+curl -fLO https://raw.githubusercontent.com/ric03uec/clawrium/v26.12.2/compose.https.yaml
+curl -fLO https://raw.githubusercontent.com/ric03uec/clawrium/v26.12.2/compose.https.internal.yaml
+curl -fLO https://raw.githubusercontent.com/ric03uec/clawrium/v26.12.2/compose.https.supplied.yaml
+mkdir -p deploy/https
+for file in Caddyfile.managed Caddyfile.internal Caddyfile.supplied validate-and-run.sh; do
+  curl -fLo "deploy/https/$file" "https://raw.githubusercontent.com/ric03uec/clawrium/v26.12.2/deploy/https/$file"
+done
+chmod 0755 deploy/https/validate-and-run.sh
 ```
 
-`make full-test` runs the immutable GUI/tracking checks, TypeScript and Go
-checks, real Compose/Postgres/auth/CLI integration, and a disposable
-loopback-only SSH target. It is the required local release gate. For a
-source-free production installation and the repeatable tag-based publication
-process, see [docs/release.md](docs/release.md).
+- **Managed public HTTPS:** for a DNS name you control, with its A/AAAA records
+  pointing to the host and externally reachable HTTP/HTTPS ports. Caddy obtains
+  and renews the public ACME certificate. This is supported configuration; it
+  has not been verified here by issuing a public certificate.
+
+  ```bash
+  CLAWRIUM_DOMAIN=clawrium.example.net CLAWRIUM_ACME_EMAIL=ops@example.net \
+  docker compose -f compose.install.yaml -f compose.https.yaml --env-file .env up -d --wait
+  ```
+
+- **Internal HTTPS:** for an IP address or internal hostname without public
+  trust. Caddy uses its internal CA; every browser and `clawctl` client must
+  explicitly trust the exported CA root. Keep certificate verification enabled
+  and configure `clawctl server set https://host:443 --ca-file /path/to/root.pem`.
+
+  ```bash
+  CLAWRIUM_ADDRESS=10.0.0.5 \
+  docker compose -f compose.install.yaml -f compose.https.internal.yaml --env-file .env up -d --wait
+  ```
+
+- **Supplied certificate:** provide an operator-managed DNS certificate and
+  private key as existing absolute paths; they are mounted read-only and the
+  operator renews them.
+
+  ```bash
+  CLAWRIUM_DOMAIN=clawrium.example.net \
+  CLAWRIUM_TLS_CERT_FILE=/secure/path/fullchain.pem \
+  CLAWRIUM_TLS_KEY_FILE=/secure/path/privkey.pem \
+  docker compose -f compose.install.yaml -f compose.https.supplied.yaml --env-file .env up -d --wait
+  ```
+
+For every HTTPS overlay, `CLAWRIUM_HTTP_PORT` and `CLAWRIUM_HTTPS_PORT` accept
+normal Compose port inputs. Use `127.0.0.1:PORT` to keep a custom port on
+loopback; a bare `PORT` binds all interfaces. The overlays remove the kernel's
+host port and publish the proxy instead.
+
+## Data and lifecycle
+
+The `clawrium-db` volume holds Postgres state and `clawrium-key` holds the
+kernel encryption key. HTTPS modes also retain Caddy account/certificate state
+in `clawrium-caddy-data` and `clawrium-caddy-config`. A normal, scoped stop
+removes containers but retains those volumes:
+
+```bash
+docker compose -f compose.install.yaml --env-file .env down
+```
+
+Use the same file list when stopping an HTTPS mode. Removing volumes destroys
+the database and encryption material; do that only as a deliberate fresh-start
+decision, not as routine cleanup.
+
+For architecture and release detail, see [the architecture notes](docs/architecture.md)
+and [the release runbook](docs/release.md). Those documents are supplementary:
+the local install, sign-in, client, and recovery steps above stand on their own.
