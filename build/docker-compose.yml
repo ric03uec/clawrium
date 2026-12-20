@@ -16,7 +16,7 @@ services:
 
   server:
     build:
-      context: .
+      context: ..
       args:
         KERNEL_SCHEMA_VERSION: ${KERNEL_SCHEMA_VERSION:-3}
         CLAWRIUM_VERSION: ${CLAWRIUM_VERSION:-26.12.2}
