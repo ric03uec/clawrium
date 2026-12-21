@@ -17,6 +17,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -400,7 +401,7 @@ func (s *Service) Setup(name, address, user string, labels map[string]string) (s
 }
 func setupBlock(user, publicKey string) string {
 	// The public key is intentionally the only credential in the operator block.
-	return fmt.Sprintf("sudo useradd --create-home --shell /bin/bash %s 2>/dev/null || true\nsudo install -d -m 700 -o %s -g %s /home/%s/.ssh\nprintf '%%s\\n' %s | sudo tee /home/%s/.ssh/authorized_keys >/dev/null\nsudo chown %s:%s /home/%s/.ssh/authorized_keys\nsudo chmod 600 /home/%s/.ssh/authorized_keys", user, user, user, user, shellQuote(publicKey), user, user, user, user, user)
+	return fmt.Sprintf("user=%s\nif ! id -u \"$user\" >/dev/null 2>&1; then sudo useradd --create-home --shell /bin/bash \"$user\"; fi\nhome=$(getent passwd \"$user\" | cut -d: -f6)\ngroup=$(id -gn \"$user\")\nsudo install -d -m 700 -o \"$user\" -g \"$group\" \"$home/.ssh\"\nkey=%s\nsudo touch \"$home/.ssh/authorized_keys\"\nif ! sudo grep -qxF \"$key\" \"$home/.ssh/authorized_keys\"; then printf '%%s\\n' \"$key\" | sudo tee -a \"$home/.ssh/authorized_keys\" >/dev/null; fi\nsudo chown \"$user:$group\" \"$home/.ssh/authorized_keys\"\nsudo chmod 600 \"$home/.ssh/authorized_keys\"", shellQuote(user), shellQuote(publicKey))
 }
 func shellQuote(v string) string { return "'" + strings.ReplaceAll(v, "'", "'\\''") + "'" }
 func (s *Service) Validate(id string) (*Host, error) {
@@ -423,7 +424,8 @@ func (s *Service) Validate(id string) (*Host, error) {
 	if err != nil || len(key) == 0 {
 		return nil, fmt.Errorf("host unreachable or setup block was not run")
 	}
-	if previous, readErr := os.ReadFile(known); readErr == nil && string(previous) != string(key) {
+	key = stableHostKeys(key)
+	if previous, readErr := os.ReadFile(known); readErr == nil && string(stableHostKeys(previous)) != string(key) {
 		return nil, fmt.Errorf("host identity changed at this address; refusing to operate")
 	}
 	if err := os.WriteFile(known, key, 0600); err != nil {
@@ -435,7 +437,10 @@ func (s *Service) Validate(id string) (*Host, error) {
 		return nil, fmt.Errorf("host unreachable or setup block was not run")
 	}
 	bits := strings.Split(strings.TrimSpace(string(out)), "/")
-	if len(bits) != 4 || bits[0] != "ubuntu" || bits[1] != "Linux" || bits[2] != "x86_64" {
+	if len(bits) != 4 {
+		return nil, fmt.Errorf("platform verification returned an invalid response")
+	}
+	if bits[0] != "ubuntu" || bits[1] != "Linux" || bits[2] != "x86_64" {
 		return nil, fmt.Errorf("unsupported platform found %s/%s; supported platforms: ubuntu/x86_64", bits[0], bits[2])
 	}
 	if e.MachineIdentity != "" && e.MachineIdentity != bits[3] {
@@ -447,6 +452,11 @@ func (s *Service) Validate(id string) (*Host, error) {
 		_ = s.persist(`UPDATE host_enrollments SET machine_identity=$2,platform=$3,verified_at=now() WHERE id=$1`, e.ID, e.MachineIdentity, e.Platform)
 	}
 	return &Host{ID: e.HostID, Name: e.HostID, Kind: "host", Address: e.Address, Labels: maps.Clone(e.Labels), Platform: e.Platform, DesiredState: "ready", Actual: "verified", User: e.User, IdentityPath: e.IdentityPath, KnownHostsPath: known, Port: mustPort(port)}, nil
+}
+func stableHostKeys(raw []byte) []byte {
+	lines := strings.FieldsFunc(string(raw), func(r rune) bool { return r == '\n' || r == '\r' })
+	sort.Strings(lines)
+	return []byte(strings.Join(lines, "\n") + "\n")
 }
 func mustPort(v string) int { var n int; fmt.Sscanf(v, "%d", &n); return n }
 func (s *Service) InitializeEnrollment(id string) (*Host, *Operation, error) {
@@ -779,10 +789,6 @@ func (s *Service) Handler(w http.ResponseWriter, r *http.Request) {
 		write(w, 201, map[string]string{"status": "enrolled"})
 		return
 	}
-	if len(p) < 2 {
-		write(w, 404, map[string]string{"error": "not found"})
-		return
-	}
 	host := p[0]
 	if len(p) == 1 && r.Method == "GET" {
 		h, e := s.Host(host)
@@ -791,6 +797,10 @@ func (s *Service) Handler(w http.ResponseWriter, r *http.Request) {
 		} else {
 			write(w, 200, map[string]any{"host": h})
 		}
+		return
+	}
+	if len(p) < 2 {
+		write(w, 404, map[string]string{"error": "not found"})
 		return
 	}
 	if len(p) == 2 && p[1] == "validate" && r.Method == "POST" {
