@@ -138,7 +138,6 @@ setup http-durable ssh-target-2:2222 ssh-target-2
 "${compose[@]}" kill server >/dev/null
 "${compose[@]}" up -d server >/dev/null
 for _ in $(seq 1 20); do curl -fsS "$base/healthz" >/dev/null && break; sleep 1; done
-curl -fsS "$base/healthz" >/dev/null
 signed=0
 for _ in $(seq 1 20); do if signin; then signed=1; break; fi; sleep 1; done
 test "$signed" = 1

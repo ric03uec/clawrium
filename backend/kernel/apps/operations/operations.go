@@ -281,6 +281,7 @@ func (r StatusPlaybookRunner) Check(ctx context.Context, host Host) (*Observatio
 	}
 	if o.ManagedState == "missing" {
 		o.Missing = []string{"clawrium host state"}
+		o.Reason = "Clawrium host state is missing"
 	}
 	return o, nil
 }
