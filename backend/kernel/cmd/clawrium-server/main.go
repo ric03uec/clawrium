@@ -146,6 +146,7 @@ func migrate(ctx context.Context, conn *pgx.Conn) error {
 		access.Migration(),
 		operations.Migration(),
 		operations.ConnectionMigration(),
+		operations.EnrollmentMigration(),
 	}
 	for version := 1; version <= target; version++ {
 		if version <= current {

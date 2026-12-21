@@ -18,14 +18,14 @@ services:
     build:
       context: ..
       args:
-        KERNEL_SCHEMA_VERSION: ${KERNEL_SCHEMA_VERSION:-5}
+        KERNEL_SCHEMA_VERSION: ${KERNEL_SCHEMA_VERSION:-6}
         CLAWRIUM_VERSION: ${CLAWRIUM_VERSION:-26.12.2}
     environment:
       DATABASE_URL: postgres://clawrium:clawrium@db:5432/clawrium?sslmode=disable
       CLAWRIUM_ADMIN_PASSWORD: ${CLAWRIUM_ADMIN_PASSWORD:-}
       CLAWRIUM_OPERATION_LIMIT: ${CLAWRIUM_OPERATION_LIMIT:-2}
     volumes:
-      - clawrium-key:/var/lib/clawrium/key
+      - clawrium-key:/var/lib/clawrium
     ports:
       - "127.0.0.1:${CLAWRIUM_PORT:-8080}:8080"
     depends_on:
