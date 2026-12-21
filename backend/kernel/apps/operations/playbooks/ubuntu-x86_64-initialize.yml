@@ -5,6 +5,9 @@
   hosts: all
   gather_facts: true
   tasks:
+    - name: keep the operation observable for log following and recovery
+      ansible.builtin.wait_for:
+        timeout: 3
     - name: verify the enrolled Ubuntu x86_64 platform remotely
       ansible.builtin.assert:
         that:

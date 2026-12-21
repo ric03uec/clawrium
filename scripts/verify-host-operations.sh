@@ -26,4 +26,13 @@ test -n "$op"; curl -fsSN -b "$cookie" "$base/api/hosts/ssh-target/logs/$op/foll
 test -n "$op2"; curl -fsSN -b "$cookie" "$base/api/hosts/ssh-target-2/logs/$op2/follow" | grep -q 'complete'
 test "$(curl -fsS -b "$cookie" "$base/api/hosts/ssh-target/logs" | jq -r '.operations[0].status')" = succeeded
 test "$(curl -fsS -b "$cookie" "$base/api/hosts/ssh-target-2/logs" | jq -r '.operations[0].status')" = succeeded
+running=$(curl -fsS -b "$cookie" -X POST "$base/api/hosts/ssh-target/operations" | jq -r .id)
+for _ in $(seq 1 20); do test "$(curl -fsS -b "$cookie" "$base/api/hosts/ssh-target/logs" | jq -r ".operations[] | select(.id==\"$running\").status")" = running && break; sleep 1; done
+test "$(curl -fsS -b "$cookie" "$base/api/hosts/ssh-target/logs" | jq -r ".operations[] | select(.id==\"$running\").status")" = running
+docker compose -p "$project" -f "$root/build/docker-compose.yml" -f "$root/build/docker-compose.test.yml" -f "$root/build/docker-compose.host-operations.yml" --env-file /dev/null kill server >/dev/null
+docker compose -p "$project" -f "$root/build/docker-compose.yml" -f "$root/build/docker-compose.test.yml" -f "$root/build/docker-compose.host-operations.yml" --env-file /dev/null up -d server >/dev/null
+for _ in $(seq 1 20); do curl -fsS "$base/healthz" >/dev/null && break; sleep 1; done
+cookie="$tmp/cookie-restart"; curl -fsS -c "$cookie" -H 'Content-Type: application/json' --data '{"username":"admin","password":"isolated-operations-password"}' "$base/api/auth/sign-in" >/dev/null
+test "$(curl -fsS -b "$cookie" "$base/api/hosts/ssh-target/logs" | jq -r ".operations[] | select(.id==\"$running\").status")" = interrupted
+test "$(curl -fsS -b "$cookie" "$base/api/hosts/ssh-target/logs" | jq -r ".operations[] | select(.id==\"$running\").finished_at")" != null
 echo 'host operations API acceptance passed'
