@@ -333,14 +333,24 @@ test("a signed-in browser @host-initialize reads a GUI-created host consistently
 });
 
 test("a signed-in browser @host-initialize renders an HTTP-created host", async ({ page }) => {
-  const password = process.env.CLAWRIUM_HOSTOPS_PASSWORD; const project = process.env.CLAWRIUM_HOSTOPS_PROJECT;
-  test.skip(!password || !project, "requires isolated host-initialize fixture");
+  const password = process.env.CLAWRIUM_HOSTOPS_PASSWORD; const project = process.env.CLAWRIUM_HOSTOPS_PROJECT; const clawctl = process.env.CLAWRIUM_HOSTOPS_CLAWCTL; const config = process.env.CLAWRIUM_HOSTOPS_CONFIG_DIR;
+  test.skip(!password || !project || !clawctl || !config, "requires isolated host-initialize fixture and built clawctl");
   await page.goto(`${base}/sign-in`); await page.getByLabel("Password").fill(password!); await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page).toHaveURL(/\/hosts$/);
   const setup = await page.evaluate(async () => await (await fetch("/api/hosts/setup", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "http-1121-host", address: "ssh-target:2222", user: "clawrium", labels: { origin: "http" } }) })).json());
   const compose = ["compose", "-p", project!, "-f", "build/docker-compose.yml", "-f", "build/docker-compose.test.yml", "-f", "build/docker-compose.host-operations.yml", "--env-file", "/dev/null"];
   execFileSync("docker", [...compose, "exec", "-T", "ssh-target", "sh", "-s"], { input: setup.setup, encoding: "utf8" });
-  await page.evaluate(async (s) => { await fetch("/api/hosts/http-1121-host/validate", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enrollment_id: s.enrollment_id }) }); await fetch("/api/hosts/http-1121-host/initialize", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enrollment_id: s.enrollment_id }) }); }, setup);
+  const statuses = await page.evaluate(async (s) => {
+    const validate = await fetch("/api/hosts/http-1121-host/validate", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enrollment_id: s.enrollment_id }) });
+    const initialize = await fetch("/api/hosts/http-1121-host/initialize", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enrollment_id: s.enrollment_id }) });
+    return [validate.status, initialize.status];
+  }, setup);
+  expect(statuses).toEqual([200, 202]);
   await expect.poll(async () => page.evaluate(async () => (await (await fetch("/api/hosts/http-1121-host", { credentials: "same-origin" })).json()).host.actual_state), { timeout: 20_000 }).toBe("ready");
+  execFileSync(clawctl!, ["server", "set", base!], { env: { ...process.env, CLAWRIUM_CONFIG_DIR: config! }, encoding: "utf8" });
+  execFileSync(clawctl!, ["sign-in", "--password-stdin"], { env: { ...process.env, CLAWRIUM_CONFIG_DIR: config! }, input: password!, encoding: "utf8" });
+  const described = execFileSync(clawctl!, ["host", "describe", "http-1121-host"], { env: { ...process.env, CLAWRIUM_CONFIG_DIR: config! }, encoding: "utf8" });
+  expect(described).toContain("Address: ssh-target:2222"); expect(described).toContain("Platform: ubuntu/x86_64"); expect(described).toContain("Actual state: ready"); expect(described).toContain("Labels: origin=http");
   await page.getByRole("button", { name: "http-1121-host", exact: true }).click();
   await expect(page.getByText("ssh-target:2222", { exact: true })).toBeVisible();
 });
@@ -358,7 +368,7 @@ test("a signed-in browser @host-initialize renders a clawctl-created host", asyn
   execFileSync(clawctl!, ["host", "validate", "cli-1121-host", enrollment!], { env, encoding: "utf8" }); execFileSync(clawctl!, ["host", "initialize", "cli-1121-host", enrollment!], { env, encoding: "utf8" });
   const described = execFileSync(clawctl!, ["host", "describe", "cli-1121-host"], { env, encoding: "utf8" });
   expect(described).toContain("Address: ssh-target-2:2222"); expect(described).toContain("Platform: ubuntu/x86_64"); expect(described).toContain("Actual state: ready");
-  await page.goto(`${base}/sign-in`); await page.getByLabel("Password").fill(password!); await page.getByRole("button", { name: "Sign in" }).click();
+  await page.goto(`${base}/sign-in`); await page.getByLabel("Password").fill(password!); await page.getByRole("button", { name: "Sign in" }).click(); await expect(page).toHaveURL(/\/hosts$/);
   await page.getByRole("button", { name: "cli-1121-host", exact: true }).click(); await expect(page.getByText("ssh-target-2:2222", { exact: true })).toBeVisible();
   const http = await page.evaluate(async () => (await (await fetch("/api/hosts/cli-1121-host", { credentials: "same-origin" })).json()).host);
   expect(http).toMatchObject({ name: "cli-1121-host", address: "ssh-target-2:2222", platform: "ubuntu/x86_64", desired_state: "ready", actual_state: "ready", labels: { origin: "cli" } });
