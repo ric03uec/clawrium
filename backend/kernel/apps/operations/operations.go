@@ -387,6 +387,9 @@ func NewPersistent(limit int, runner Runner, db *pgxpool.Pool) (*Service, error)
 	if s.keyDir == "" {
 		s.keyDir = "/var/lib/clawrium/hosts"
 	}
+	// Recovery may schedule durable waiting work below, so production rotation
+	// must be registered before that scheduler can observe an operation.
+	s.keyRotator = SSHKeyRotationRunner{KeyDir: s.keyDir}
 	rows, err := db.Query(context.Background(), `SELECT id,COALESCE(name,id), platform,COALESCE(ssh_user,''),COALESCE(ssh_identity_path,''),COALESCE(ssh_known_hosts_path,''),COALESCE(ssh_port,0),COALESCE(address,''),labels,actual_state,machine_identity,readiness,observation,last_known_observation,last_checked_at,last_observed_at FROM hosts`)
 	if err != nil {
 		return nil, err
@@ -1245,7 +1248,7 @@ func (s *Service) Update(reference string, in UpdateInput) (*Host, error) {
 		}
 	}
 	staged := cloneHost(h)
-	var oldPinned []byte
+	var stagedPin string
 	if in.Address != nil && *in.Address != h.Address {
 		pinned, pinErr := os.ReadFile(h.KnownHostsPath)
 		if pinErr != nil {
@@ -1260,14 +1263,18 @@ func (s *Service) Update(reference string, in UpdateInput) (*Host, error) {
 		}
 		// Re-observation just above bound this exact candidate; update the pinned
 		// address only once validation and confirmation have succeeded.
-		oldPinned = pinned
 		staged.Address = *in.Address
 		if _, p, err := endpoint(*in.Address); err == nil {
 			staged.Port = mustPort(p)
 		}
-		if err := os.WriteFile(h.KnownHostsPath, candidate.HostKeys, 0600); err != nil {
+		if err := os.MkdirAll(s.keyDir, 0700); err != nil {
+			return nil, fmt.Errorf("prepare pinned host identity: %w", err)
+		}
+		stagedPin = filepath.Join(s.keyDir, h.ID+"-known_hosts")
+		if err := os.WriteFile(stagedPin, candidate.HostKeys, 0600); err != nil {
 			return nil, fmt.Errorf("persist pinned host identity: %w", err)
 		}
+		staged.KnownHostsPath = stagedPin
 		if candidate.MachineIdentity != "" {
 			staged.MachineIdentity = candidate.MachineIdentity
 			staged.Platform = candidate.Platform
@@ -1280,13 +1287,13 @@ func (s *Service) Update(reference string, in UpdateInput) (*Host, error) {
 		staged.Labels = maps.Clone(*in.Labels)
 	}
 	labels, _ := json.Marshal(staged.Labels)
-	if err := s.persist(`UPDATE hosts SET name=$2,address=$3,ssh_port=$4,labels=$5,machine_identity=$6,platform=$7 WHERE id=$1`, staged.ID, staged.Name, staged.Address, staged.Port, labels, staged.MachineIdentity, staged.Platform); err != nil {
-		if oldPinned != nil {
-			_ = os.WriteFile(h.KnownHostsPath, oldPinned, 0600)
+	if err := s.persist(`UPDATE hosts SET name=$2,address=$3,ssh_port=$4,ssh_known_hosts_path=$5,labels=$6,machine_identity=$7,platform=$8 WHERE id=$1`, staged.ID, staged.Name, staged.Address, staged.Port, staged.KnownHostsPath, labels, staged.MachineIdentity, staged.Platform); err != nil {
+		if stagedPin != "" {
+			_ = os.Remove(stagedPin)
 		}
 		return nil, fmt.Errorf("persist host update: %w", err)
 	}
-	h.Name, h.Address, h.Port, h.Labels, h.MachineIdentity, h.Platform = staged.Name, staged.Address, staged.Port, staged.Labels, staged.MachineIdentity, staged.Platform
+	h.Name, h.Address, h.Port, h.KnownHostsPath, h.Labels, h.MachineIdentity, h.Platform = staged.Name, staged.Address, staged.Port, staged.KnownHostsPath, staged.Labels, staged.MachineIdentity, staged.Platform
 	delete(s.pendingMoves, h.ID)
 	return cloneHost(h), nil
 }
