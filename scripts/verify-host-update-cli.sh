@@ -111,12 +111,16 @@ edited=$(cli host edit update-host --name update-host-primary --label cli-update
 require_text edit-name 'Name: update-host-primary' "$edited"
 require_text edit-label 'cli-update=present' "$edited"
 describe_json update-host-primary | jq -e '.host.name=="update-host-primary" and .host.labels["cli-update"]=="present"' >/dev/null
-cli host logs update-host-primary | grep -Fq 'initialize succeeded'
+primary_logs="$tmp/update-host-primary-logs.json"
+cli host logs update-host-primary >"$primary_logs"
+grep -Fq -- 'initialize succeeded' "$primary_logs" || fail primary-logs 'initialize did not succeed in client logs'
 cleared=$(cli host edit update-host-primary --remove-label cli-update)
 if grep -Fq 'cli-update=present' <<<"$cleared"; then fail clear-label 'removed label remained in client output'; fi
 cli host alias update-host-primary update-host >/dev/null
 describe_json update-host | jq -e '.host.name=="update-host" and (.host.labels|has("cli-update")|not)' >/dev/null
-cli host logs update-host | grep -Fq 'initialize succeeded'
+alias_logs="$tmp/update-host-alias-logs.json"
+cli host logs update-host >"$alias_logs"
+grep -Fq -- 'initialize succeeded' "$alias_logs" || fail alias-logs 'initialize did not succeed in client logs'
 
 # ssh-identity has a different identity. Rejection preserves state, the
 # explicit scripted confirmation moves there, then a literal pty moves to a

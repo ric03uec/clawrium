@@ -174,8 +174,11 @@ list_browser_selection() {
 verify_browser_selection_union() {
   local all initialize update other raw_union all_count union_count
   all=$(list_browser_selection "$browser_selection")
-  initialize=$(list_browser_selection "$browser_selection" --grep "$browser_initialize_selection")
-  update=$(list_browser_selection "$browser_selection" --grep "$browser_update_selection")
+  # Partition the one canonical Playwright list locally.  The fixture groups
+  # use these same title expressions, so this avoids two extra Playwright
+  # loader/config startups while still proving their exact union.
+  initialize=$(printf '%s\n' "$all" | grep -E "$browser_initialize_selection" || true)
+  update=$(printf '%s\n' "$all" | grep -E "$browser_update_selection" || true)
   # Filter the canonical list, rather than asking Playwright for every test
   # outside these tags (which would add unrelated browser acceptance cases).
   other=$(printf '%s\n' "$all" | grep -Ev "$browser_other_exclusion" || true)
