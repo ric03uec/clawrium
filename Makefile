@@ -62,8 +62,8 @@ test-cli:
 	# app_test drives clawctl's sign-in/status/logout commands over httptest HTTP.
 
 test-ui:
-	./scripts/run-test-tier.sh ui ./scripts/verify-host-operations.sh browser
 	./scripts/run-test-tier.sh ui $(NPM_CI)
+	./scripts/run-test-tier.sh ui ./scripts/verify-host-operations.sh browser
 	./scripts/run-test-tier.sh ui npm run lint
 	./scripts/run-test-tier.sh ui npm run test
 	./scripts/run-test-tier.sh ui npm run build

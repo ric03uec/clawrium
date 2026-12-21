@@ -51,5 +51,5 @@ test("a signed-in browser follows host history across navigation", async ({ page
   await page.goto(`${base}/hosts`);
   await page.getByLabel("Test host name").fill("ssh-target");
   await expect(page.getByText("workflow initialize started")).toBeVisible();
-  await expect(page.getByText("succeeded")).toBeVisible({ timeout: 15000 });
+  await expect(page.getByText("initialize succeeded", { exact: true })).toBeVisible({ timeout: 15000 });
 });
