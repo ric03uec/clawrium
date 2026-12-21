@@ -171,7 +171,7 @@ func (r PlaybookRunner) Run(ctx context.Context, host Host, output func(string))
 	}
 	output("remote platform observed: ubuntu/x86_64")
 	output("remote health observation succeeded")
-	return map[string]string{"initialized": "true", "platform": host.Platform, "health": "observed"}, nil
+	return map[string]string{"initialized": "true", "platform": host.Platform, "health": "observed", "configuration": "initialized"}, nil
 }
 
 var safeProgressEvents = map[string]struct{}{
@@ -479,21 +479,39 @@ func (s *Service) InitializeEnrollment(id string) (*Host, *Operation, error) {
 	h.Actual = "initializing"
 	labels, _ := json.Marshal(h.Labels)
 	h.MachineIdentity = e.MachineIdentity
-	if err := s.persist(`INSERT INTO hosts(id,platform,ssh_user,ssh_identity_path,ssh_known_hosts_path,ssh_port,address,labels,actual_state,machine_identity) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, h.ID, h.Platform, h.User, h.IdentityPath, h.KnownHostsPath, h.Port, h.Address, labels, h.Actual, h.MachineIdentity); err != nil {
+	b := make([]byte, 12)
+	if _, err := rand.Read(b); err != nil {
 		s.mu.Unlock()
 		return nil, nil, err
 	}
-	if err := s.persist(`DELETE FROM host_enrollments WHERE id=$1`, id); err != nil {
-		s.mu.Unlock()
-		return nil, nil, err
+	o := &Operation{ID: fmt.Sprintf("op-%s", hex.EncodeToString(b)), Type: Initialize, Status: "waiting"}
+	if s.db != nil {
+		tx, err := s.db.Begin(context.Background())
+		if err != nil {
+			s.mu.Unlock()
+			return nil, nil, err
+		}
+		defer tx.Rollback(context.Background())
+		if _, err = tx.Exec(context.Background(), `INSERT INTO hosts(id,platform,ssh_user,ssh_identity_path,ssh_known_hosts_path,ssh_port,address,labels,actual_state,machine_identity) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, h.ID, h.Platform, h.User, h.IdentityPath, h.KnownHostsPath, h.Port, h.Address, labels, h.Actual, h.MachineIdentity); err == nil {
+			_, err = tx.Exec(context.Background(), `INSERT INTO host_operations(id,host_id,operation_type,status) VALUES($1,$2,$3,$4)`, o.ID, h.ID, o.Type, o.Status)
+		}
+		if err == nil {
+			_, err = tx.Exec(context.Background(), `DELETE FROM host_enrollments WHERE id=$1`, id)
+		}
+		if err == nil {
+			err = tx.Commit(context.Background())
+		}
+		if err != nil {
+			s.mu.Unlock()
+			return nil, nil, fmt.Errorf("persist enrollment: %w", err)
+		}
 	}
+	h.Operations = append(h.Operations, o)
 	s.hosts[h.ID] = h
 	delete(s.enrollments, id)
 	s.mu.Unlock()
-	o, err := s.Start(h.ID)
-	if err != nil {
-		return nil, nil, err
-	}
+	s.signal()
+	go s.scheduler()
 	return h, o, nil
 }
 func (s *Service) Enroll(id, platform string) error {

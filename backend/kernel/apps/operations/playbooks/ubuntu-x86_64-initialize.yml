@@ -14,3 +14,13 @@
     - name: observe remote kernel identity
       ansible.builtin.command: uname -sr
       changed_when: false
+    - name: create Clawrium-owned configuration directory
+      ansible.builtin.file:
+        path: "{{ ansible_env.HOME }}/.config/clawrium"
+        state: directory
+        mode: "0700"
+    - name: write idempotent Clawrium host state
+      ansible.builtin.copy:
+        dest: "{{ ansible_env.HOME }}/.config/clawrium/host-state.json"
+        content: '{"managed_by":"clawrium","state":"initialized"}\n'
+        mode: "0600"
