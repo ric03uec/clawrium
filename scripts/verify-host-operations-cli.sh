@@ -9,10 +9,9 @@ test -n "${CLAWRIUM_HOSTOPS_URL:-}" || { echo 'CLAWRIUM_HOSTOPS_URL required' >&
 export CLAWRIUM_CONFIG_DIR="$tmp/config"
 "$tmp/clawctl" server set "$CLAWRIUM_HOSTOPS_URL" >/dev/null
 printf '%s' "${CLAWRIUM_HOSTOPS_PASSWORD:?}" | "$tmp/clawctl" sign-in --password-stdin >/dev/null
-"$tmp/clawctl" host initialize ssh-target >"$tmp/follow" 2>&1 & follower=$!
-for _ in $(seq 1 20); do test -s "$tmp/follow" && break; sleep 1; done
-test -s "$tmp/follow"; kill "$follower" 2>/dev/null || true; wait "$follower" || true
-sleep 5
-"$tmp/clawctl" host logs ssh-target >"$tmp/logs"
+"$tmp/clawctl" host initialize ssh-target >"$tmp/follow.out" 2>"$tmp/follow.err" & follower=$!
+for _ in $(seq 1 20); do test -s "$tmp/follow.out" && grep -q 'workflow initialize' "$tmp/follow.out" && kill -0 "$follower" 2>/dev/null && break; sleep 1; done
+test -s "$tmp/follow.out"; grep -q 'workflow initialize' "$tmp/follow.out"; kill -0 "$follower"; kill "$follower"; wait "$follower" || true
+for _ in $(seq 1 20); do "$tmp/clawctl" host logs ssh-target >"$tmp/logs"; grep -q 'succeeded' "$tmp/logs" && break; sleep 1; done
 grep -q 'succeeded' "$tmp/logs"; grep -q 'workflow initialize' "$tmp/logs"
 echo 'compiled clawctl follow-detach/logs acceptance passed'
