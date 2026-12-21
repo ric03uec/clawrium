@@ -4,17 +4,14 @@
 # while compile-time client coverage runs beside its construction.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
+# shellcheck source=scripts/hostops-fixture-images.sh
+source "$root/scripts/hostops-fixture-images.sh"
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/clawrium-cli-parallel.XXXXXX")
-runtime_context="$tmp/runtime"
 image="clawrium-cli-verifier-$(od -An -N6 -tx1 /dev/urandom | tr -d ' ')"
 ssh_image="clawrium-cli-ssh-fixture-$(od -An -N6 -tx1 /dev/urandom | tr -d ' ')"
 cleanup() {
-  if test "$(docker image inspect -f '{{ index .Config.Labels "com.clawrium.owner" }}' "$image" 2>/dev/null || true)" = cli-verifier; then
-    docker image rm -f "$image" >/dev/null 2>&1 || true
-  fi
-  if test "$(docker image inspect -f '{{ index .Config.Labels "com.clawrium.owner" }}' "$ssh_image" 2>/dev/null || true)" = cli-fixture; then
-    docker image rm -f "$ssh_image" >/dev/null 2>&1 || true
-  fi
+  hostops_remove_fixture_image "$image" cli-verifier
+  hostops_remove_fixture_image "$ssh_image" cli-fixture
   rm -rf "$tmp"
 }
 trap cleanup EXIT
@@ -54,22 +51,13 @@ run_fixture() {
   env "CLAWRIUM_VERIFIER_IMAGE=$image" "CLAWRIUM_HOSTOPS_COMPOSE_OVERRIDE=$override" "$root/scripts/run-test-tier.sh" cli "$root/scripts/verify-host-operations.sh" "$mode"
 }
 
-mkdir -p "$runtime_context"
-cp "$root/Dockerfile.verifier" "$runtime_context/Dockerfile"
-schema=$(sed -n 's/^var schemaVersion = "\([0-9]*\)".*/\1/p' "$root/backend/kernel/cmd/clawrium-server/main.go")
-test -n "$schema"
-GOOS=linux CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.schemaVersion=$schema" -o "$runtime_context/clawrium-server" ./backend/kernel/cmd/clawrium-server & verifier_server=$!
-GOOS=linux CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o "$runtime_context/clawrium-admin" ./backend/kernel/cmd/clawrium-admin & verifier_admin=$!
-
 "$root/scripts/run-test-tier.sh" cli go vet ./backend/client/... & vet=$!
 "$root/scripts/run-test-tier.sh" cli go test ./backend/client/... & test=$!
 "$root/scripts/run-test-tier.sh" cli go build ./backend/kernel/cmd/clawrium-server & kernel_build=$!
 "$root/scripts/run-test-tier.sh" cli env CGO_ENABLED=0 go build ./backend/client/cmd/clawctl & client_build=$!
 
 status=0
-if ! wait_stage 'immutable verifier server build' "$verifier_server"; then status=1; fi
-if ! wait_stage 'immutable verifier admin build' "$verifier_admin"; then status=1; fi
-if test "$status" -eq 0 && docker build -q --label com.clawrium.owner=cli-verifier -t "$image" "$runtime_context" >/dev/null && docker build -q --label com.clawrium.owner=cli-fixture -t "$ssh_image" "${CLAWRIUM_TEST_SSH_FIXTURE_CONTEXT:-$root/tests/ssh-target}" >/dev/null; then
+if HOSTOPS_VERIFIER_OWNER=cli-verifier HOSTOPS_SSH_OWNER=cli-fixture hostops_build_fixture_images "$root" "$tmp" "$image" "$ssh_image"; then
   network_octet=$(( ($(od -An -N2 -tu2 /dev/urandom) % 128) + 64 ))
   operations_override=$(write_group_override operations "$network_octet" 10 11)
   update_override=$(write_group_override update "$network_octet" 20 21)

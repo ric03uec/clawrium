@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
-"$root/scripts/run-test-tier.sh" api "$root/scripts/verify-host-operations.sh" & hosts=$!
+"$root/scripts/test-api-hosts-parallel.sh" & hosts=$!
 (
   "$root/scripts/run-test-tier.sh" api "$root/scripts/test-verify-https-ownership.sh"
   "$root/scripts/run-test-tier.sh" api "$root/scripts/test-https-entrypoint.sh"

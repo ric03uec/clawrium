@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# Shared immutable fixture-image preparation for the parallel HTTP and CLI tiers.
+
+hostops_build_fixture_images() {
+  local root=$1 tmp=$2 image=$3 ssh_image=$4 runtime_context schema server admin verifier_owner ssh_owner
+  verifier_owner=${HOSTOPS_VERIFIER_OWNER:-hostops-verifier}
+  ssh_owner=${HOSTOPS_SSH_OWNER:-hostops-fixture}
+  runtime_context="$tmp/runtime"
+  mkdir -p "$runtime_context"
+  cp "$root/Dockerfile.verifier" "$runtime_context/Dockerfile"
+  schema=$(sed -n 's/^var schemaVersion = "\([0-9]*\)".*/\1/p' "$root/backend/kernel/cmd/clawrium-server/main.go")
+  test -n "$schema"
+  GOOS=linux CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.schemaVersion=$schema" -o "$runtime_context/clawrium-server" ./backend/kernel/cmd/clawrium-server & server=$!
+  GOOS=linux CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o "$runtime_context/clawrium-admin" ./backend/kernel/cmd/clawrium-admin & admin=$!
+  wait "$server" && wait "$admin" || return 1
+  docker build -q --label "com.clawrium.owner=$verifier_owner" -t "$image" "$runtime_context" >/dev/null
+  docker build -q --label "com.clawrium.owner=$ssh_owner" -t "$ssh_image" "${CLAWRIUM_TEST_SSH_FIXTURE_CONTEXT:-$root/tests/ssh-target}" >/dev/null
+}
+
+hostops_remove_fixture_image() {
+  local image=$1 owner=$2
+  if test "$(docker image inspect -f '{{ index .Config.Labels "com.clawrium.owner" }}' "$image" 2>/dev/null || true)" = "$owner"; then
+    docker image rm -f "$image" >/dev/null 2>&1 || true
+  fi
+}
+
+hostops_write_image_override() {
+  local tmp=$1 ssh_image=$2 name=$3 file service
+  file="$tmp/$name.compose.yml"
+  {
+    printf 'services:\n'
+    for service in ssh-target ssh-target-2 ssh-unsupported ssh-failing ssh-identity; do
+      printf '  %s:\n    image: %s\n    pull_policy: never\n' "$service" "$ssh_image"
+    done
+  } >"$file"
+  printf '%s\n' "$file"
+}
