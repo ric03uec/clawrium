@@ -1,6 +1,7 @@
 # Clawrium agent guidance
 
-This file records durable judgment calls from milestone v26.12.1. Keep it
+This file records durable judgment calls from milestones v26.12.1 through
+v26.12.3. Keep it
 short: implementation contracts, schemas, and required commands belong in the
 code, tests, and task-specific documentation instead.
 
@@ -58,3 +59,28 @@ code, tests, and task-specific documentation instead.
    reinforced by the [#1096 owner-runtime record](https://github.com/ric03uec/clawrium/issues/1096#issuecomment-7860493319),
    [#1098 isolated-check record](https://github.com/ric03uec/clawrium/issues/1098#issuecomment-7874548903),
    and [#1100 local-only record](https://github.com/ric03uec/clawrium/issues/1100#issuecomment-7878635170).
+
+8. **Carry one operation identity across every client surface.** For a
+   long-running action exposed through HTTP, `clawctl`, and the browser, use
+   its durable operation ID to observe the same record and state transition;
+   do not infer equivalence from row order, a fresh snapshot, or matching
+   prose. The [#1120 cross-surface rerun](https://github.com/ric03uec/clawrium/issues/1120#issuecomment-7899906362)
+   and [queue browser evidence](https://github.com/ric03uec/clawrium/issues/1120#issuecomment-7900850856)
+   show why refresh and scheduling races otherwise misidentify operations.
+
+9. **Make remote side effects recoverable from durable state.** Before an
+   operation changes remote credentials, endpoints, or host artifacts, define
+   how interruption, retry, and cleanup reconcile the durable record with the
+   remote result. Verify the boundary with an independent connection or
+   restart where the action can strand partial state. This follows the
+   [#1123 rotation recovery evidence](https://github.com/ric03uec/clawrium/issues/1123#issuecomment-7904857518)
+   and [#1124 deletion evidence](https://github.com/ric03uec/clawrium/issues/1124#issuecomment-7907077685).
+
+10. **Synchronize parallel fixtures on observed state, and give each run its
+    own resources.** Do not use sleeps or shared paths to order concurrent
+    work: wait for the specific operation or readiness state, then trigger
+    the next fault or assertion. Allocate fixture outputs and infrastructure
+    per invocation so parallel checks cannot consume each other's state. The
+    [#1120 hosted-race correction](https://github.com/ric03uec/clawrium/issues/1120#issuecomment-7900962355)
+    and [barrier-based follow-up](https://github.com/ric03uec/clawrium/issues/1120#issuecomment-7901203660)
+    distinguish an observed ordering from a timing assumption.
