@@ -5,7 +5,9 @@ package operations
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	_ "embed"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -72,28 +74,75 @@ type Operation struct {
 	Lines       []string          `json:"lines"`
 }
 type Host struct {
-	ID              string            `json:"id"`
-	Name            string            `json:"name"`
-	Kind            string            `json:"kind"`
-	Address         string            `json:"address"`
-	Labels          map[string]string `json:"labels"`
-	DesiredState    string            `json:"desired_state"`
-	Actual          string            `json:"actual_state"`
-	Readiness       string            `json:"readiness"`
-	LastCheckedAt   *time.Time        `json:"last_checked_at,omitempty"`
-	LastObservedAt  *time.Time        `json:"last_observed_at,omitempty"`
-	ObservationAge  int64             `json:"observation_age_seconds"`
-	Observation     *Observation      `json:"observation,omitempty"`
-	LastKnown       *Observation      `json:"last_known_observation,omitempty"`
-	Platform        string            `json:"platform"`
-	User            string            `json:"-"`
-	IdentityPath    string            `json:"-"`
-	KnownHostsPath  string            `json:"-"`
-	Port            int               `json:"-"`
-	MachineIdentity string            `json:"-"`
-	Operations      []*Operation      `json:"operations"`
-	statusMu        *statusGate
+	ID             string            `json:"id"`
+	Name           string            `json:"name"`
+	Kind           string            `json:"kind"`
+	Address        string            `json:"address"`
+	Labels         map[string]string `json:"labels"`
+	DesiredState   string            `json:"desired_state"`
+	Actual         string            `json:"actual_state"`
+	Readiness      string            `json:"readiness"`
+	LastCheckedAt  *time.Time        `json:"last_checked_at,omitempty"`
+	LastObservedAt *time.Time        `json:"last_observed_at,omitempty"`
+	ObservationAge int64             `json:"observation_age_seconds"`
+	Observation    *Observation      `json:"observation,omitempty"`
+	LastKnown      *Observation      `json:"last_known_observation,omitempty"`
+	Platform       string            `json:"platform"`
+	// Account and SSHKeyFingerprint are safe operator projections.  The
+	// controller-only paths and key material below must never cross HTTP.
+	Account           string       `json:"account,omitempty"`
+	SSHKeyFingerprint string       `json:"ssh_key_fingerprint,omitempty"`
+	User              string       `json:"-"`
+	IdentityPath      string       `json:"-"`
+	KnownHostsPath    string       `json:"-"`
+	Port              int          `json:"-"`
+	MachineIdentity   string       `json:"-"`
+	Operations        []*Operation `json:"operations"`
+	statusMu          *statusGate
 }
+
+// setIdentityProjection records the only identity details the host HTTP
+// surface may disclose. A controller-managed key is recognized by its
+// generated host-specific comment; foreign or malformed public keys are not
+// represented as managed identities.
+func (h *Host) setIdentityProjection(publicKey string) {
+	h.Account = h.User
+	h.SSHKeyFingerprint = managedKeyFingerprint(publicKey, h.ID)
+}
+
+// setIdentityProjectionFromPath runs only when the durable identity changes
+// or is loaded. Passive host reads use the cached projection and do not touch
+// the filesystem or invoke OpenSSH.
+func (h *Host) setIdentityProjectionFromPath() {
+	if h.IdentityPath == "" {
+		h.setIdentityProjection("")
+		return
+	}
+	publicKey, err := os.ReadFile(h.IdentityPath + ".pub")
+	if err != nil {
+		h.setIdentityProjection("")
+		return
+	}
+	h.setIdentityProjection(string(publicKey))
+}
+
+func managedKeyFingerprint(publicKey, hostID string) string {
+	key, err := managedPublicKey(publicKey, "clawrium-host-"+hostID)
+	if err != nil {
+		return ""
+	}
+	fields := strings.Fields(key)
+	if len(fields) != 3 {
+		return ""
+	}
+	blob, err := base64.StdEncoding.DecodeString(fields[1])
+	if err != nil || len(blob) == 0 {
+		return ""
+	}
+	sum := sha256.Sum256(blob)
+	return "SHA256:" + base64.RawStdEncoding.EncodeToString(sum[:])
+}
+
 type PlatformObservation struct {
 	OS           string `json:"os"`
 	Architecture string `json:"architecture"`
@@ -463,6 +512,7 @@ func NewPersistent(limit int, runner Runner, db *pgxpool.Pool) (*Service, error)
 			return nil, err
 		}
 		_ = json.Unmarshal(labels, &h.Labels)
+		h.setIdentityProjectionFromPath()
 		h.statusMu = newStatusGate()
 		var decodeErr error
 		if h.Observation, decodeErr = decodeObservation(observation); decodeErr != nil {
@@ -733,7 +783,9 @@ func (s *Service) Validate(id string) (*Host, error) {
 		}
 	}
 	e.Platform, e.MachineIdentity = platform, machine
-	return &Host{ID: e.HostID, Name: e.HostID, Kind: "host", Address: e.Address, Labels: maps.Clone(e.Labels), Platform: e.Platform, DesiredState: "ready", Actual: "verified", User: e.User, IdentityPath: e.IdentityPath, KnownHostsPath: known, Port: mustPort(port)}, nil
+	h := &Host{ID: e.HostID, Name: e.HostID, Kind: "host", Address: e.Address, Labels: maps.Clone(e.Labels), Platform: e.Platform, DesiredState: "ready", Actual: "verified", User: e.User, IdentityPath: e.IdentityPath, KnownHostsPath: known, Port: mustPort(port)}
+	h.setIdentityProjection(e.PublicKey)
+	return h, nil
 }
 
 // verifyEnrollment is deliberately the only SSH observation path. Its errors
@@ -960,7 +1012,9 @@ func (s *Service) Enroll(id, platform string) error {
 	if err := s.persist(`INSERT INTO hosts(id,name,platform,ssh_user,ssh_identity_path,ssh_known_hosts_path,ssh_port) VALUES($1,$2,$3,$4,$5,$6,$7)`, id, id, platform, c.User, c.IdentityPath, c.KnownHostsPath, c.Port); err != nil {
 		return fmt.Errorf("persist host: %w", err)
 	}
-	s.hosts[id] = &Host{ID: id, Name: id, Kind: "host", DesiredState: "ready", Actual: "ready", Readiness: "unknown", Labels: map[string]string{}, Platform: platform, Address: id, User: c.User, IdentityPath: c.IdentityPath, KnownHostsPath: c.KnownHostsPath, Port: c.Port, statusMu: newStatusGate()}
+	h := &Host{ID: id, Name: id, Kind: "host", DesiredState: "ready", Actual: "ready", Readiness: "unknown", Labels: map[string]string{}, Platform: platform, Address: id, User: c.User, IdentityPath: c.IdentityPath, KnownHostsPath: c.KnownHostsPath, Port: c.Port, statusMu: newStatusGate()}
+	h.setIdentityProjectionFromPath()
+	s.hosts[id] = h
 	return nil
 }
 func (s *Service) Start(host string) (*Operation, error) {
@@ -1185,6 +1239,7 @@ func (s *Service) run(host Host, o *Operation) {
 				return fmt.Errorf("persist rotated key: %w", err)
 			}
 			live.IdentityPath = identityPath
+			live.setIdentityProjectionFromPath()
 			return nil
 		})
 	} else if o.Type == RotateKey {

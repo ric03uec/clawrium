@@ -20,6 +20,86 @@ type runner struct {
 	err   error
 }
 
+func TestHostHTTPProjectsSafeAccountAndManagedKeyFingerprint(t *testing.T) {
+	s := NewWithRunner(1, runner{})
+	h := &Host{
+		ID: "projection-host", Name: "projection-host", Kind: "host", Address: "fixture.example:2222",
+		Platform: "ubuntu/x86_64", User: "clawrium", IdentityPath: "/private/controller/key",
+		KnownHostsPath: "/private/controller/known_hosts", Labels: map[string]string{}, statusMu: newStatusGate(),
+	}
+	h.setIdentityProjection("ssh-ed25519 AQID clawrium-host-projection-host")
+	s.hosts[h.ID] = h
+
+	for _, path := range []string{"/api/hosts", "/api/hosts/projection-host"} {
+		w := httptest.NewRecorder()
+		s.Handler(w, httptest.NewRequest(http.MethodGet, path, nil))
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s status=%d body=%s", path, w.Code, w.Body.String())
+		}
+		body := w.Body.String()
+		if !strings.Contains(body, `"account":"clawrium"`) || !strings.Contains(body, `"ssh_key_fingerprint":"SHA256:A5BYxvLAy0ksUzsKTRTvd8wPeKvMztUofYShogEc+4E"`) {
+			t.Fatalf("%s omitted safe identity projection: %s", path, body)
+		}
+		for _, forbidden := range []string{"/private/controller", "AQID", "identity_path", "known_hosts_path"} {
+			if strings.Contains(body, forbidden) {
+				t.Fatalf("%s exposed %q: %s", path, forbidden, body)
+			}
+		}
+	}
+}
+
+func TestManagedKeyFingerprintRejectsAbsentForeignAndMalformedKeys(t *testing.T) {
+	for _, publicKey := range []string{
+		"",
+		"ssh-ed25519 AQID clawrium-host-other-host",
+		"ssh-ed25519 not-base64 clawrium-host-projection-host",
+	} {
+		if got := managedKeyFingerprint(publicKey, "projection-host"); got != "" {
+			t.Fatalf("fingerprint(%q)=%q, want absent", publicKey, got)
+		}
+	}
+}
+
+func TestIdentityProjectionCachesAndRefreshesManagedFingerprint(t *testing.T) {
+	dir := t.TempDir()
+	identityPath := filepath.Join(dir, "managed")
+	h := &Host{ID: "projection-host", User: "clawrium", IdentityPath: identityPath}
+	if err := os.WriteFile(identityPath+".pub", []byte("ssh-ed25519 AQID clawrium-host-projection-host\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	h.setIdentityProjectionFromPath()
+	if h.Account != "clawrium" || h.SSHKeyFingerprint != "SHA256:A5BYxvLAy0ksUzsKTRTvd8wPeKvMztUofYShogEc+4E" {
+		t.Fatalf("new managed projection = %#v", h)
+	}
+	if err := os.WriteFile(identityPath+".pub", []byte("ssh-ed25519 BAUG clawrium-host-projection-host\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	h.setIdentityProjectionFromPath() // mirrors the rotation activation path.
+	if h.SSHKeyFingerprint != "SHA256:eHx5jjmlvBkQNVuubQzYejay4Q/QICqD47trAF2oNHI" {
+		t.Fatalf("rotated fingerprint = %q", h.SSHKeyFingerprint)
+	}
+	if err := os.Remove(identityPath + ".pub"); err != nil {
+		t.Fatal(err)
+	}
+	s := NewWithRunner(1, runner{})
+	h.Kind, h.Name, h.Labels, h.statusMu = "host", h.ID, map[string]string{}, newStatusGate()
+	s.hosts[h.ID] = h
+	w := httptest.NewRecorder()
+	s.Handler(w, httptest.NewRequest(http.MethodGet, "/api/hosts/projection-host", nil))
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "SHA256:eHx5jjmlvBkQNVuubQzYejay4Q/QICqD47trAF2oNHI") {
+		t.Fatalf("passive read did not preserve cached rotated projection: %d %s", w.Code, w.Body.String())
+	}
+
+	if err := os.WriteFile(identityPath+".pub", []byte("ssh-ed25519 AQID unrelated-owner\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	foreign := &Host{ID: "projection-host", User: "imported", IdentityPath: identityPath}
+	foreign.setIdentityProjectionFromPath()
+	if foreign.Account != "imported" || foreign.SSHKeyFingerprint != "" {
+		t.Fatalf("foreign imported identity projection = %#v", foreign)
+	}
+}
+
 func TestUpdateMetadataKeepsStableHostAndHistory(t *testing.T) {
 	s := NewWithRunner(1, runner{})
 	if err := s.Enroll("stable-host", "ubuntu/x86_64"); err != nil {
