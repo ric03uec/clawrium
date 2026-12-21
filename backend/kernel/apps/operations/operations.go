@@ -1267,7 +1267,7 @@ func (s *Service) Update(reference string, in UpdateInput) (*Host, error) {
 		}
 		oldHost, oldPort, endpointErr := endpoint(snapshot.Address)
 		if endpointErr != nil {
-			return nil, endpointErr
+			oldHost, oldPort = snapshot.Address, strconv.Itoa(snapshot.Port)
 		}
 		pinned, pinErr := trustedHostKeys(snapshot.KnownHostsPath, oldHost, oldPort)
 		if pinErr != nil {
@@ -1302,7 +1302,7 @@ func (s *Service) Update(reference string, in UpdateInput) (*Host, error) {
 	if in.Address != nil && *in.Address != h.Address {
 		oldHost, oldPort, endpointErr := endpoint(h.Address)
 		if endpointErr != nil {
-			return nil, endpointErr
+			oldHost, oldPort = h.Address, strconv.Itoa(h.Port)
 		}
 		pinned, pinErr := trustedHostKeys(h.KnownHostsPath, oldHost, oldPort)
 		if pinErr != nil {
