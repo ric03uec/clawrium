@@ -93,7 +93,7 @@ func commandVersion(name string) string {
 
 func targetSchema() (int, error) {
 	target, err := strconv.Atoi(schemaVersion)
-	if err != nil || target < 1 || target > 5 {
+	if err != nil || target < 1 || target > 6 {
 		return 0, fmt.Errorf("invalid server schema version %q", schemaVersion)
 	}
 	return target, nil

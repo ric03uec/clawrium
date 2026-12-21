@@ -62,6 +62,15 @@ func TestValidateMigrationHistory(t *testing.T) {
 	}
 }
 
+func TestCurrentSchemaVersionIsAccepted(t *testing.T) {
+	old := schemaVersion
+	schemaVersion = "6"
+	t.Cleanup(func() { schemaVersion = old })
+	if got, err := targetSchema(); err != nil || got != 6 {
+		t.Fatalf("targetSchema() = %d, %v", got, err)
+	}
+}
+
 func TestUnavailableAccessBoundaryMatchesInitializedDocumentAndAPIContract(t *testing.T) {
 	public := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) })
 	h := unavailableAccessHandler(public)
