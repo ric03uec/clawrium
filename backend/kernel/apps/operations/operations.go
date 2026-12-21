@@ -726,6 +726,26 @@ func sameHostKeys(a, b []byte) bool {
 	}
 	return normalize(a) == normalize(b)
 }
+
+func sharesHostKey(a, b []byte) bool {
+	keys := func(raw []byte) map[string]bool {
+		out := map[string]bool{}
+		for _, line := range strings.FieldsFunc(string(raw), func(r rune) bool { return r == '\n' || r == '\r' }) {
+			f := strings.Fields(line)
+			if len(f) >= 3 {
+				out[f[len(f)-2]+" "+f[len(f)-1]] = true
+			}
+		}
+		return out
+	}
+	left, right := keys(a), keys(b)
+	for key := range left {
+		if right[key] {
+			return true
+		}
+	}
+	return false
+}
 func mustPort(v string) int { var n int; fmt.Sscanf(v, "%d", &n); return n }
 func (s *Service) InitializeEnrollment(id string) (*Host, *Operation, error) {
 	// Validate again here: a prior observation is never authority to operate a
@@ -1223,7 +1243,7 @@ func (s *Service) Update(reference string, in UpdateInput) (*Host, error) {
 		if pinErr != nil {
 			return nil, fmt.Errorf("read pinned host identity: %w", pinErr)
 		}
-		if candidate.MachineIdentity != snapshot.MachineIdentity || !sameHostKeys(pinned, candidate.HostKeys) {
+		if candidate.MachineIdentity != snapshot.MachineIdentity || !sharesHostKey(pinned, candidate.HostKeys) {
 			s.mu.Lock()
 			pending, exists := s.pendingMoves[snapshot.ID]
 			if !exists || pending.Address != candidate.Address || pending.MachineIdentity != candidate.MachineIdentity || pending.Platform != candidate.Platform || !sameHostKeys(pending.HostKeys, candidate.HostKeys) {
@@ -1254,7 +1274,7 @@ func (s *Service) Update(reference string, in UpdateInput) (*Host, error) {
 		if pinErr != nil {
 			return nil, fmt.Errorf("read pinned host identity: %w", pinErr)
 		}
-		changedIdentity := candidate.MachineIdentity != h.MachineIdentity || !sameHostKeys(pinned, candidate.HostKeys)
+		changedIdentity := candidate.MachineIdentity != h.MachineIdentity || !sharesHostKey(pinned, candidate.HostKeys)
 		if changedIdentity {
 			pending, ok := s.pendingMoves[h.ID]
 			if !ok || pending.Token != in.ConfirmationToken || in.ConfirmIdentity != h.Name || pending.Address != candidate.Address || pending.MachineIdentity != candidate.MachineIdentity || pending.Platform != candidate.Platform || !sameHostKeys(pending.HostKeys, candidate.HostKeys) {

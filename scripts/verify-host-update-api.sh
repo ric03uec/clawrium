@@ -11,7 +11,8 @@ curl -fsS "${auth[@]}" -X PATCH -d '{"name":"updated-target","labels":{"site":"w
 jq -e '.host.id=="ssh-target" and .host.name=="updated-target" and .host.labels.site=="west"' "$tmp/update.json" >/dev/null
 curl -fsS "${auth[@]}" -X PATCH -d '{"labels":{}}' "$base/api/hosts/updated-target" | jq -e '.host.labels=={}' >/dev/null
 echo 'SCENARIO=alias-move-no-prompt'
-curl -fsS "${auth[@]}" -X PATCH -d '{"address":"ssh-target-alias:2222"}' "$base/api/hosts/updated-target" >"$tmp/alias.json"
+alias_code=$(curl -sS "${auth[@]}" -X PATCH -d '{"address":"ssh-target-alias:2222"}' "$base/api/hosts/updated-target" -o "$tmp/alias.json" -w '%{http_code}')
+test "$alias_code" = 200 || { jq . "$tmp/alias.json" >&2; exit 1; }
 jq -e '.host.address=="ssh-target-alias:2222"' "$tmp/alias.json" >/dev/null
 echo 'SCENARIO=foreign-identity-rejected-confirmed'
 curl -sS "${auth[@]}" -X PATCH -d '{"address":"ssh-target-2:2222"}' "$base/api/hosts/updated-target" >"$tmp/rejected.json" -w '%{http_code}' >"$tmp/rejected-code"
