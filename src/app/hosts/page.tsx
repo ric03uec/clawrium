@@ -440,6 +440,7 @@ export default function HostsPage() {
       const body = await response.json();
       setSelected(body.host || selected);
       if (body.operation) {
+        setActionOperationId(body.operation.id);
         logsVersion.current++;
         setLogs((current) => [
           body.operation,

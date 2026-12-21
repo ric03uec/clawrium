@@ -646,9 +646,10 @@ test("a signed-in browser @host-initialize recovers a real preparation failure",
   await page.getByRole("button", { name: "Validate host" }).click(); fixture(["block-prepare", "ssh-failing", "clawrium"]);
   await page.getByRole("button", { name: "Initialize host", exact: true }).click();
   await expect(page.locator("[data-operation-id]").filter({ hasText: /initialize.*failed/ })).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByRole("alert")).toContainText(/initialize failed: .+/);
   fixture(["clear-prepare-block", "ssh-failing", "clawrium"]);
   await page.getByRole("button", { name: "Retry initialization" }).click();
-  await expect(page.getByText("ready", { exact: true }).first()).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator(".ds-kv-item").filter({ has: page.locator("dt", { hasText: /^Actual state$/ }) }).locator("dd")).toHaveText("ready", { timeout: 20_000 });
 });
 
 test("a signed-in browser @host-initialize reads a GUI-created host consistently through HTTP and clawctl", async ({ page }) => {
