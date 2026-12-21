@@ -204,7 +204,13 @@ func NewPersistent(limit int, runner Runner, db *pgxpool.Pool) (*Service, error)
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	_, err = db.Exec(context.Background(), `UPDATE host_operations SET status='interrupted', finished_at=now(), duration_ms=EXTRACT(EPOCH FROM(now()-started_at))*1000 WHERE status='running'`)
+	_, err = db.Exec(context.Background(), `WITH recovered AS (
+		UPDATE host_operations
+		SET status='interrupted', finished_at=now(), duration_ms=EXTRACT(EPOCH FROM(now()-started_at))*1000
+		WHERE status='running'
+		RETURNING id
+	) INSERT INTO host_operation_logs(operation_id,line)
+	SELECT id,'workflow interrupted by kernel restart' FROM recovered`)
 	if err != nil {
 		return nil, err
 	}
