@@ -29,23 +29,46 @@ test("a signed-in browser @host-status explicitly checks a host and shares its o
   }, { host: name, id: setup.enrollment_id });
   expect(enrollment).toEqual([200, 202]);
   await expect.poll(async () => page.evaluate(async (host) => (await (await fetch(`/api/hosts/${encodeURIComponent(host)}`, { credentials: "same-origin" })).json()).host.actual_state, name), { timeout: 20_000 }).toBe("ready");
-  const checked = await page.evaluate(async (host) => (await (await fetch(`/api/hosts/${encodeURIComponent(host)}/check`, { method: "POST", credentials: "same-origin" })).json()).host, name);
+  const checkedHTTP = await page.evaluate(async (host) => (await (await fetch(`/api/hosts/${encodeURIComponent(host)}/check`, { method: "POST", credentials: "same-origin" })).json()).host, name);
   await page.getByRole("button", { name, exact: true }).click();
-  await expect(page.getByText(checked.last_observed_at, { exact: false })).toBeVisible();
+  await expect(page.getByText(checkedHTTP.last_observed_at, { exact: false })).toBeVisible();
   await expect(page.getByText(/CPU: \d+ logical cores/)).toBeVisible();
   await expect(page.getByText(/Memory: \d+ bytes/)).toBeVisible();
   await expect(page.getByText(/Disk .* bytes free/)).toBeVisible();
   const http = await page.evaluate(async (host) => (await (await fetch(`/api/hosts/${encodeURIComponent(host)}`, { credentials: "same-origin" })).json()).host, name);
   const cli = JSON.parse(execFileSync(clawctl!, ["host", "describe", name, "--json"], { env, encoding: "utf8" })).host;
   const list = JSON.parse(execFileSync(clawctl!, ["host", "list", "--json"], { env, encoding: "utf8" })).hosts.find((host: { name: string }) => host.name === name);
-  expect(checked).toMatchObject({ readiness: "ready", observation: { reachable: true, managed_state: "present" } });
-  expect(cli.last_observed_at).toBe(checked.last_observed_at);
-  expect(list.last_observed_at).toBe(checked.last_observed_at);
+  expect(checkedHTTP).toMatchObject({ readiness: "ready", observation: { reachable: true, managed_state: "present" } });
+  expect(cli.last_observed_at).toBe(checkedHTTP.last_observed_at);
+  expect(list.last_observed_at).toBe(checkedHTTP.last_observed_at);
+  expect(http.observation).toMatchObject({ platform: checkedHTTP.observation.platform, cpu: checkedHTTP.observation.cpu, memory: checkedHTTP.observation.memory, disk: { path: checkedHTTP.observation.disk.path, total_bytes: checkedHTTP.observation.disk.total_bytes } });
   const beforeRead = http.last_observed_at;
   await page.evaluate(async (host) => { await fetch("/api/hosts"); await fetch(`/api/hosts/${encodeURIComponent(host)}`); }, name);
+  await page.waitForTimeout(1_100); // Covers a real GUI polling tick, which must remain a passive read.
   const afterRead = JSON.parse(execFileSync(clawctl!, ["host", "describe", name, "--json"], { env, encoding: "utf8" })).host;
   expect(afterRead.last_observed_at).toBe(beforeRead);
+  await page.waitForTimeout(1_100);
+  execFileSync(clawctl!, ["host", "check", name], { env, encoding: "utf8" });
+  const checkedCLI = await page.evaluate(async (host) => (await (await fetch(`/api/hosts/${encodeURIComponent(host)}`, { credentials: "same-origin" })).json()).host, name);
+  expect(checkedCLI.last_observed_at).not.toBe(checkedHTTP.last_observed_at);
+  expect(checkedCLI.observation).toMatchObject({ reachable: true, platform: checkedHTTP.observation.platform, cpu: checkedHTTP.observation.cpu, memory: checkedHTTP.observation.memory });
+  await page.waitForTimeout(1_100);
+  await page.getByRole("button", { name: "Check host" }).click();
+  await expect(page.getByRole("status")).toHaveText("Host check completed.");
+  const checkedGUI = await page.evaluate(async (host) => (await (await fetch(`/api/hosts/${encodeURIComponent(host)}`, { credentials: "same-origin" })).json()).host, name);
+  expect(checkedGUI.last_observed_at).not.toBe(checkedCLI.last_observed_at);
+  expect(JSON.parse(execFileSync(clawctl!, ["host", "describe", name, "--json"], { env, encoding: "utf8" })).host.last_observed_at).toBe(checkedGUI.last_observed_at);
   try {
+    execFileSync("./scripts/host-enrollment-fixture.sh", ["remove-managed-state", "ssh-target", "clawrium"], { env: { ...process.env, CLAWRIUM_HOSTOPS_PROJECT: project! }, encoding: "utf8" });
+    const missing = spawnSync(clawctl!, ["host", "check", name], { env, encoding: "utf8" });
+    expect(missing.status).not.toBe(0);
+    const missingState = await page.evaluate(async (host) => (await (await fetch(`/api/hosts/${encodeURIComponent(host)}`, { credentials: "same-origin" })).json()).host, name);
+    expect(missingState.observation.managed_state).not.toBe("present");
+    expect(missing.output.join("")).toContain(missingState.observation.reason);
+    await page.getByRole("button", { name: "Check host" }).click();
+    await expect(page.getByRole("status")).toContainText(missingState.observation.reason);
+    execFileSync(clawctl!, ["host", "initialize", name], { env, encoding: "utf8" });
+    await expect.poll(async () => page.evaluate(async (host) => (await (await fetch(`/api/hosts/${encodeURIComponent(host)}`, { credentials: "same-origin" })).json()).host.actual_state, name), { timeout: 20_000 }).toBe("ready");
     execFileSync("docker", [...compose, "stop", "ssh-target"], { stdio: "ignore" });
     await page.getByRole("button", { name: "Check host" }).click();
     await expect(page.getByRole("status")).toContainText("host unreachable");
@@ -53,6 +76,10 @@ test("a signed-in browser @host-status explicitly checks a host and shares its o
     const failed = spawnSync(clawctl!, ["host", "check", name], { env, encoding: "utf8" });
     expect(failed.status).not.toBe(0);
     expect(failed.output.join("")).toContain("host unreachable");
+    const unreachable = await page.evaluate(async (host) => (await (await fetch(`/api/hosts/${encodeURIComponent(host)}`, { credentials: "same-origin" })).json()).host, name);
+    expect(unreachable.observation_age_seconds).toEqual(expect.any(Number));
+    expect(unreachable.last_known_observation).toMatchObject({ reachable: true });
+    expect(failed.output.join("")).toMatch(/Last observed: .*\(\d+s ago\)/);
   } finally {
     execFileSync("docker", [...compose, "up", "-d", "--wait", "ssh-target"], { stdio: "ignore" });
   }
