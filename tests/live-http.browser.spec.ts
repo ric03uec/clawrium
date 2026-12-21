@@ -224,3 +224,38 @@ test("a signed-in browser @host-initialize shows enrollment rejection reasons", 
   await page.getByRole("button", { name: "Validate host" }).click();
   await expect(page.getByRole("status")).toHaveText("host unreachable or setup block was not run");
 });
+
+test("a signed-in browser @host-initialize rejects a setup block that was not run", async ({ page }) => {
+  const password = process.env.CLAWRIUM_HOSTOPS_PASSWORD;
+  test.skip(!password, "requires isolated host-initialize fixture");
+  await page.goto(`${base}/sign-in`);
+  await page.getByLabel("Password").fill(password!);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.getByLabel("Host name").fill("browser-1121-skipped-setup");
+  await page.getByLabel("Address").fill("ssh-target-2:2222");
+  await page.getByLabel("SSH user").fill("clawrium");
+  await page.getByRole("button", { name: "Request setup block" }).click();
+  await expect(page.getByTestId("host-setup-block")).toBeVisible();
+  await page.getByRole("button", { name: "Validate host" }).click();
+  await expect(page.getByRole("status")).toHaveText("host unreachable or setup block was not run");
+  await expect(page.getByText("Enrolled hosts").locator("..")).not.toContainText("browser-1121-skipped-setup");
+});
+
+test("a signed-in browser @host-initialize rejects an unsupported platform with the observed platform", async ({ page }) => {
+  const password = process.env.CLAWRIUM_HOSTOPS_PASSWORD;
+  const project = process.env.CLAWRIUM_HOSTOPS_PROJECT;
+  test.skip(!password || !project, "requires isolated host-initialize fixture");
+  const compose = ["compose", "-p", project!, "-f", "build/docker-compose.yml", "-f", "build/docker-compose.test.yml", "-f", "build/docker-compose.host-operations.yml", "--env-file", "/dev/null"];
+  await page.goto(`${base}/sign-in`);
+  await page.getByLabel("Password").fill(password!);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.getByLabel("Host name").fill("browser-1121-unsupported");
+  await page.getByLabel("Address").fill("ssh-unsupported:2222");
+  await page.getByLabel("SSH user").fill("clawrium");
+  await page.getByRole("button", { name: "Request setup block" }).click();
+  const setup = await page.getByTestId("host-setup-block").textContent();
+  execFileSync("docker", [...compose, "exec", "-T", "ssh-unsupported", "sh", "-s"], { input: setup!, encoding: "utf8" });
+  await page.getByRole("button", { name: "Validate host" }).click();
+  await expect(page.getByRole("status")).toHaveText("unsupported platform found ubuntu/arm64; supported platforms: ubuntu/x86_64");
+  await expect(page.getByText("Enrolled hosts").locator("..")).not.toContainText("browser-1121-unsupported");
+});
