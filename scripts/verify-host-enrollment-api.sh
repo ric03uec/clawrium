@@ -141,7 +141,9 @@ for _ in $(seq 1 20); do curl -fsS "$base/healthz" >/dev/null && break; sleep 1;
 signed=0
 for _ in $(seq 1 20); do if signin; then signed=1; break; fi; sleep 1; done
 test "$signed" = 1
-validate http-durable >/dev/null
+validated=0
+for _ in $(seq 1 20); do if validate http-durable >/dev/null; then validated=1; break; fi; sleep 1; done
+test "$validated" = 1
 stage=status-recovery-survives-kernel-restart
 api "$base/api/hosts/http-ready" >"$tmp/status-recovered-after-restart"
 api "$base/api/hosts" >"$tmp/status-list-after-restart"
