@@ -1,51 +1,39 @@
 # Clawrium
 
-> **Current main is source software.** The host workflow below is built from a fresh checkout of current `main`; it is not a claim about a published release.
-
-Clawrium is a self-hosted **control plane**. Its **server** contains the kernel, stores controller state in Postgres, serves the browser GUI, and is the only component that performs host operations. `clawctl` is an HTTP client to that server. A **host** is a managed Ubuntu machine; an **agent** would run on a host, and a **provider** is an external model or API backend. Agents and providers are not implemented or configured by this guide.
+Clawrium is a self-hosted **control plane**. Its **server** contains the kernel, stores controller state in Postgres, serves the browser GUI, and is the only component that performs host operations. `clawctl` is an HTTP client to that server. A **host** is a managed Ubuntu machine; an **agent** would run on a host, and a **provider** is an external model or API backend. The Hosts page and the client both use the kernel’s authenticated HTTP API.
 
 The legacy Python product is unsupported. Its source and history remain at the immutable [`legacy-v26.11.0`](https://github.com/ric03uec/clawrium/tree/legacy-v26.11.0) tag.
 
 ## Release status
 
-The latest published GitHub release is [`v26.12.1`](https://github.com/ric03uec/clawrium/releases/tag/v26.12.1). It predates the current-main host lifecycle. Do not download a published `clawctl` binary and expect `host create`, `host validate`, `host initialize`, `host check`, `host edit`, or `host delete` to exist. This README instead builds both server and `clawctl` from the same verified checkout, whose development version is currently `26.12.2`.
+Build the server and `clawctl` from the same checkout of `main` to use the host commands below. The published [v26.12.1 release](https://github.com/ric03uec/clawrium/releases/tag/v26.12.1) predates these commands.
 
-## Clean Ubuntu x86_64 source install
+## Install on Ubuntu x86_64
 
-This is one independently followable, isolated path for a new Ubuntu x86_64 control-plane machine. It needs Git, Docker Engine, and Docker Compose v2; the Docker build supplies Node, Go, Ansible, and the SSH client, so Ubuntu does not need a system Go installation. It binds the server only to `127.0.0.1`.
+Use two machines for this walkthrough. The **control-plane machine** runs Docker and serves the GUI on `127.0.0.1:8080`. The **target host** is the Ubuntu machine you want to manage over SSH. Run commands on the control-plane machine unless a step names the target. The Docker build provides Go, Node, Ansible and the kernel’s SSH client. If using a cloud image, give the control-plane VM a 30 GB system disk so Docker has room to pull images and build the server.
 
 On a clean Ubuntu machine, install the required local tools, start Docker, and
 open a new login shell after adding yourself to the Docker group. If your
 Ubuntu release does not provide `docker-compose-v2`, install Docker Engine and
 its Compose plugin from Docker's official Ubuntu repository before continuing.
 
-Use an empty directory that you own. These commands deliberately refuse a dirty checkout and use a unique Compose project, so they do not inspect or alter another installation.
-
 ```bash
-set -euo pipefail
 sudo apt-get update
 sudo apt-get install -y git curl ca-certificates docker.io docker-compose-v2
 sudo systemctl enable --now docker
 sudo usermod -aG docker "$USER"
-printf '%s\n' 'Start a new login shell now, then resume below.'
-exit
 ```
 
-In that new login shell, verify Docker access and obtain the fresh checkout:
+Log out and back in so Docker recognizes the new group membership. In an empty directory you own, verify Docker access and clone the source:
 
 ```bash
-set -euo pipefail
-uname -m | grep -qx 'x86_64'
+uname -m  # expected: x86_64
 command -v git docker
 docker compose version
 docker run --rm hello-world
-git clone https://github.com/ric03uec/clawrium.git clawrium-main
+git clone --branch main --single-branch https://github.com/ric03uec/clawrium.git clawrium-main
 cd clawrium-main
-git fetch --prune origin main
-git switch --detach origin/main
-test "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)"
-test -z "$(git status --porcelain)"
-printf 'Verified current main: %s\n' "$(git rev-parse --short HEAD)"
+git rev-parse --short HEAD
 ```
 
 Create the private bootstrap file once. In the editor, set
@@ -64,9 +52,7 @@ ${EDITOR:-vi} .env
 )
 ```
 
-Build and start the kernel from that checkout. `clawrium-main` is just an
-example project name: retain one unique name for this installation in every
-Compose command.
+Build and start the server and database. These commands use the Compose project name `clawrium-main` throughout.
 
 ```bash
 (
@@ -79,7 +65,7 @@ curl -fsS http://127.0.0.1:8080/healthz
 )
 ```
 
-Open `http://127.0.0.1:8080`, sign in as `admin` with the private bootstrap password, and change it. A later password change does not update `build/.env`; that bootstrap value is then stale and is not an authority.
+Open `http://127.0.0.1:8080`, sign in as `admin` with the private bootstrap password, and change it. After changing the password, use the new one for subsequent sign-ins.
 
 Build a matching client from the same commit with Docker's Go image. The result is a static Linux x86_64 binary at `bin/clawctl`; `bin/` is ignored by Git. This source build and the source-built server share the same development release prefix.
 
@@ -95,7 +81,7 @@ test -x bin/clawctl
 )
 ```
 
-Set an isolated client state directory, select this server, sign in, and prove the client/server surface before managing hosts. `sign-in` prompts without echo; `--password-stdin` is available for automation, but never pass a password as an argument.
+Select this server and sign in. The client keeps its configuration for this walkthrough outside the checkout. `sign-in` prompts without echo; `--password-stdin` is available for automation, but never pass a password as an argument.
 
 ```bash
 (
@@ -124,7 +110,7 @@ sudo apt-get install -y openssh-server python3 sudo
 sudo systemctl enable --now ssh
 ```
 
-Then run the following commands from the verified checkout. Replace the examples with that target's reachable address and intended SSH user. `--port` defaults to `22`; `--user` defaults to `clawrium`.
+Then run the following commands from the checkout. Replace the examples with that target's reachable address and intended SSH user. `--port` defaults to `22`; `--user` defaults to `clawrium`.
 
 ```bash
 export CLAWRIUM_CONFIG_DIR="$HOME/.config/clawrium-main"
@@ -137,15 +123,15 @@ host_user=clawrium
 `host create` prints an enrollment ID and a one-time setup block containing only the kernel-generated public key. In a private interactive terminal, copy that exact printed block to the intended host and execute it there as an administrator (the block uses `sudo` when necessary). Do not reconstruct it, save it in a ticket or shell history, or run it on an unverified machine. Keep the enrollment ID only in your active terminal, then validate and initialize:
 
 ```bash
-export CLAWRIUM_CONFIG_DIR="$HOME/.config/clawrium-main"
-./bin/clawctl host validate "$host_name" 'enrollment-id-printed-by-create'
-./bin/clawctl host initialize "$host_name" 'enrollment-id-printed-by-create'
+read -rp 'Enrollment ID printed by host create: ' enrollment_id
+./bin/clawctl host validate "$host_name" "$enrollment_id"
+./bin/clawctl host initialize "$host_name" "$enrollment_id"
 ./bin/clawctl host check "$host_name"
 ./bin/clawctl host describe "$host_name"
 ./bin/clawctl hosts
 ```
 
-The literal placeholder above is not a credential to reuse: replace it twice with the ID just printed by your own `host create`. `validate` verifies SSH, the pinned machine identity, and `ubuntu/x86_64` without registering the host. `initialize` registers it and follows the fixed initialization operation. A subsequent `host check` performs a fresh bounded observation; `describe` and `hosts` display the stored readiness and observation time without rechecking. If initialization fails after registration, correct the stated condition and retry with `./bin/clawctl host initialize "$host_name"`.
+`validate` verifies SSH, the pinned machine identity, and `ubuntu/x86_64` without registering the host. `initialize` registers it and follows the fixed initialization operation. A subsequent `host check` performs a fresh bounded observation; `describe` and `hosts` display the stored readiness and observation time without rechecking. If initialization fails after registration, correct the stated condition and retry with `./bin/clawctl host initialize "$host_name"`.
 
 The signed-in browser offers the same workflow at
 `http://127.0.0.1:8080/hosts`: use **Add host**, select a host from the
@@ -187,14 +173,9 @@ export CLAWRIUM_CONFIG_DIR="$HOME/.config/clawrium-main"
 ./bin/clawctl host delete "$host_name" --confirm-name "$host_name"
 ```
 
-### Forced deletion is deliberately narrow
+### If normal deletion reports an unreachable host
 
-Try ordinary deletion first. If it reports an unreachable host and advertises
-force eligibility, use `--force`; it is not appropriate for authentication,
-host-identity, input, or cleanup failures. The direct force command selects the
-forced deletion path: it removes the controller record but does **not** reach
-the offline host. On success, `clawctl` prints one exact, host-specific
-`Operator cleanup command`.
+If ordinary deletion reports that the host is unreachable, its record remains. You can wait for the host and retry. If you need to remove the record now, confirm the name and force deletion instead. This removes the host and its operation history from the server without contacting the machine. Save the host-specific **Operator cleanup command** that `clawctl` prints.
 
 ```bash
 export CLAWRIUM_CONFIG_DIR="$HOME/.config/clawrium-main"
@@ -280,7 +261,5 @@ the local test installation merely to exercise these modes.
     docker compose -p clawrium-main -f docker-compose.yml -f docker-compose.https.supplied.yml --env-file .env up -d --build --wait
   )
   ```
-
-Agents, providers, integrations, additional users, and roles are outside this local source-install path.
 
 For implementation and release detail, see [the architecture notes](docs/architecture.md) and [the release runbook](docs/release.md).
