@@ -342,7 +342,7 @@ func Run() {
 			fail("host logs failed: %s", message(r))
 		}
 		var v struct {
-			ID         string    `json:"id"`
+			ID         string `json:"id"`
 			Operations []struct {
 				ID         string    `json:"id"`
 				Type       string    `json:"type"`
@@ -362,6 +362,27 @@ func Run() {
 			for _, line := range o.Lines {
 				fmt.Println(line)
 			}
+		}
+		return
+	}
+	if len(args) == 2 && args[0] == "host" && args[1] == "get" {
+		r := mustReach(c, http.MethodGet, "/api/hosts", nil, true)
+		if r.StatusCode != http.StatusOK {
+			fail("host get failed: %s", message(r))
+		}
+		var v struct {
+			Hosts []struct {
+				ID       string `json:"id"`
+				Platform string `json:"platform"`
+			} `json:"hosts"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&v); err != nil {
+			r.Body.Close()
+			fail("read hosts: %v", err)
+		}
+		r.Body.Close()
+		for _, h := range v.Hosts {
+			fmt.Printf("%s %s\n", h.ID, h.Platform)
 		}
 		return
 	}
