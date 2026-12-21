@@ -5,7 +5,7 @@ set -euo pipefail
 umask 077
 [[ $project == clawrium-ops1120-* ]]
 host=delete-api-host
-account=deletetest
+account=clawrium
 work=$(mktemp -d "$tmp/delete-api.XXXXXX")
 server_tmp=$(dc exec -T server mktemp -d /tmp/clawrium-delete-api.XXXXXX)
 [[ $server_tmp == /tmp/clawrium-delete-api.* ]]
@@ -17,13 +17,13 @@ api() { curl --max-time 90 -fsS -b "$cookie" "$@"; }
 status() { curl --max-time 90 -sS -o "$work/response.json" -w '%{http_code}' "$@"; }
 
 # A pre-existing fixture account and its unrelated key must survive both paths.
-dc exec -T ssh-target useradd --create-home --shell /bin/sh "$account"
+dc exec -T ssh-target sh -ceu 'id "$1" >/dev/null 2>&1 || useradd --create-home --shell /bin/sh "$1"' sh "$account"
 dc exec -T server ssh-keygen -q -t ed25519 -N '' -f "$server_tmp/unrelated"
 dc exec -T server cat "$server_tmp/unrelated.pub" | dc exec -T ssh-target sh -ceu '
   user=$1
   home=$(getent passwd "$user" | cut -d: -f6)
   install -d -m 700 -o "$user" -g "$(id -gn "$user")" "$home/.ssh"
-  cat >"$home/.ssh/authorized_keys"
+  cat >>"$home/.ssh/authorized_keys"
   chown "$user:$(id -gn "$user")" "$home/.ssh/authorized_keys"
   chmod 600 "$home/.ssh/authorized_keys"
   touch "$home/keep-this-file"
@@ -65,9 +65,18 @@ enroll() {
 assert_forgotten() {
   api "$base/api/hosts" | jq -e --arg host "$host" 'all(.hosts[]; .id!=$host and .name!=$host)' >/dev/null
   local path
-  for path in "$host" "$host/logs" "$host/logs/$initial/follow"; do
+  for path in "$host" "$host/logs"; do
     test "$(status -b "$cookie" "$base/api/hosts/$path")" = 404
   done
+  local follow_status
+  follow_status=$(status -b "$cookie" "$base/api/hosts/$host/logs/$initial/follow")
+  if test "$follow_status" = 200; then
+    # The established follow endpoint can signal a missing record over SSE.
+    grep -q '^event: error' "$work/response.json"
+    if grep -Eq '^event: (line|complete)' "$work/response.json"; then return 1; fi
+  else
+    test "$follow_status" = 404
+  fi
   dc exec -T server sh -ceu '
     file=${CLAWRIUM_HOST_KEY_DIR:-/var/lib/clawrium/hosts}/$1
     test ! -e "$file" && test ! -e "$file.pub" && test ! -e "$file.known_hosts"
