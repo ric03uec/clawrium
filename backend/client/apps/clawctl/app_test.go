@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -302,7 +303,7 @@ func TestCLIHostUpdates(t *testing.T) {
 }
 
 func TestCLIHostStatusUsesExplicitCheckAndPreservesReads(t *testing.T) {
-	checked := 0
+	var checked atomic.Int32
 	const observed = "2030-01-02T03:04:05Z"
 	ready := `{"name":"status-host","address":"fixture.test:2222","platform":"ubuntu/x86_64","desired_state":"ready","actual_state":"ready","readiness":"ready","last_checked_at":"2030-01-02T03:04:05Z","last_observed_at":"2030-01-02T03:04:05Z","observation_age_seconds":7,"observation":{"reachable":true,"platform":{"os":"ubuntu","architecture":"x86_64"},"cpu":{"logical_cores":4},"memory":{"total_bytes":1024},"disk":{"path":"/","total_bytes":2048,"free_bytes":1024},"managed_state":"present"}}`
 	unreachable := `{"name":"status-host","address":"fixture.test:2222","platform":"ubuntu/x86_64","desired_state":"ready","actual_state":"unreachable","readiness":"unreachable","last_checked_at":"2030-01-02T03:05:05Z","last_observed_at":"2030-01-02T03:04:05Z","observation_age_seconds":67,"observation":{"reachable":false,"reason":"host unreachable"},"last_known_observation":{"reachable":true,"managed_state":"present"}}`
@@ -321,7 +322,7 @@ func TestCLIHostStatusUsesExplicitCheckAndPreservesReads(t *testing.T) {
 			if r.Method != http.MethodPost {
 				t.Errorf("check method = %s", r.Method)
 			}
-			checked++
+			checked.Add(1)
 			_, _ = w.Write([]byte(`{"host":` + unreachable + `}`))
 		default:
 			http.NotFound(w, r)
@@ -355,14 +356,14 @@ func TestCLIHostStatusUsesExplicitCheckAndPreservesReads(t *testing.T) {
 	if out, code := run("host", "describe", "status-host", "--json"); code != 0 || !json.Valid([]byte(out)) || !strings.Contains(out, `"last_observed_at":"`+observed) {
 		t.Fatalf("json describe: %d %s", code, out)
 	}
-	if checked != 0 {
-		t.Fatalf("passive reads checked host %d times", checked)
+	if count := checked.Load(); count != 0 {
+		t.Fatalf("passive reads checked host %d times", count)
 	}
 	if out, code := run("host", "check", "status-host"); code == 0 || !strings.Contains(out, "host unreachable") || !strings.Contains(out, "Last known observation") {
 		t.Fatalf("unreachable check: %d %s", code, out)
 	}
-	if checked != 1 {
-		t.Fatalf("check requests = %d, want 1", checked)
+	if count := checked.Load(); count != 1 {
+		t.Fatalf("check requests = %d, want 1", count)
 	}
 }
 
