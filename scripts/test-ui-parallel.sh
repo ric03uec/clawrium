@@ -166,19 +166,23 @@ run_export_assertions() {
 }
 browser_selection='follows host history|host queue|@host-initialize|@host-status|@host-update|updates, repairs, and safely rotates'
 browser_initialize_selection='@host-status|@host-initialize'
+browser_update_selection='@host-update'
+browser_other_exclusion="$browser_initialize_selection|$browser_update_selection"
 list_browser_selection() {
   npx playwright test tests/live-http.browser.spec.ts --list --grep "$1" "${@:2}" | sed -n 's/^  .*› /› /p' | LC_ALL=C sort
 }
 verify_browser_selection_union() {
-  local all initialize other union all_count union_count
+  local all initialize update other union all_count union_count
   all=$(list_browser_selection "$browser_selection")
   initialize=$(list_browser_selection "$browser_selection" --grep "$browser_initialize_selection")
-  other=$(list_browser_selection "$browser_selection" --grep-invert "$browser_initialize_selection")
-  union=$(printf '%s\n%s\n' "$initialize" "$other" | sed '/^$/d' | LC_ALL=C sort -u)
+  update=$(list_browser_selection "$browser_selection" --grep "$browser_update_selection")
+  other=$(list_browser_selection "$browser_selection" --grep-invert "$browser_other_exclusion")
+  union=$(printf '%s\n%s\n%s\n' "$initialize" "$update" "$other" | sed '/^$/d' | LC_ALL=C sort -u)
   all_count=$(printf '%s\n' "$all" | sed '/^$/d' | wc -l | tr -d ' ')
   union_count=$(printf '%s\n' "$union" | sed '/^$/d' | wc -l | tr -d ' ')
   test "$all_count" -gt 0
   test -n "$initialize"
+  test -n "$update"
   test -n "$other"
   test "$all" = "$union"
   test "$all_count" = "$union_count"
@@ -189,8 +193,10 @@ run_fixture() {
   local -a group_env
   if test "$group" = initialize; then
     group_env=("CLAWRIUM_HOSTOPS_BROWSER_GREP=$browser_initialize_selection")
+  elif test "$group" = update; then
+    group_env=("CLAWRIUM_HOSTOPS_BROWSER_GREP=$browser_update_selection")
   else
-    group_env=("CLAWRIUM_HOSTOPS_BROWSER_GREP=$browser_selection" "CLAWRIUM_HOSTOPS_BROWSER_GREP_INVERT=$browser_initialize_selection")
+    group_env=("CLAWRIUM_HOSTOPS_BROWSER_GREP=$browser_selection" "CLAWRIUM_HOSTOPS_BROWSER_GREP_INVERT=$browser_other_exclusion")
   fi
   env "${fixture_env[@]}" "${group_env[@]}" "CLAWRIUM_VERIFIER_IMAGE=$image" "CLAWRIUM_HOSTOPS_COMPOSE_OVERRIDE=$ssh_compose_override" "$root/scripts/run-test-tier.sh" ui "$root/scripts/verify-host-operations.sh" browser
 }
@@ -331,9 +337,10 @@ prepare_frontend() {
     exit "$image_failure"
   fi
 
-  # The initialize-tagged cases retain source order in one owned fixture; the
-  # complement runs in a second isolated Compose project and browser output.
+  # Initialization retains source order. The independent update workflow has
+  # its own stack, leaving queue/history in a third owned project.
   run_fixture "$image" initialize & fixture_initialize=$!
+  run_fixture "$image" update & fixture_update=$!
   run_fixture "$image" other & fixture_other=$!
   run_export_assertions & export_assertions=$!
   # These checks have no dependency on a running host fixture.  Deliberately
@@ -341,6 +348,7 @@ prepare_frontend() {
   # the real browser surface.
   reap_frontend_checks
   if ! wait_stage 'host operations initialize fixture' "$fixture_initialize"; then status=1; fi
+  if ! wait_stage 'host operations update fixture' "$fixture_update"; then status=1; fi
   if ! wait_stage 'host operations other fixture' "$fixture_other"; then status=1; fi
   if ! wait_stage 'export assertions' "$export_assertions"; then status=1; fi
   exit "$status"
