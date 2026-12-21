@@ -77,6 +77,9 @@ type DeleteFailure = {
 function hostName(host?: Host | null) {
   return host?.name || host?.id || "";
 }
+function hostKey(host?: Host | null) {
+  return host?.id || hostName(host);
+}
 function labelText(labels?: Record<string, string>) {
   const entries = Object.entries(labels || {}).sort(([left], [right]) => left.localeCompare(right));
   return entries.length ? entries.map(([key, value]) => `${key}=${value}`).join(", ") : "none";
@@ -172,6 +175,7 @@ export default function HostsPage() {
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [selectedOperationId, setSelectedOperationId] = useState<string | null>(null);
   const [actionOperationId, setActionOperationId] = useState<string | null>(null);
+  const [selectedHostKey, setSelectedHostKey] = useState("");
   const selectedHost = useRef("");
   const logsVersion = useRef(0);
   const deleteRequest = useRef(0);
@@ -201,15 +205,32 @@ export default function HostsPage() {
         cache: "no-store",
         signal,
       });
-      if (signal?.aborted || selectedHost.current !== host || !response.ok)
+      if (signal?.aborted || selectedHost.current !== host) return;
+      if (response.status === 404) {
+        if (!cleanupCommand) {
+          selectedHost.current = "";
+          setSelectedHostKey("");
+          logsVersion.current++;
+          setSelected(null);
+          setLogs([]);
+          setSelectedOperationId(null);
+          setDetailOpen(false);
+          setDetailNotice("This host no longer exists.");
+        }
+        return;
+      }
+      if (!response.ok)
         return;
       const record = (await response.json()).host;
       if (!signal?.aborted && selectedHost.current === host && record) {
+        selectedHost.current = hostKey(record);
+        setSelectedHostKey(hostKey(record));
+        setName(hostName(record));
         setSelected(record);
         if (record.operations) setLogs(record.operations);
       }
     },
-    [],
+    [cleanupCommand],
   );
   const refreshLogs = useCallback(
     async (host: string, signal?: AbortSignal) => {
@@ -231,16 +252,18 @@ export default function HostsPage() {
     },
     [],
   );
-  const selectHost = useCallback((host: string) => {
-    if (selectedHost.current === host) {
-      setName(host);
+  const selectHost = useCallback((host: Host) => {
+    const key = hostKey(host);
+    if (selectedHost.current === key) {
+      setName(hostName(host));
       setDetailOpen(true);
       return;
     }
     deleteRequest.current++;
-    selectedHost.current = host;
+    selectedHost.current = key;
+    setSelectedHostKey(key);
     logsVersion.current++;
-    setName(host);
+    setName(hostName(host));
     setSetup(null);
     setSelected(null);
     setLogs([]);
@@ -318,6 +341,7 @@ export default function HostsPage() {
       }
       setSetup(await response.json());
       selectedHost.current = name;
+      setSelectedHostKey(name);
       setNotice("Paste the setup block on the host, then validate it.");
     } catch {
       setNotice("Could not request host setup.");
@@ -482,7 +506,8 @@ export default function HostsPage() {
       }
       const changed = body.host || body;
       setSelected(changed);
-      selectedHost.current = hostName(changed) || host;
+      selectedHost.current = hostKey(changed) || host;
+      setSelectedHostKey(hostKey(changed) || host);
       setName(hostName(changed) || host);
       setUpdateName(hostName(changed) || host);
       setUpdateAddress(changed.address || "");
@@ -581,7 +606,7 @@ export default function HostsPage() {
     }
   }
   const displayedHost =
-    selected || hosts.find((host) => hostName(host) === name);
+    selected || hosts.find((host) => hostKey(host) === selectedHostKey);
   const deleteName = hostName(displayedHost) || name;
   async function deleteHost(force = false) {
     const target = deleteName;
@@ -635,6 +660,7 @@ export default function HostsPage() {
         return;
       }
       selectedHost.current = "";
+      setSelectedHostKey("");
       logsVersion.current++;
       setSelected(null);
       setLogs([]);
@@ -689,7 +715,7 @@ export default function HostsPage() {
     : null;
   const hostColumns = useMemo<ColumnDef<Host, unknown>[]>(
     () => [
-      { accessorFn: hostName, id: "name", header: "Name", cell: ({ row }) => <Button trackingId="hosts.button.select" type="button" variant="ghost" onClick={() => selectHost(hostName(row.original))}>{hostName(row.original)}</Button> },
+      { accessorFn: hostName, id: "name", header: "Name", cell: ({ row }) => <Button trackingId="hosts.button.select" type="button" variant="ghost" onClick={() => selectHost(row.original)}>{hostName(row.original)}</Button> },
       { accessorKey: "address", header: "Address", cell: ({ row }) => row.original.address || "pending address" },
       { accessorKey: "readiness", header: "Readiness", cell: ({ row }) => <StatusChip trackingId="hosts.status.readiness" status={chipStatus(row.original.readiness || row.original.actual_state)} label={row.original.readiness || row.original.actual_state || "unknown"} /> },
       { accessorKey: "last_observed_at", header: "Last observation", cell: ({ row }) => observedText(row.original) },
@@ -713,7 +739,7 @@ export default function HostsPage() {
           searchable={false}
           itemLabel={{ one: "host", other: "hosts" }}
           emptyMessage="No hosts enrolled yet."
-          onRowClick={(host) => selectHost(hostName(host))}
+          onRowClick={selectHost}
       />
       {inventoryNotice && <p role="status">{inventoryNotice}</p>}
 
