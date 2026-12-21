@@ -79,3 +79,30 @@ func TestRunnerFailureAndSecretOutputAreRecordedSafely(t *testing.T) {
 		t.Fatalf("status %s", got.Status)
 	}
 }
+
+func TestRawRunnerDiagnosticIsNeverRetained(t *testing.T) {
+	const canary = "fixture-raw-canary-1120"
+	s := NewWithRunner(1, runnerWithOutput{line: canary})
+	if err := s.Enroll("test-host", "ubuntu/x86_64"); err != nil {
+		t.Fatal(err)
+	}
+	o, err := s.Start("test-host")
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(20 * time.Millisecond)
+	got, err := s.Find("test-host", o.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(strings.Join(got.Lines, "\n"), canary) {
+		t.Fatal("raw fixture diagnostic reached operation history")
+	}
+}
+
+type runnerWithOutput struct{ line string }
+
+func (r runnerWithOutput) Run(_ context.Context, _ Host, out func(string)) (map[string]string, error) {
+	out(r.line)
+	return map[string]string{"platform": "ubuntu/x86_64"}, nil
+}

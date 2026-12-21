@@ -39,7 +39,14 @@ test("the real browser renders the approved shell across routes and persists its
 
 test("a signed-in browser follows host history across navigation", async ({ page }) => {
   const password = process.env.CLAWRIUM_HOSTOPS_PASSWORD;
+  const canary = process.env.CLAWRIUM_TEST_RAW_CANARY;
   test.skip(!password, "requires isolated host-operation fixture");
+  const operationBodies: string[] = [];
+  page.on("response", async (response) => {
+    if (response.url().includes("/api/hosts/") && response.request().method() === "GET") {
+      operationBodies.push(await response.text());
+    }
+  });
   await page.goto(`${base}/sign-in`);
   await page.getByLabel("Password").fill(password!);
   await page.getByRole("button", { name: "Sign in" }).click();
@@ -52,4 +59,8 @@ test("a signed-in browser follows host history across navigation", async ({ page
   await page.getByLabel("Test host name").fill("ssh-target");
   await expect(page.getByText("workflow initialize started")).toBeVisible();
   await expect(page.getByText("initialize succeeded", { exact: true })).toBeVisible({ timeout: 15000 });
+  if (canary) {
+    expect(operationBodies.join("\n")).not.toContain(canary);
+    await expect(page.locator("body")).not.toContainText(canary);
+  }
 });

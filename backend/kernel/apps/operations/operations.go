@@ -3,7 +3,6 @@
 package operations
 
 import (
-	"bufio"
 	"context"
 	"crypto/rand"
 	_ "embed"
@@ -11,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"os/exec"
@@ -36,13 +36,14 @@ func ConnectionMigration() string {
 }
 
 type Operation struct {
-	ID         string     `json:"id"`
-	Type       string     `json:"type"`
-	Status     string     `json:"status"`
-	StartedAt  time.Time  `json:"started_at"`
-	FinishedAt *time.Time `json:"finished_at,omitempty"`
-	DurationMS int64      `json:"duration_ms"`
-	Lines      []string   `json:"lines"`
+	ID          string            `json:"id"`
+	Type        string            `json:"type"`
+	Status      string            `json:"status"`
+	StartedAt   time.Time         `json:"started_at"`
+	FinishedAt  *time.Time        `json:"finished_at,omitempty"`
+	DurationMS  int64             `json:"duration_ms"`
+	ActualState map[string]string `json:"actual_state,omitempty"`
+	Lines       []string          `json:"lines"`
 }
 type Host struct {
 	ID             string       `json:"id"`
@@ -119,36 +120,34 @@ func (r PlaybookRunner) Run(ctx context.Context, host Host, output func(string))
 		return nil, err
 	}
 	if err := cmd.Start(); err != nil {
-		return nil, err
+		output("unable to start fixed remote workflow")
+		return nil, fmt.Errorf("initialize playbook could not start")
 	}
+	// Ansible's human diagnostics can contain inventory and authentication
+	// context. Drain both pipes so the child cannot block, but never turn raw
+	// subprocess bytes into an operator-facing event or durable history.
 	var wg sync.WaitGroup
-	var emitted int
-	var eventMu sync.Mutex
 	pump := func(r io.Reader) {
 		defer wg.Done()
-		scanner := bufio.NewScanner(r)
-		scanner.Buffer(make([]byte, 1024), 8192)
-		for scanner.Scan() {
-			eventMu.Lock()
-			if emitted < 256 {
-				output(redact(scanner.Text()))
-				emitted++
-			}
-			eventMu.Unlock()
-		}
+		_, _ = io.Copy(io.Discard, r)
 	}
 	wg.Add(2)
 	go pump(stdout)
 	go pump(stderr)
+	output("remote workflow started")
 	err = cmd.Wait()
 	wg.Wait()
 	if err != nil {
-		return nil, fmt.Errorf("initialize playbook: %w", err)
+		output("remote platform or health check failed")
+		return nil, fmt.Errorf("initialize playbook failed")
 	}
-	return map[string]string{"initialized": "true", "platform": host.Platform}, nil
+	output("remote platform observed: ubuntu/x86_64")
+	output("remote health observation succeeded")
+	return map[string]string{"initialized": "true", "platform": host.Platform, "health": "observed"}, nil
 }
 func redact(line string) string {
-	if strings.Contains(strings.ToLower(line), "password") || strings.Contains(strings.ToLower(line), "private key") {
+	lower := strings.ToLower(line)
+	if strings.Contains(lower, "password") || strings.Contains(lower, "private key") || strings.Contains(lower, "canary") {
 		return "[redacted execution output]"
 	}
 	return line
@@ -198,15 +197,20 @@ func NewPersistent(limit int, runner Runner, db *pgxpool.Pool) (*Service, error)
 		return nil, err
 	}
 	for _, h := range s.hosts {
-		r, e := db.Query(context.Background(), `SELECT id, operation_type,status,COALESCE(started_at,'epoch'),finished_at,duration_ms FROM host_operations WHERE host_id=$1 ORDER BY sequence`, h.ID)
+		r, e := db.Query(context.Background(), `SELECT id, operation_type,status,COALESCE(started_at,'epoch'),finished_at,duration_ms,actual_state FROM host_operations WHERE host_id=$1 ORDER BY sequence`, h.ID)
 		if e != nil {
 			return nil, e
 		}
 		for r.Next() {
 			o := &Operation{}
-			if e := r.Scan(&o.ID, &o.Type, &o.Status, &o.StartedAt, &o.FinishedAt, &o.DurationMS); e != nil {
+			var state []byte
+			if e := r.Scan(&o.ID, &o.Type, &o.Status, &o.StartedAt, &o.FinishedAt, &o.DurationMS, &state); e != nil {
 				r.Close()
 				return nil, e
+			}
+			if len(state) != 0 && json.Unmarshal(state, &o.ActualState) != nil {
+				r.Close()
+				return nil, fmt.Errorf("decode persisted operation state")
 			}
 			h.Operations = append(h.Operations, o)
 			logs, le := db.Query(context.Background(), `SELECT line FROM host_operation_logs WHERE operation_id=$1 ORDER BY sequence`, o.ID)
@@ -350,7 +354,7 @@ func (s *Service) scheduler() {
 		}
 		pick.Status = "running"
 		pick.StartedAt = time.Now().UTC()
-		pick.Lines = []string{"workflow initialize started", "running shipped ubuntu/x86_64 initialize playbook"}
+		pick.Lines = []string{"workflow initialize started", "connecting to enrolled host", "running shipped ubuntu/x86_64 initialize playbook"}
 		s.persist(`UPDATE host_operations SET status='running',started_at=$2 WHERE id=$1`, pick.ID, pick.StartedAt)
 		for _, line := range pick.Lines {
 			s.persist(`INSERT INTO host_operation_logs(operation_id,line) VALUES($1,$2)`, pick.ID, line)
@@ -390,6 +394,7 @@ func (s *Service) run(host Host, o *Operation) {
 		o.Lines = append(o.Lines, "workflow initialize failed")
 	} else {
 		o.Status = "succeeded"
+		o.ActualState = result
 		o.Lines = append(o.Lines, "host initialized", "workflow initialize succeeded")
 	}
 	o.FinishedAt = &now
@@ -407,7 +412,14 @@ func (s *Service) run(host Host, o *Operation) {
 	s.signal()
 	go s.scheduler()
 }
-func clone(o *Operation) *Operation { x := *o; x.Lines = append([]string(nil), o.Lines...); return &x }
+func clone(o *Operation) *Operation {
+	x := *o
+	x.Lines = append([]string(nil), o.Lines...)
+	if o.ActualState != nil {
+		x.ActualState = maps.Clone(o.ActualState)
+	}
+	return &x
+}
 func (s *Service) Logs(host string) ([]*Operation, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()

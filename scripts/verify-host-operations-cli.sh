@@ -14,4 +14,5 @@ for _ in $(seq 1 20); do test -s "$tmp/follow.out" && grep -q 'workflow initiali
 test -s "$tmp/follow.out"; grep -q 'workflow initialize' "$tmp/follow.out"; kill -0 "$follower"; kill "$follower"; wait "$follower" || true
 for _ in $(seq 1 20); do "$tmp/clawctl" host logs ssh-target >"$tmp/logs"; grep -q 'succeeded' "$tmp/logs" && break; sleep 1; done
 grep -q 'succeeded' "$tmp/logs"; grep -q 'workflow initialize' "$tmp/logs"
+test -z "${CLAWRIUM_TEST_RAW_CANARY:-}" || ! grep -F "$CLAWRIUM_TEST_RAW_CANARY" "$tmp/follow.out" "$tmp/follow.err" "$tmp/logs"
 echo 'compiled clawctl follow-detach/logs acceptance passed'

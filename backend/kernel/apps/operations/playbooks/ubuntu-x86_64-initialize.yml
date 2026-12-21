@@ -21,3 +21,10 @@
     - name: publish remote observation
       ansible.builtin.debug:
         msg: "clawrium_observed={{ clawrium_remote_observation.stdout }}"
+    # This isolated-fixture hook deliberately makes a non-sensitive canary
+    # visible on Ansible's raw stream. The kernel must drain it without ever
+    # publishing it as an operation log or API event.
+    - name: emit isolated raw-output canary
+      ansible.builtin.debug:
+        msg: "fixture_raw_canary={{ lookup('env', 'CLAWRIUM_TEST_RAW_CANARY') }}"
+      when: lookup('env', 'CLAWRIUM_TEST_RAW_CANARY') | length > 0
