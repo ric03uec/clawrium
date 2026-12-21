@@ -80,7 +80,20 @@ first_op=$initial
 test "$(status -X DELETE "$base/api/hosts/$host")" = 401
 test "$(status -X DELETE "$base/api/hosts/$host?force=true")" = 401
 key_login normal
-api -X DELETE "$base/api/hosts/$host" >"$work/deleted"
+# The synchronous request remains in flight while another authenticated reader
+# watches its operation. Only this one request may trigger the deletion.
+api -X DELETE "$base/api/hosts/$host" >"$work/deleted" & deleting=$!
+logged=false
+for _ in $(seq 1 120); do
+  if api "$base/api/hosts/$host/logs" 2>/dev/null | jq -e 'any(.operations[]; .type=="delete" and .status=="running" and (.lines|length)>0)' >/dev/null; then
+    logged=true
+    break
+  fi
+  if ! kill -0 "$deleting" 2>/dev/null; then break; fi
+  sleep 0.1
+done
+wait "$deleting"
+test "$logged" = true
 jq -e --arg host "$host" '.deleted == true and .name == $host' "$work/deleted" >/dev/null
 assert_forgotten
 assert_revoked normal
