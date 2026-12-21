@@ -8,10 +8,13 @@ tmp=$(mktemp -d "${TMPDIR:-/tmp}/clawrium-api-hosts.XXXXXX")
 image="clawrium-api-verifier-$(od -An -N6 -tx1 /dev/urandom | tr -d ' ')"
 ssh_image="clawrium-api-ssh-fixture-$(od -An -N6 -tx1 /dev/urandom | tr -d ' ')"
 network_prefix=${CLAWRIUM_API_NETWORK_PREFIX:-}
+owns_images=1
 cleanup() {
-  hostops_remove_fixture_image "$image" hostops-verifier
-  hostops_remove_fixture_image "$ssh_image" hostops-fixture
-  hostops_remove_fixture_image "${HOSTOPS_RUNTIME_IMAGE:-}" hostops-runtime
+  if test "$owns_images" = 1; then
+    hostops_remove_fixture_image "$image" hostops-verifier
+    hostops_remove_fixture_image "$ssh_image" hostops-fixture
+    hostops_remove_fixture_image "${HOSTOPS_RUNTIME_IMAGE:-}" hostops-runtime
+  fi
   rm -rf "$tmp"
 }
 trap cleanup EXIT
@@ -26,8 +29,16 @@ wait_stage() {
   printf 'FAIL: %s (exit %s)\n' "$stage" "$rc" >&2
   return "$rc"
 }
+if test -n "${CLAWRIUM_API_VERIFIER_IMAGE:-}"; then
+  : "${CLAWRIUM_API_SSH_IMAGE:?CLAWRIUM_API_SSH_IMAGE is required with CLAWRIUM_API_VERIFIER_IMAGE}"
+  image=$CLAWRIUM_API_VERIFIER_IMAGE
+  ssh_image=$CLAWRIUM_API_SSH_IMAGE
+  owns_images=0
+fi
 if test -z "${CLAWRIUM_API_TEST_RUNNER:-}"; then
-  hostops_build_fixture_images "$root" "$tmp" "$image" "$ssh_image"
+  if test "$owns_images" = 1; then
+    hostops_build_fixture_images "$root" "$tmp" "$image" "$ssh_image"
+  fi
   if test -n "$network_prefix"; then
     hostops_validate_network_prefix "$network_prefix" "$tmp/network-inventory" CLAWRIUM_API_NETWORK_PREFIX 10 11 20 21 30 31
   fi
