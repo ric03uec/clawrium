@@ -26,8 +26,12 @@ case "${1:-}" in
     case "$3" in *[!a-zA-Z0-9-]*|'') echo 'machine id must be alphanumeric or hyphen' >&2; exit 2;; esac
     "${compose[@]}" exec -T "$2" sh -c 'printf "%s\\n" "$1" > /etc/machine-id' sh "$3"
     ;;
+  remove-managed-state)
+    : "${2:?service is required}"
+    "${compose[@]}" exec -T "$2" sh -c 'rm -f /home/clawrium/.config/clawrium/host-state.json'
+    ;;
   *)
-    echo 'usage: host-enrollment-fixture.sh block-prepare SERVICE USER | clear-prepare-block SERVICE USER | set-machine-id SERVICE ID' >&2
+    echo 'usage: host-enrollment-fixture.sh block-prepare SERVICE USER | clear-prepare-block SERVICE USER | set-machine-id SERVICE ID | remove-managed-state SERVICE' >&2
     exit 2
     ;;
 esac

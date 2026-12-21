@@ -1,0 +1,37 @@
+---
+# A read-only status workflow.  It is separate from initialization so a check
+# cannot alter managed state or refresh it in the background.
+- name: observe enrolled Ubuntu x86_64 host status
+  hosts: all
+  gather_facts: true
+  tasks:
+    - name: verify the enrolled Ubuntu x86_64 platform remotely
+      ansible.builtin.assert:
+        that:
+          - ansible_distribution == 'Ubuntu'
+          - ansible_architecture == 'x86_64'
+        fail_msg: enrolled host is not Ubuntu x86_64
+    - name: observe managed Clawrium state without changing it
+      ansible.builtin.stat:
+        path: "{{ ansible_env.HOME }}/.config/clawrium/host-state.json"
+      register: clawrium_managed_state
+      changed_when: false
+    - name: collect integer CPU memory and root filesystem values
+      ansible.builtin.shell:
+        cmd: "nproc; sed -n 's/^MemTotal:[[:space:]]*\\([0-9][0-9]*\\)[[:space:]]*kB$/\\1/p' /proc/meminfo; df -B1 --output=size,avail / | sed -n '2p'"
+      args:
+        executable: /bin/sh
+      register: clawrium_capacity
+      changed_when: false
+    - name: write the typed status result to the controller
+      ansible.builtin.copy:
+        dest: "{{ status_result_path }}"
+        mode: "0600"
+        content: >-
+          {{ {'reachable': true,
+              'platform': {'os': ansible_distribution | lower, 'architecture': ansible_architecture},
+              'cpu': {'logical_cores': clawrium_capacity.stdout_lines[0] | int},
+              'memory': {'total_bytes': (clawrium_capacity.stdout_lines[1] | int) * 1024},
+              'disk': {'path': '/', 'total_bytes': clawrium_capacity.stdout_lines[2].split()[0] | int, 'free_bytes': clawrium_capacity.stdout_lines[2].split()[1] | int},
+              'managed_state': ('present' if clawrium_managed_state.stat.exists else 'missing') } | to_json }}
+      delegate_to: localhost
