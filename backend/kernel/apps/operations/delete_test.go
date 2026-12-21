@@ -43,7 +43,7 @@ func TestPurgeHostRemovesOriginalRotatedAndMovedControllerArtifacts(t *testing.T
 	write(host.KnownHostsPath, "fixture ssh-ed25519 MOVED\n")
 	external := filepath.Join(dir, "external-key")
 	write(external, "foreign")
-	if err := s.purgeHostLocked(host, "op-fixture"); err != nil {
+	if err := s.purgeHostLocked(host, "op-000000000000000000000001"); err != nil {
 		t.Fatal(err)
 	}
 	for _, path := range []string{filepath.Join(dir, "enr-original"), filepath.Join(dir, "enr-original.pub"), filepath.Join(dir, "enr-original.known_hosts"), filepath.Join(dir, host.ID), host.KnownHostsPath} {
@@ -176,5 +176,54 @@ func TestForceCleanupFailureDoesNotExitPastingShell(t *testing.T) {
 	out, err := exec.Command("sh", "-c", command+"printf parent-survived").CombinedOutput()
 	if err != nil || !strings.Contains(string(out), "parent-survived") {
 		t.Fatalf("paste shell did not survive cleanup failure: %v %q", err, out)
+	}
+}
+
+func TestRecoverPartlyStagedHostDelete(t *testing.T) {
+	const id = "op-000000000000000000000002"
+	for _, keep := range []bool{true, false} {
+		t.Run(map[bool]string{true: "restore before commit", false: "remove after commit"}[keep], func(t *testing.T) {
+			root := t.TempDir()
+			write := func(path, value string) {
+				t.Helper()
+				if err := os.WriteFile(path, []byte(value), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			dir := filepath.Join(root, retirementPrefix+id)
+			if err := os.Mkdir(dir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			write(filepath.Join(dir, "enr-test"), "prior key")
+			write(filepath.Join(root, "unmoved"), "keep")
+			if !keep {
+				write(filepath.Join(root, "enr-test"), "replacement")
+			}
+			exists := func(got string) (bool, error) {
+				if got != id {
+					t.Fatal("wrong operation", got)
+				}
+				return keep, nil
+			}
+			for i := 0; i < 2; i++ {
+				if err := cleanupRetiredArtifacts(root, exists); err != nil {
+					t.Fatal(err)
+				}
+			}
+			want := "replacement"
+			if keep {
+				want = "prior key"
+			}
+			got, err := os.ReadFile(filepath.Join(root, "enr-test"))
+			if err != nil || string(got) != want {
+				t.Fatalf("restored artifact = %q, %v", got, err)
+			}
+			if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+				t.Fatal("retired directory remains", err)
+			}
+			if unchanged, err := os.ReadFile(filepath.Join(root, "unmoved")); err != nil || string(unchanged) != "keep" {
+				t.Fatal("untouched artifact changed", err)
+			}
+		})
 	}
 }

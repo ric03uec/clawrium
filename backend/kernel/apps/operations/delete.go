@@ -4,12 +4,14 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 )
@@ -151,4 +153,186 @@ func ForceCleanupCommand(host Host, keys []string) string {
 	}
 	b.WriteString("CLAWRIUM_KEYS\nauth=\"$home/.ssh/authorized_keys\"\nif test -f \"$auth\" && test -s \"$keys\"; then as_user sh -ceu 'auth=$1; keys=$2; tmp=$(mktemp \"${auth}.clawrium.XXXXXX\"); trap \"rm -f \\\"$tmp\\\"\" EXIT; awk \"NR==FNR { drop[\\$0]=1; next } !(\\$0 in drop)\" \"$keys\" \"$auth\" >\"$tmp\"; chmod --reference=\"$auth\" \"$tmp\"; mv \"$tmp\" \"$auth\"' sh \"$auth\" \"$keys\"; fi\nas_user rm -f \"$home/.config/clawrium/host-state.json\"\nCLAWRIUM_CLEANUP\n")
 	return b.String()
+}
+
+// The directory name identifies the globally unique delete operation. Its
+// entries keep their original basenames so even a partially staged directory
+// can be restored after a process stop, without a separate journal file.
+const retirementPrefix = ".clawrium-delete-"
+
+var deleteOperationID = regexp.MustCompile(`^op-[0-9a-f]{24}$`)
+
+func restoreRetiredArtifacts(dir string) error {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		original := filepath.Join(filepath.Dir(dir), entry.Name())
+		if _, err := os.Lstat(original); !errors.Is(err, os.ErrNotExist) {
+			if err != nil {
+				return err
+			}
+			return fmt.Errorf("cannot restore controller artifact over existing file")
+		}
+		if err := os.Rename(filepath.Join(dir, entry.Name()), original); err != nil {
+			return err
+		}
+	}
+	return os.Remove(dir)
+}
+
+func cleanupRetiredArtifacts(root string, operationExists func(string) (bool, error)) error {
+	entries, err := os.ReadDir(root)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		id, ok := strings.CutPrefix(entry.Name(), retirementPrefix)
+		if !ok || !entry.IsDir() || !deleteOperationID.MatchString(id) {
+			continue
+		}
+		retained, err := operationExists(id)
+		if err != nil {
+			return err
+		}
+		dir := filepath.Join(root, entry.Name())
+		if retained {
+			err = restoreRetiredArtifacts(dir)
+		} else {
+			err = os.RemoveAll(dir)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// purgeHostLocked clears only controller-owned local artifacts and then
+// deletes the durable host row in one transaction. Foreign connection files
+// are deliberately outside keyDir and are never touched.
+func (s *Service) purgeHostLocked(h *Host, operationID string) error {
+	root := s.keyDir
+	if root == "" {
+		root = "/var/lib/clawrium/hosts"
+	}
+	root = filepath.Clean(root)
+	ownedPath := func(path string) (string, bool) {
+		if path == "" {
+			return "", false
+		}
+		clean := filepath.Clean(path)
+		rel, err := filepath.Rel(root, clean)
+		if err != nil || rel == "." || rel == "" || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
+			return "", false
+		}
+		return clean, true
+	}
+	artifacts := map[string]struct{}{}
+	add := func(path string) {
+		if owned, ok := ownedPath(path); ok {
+			artifacts[owned] = struct{}{}
+		}
+	}
+	addManagedIdentity := func(path string) {
+		owned, ok := ownedPath(path)
+		if !ok {
+			return
+		}
+		raw, err := os.ReadFile(owned + ".pub")
+		if err != nil {
+			return
+		}
+		if _, err := managedPublicKey(string(raw), "clawrium-host-"+h.ID); err == nil {
+			add(owned)
+			add(owned + ".pub")
+			add(owned + ".known_hosts")
+		}
+	}
+	addManagedIdentity(h.IdentityPath)
+	if filepath.Base(h.KnownHostsPath) == h.ID+"-known_hosts" {
+		add(h.KnownHostsPath)
+	}
+	if h.ID != "." && h.ID != ".." && safeTarget.MatchString(h.ID) {
+		rotation := filepath.Join(root, h.ID)
+		if info, err := os.Lstat(rotation); err == nil && info.IsDir() && info.Mode()&os.ModeSymlink == 0 {
+			add(rotation)
+		}
+	}
+	// Setup credentials predate the durable host row.  They may still exist
+	// after a rotation or address move, so use their generated public-key
+	// comment as durable provenance rather than guessing from the SSH user.
+	entries, readErr := os.ReadDir(root)
+	if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
+		return fmt.Errorf("read controller credential inventory: %w", readErr)
+	}
+	for _, entry := range entries {
+		if entry.IsDir() || entry.Type()&os.ModeSymlink != 0 || (!strings.HasPrefix(entry.Name(), "enr-") || !strings.HasSuffix(entry.Name(), ".pub")) {
+			continue
+		}
+		pub := filepath.Join(root, entry.Name())
+		raw, err := os.ReadFile(pub)
+		if err != nil {
+			return fmt.Errorf("read controller credential inventory: %w", err)
+		}
+		if _, err := managedPublicKey(string(raw), "clawrium-host-"+h.ID); err == nil {
+			base := strings.TrimSuffix(pub, ".pub")
+			add(base)
+			add(pub)
+			add(base + ".known_hosts")
+		}
+	}
+	// Rotated credentials are stored inside the host directory, which is
+	// moved as a whole. Every other generated artifact is a direct child of root.
+	if !deleteOperationID.MatchString(operationID) {
+		return fmt.Errorf("invalid delete operation id")
+	}
+	var retired string
+	rollback := func(cause error) error {
+		if retired == "" {
+			return cause
+		}
+		return errors.Join(cause, restoreRetiredArtifacts(retired))
+	}
+	for path := range artifacts {
+		if filepath.Dir(path) != root {
+			continue
+		}
+		if retired == "" {
+			retired = filepath.Join(root, retirementPrefix+operationID)
+			if err := os.Mkdir(retired, 0700); err != nil {
+				return err
+			}
+		}
+		if err := os.Rename(path, filepath.Join(retired, filepath.Base(path))); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return rollback(err)
+		}
+	}
+	if s.db != nil {
+		tx, err := s.db.Begin(context.Background())
+		if err != nil {
+			return rollback(err)
+		}
+		defer tx.Rollback(context.Background())
+		if _, err = tx.Exec(context.Background(), `DELETE FROM host_enrollments WHERE host_id=$1`, h.ID); err != nil {
+			return rollback(err)
+		}
+		if _, err = tx.Exec(context.Background(), `DELETE FROM hosts WHERE id=$1`, h.ID); err != nil {
+			return rollback(err)
+		}
+		if err = tx.Commit(context.Background()); err != nil {
+			return rollback(err)
+		}
+	}
+	delete(s.pendingMoves, h.ID)
+	if retired != "" {
+		if err := os.RemoveAll(retired); err != nil {
+			return &purgeCommittedError{err: err}
+		}
+	}
+	return nil
 }
