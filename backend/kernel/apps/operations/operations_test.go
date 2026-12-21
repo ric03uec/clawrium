@@ -110,14 +110,26 @@ func TestUpdateMetadataKeepsStableHostAndHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitTerminal(t, s, "stable-host", o.ID)
+	s.mu.RLock()
+	original := s.hosts["stable-host"].Operations[0]
+	s.mu.RUnlock()
 	name := "renamed-host"
 	labels := map[string]string{"site": "west"}
 	h, err := s.Update("stable-host", UpdateInput{Name: &name, Labels: &labels})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if h.ID != "stable-host" || h.Name != name || h.Labels["site"] != "west" || len(h.Operations) != 1 {
+	if h.ID != "stable-host" || h.Name != name || h.Labels["site"] != "west" || len(h.Operations) != 2 || h.Operations[1].Type != Update || h.Operations[1].Status != "succeeded" {
 		t.Fatalf("update lost stable host state: %#v", h)
+	}
+	s.mu.RLock()
+	preserved := s.hosts["stable-host"].Operations[0] == original
+	s.mu.RUnlock()
+	if !preserved {
+		t.Fatal("metadata update replaced an existing operation pointer")
+	}
+	if replay, err := s.Find("renamed-host", h.Operations[1].ID); err != nil || replay.Type != Update || replay.Status != "succeeded" {
+		t.Fatalf("terminal update replay=%#v err=%v", replay, err)
 	}
 	byName, err := s.Host(name)
 	if err != nil || byName.ID != "stable-host" {
@@ -214,6 +226,15 @@ func TestCheckStoresLastKnownSnapshotAndPassiveReadsDoNotRefresh(t *testing.T) {
 	ready, err := s.Check(context.Background(), "status-host")
 	if err != nil || ready.Actual != "ready" || ready.LastObservedAt == nil || ready.LastKnown == nil {
 		t.Fatalf("ready=%#v err=%v", ready, err)
+	}
+	logs, err := s.Logs("status-host")
+	if err != nil || len(logs) != 1 || logs[0].Type != Check || logs[0].Status != "succeeded" || logs[0].StartedAt.IsZero() || logs[0].FinishedAt == nil || logs[0].DurationMS < 0 {
+		t.Fatalf("check action history=%#v err=%v", logs, err)
+	}
+	for _, line := range logs[0].Lines {
+		if strings.Contains(line, "1024") || strings.Contains(line, "4096") {
+			t.Fatalf("check history exposed observation detail: %q", line)
+		}
 	}
 	checked := *ready.LastCheckedAt
 	before := *ready.LastObservedAt
@@ -321,6 +342,32 @@ func TestCheckCancellationWhileObservingDoesNotPublishFailure(t *testing.T) {
 	got := mustHost(t, s, "observing-status")
 	if got.LastCheckedAt != nil || got.LastObservedAt != nil || got.Observation != nil || got.Actual != "ready" {
 		t.Fatalf("canceled observation mutated projection: %#v", got)
+	}
+	logs, err := s.Logs("observing-status")
+	if err != nil || len(logs) != 1 || logs[0].Type != Check || logs[0].Status != "interrupted" || logs[0].FinishedAt == nil {
+		t.Fatalf("canceled check history=%#v err=%v", logs, err)
+	}
+}
+
+func TestUpdateFailureIsTerminalAndDoesNotExposeLabels(t *testing.T) {
+	s := NewWithRunner(1, runner{})
+	if err := s.Enroll("update-history", "ubuntu/x86_64"); err != nil {
+		t.Fatal(err)
+	}
+	labels := map[string]string{"private-site": "secret-value"}
+	// An empty value is rejected, but neither supplied value may enter history.
+	labels["private-site"] = ""
+	if _, err := s.Update("update-history", UpdateInput{Labels: &labels}); err == nil {
+		t.Fatal("invalid labels accepted")
+	}
+	logs, err := s.Logs("update-history")
+	if err != nil || len(logs) != 1 || logs[0].Type != EditLabels || logs[0].Status != "failed" || logs[0].FinishedAt == nil {
+		t.Fatalf("failed update history=%#v err=%v", logs, err)
+	}
+	for _, line := range logs[0].Lines {
+		if strings.Contains(line, "private-site") || strings.Contains(line, "secret-value") {
+			t.Fatalf("update line exposed operator data: %q", line)
+		}
 	}
 }
 

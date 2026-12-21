@@ -26,6 +26,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -36,9 +37,14 @@ var ubuntuInitialize string
 var ubuntuStatus string
 
 const (
-	Initialize   = "initialize"
-	Reinitialize = "reinitialize"
-	Delete       = "delete"
+	Initialize    = "initialize"
+	Reinitialize  = "reinitialize"
+	Delete        = "delete"
+	Check         = "check"
+	Rename        = "rename"
+	EditLabels    = "edit-labels"
+	ChangeAddress = "change-address"
+	Update        = "update"
 )
 
 func Migration() string {
@@ -61,6 +67,9 @@ func UpdateMigration() string {
 }
 func DeleteMigration() string {
 	return `ALTER TABLE host_operations DROP CONSTRAINT IF EXISTS host_operations_operation_type_check; ALTER TABLE host_operations ADD CONSTRAINT host_operations_operation_type_check CHECK(operation_type IN ('initialize','reinitialize','rotate-key','delete'));`
+}
+func SynchronousActionMigration() string {
+	return `ALTER TABLE host_operations DROP CONSTRAINT IF EXISTS host_operations_operation_type_check; ALTER TABLE host_operations ADD CONSTRAINT host_operations_operation_type_check CHECK(operation_type IN ('initialize','reinitialize','rotate-key','delete','check','rename','edit-labels','change-address','update'));`
 }
 
 type Operation struct {
@@ -644,6 +653,89 @@ func (s *Service) persist(sql string, args ...any) error {
 		}
 	}
 	return nil
+}
+
+// beginSynchronousActionLocked publishes a running record only after the
+// caller has entered the host gate.  Its lines are fixed UI-facing summaries,
+// never values supplied by an operator or a remote machine.
+func (s *Service) beginSynchronousActionLocked(h *Host, action string) (*Operation, error) {
+	b := make([]byte, 12)
+	if _, err := rand.Read(b); err != nil {
+		return nil, err
+	}
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	o := &Operation{ID: fmt.Sprintf("op-%s", hex.EncodeToString(b)), Type: action, Status: "running", StartedAt: now, Lines: []string{"host " + action + " started"}}
+	if s.db != nil {
+		tx, err := s.db.Begin(context.Background())
+		if err != nil {
+			return nil, err
+		}
+		defer tx.Rollback(context.Background())
+		if _, err = tx.Exec(context.Background(), `INSERT INTO host_operations(id,host_id,operation_type,status,started_at) VALUES($1,$2,$3,$4,$5)`, o.ID, h.ID, o.Type, o.Status, o.StartedAt); err != nil {
+			return nil, err
+		}
+		if _, err = tx.Exec(context.Background(), `INSERT INTO host_operation_logs(operation_id,line) VALUES($1,$2)`, o.ID, o.Lines[0]); err != nil {
+			return nil, err
+		}
+		if err = tx.Commit(context.Background()); err != nil {
+			return nil, err
+		}
+	}
+	h.Operations = append(h.Operations, o)
+	return o, nil
+}
+
+func synchronousTerminalLines(action, status string) []string {
+	if status == "succeeded" {
+		return []string{"host " + action + " succeeded", "workflow " + action + " succeeded"}
+	}
+	if status == "interrupted" {
+		return []string{"host " + action + " interrupted", "workflow " + action + " interrupted"}
+	}
+	return []string{"host " + action + " failed", "workflow " + action + " failed"}
+}
+
+func (s *Service) persistSynchronousTerminal(o *Operation, h *Host, includeHost bool, updateHost func(pgx.Tx) error) error {
+	if s.db == nil {
+		return nil
+	}
+	tx, err := s.db.Begin(context.Background())
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(context.Background())
+	if includeHost && updateHost != nil {
+		if err = updateHost(tx); err != nil {
+			return err
+		}
+	}
+	if _, err = tx.Exec(context.Background(), `UPDATE host_operations SET status=$2,finished_at=$3,duration_ms=$4 WHERE id=$1`, o.ID, o.Status, o.FinishedAt, o.DurationMS); err != nil {
+		return err
+	}
+	for _, line := range synchronousTerminalLines(o.Type, o.Status) {
+		if _, err = tx.Exec(context.Background(), `INSERT INTO host_operation_logs(operation_id,line) VALUES($1,$2)`, o.ID, line); err != nil {
+			return err
+		}
+	}
+	return tx.Commit(context.Background())
+}
+
+func finishSynchronousAction(o *Operation, status string) {
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	o.Status, o.FinishedAt = status, &now
+	o.DurationMS = now.Sub(o.StartedAt).Milliseconds()
+	o.Lines = append(o.Lines, synchronousTerminalLines(o.Type, status)...)
+}
+
+func (s *Service) failSynchronousAction(id string, o *Operation, status string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if o.Status != "running" || s.hosts[id] == nil {
+		return
+	}
+	finishSynchronousAction(o, status)
+	_ = s.persistSynchronousTerminal(o, nil, false, nil)
+	s.signal()
 }
 func (s *Service) persistTerminal(o *Operation, now time.Time, state []byte, lines []string, h *Host) error {
 	if s.db == nil {
@@ -1477,7 +1569,30 @@ func (s *Service) observeAddress(h *Host, address string) (moveCandidate, error)
 
 // Update validates all requested changes before modifying the durable host.
 // Its stable primary key remains unchanged, preserving operations and state.
-func (s *Service) Update(reference string, in UpdateInput) (*Host, error) {
+func synchronousUpdateType(in UpdateInput) string {
+	n := 0
+	if in.Name != nil {
+		n++
+	}
+	if in.Address != nil {
+		n++
+	}
+	if in.Labels != nil {
+		n++
+	}
+	if n != 1 {
+		return Update
+	}
+	if in.Name != nil {
+		return Rename
+	}
+	if in.Address != nil {
+		return ChangeAddress
+	}
+	return EditLabels
+}
+
+func (s *Service) Update(reference string, in UpdateInput) (result *Host, retErr error) {
 	s.mu.RLock()
 	current := s.resolveLocked(reference)
 	if current == nil {
@@ -1500,6 +1615,24 @@ func (s *Service) Update(reference string, in UpdateInput) (*Host, error) {
 	if current == nil {
 		return nil, fmt.Errorf("host not found")
 	}
+	// Metadata requests share the host gate with checks and workflows. Publish
+	// their running record only once the gate has established this live host.
+	s.mu.Lock()
+	live := s.hosts[snapshot.ID]
+	if live == nil {
+		s.mu.Unlock()
+		return nil, fmt.Errorf("host not found")
+	}
+	action, err := s.beginSynchronousActionLocked(live, synchronousUpdateType(in))
+	s.mu.Unlock()
+	if err != nil {
+		return nil, fmt.Errorf("persist host update action: %w", err)
+	}
+	defer func() {
+		if retErr != nil {
+			s.failSynchronousAction(snapshot.ID, action, "failed")
+		}
+	}()
 	if in.Name != nil && !safeTarget.MatchString(*in.Name) {
 		return nil, fmt.Errorf("invalid host name")
 	}
@@ -1588,8 +1721,12 @@ func (s *Service) Update(reference string, in UpdateInput) (*Host, error) {
 	if in.Labels != nil {
 		staged.Labels = maps.Clone(*in.Labels)
 	}
-	labels, _ := json.Marshal(staged.Labels)
-	if err := s.persist(`UPDATE hosts SET name=$2,address=$3,ssh_port=$4,ssh_known_hosts_path=$5,labels=$6,machine_identity=$7,platform=$8 WHERE id=$1`, staged.ID, staged.Name, staged.Address, staged.Port, staged.KnownHostsPath, labels, staged.MachineIdentity, staged.Platform); err != nil {
+	finishSynchronousAction(action, "succeeded")
+	if err := s.persistSynchronousTerminal(action, staged, true, func(tx pgx.Tx) error {
+		labels, _ := json.Marshal(staged.Labels)
+		_, err := tx.Exec(context.Background(), `UPDATE hosts SET name=$2,address=$3,ssh_port=$4,ssh_known_hosts_path=$5,labels=$6,machine_identity=$7,platform=$8 WHERE id=$1`, staged.ID, staged.Name, staged.Address, staged.Port, staged.KnownHostsPath, labels, staged.MachineIdentity, staged.Platform)
+		return err
+	}); err != nil {
 		if stagedPin != "" {
 			_ = os.Remove(stagedPin)
 		}
@@ -1597,6 +1734,7 @@ func (s *Service) Update(reference string, in UpdateInput) (*Host, error) {
 	}
 	h.Name, h.Address, h.Port, h.KnownHostsPath, h.Labels, h.MachineIdentity, h.Platform = staged.Name, staged.Address, staged.Port, staged.KnownHostsPath, staged.Labels, staged.MachineIdentity, staged.Platform
 	delete(s.pendingMoves, h.ID)
+	s.signal()
 	return cloneHost(h), nil
 }
 
@@ -1628,27 +1766,54 @@ func (s *Service) Check(ctx context.Context, id string) (*Host, error) {
 		return nil, fmt.Errorf("host not found")
 	}
 	s.mu.RUnlock()
+	// Publish only after this request owns the same host gate used by queued
+	// workflows. This makes the running action visible without allowing a
+	// concurrent operation to observe a different host instance.
+	s.mu.Lock()
+	live := s.hosts[input.ID]
+	if live == nil {
+		s.mu.Unlock()
+		return nil, fmt.Errorf("host not found")
+	}
+	action, beginErr := s.beginSynchronousActionLocked(live, Check)
+	s.mu.Unlock()
+	if beginErr != nil {
+		return nil, fmt.Errorf("persist status action: %w", beginErr)
+	}
 	o, err := s.checker.Check(ctx, *input)
 	if err != nil {
+		if ctx.Err() != nil {
+			s.failSynchronousAction(input.ID, action, "interrupted")
+		} else {
+			s.failSynchronousAction(input.ID, action, "failed")
+		}
 		return nil, err
 	}
 	// A timed-out SSH probe/playbook can otherwise look just like a normal
 	// unreachable observation. Never overwrite a previously good projection
 	// when this request no longer owns a live observation window.
 	if err := ctx.Err(); err != nil {
+		s.failSynchronousAction(input.ID, action, "interrupted")
 		return nil, err
 	}
 	if o == nil {
+		s.failSynchronousAction(input.ID, action, "failed")
 		return nil, fmt.Errorf("status checker returned no observation")
 	}
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := ctx.Err(); err != nil {
+		finishSynchronousAction(action, "interrupted")
+		_ = s.persistSynchronousTerminal(action, nil, false, nil)
+		s.signal()
 		return nil, err
 	}
 	h = s.hosts[input.ID]
 	if h == nil {
+		finishSynchronousAction(action, "failed")
+		_ = s.persistSynchronousTerminal(action, nil, false, nil)
+		s.signal()
 		return nil, fmt.Errorf("host not found")
 	}
 	staged := cloneHost(h)
@@ -1665,9 +1830,15 @@ func (s *Service) Check(ctx context.Context, id string) (*Host, error) {
 	} else {
 		staged.Actual, staged.Readiness = "unreachable", "unreachable"
 	}
-	observation, _ := json.Marshal(staged.Observation)
-	lastKnown, _ := json.Marshal(staged.LastKnown)
-	if err := s.persist(`UPDATE hosts SET actual_state=$2,readiness=$3,observation=$4,last_known_observation=$5,last_checked_at=$6,last_observed_at=$7 WHERE id=$1`, staged.ID, staged.Actual, staged.Readiness, observation, lastKnown, staged.LastCheckedAt, staged.LastObservedAt); err != nil {
+	finishSynchronousAction(action, "succeeded")
+	if err := s.persistSynchronousTerminal(action, staged, true, func(tx pgx.Tx) error {
+		observation, _ := json.Marshal(staged.Observation)
+		lastKnown, _ := json.Marshal(staged.LastKnown)
+		_, err := tx.Exec(context.Background(), `UPDATE hosts SET actual_state=$2,readiness=$3,observation=$4,last_known_observation=$5,last_checked_at=$6,last_observed_at=$7 WHERE id=$1`, staged.ID, staged.Actual, staged.Readiness, observation, lastKnown, staged.LastCheckedAt, staged.LastObservedAt)
+		return err
+	}); err != nil {
+		// The live projection has not changed, but the action remains terminal in
+		// memory only when its durable transaction fails.
 		return nil, fmt.Errorf("persist status observation: %w", err)
 	}
 	// Keep the live operation slice and its pointers: scheduler goroutines can
@@ -1675,6 +1846,7 @@ func (s *Service) Check(ctx context.Context, id string) (*Host, error) {
 	h.Actual, h.Readiness = staged.Actual, staged.Readiness
 	h.LastCheckedAt, h.LastObservedAt = staged.LastCheckedAt, staged.LastObservedAt
 	h.Observation, h.LastKnown = staged.Observation, staged.LastKnown
+	s.signal()
 	return cloneHost(h), nil
 }
 func (s *Service) Find(host, id string) (*Operation, error) {
