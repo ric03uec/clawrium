@@ -9,8 +9,10 @@ import { Slot } from "radix-ui";
 import { cn } from "@/lib/utils";
 
 /*
- * Product application chrome: sidebar (brand, card-style nav, footer actions),
- * sticky top bar, page area and footer. AppShell carries the trackingId;
+ * Product application chrome: sidebar (brand, nav, footer actions), sticky top
+ * bar, page area and footer. `navStyle` picks the sidebar look: "card" (icon
+ * tile, title and subtitle) or "plain" (icon and label rows, section headings,
+ * mono brand type, narrower sidebar). AppShell carries the trackingId;
  * structural parts are untracked; interactive parts (nav items, sidebar
  * actions, top-bar actions) carry their own trackingId.
  */
@@ -18,17 +20,20 @@ import { cn } from "@/lib/utils";
 export interface AppShellProps extends HTMLAttributes<HTMLDivElement> {
   /** Collapse the sidebar to icons only. */
   collapsed?: boolean;
+  /** Sidebar look. "card" is the default; "plain" is icon-and-label rows with section headings. */
+  navStyle?: "card" | "plain";
   /** Required analytics name. Format: `<surface>.<component>.<purpose>` (kebab-case). */
   trackingId: string;
 }
 
-export function AppShell({ collapsed = false, className, trackingId, ...props }: AppShellProps) {
+export function AppShell({ collapsed = false, navStyle = "card", className, trackingId, ...props }: AppShellProps) {
   return (
     <div
       className={cn("ds-app-shell", className)}
       data-i7n-component="app-shell"
       data-i7n-name={trackingId}
       data-nav={collapsed ? "collapsed" : "expanded"}
+      data-nav-style={navStyle}
       {...props}
     />
   );
@@ -47,6 +52,11 @@ export function AppNav({ className, ...props }: HTMLAttributes<HTMLElement>) {
   return <nav className={cn("ds-app-nav", className)} {...props} />;
 }
 
+/** Uppercase heading above a group of nav items; becomes a divider line when collapsed. */
+export function AppNavSection({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
+  return <div className={cn("ds-app-nav-section", className)} {...props} />;
+}
+
 export interface AppNavItemProps extends Omit<AnchorHTMLAttributes<HTMLAnchorElement>, "title"> {
   icon: ReactNode;
   title: string;
@@ -58,7 +68,7 @@ export interface AppNavItemProps extends Omit<AnchorHTMLAttributes<HTMLAnchorEle
   trackingId: string;
 }
 
-/** Card-style sidebar entry: icon tile, title and subtitle. Text hides when collapsed. */
+/** Sidebar entry. Card style: icon tile, title and subtitle. Plain style: icon and title on one row. Text hides when collapsed. */
 export function AppNavItem({ icon, title, subtitle, active = false, asChild = false, className, trackingId, children, ...props }: AppNavItemProps) {
   const rootProps = {
     className: cn("ds-app-nav-item", className),

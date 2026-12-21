@@ -1,4 +1,5 @@
 "use client";
+/* eslint-disable @next/next/no-img-element */
 
 import type { ReactNode } from "react";
 import { useEffect, useRef, useState } from "react";
@@ -7,6 +8,7 @@ import {
   AppMain,
   AppNav,
   AppNavItem,
+  AppNavSection,
   AppPage,
   AppShell,
   AppSidebar,
@@ -14,6 +16,7 @@ import {
   AppSidebarFooter,
   AppSidebarHeader,
   AppTopbar,
+  AppVersion,
 } from "@/design-system/app-shell";
 import { Brand } from "@/design-system/brand";
 import { Icon } from "@/design-system/icon";
@@ -32,6 +35,9 @@ export function PreviewShell({
 }) {
   const [signingOut, setSigningOut] = useState(false);
   const [signOutError, setSignOutError] = useState("");
+  const [collapsed, setCollapsed] = useState(
+    () => typeof window !== "undefined" && window.localStorage.getItem("clawrium.sidebar.collapsed") === "true",
+  );
   const signingOutRef = useRef(false);
   useEffect(() => {
     const verifySession = () => {
@@ -43,6 +49,13 @@ export function PreviewShell({
     window.addEventListener("pageshow", verifySession);
     return () => window.removeEventListener("pageshow", verifySession);
   }, []);
+  function toggleSidebar() {
+    setCollapsed((current) => {
+      const next = !current;
+      window.localStorage.setItem("clawrium.sidebar.collapsed", String(next));
+      return next;
+    });
+  }
   async function signOut() {
     if (signingOutRef.current) return;
     signingOutRef.current = true;
@@ -59,29 +72,35 @@ export function PreviewShell({
     }
   }
   return (
-    <AppShell trackingId="preview.app-shell.root">
+    <AppShell
+      collapsed={collapsed}
+      navStyle="plain"
+      trackingId="preview.app-shell.root"
+    >
       <AppSidebar>
         <AppSidebarHeader>
           <Brand
             title="Clawrium"
-            subtitle="Administration"
+            subtitle="Agent fleet manager"
+            logo={<img src="/clawrium-logo.png" alt="" />}
             trackingId="preview.brand.sidebar"
           />
         </AppSidebarHeader>
         <AppNav>
-          <AppNavItem
-            href="/hosts"
-            icon={<Icon name="activity" trackingId="preview.icon.hosts" />}
-            title="Hosts"
-            active={active === "/hosts"}
-            trackingId="preview.nav.hosts"
-          />
           <AppNavItem
             href="/agents"
             icon={<Icon name="layers" trackingId="preview.icon.agents" />}
             title="Agents"
             active={active === "/agents"}
             trackingId="preview.nav.agents"
+          />
+          <AppNavSection>Configuration</AppNavSection>
+          <AppNavItem
+            href="/hosts"
+            icon={<Icon name="activity" trackingId="preview.icon.hosts" />}
+            title="Hosts"
+            active={active === "/hosts"}
+            trackingId="preview.nav.hosts"
           />
           <AppNavItem
             href="/providers"
@@ -110,6 +129,21 @@ export function PreviewShell({
             <a href="/settings" />
           </AppSidebarAction>
           <AppSidebarAction
+            asChild
+            icon={<Icon name="code" trackingId="preview.icon.github" />}
+            label="GitHub"
+            trackingId="preview.sidebar.github"
+          >
+            <a href="https://github.com/ric03uec/clawrium" target="_blank" rel="noreferrer" />
+          </AppSidebarAction>
+          <AppSidebarAction
+            icon={<Icon name="chevrons-right" trackingId="preview.icon.collapse" />}
+            label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+            onClick={toggleSidebar}
+            trackingId="preview.sidebar.collapse"
+          />
+          <AppVersion>v{releaseVersion}</AppVersion>
+          <AppSidebarAction
             icon={<Icon name="arrow-right" trackingId="app.icon.logout" />}
             label={signingOut ? "Signing out…" : "Sign out"}
             onClick={signOut}
@@ -122,7 +156,7 @@ export function PreviewShell({
         <AppTopbar title={title} subtitle={subtitle} />
         <AppPage>{children}</AppPage>
         {signOutError && <p role="alert">{signOutError}</p>}
-        <AppFooter>Clawrium administration · {releaseVersion}</AppFooter>
+        <AppFooter>Clawrium administration</AppFooter>
       </AppMain>
     </AppShell>
   );

@@ -41,6 +41,10 @@ export const PRIMITIVE_IDS = [
   "field",
   "auth-card",
   "app-shell",
+  "avatar",
+  "segmented-control",
+  "key-value-list",
+  "confirm-dialog",
   // data
   "data-table",
   "data-chart",

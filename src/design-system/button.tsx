@@ -8,7 +8,7 @@ import { cn } from "@/lib/utils";
 import { Button as ShadcnButton } from "./ui/button";
 
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
-  variant?: "primary" | "solid" | "outline" | "secondary" | "ghost" | "pill";
+  variant?: "primary" | "solid" | "outline" | "secondary" | "ghost" | "pill" | "destructive";
   size?: "sm" | "md" | "lg";
   icon?: ReactNode;
   iconRight?: ReactNode;

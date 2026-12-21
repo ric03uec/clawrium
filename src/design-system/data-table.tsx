@@ -35,6 +35,8 @@ export interface DataTableProps<TData> {
   /** Noun used by the row count, e.g. `{ one: "admin", other: "admins" }`. Defaults to item/items. */
   itemLabel?: { one: string; other: string };
   className?: string;
+  /** `compact` uses tighter cell padding for wide tables with many columns or row actions. */
+  density?: "default" | "compact";
   /** Makes rows clickable. Clicks on links/buttons/inputs inside a row are ignored. */
   onRowClick?: (row: TData) => void;
   /** Required analytics name. Format: `<surface>.<component>.<purpose>` (kebab-case). */
@@ -52,6 +54,7 @@ export function DataTable<TData>({
   searchable = true,
   itemLabel = { one: "item", other: "items" },
   className,
+  density = "default",
   onRowClick,
   trackingId,
 }: DataTableProps<TData>) {
@@ -85,6 +88,7 @@ export function DataTable<TData>({
       aria-label={title ?? "Data table"}
       data-i7n-component="data-table"
       data-i7n-name={trackingId}
+      data-density={density}
     >
       <div className="ds-data-table-toolbar">
         <div className="ds-data-table-heading">
