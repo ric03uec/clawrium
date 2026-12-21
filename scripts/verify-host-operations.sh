@@ -9,7 +9,21 @@ cleanup(){ test "${CLAWRIUM_KEEP_HOSTOPS:-0}" = 1 || docker compose -p "$project
 ssh-keygen -q -t ed25519 -N '' -f "$tmp/id_ed25519"
 export CLAWRIUM_TEST_SSH_AUTHORIZED_KEY CLAWRIUM_TEST_SSH_KEY_PATH CLAWRIUM_TEST_SSH_KNOWN_HOSTS
 CLAWRIUM_TEST_SSH_AUTHORIZED_KEY=$(<"$tmp/id_ed25519.pub"); CLAWRIUM_TEST_SSH_KEY_PATH="$tmp/id_ed25519"; CLAWRIUM_TEST_SSH_KNOWN_HOSTS="$tmp/known_hosts"; : >"$tmp/known_hosts"
-export CLAWRIUM_PORT="$port" CLAWRIUM_TEST_SSH_PORT="$ssh_port" CLAWRIUM_ADMIN_PASSWORD='isolated-operations-password' CLAWRIUM_TEST_RAW_CANARY='fixture-raw-probe-1120-7f9a'
+export CLAWRIUM_PORT="$port" CLAWRIUM_TEST_SSH_PORT="$ssh_port" CLAWRIUM_ADMIN_PASSWORD='isolated-operations-password' CLAWRIUM_TEST_RAW_PROBE='fixture-raw-probe-1120-7f9a'
+assert_probe_absent() {
+  local stage=$1 file=$2
+  if grep -Fq -- "$CLAWRIUM_TEST_RAW_PROBE" "$file"; then
+    echo "STAGE=$stage synthetic fixture probe reached a public surface" >&2
+    return 1
+  fi
+}
+printf 'known-safe-sample\n' >"$tmp/probe-negative"
+assert_probe_absent probe-negative "$tmp/probe-negative"
+printf '%s\n' "$CLAWRIUM_TEST_RAW_PROBE" >"$tmp/probe-positive"
+if assert_probe_absent probe-positive "$tmp/probe-positive"; then
+  echo 'STAGE=probe-positive failed to reject deliberate marker' >&2
+  exit 1
+fi
 docker compose -p "$project" -f "$root/build/docker-compose.yml" -f "$root/build/docker-compose.test.yml" -f "$root/build/docker-compose.host-operations.yml" --env-file /dev/null up -d --build --wait
 for _ in $(seq 1 20); do
   if docker compose -p "$project" -f "$root/build/docker-compose.yml" -f "$root/build/docker-compose.test.yml" -f "$root/build/docker-compose.host-operations.yml" --env-file /dev/null exec -T server sh -c 'ssh-keyscan -p 2222 ssh-target; ssh-keyscan -p 2222 ssh-target-2' >"$tmp/known_hosts" 2>/dev/null && test -s "$tmp/known_hosts"; then break; fi
@@ -37,24 +51,24 @@ for _ in $(seq 1 20); do
   a=$(curl -fsS -b "$cookie" "$base/api/hosts/ssh-target/logs" | jq -r ".operations[] | select(.id==\"$op\").status"); b=$(curl -fsS -b "$cookie" "$base/api/hosts/ssh-target-2/logs" | jq -r ".operations[] | select(.id==\"$op2\").status"); q=$(curl -fsS -b "$cookie" "$base/api/hosts/ssh-target/logs" | jq -r ".operations[] | select(.id==\"$queued\").status"); test "$a" = running && test "$b" = running && test "$q" = waiting && break; sleep 1
 done
 test "$a" = running; test "$b" = running; test "$q" = waiting
-first_history=$(curl -fsS -b "$cookie" "$base/api/hosts/ssh-target/logs")
-printf '%s' "$first_history" | jq -e '.operations[] | select(.id != null) | .actual_state // {}' >/dev/null
-! printf '%s' "$first_history" | grep -F "$CLAWRIUM_TEST_RAW_CANARY"
+curl -fsS -b "$cookie" "$base/api/hosts/ssh-target/logs" >"$tmp/first-history.json"
+jq -e '.operations[] | select(.id != null) | .actual_state // {}' "$tmp/first-history.json" >/dev/null
+assert_probe_absent http-running-history "$tmp/first-history.json"
 curl -fsSN -b "$cookie" "$base/api/hosts/ssh-target/logs/$op/follow" >"$tmp/follow.sse"
-! grep -F "$CLAWRIUM_TEST_RAW_CANARY" "$tmp/follow.sse"
+assert_probe_absent sse-success "$tmp/follow.sse"
 grep -q 'complete' "$tmp/follow.sse"
-completed_history=$(curl -fsS -b "$cookie" "$base/api/hosts/ssh-target/logs")
-printf '%s' "$completed_history" | jq -e ".operations[] | select(.id==\"$op\" and .status==\"succeeded\") | .actual_state.platform == \"ubuntu/x86_64\" and .actual_state.health == \"observed\"" >/dev/null
-! printf '%s' "$completed_history" | grep -F "$CLAWRIUM_TEST_RAW_CANARY"
+curl -fsS -b "$cookie" "$base/api/hosts/ssh-target/logs" >"$tmp/completed-history.json"
+jq -e ".operations[] | select(.id==\"$op\" and .status==\"succeeded\") | .actual_state.platform == \"ubuntu/x86_64\" and .actual_state.health == \"observed\"" "$tmp/completed-history.json" >/dev/null
+assert_probe_absent http-success-history "$tmp/completed-history.json"
 # Make one owned target unreachable to prove that the public failure history
 # contains the safe failure state, not raw SSH/Ansible diagnostics or canaries.
 docker compose -p "$project" -f "$root/build/docker-compose.yml" -f "$root/build/docker-compose.test.yml" -f "$root/build/docker-compose.host-operations.yml" --env-file /dev/null stop ssh-target-2 >/dev/null
 failed=$(curl -fsS -b "$cookie" -X POST "$base/api/hosts/ssh-target-2/operations" | jq -r .id)
 curl -fsSN -b "$cookie" "$base/api/hosts/ssh-target-2/logs/$failed/follow" >"$tmp/failure.sse"
-failed_history=$(curl -fsS -b "$cookie" "$base/api/hosts/ssh-target-2/logs")
-printf '%s' "$failed_history" | jq -e ".operations[] | select(.id==\"$failed\" and .status==\"failed\") | .lines | index(\"remote platform or health check failed\")" >/dev/null
-! grep -F "$CLAWRIUM_TEST_RAW_CANARY" "$tmp/failure.sse"
-! printf '%s' "$failed_history" | grep -F "$CLAWRIUM_TEST_RAW_CANARY"
+curl -fsS -b "$cookie" "$base/api/hosts/ssh-target-2/logs" >"$tmp/failed-history.json"
+jq -e ".operations[] | select(.id==\"$failed\" and .status==\"failed\") | .lines | index(\"remote platform or health check failed\")" "$tmp/failed-history.json" >/dev/null
+assert_probe_absent sse-failure "$tmp/failure.sse"
+assert_probe_absent http-failure-history "$tmp/failed-history.json"
 docker compose -p "$project" -f "$root/build/docker-compose.yml" -f "$root/build/docker-compose.test.yml" -f "$root/build/docker-compose.host-operations.yml" --env-file /dev/null up -d --wait ssh-target-2 >/dev/null
 curl -fsSN -b "$cookie" "$base/api/hosts/ssh-target-2/logs/$op2/follow" | grep -q 'complete'
 curl -fsSN -b "$cookie" "$base/api/hosts/ssh-target/logs/$queued/follow" | grep -q 'complete'

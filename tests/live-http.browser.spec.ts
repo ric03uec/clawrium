@@ -39,12 +39,13 @@ test("the real browser renders the approved shell across routes and persists its
 
 test("a signed-in browser follows host history across navigation", async ({ page }) => {
   const password = process.env.CLAWRIUM_HOSTOPS_PASSWORD;
-  const canary = process.env.CLAWRIUM_TEST_RAW_CANARY;
+  const probe = process.env.CLAWRIUM_TEST_RAW_PROBE;
   test.skip(!password, "requires isolated host-operation fixture");
   const operationBodies: string[] = [];
+  const operationBodyReads: Promise<void>[] = [];
   page.on("response", async (response) => {
     if (response.url().includes("/api/hosts/") && response.request().method() === "GET") {
-      operationBodies.push(await response.text());
+      operationBodyReads.push(response.text().then((body) => { operationBodies.push(body); }));
     }
   });
   await page.goto(`${base}/sign-in`);
@@ -59,8 +60,10 @@ test("a signed-in browser follows host history across navigation", async ({ page
   await page.getByLabel("Test host name").fill("ssh-target");
   await expect(page.getByText("workflow initialize started")).toBeVisible();
   await expect(page.getByText("initialize succeeded", { exact: true })).toBeVisible({ timeout: 15000 });
-  if (canary) {
-    expect(operationBodies.join("\n")).not.toContain(canary);
-    await expect(page.locator("body")).not.toContainText(canary);
+  if (probe) {
+    await Promise.all(operationBodyReads);
+    expect(operationBodies.length).toBeGreaterThan(0);
+    expect(operationBodies.join("\n")).not.toContain(probe);
+    await expect(page.locator("body")).not.toContainText(probe);
   }
 });
