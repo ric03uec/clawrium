@@ -11,10 +11,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -33,6 +36,162 @@ type health struct {
 	Status   string `json:"status"`
 	Version  string `json:"version"`
 	Database string `json:"database"`
+}
+
+type host struct {
+	ID           string            `json:"id"`
+	Name         string            `json:"name"`
+	Kind         string            `json:"kind"`
+	Address      string            `json:"address"`
+	Labels       map[string]string `json:"labels"`
+	Platform     string            `json:"platform"`
+	DesiredState string            `json:"desired_state"`
+	ActualState  string            `json:"actual_state"`
+}
+
+func hostName(h host) string {
+	if h.Name != "" {
+		return h.Name
+	}
+	return h.ID
+}
+
+func printHostSummary(h host) {
+	fmt.Printf("%s %s %s %s\n", hostName(h), h.Platform, h.DesiredState, h.ActualState)
+}
+
+func printHost(h host) {
+	labels := make([]string, 0, len(h.Labels))
+	for key, value := range h.Labels {
+		labels = append(labels, key+"="+value)
+	}
+	sort.Strings(labels)
+	fmt.Printf("Name: %s\nKind: %s\nAddress: %s\nPlatform: %s\nDesired state: %s\nActual state: %s\n", hostName(h), h.Kind, h.Address, h.Platform, h.DesiredState, h.ActualState)
+	if len(labels) > 0 {
+		fmt.Printf("Labels: %s\n", strings.Join(labels, ", "))
+	}
+}
+
+// parseHostCreate retains the previous one-hostname operator form while also
+// accepting a distinct record name and already-qualified address. The kernel
+// owns setup and SSH material; the client only forwards declared metadata.
+func parseHostCreate(args []string) (name, address, user string, labels map[string]string, err error) {
+	labels = map[string]string{}
+	var positional []string
+	port, alias := 22, ""
+	user = "clawrium"
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if !strings.HasPrefix(a, "-") {
+			positional = append(positional, a)
+			continue
+		}
+		if a == "--label" {
+			i++
+			if i >= len(args) {
+				return "", "", "", nil, errors.New("--label requires KEY=VALUE")
+			}
+			pair := strings.SplitN(args[i], "=", 2)
+			if len(pair) != 2 || pair[0] == "" || pair[1] == "" {
+				return "", "", "", nil, errors.New("--label requires KEY=VALUE")
+			}
+			labels[pair[0]] = pair[1]
+			continue
+		}
+		if a != "--port" && a != "-p" && a != "--user" && a != "-u" && a != "--alias" && a != "-a" {
+			return "", "", "", nil, fmt.Errorf("unknown option %s", a)
+		}
+		i++
+		if i >= len(args) || args[i] == "" {
+			return "", "", "", nil, fmt.Errorf("%s requires a value", a)
+		}
+		switch a {
+		case "--port", "-p":
+			port, err = strconv.Atoi(args[i])
+			if err != nil || port < 1 || port > 65535 {
+				return "", "", "", nil, errors.New("--port must be between 1 and 65535")
+			}
+		case "--user", "-u":
+			user = args[i]
+		case "--alias", "-a":
+			alias = args[i]
+		}
+	}
+	if len(positional) == 1 {
+		name = positional[0]
+		if alias != "" {
+			name = alias
+		}
+		address = net.JoinHostPort(positional[0], strconv.Itoa(port))
+		return name, address, user, labels, nil
+	}
+	if len(positional) == 2 {
+		if alias != "" {
+			return "", "", "", nil, errors.New("--alias is only valid with the one-hostname form")
+		}
+		if _, _, splitErr := net.SplitHostPort(positional[1]); splitErr != nil {
+			return "", "", "", nil, errors.New("explicit address must be host:port")
+		}
+		return positional[0], positional[1], user, labels, nil
+	}
+	return "", "", "", nil, errors.New("usage: host create <host> [--port N] [--user USER] [--alias NAME] [--label KEY=VALUE]")
+}
+
+func followOperation(c *client, name, operationID string) {
+	follow := *c.http
+	follow.Timeout = 0
+	req, err := http.NewRequest(http.MethodGet, c.base+"/api/hosts/"+url.PathEscape(name)+"/logs/"+url.PathEscape(operationID)+"/follow", nil)
+	if err != nil {
+		fail("follow operation: %v", err)
+	}
+	req.Header.Set("Cookie", "clawrium_session="+c.token)
+	stream, err := follow.Do(req)
+	if err != nil {
+		fail("follow operation: %v", err)
+	}
+	if stream.StatusCode != http.StatusOK {
+		fail("follow operation: %s", message(stream))
+	}
+	defer stream.Body.Close()
+	scanner := bufio.NewScanner(stream.Body)
+	scanner.Buffer(make([]byte, 1024), 65536)
+	complete, succeeded, event := false, false, "message"
+	for scanner.Scan() {
+		line := scanner.Text()
+		if strings.HasPrefix(line, "event: ") {
+			event = strings.TrimPrefix(line, "event: ")
+			continue
+		}
+		if !strings.HasPrefix(line, "data: ") {
+			continue
+		}
+		payload := strings.TrimPrefix(line, "data: ")
+		if event == "complete" {
+			var v struct {
+				Status string `json:"status"`
+				Error  string `json:"error"`
+			}
+			_ = json.Unmarshal([]byte(payload), &v)
+			complete, succeeded = true, v.Status == "succeeded"
+			if !succeeded && v.Error != "" {
+				fmt.Fprintln(os.Stderr, "clawctl: "+v.Error)
+			}
+		} else {
+			var v struct {
+				Line string `json:"line"`
+			}
+			if json.Unmarshal([]byte(payload), &v) == nil && v.Line != "" {
+				fmt.Println(v.Line)
+			}
+		}
+		event = "message"
+	}
+	if err := scanner.Err(); err != nil {
+		fail("follow operation: %v", err)
+	}
+	if !complete || !succeeded {
+		fail("operation did not succeed")
+	}
 }
 
 func validHealth(h health) bool {
@@ -55,10 +214,17 @@ Commands:
   sign-out               revoke this local session
   status                 show server, versions, session, and database state
   password change [--password-stdin]  change the admin password
-  host enroll <name> ubuntu/x86_64  enroll an explicit test host
-  host initialize <name>             run the fixed initialize workflow and follow it
-  host logs <name>                   read that host's operation log
-  hosts|providers|agents unavailable in this release
+  host create <host> [--port N] [--user USER] [--alias NAME] [--label KEY=VALUE]
+  host create <name> <address> [--user USER] [--label KEY=VALUE]
+                              start host setup and print its one-time setup block
+  host validate <name> <enrollment-id> verify a prepared host without registering it
+  host initialize <name> [enrollment-id]
+                              complete enrollment (with an ID), or retry and follow it
+  host follow <name> <operation-id> follow an operation log
+  host logs <name>           read that host's operation log
+  host get|list              list hosts
+  host describe <name>       show one host
+  providers|agents unavailable in this release
   version
 
 Setup commands, help, and version are usable before sign-in. Status prints
@@ -210,7 +376,7 @@ func Run() {
 		fmt.Println(version.Release)
 		return
 	}
-	if args[0] == "hosts" || args[0] == "providers" || args[0] == "agents" {
+	if args[0] == "providers" || args[0] == "agents" {
 		fmt.Fprintf(os.Stderr, "clawctl: %s is not available in %s\n", args[0], version.Release)
 		os.Exit(1)
 	}
@@ -336,6 +502,50 @@ func Run() {
 		fmt.Println("host enrolled:", args[2])
 		return
 	}
+	if len(args) >= 2 && args[0] == "host" && args[1] == "create" {
+		name, address, user, labels, err := parseHostCreate(args[2:])
+		if err != nil {
+			fail("host create: %v", err)
+		}
+		r := mustReach(c, http.MethodPost, "/api/hosts/setup", map[string]any{"name": name, "address": address, "user": user, "labels": labels}, true)
+		if r.StatusCode != http.StatusCreated {
+			fail("host setup failed: %s", message(r))
+		}
+		var v struct {
+			EnrollmentID string `json:"enrollment_id"`
+			Setup        string `json:"setup"`
+			ExpiresAt    string `json:"expires_at"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&v); err != nil {
+			r.Body.Close()
+			fail("read host setup response: %v", err)
+		}
+		r.Body.Close()
+		if v.EnrollmentID == "" || v.Setup == "" || v.ExpiresAt == "" {
+			fail("host setup returned a malformed response")
+		}
+		fmt.Printf("Run this setup block on %s:\n%s\n\nEnrollment ID: %s\nExpires at: %s\nThen run: clawctl host validate %s %s\n", name, v.Setup, v.EnrollmentID, v.ExpiresAt, name, v.EnrollmentID)
+		return
+	}
+	if len(args) == 4 && args[0] == "host" && args[1] == "validate" {
+		r := mustReach(c, http.MethodPost, "/api/hosts/"+url.PathEscape(args[2])+"/validate", map[string]string{"enrollment_id": args[3]}, true)
+		if r.StatusCode != http.StatusOK {
+			fail("host validation failed: %s", message(r))
+		}
+		var v struct {
+			Host host `json:"host"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&v); err != nil {
+			r.Body.Close()
+			fail("read host validation response: %v", err)
+		}
+		r.Body.Close()
+		if v.Host.Name == "" && v.Host.ID == "" {
+			fail("host validation returned a malformed response")
+		}
+		printHost(v.Host)
+		return
+	}
 	if len(args) == 3 && args[0] == "host" && args[1] == "logs" {
 		r := mustReach(c, http.MethodGet, "/api/hosts/"+args[2]+"/logs", nil, true)
 		if r.StatusCode != http.StatusOK {
@@ -365,91 +575,79 @@ func Run() {
 		}
 		return
 	}
-	if len(args) == 2 && args[0] == "host" && args[1] == "get" {
+	if (len(args) == 1 && args[0] == "hosts") || (len(args) == 2 && args[0] == "host" && (args[1] == "get" || args[1] == "list")) {
 		r := mustReach(c, http.MethodGet, "/api/hosts", nil, true)
 		if r.StatusCode != http.StatusOK {
 			fail("host get failed: %s", message(r))
 		}
 		var v struct {
-			Hosts []struct {
-				ID       string `json:"id"`
-				Platform string `json:"platform"`
-			} `json:"hosts"`
+			Hosts []host `json:"hosts"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&v); err != nil {
 			r.Body.Close()
 			fail("read hosts: %v", err)
 		}
 		r.Body.Close()
+		legacyGet := len(args) == 2 && args[1] == "get"
 		for _, h := range v.Hosts {
-			fmt.Printf("%s %s\n", h.ID, h.Platform)
+			if legacyGet {
+				fmt.Printf("%s %s\n", hostName(h), h.Platform)
+			} else {
+				printHostSummary(h)
+			}
 		}
 		return
 	}
-	if len(args) == 3 && args[0] == "host" && args[1] == "initialize" {
-		r := mustReach(c, http.MethodPost, "/api/hosts/"+args[2]+"/operations", nil, true)
+	if len(args) == 3 && args[0] == "host" && args[1] == "describe" {
+		r := mustReach(c, http.MethodGet, "/api/hosts/"+url.PathEscape(args[2]), nil, true)
+		if r.StatusCode != http.StatusOK {
+			fail("host describe failed: %s", message(r))
+		}
+		var v struct {
+			Host host `json:"host"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&v); err != nil {
+			r.Body.Close()
+			fail("read host description: %v", err)
+		}
+		r.Body.Close()
+		if v.Host.Name == "" && v.Host.ID == "" {
+			fail("host describe returned a malformed response")
+		}
+		printHost(v.Host)
+		return
+	}
+	if (len(args) == 3 || len(args) == 4) && args[0] == "host" && args[1] == "initialize" {
+		path, body := "/api/hosts/"+url.PathEscape(args[2])+"/operations", any(nil)
+		if len(args) == 4 {
+			path, body = "/api/hosts/"+url.PathEscape(args[2])+"/initialize", map[string]string{"enrollment_id": args[3]}
+		}
+		r := mustReach(c, http.MethodPost, path, body, true)
 		if r.StatusCode != http.StatusAccepted {
 			fail("initialize failed: %s", message(r))
 		}
 		var o struct {
-			ID string `json:"id"`
+			ID        string `json:"id"`
+			Operation struct {
+				ID string `json:"id"`
+			} `json:"operation"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&o); err != nil {
 			r.Body.Close()
 			fail("read initialize response: %v", err)
 		}
 		r.Body.Close()
-		follow := *c.http
-		follow.Timeout = 0
-		req, err := http.NewRequest(http.MethodGet, c.base+"/api/hosts/"+args[2]+"/logs/"+o.ID+"/follow", nil)
-		if err == nil {
-			req.Header.Set("Cookie", "clawrium_session="+c.token)
+		if o.ID == "" {
+			o.ID = o.Operation.ID
 		}
-		stream, err := follow.Do(req)
-		if err != nil {
-			fail("follow initialize: %v", err)
+		if o.ID == "" {
+			fail("read initialize response: missing operation id")
 		}
-		if stream.StatusCode != http.StatusOK {
-			fail("follow initialize: %s", message(stream))
-		}
-		defer stream.Body.Close()
-		scanner := bufio.NewScanner(stream.Body)
-		scanner.Buffer(make([]byte, 1024), 65536)
-		complete := false
-		succeeded := false
-		event := "message"
-		for scanner.Scan() {
-			line := scanner.Text()
-			if strings.HasPrefix(line, "event: ") {
-				event = strings.TrimPrefix(line, "event: ")
-				continue
-			}
-			if strings.HasPrefix(line, "data: ") {
-				payload := strings.TrimPrefix(line, "data: ")
-				if event == "complete" {
-					var v struct {
-						Status string `json:"status"`
-					}
-					_ = json.Unmarshal([]byte(payload), &v)
-					complete = true
-					succeeded = v.Status == "succeeded"
-				} else {
-					var v struct {
-						Line string `json:"line"`
-					}
-					if json.Unmarshal([]byte(payload), &v) == nil {
-						fmt.Println(v.Line)
-					}
-				}
-				event = "message"
-			}
-		}
-		if err := scanner.Err(); err != nil {
-			fail("follow initialize: %v", err)
-		}
-		if !complete || !succeeded {
-			fail("initialize did not succeed")
-		}
+		followOperation(c, args[2], o.ID)
+		return
+	}
+	if len(args) == 4 && args[0] == "host" && args[1] == "follow" {
+		followOperation(c, args[2], args[3])
 		return
 	}
 	if args[0] == "sign-out" && len(args) == 1 {
