@@ -5,26 +5,117 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 base=$CLAWRIUM_HOSTOPS_URL; cookie=$tmp/cookie
 compose=(docker compose -p "$CLAWRIUM_HOSTOPS_PROJECT" -f "$root/build/docker-compose.yml" -f "$root/build/docker-compose.test.yml" -f "$root/build/docker-compose.host-operations.yml" --env-file /dev/null)
+if test -n "${CLAWRIUM_HOSTOPS_COMPOSE_OVERRIDE:-}"; then
+  compose=(docker compose -p "$CLAWRIUM_HOSTOPS_PROJECT" -f "$root/build/docker-compose.yml" -f "$root/build/docker-compose.test.yml" -f "$root/build/docker-compose.host-operations.yml" -f "$CLAWRIUM_HOSTOPS_COMPOSE_OVERRIDE" --env-file /dev/null)
+fi
 signin(){ curl -fsS -c "$cookie" -H 'Content-Type: application/json' --data '{"username":"admin","password":"isolated-operations-password"}' "$base/api/auth/sign-in" >/dev/null; }
 api(){ curl -fsS -b "$cookie" "$@"; }
 code(){ curl -s -o "$tmp/body" -w '%{http_code}' -b "$cookie" "$@"; }
-setup(){ local n=$1 a=$2 s=$3; api -H 'Content-Type: application/json' --data "{\"name\":\"$n\",\"address\":\"$a\",\"user\":\"clawrium\",\"labels\":{\"surface\":\"http\"}}" "$base/api/hosts/setup" >"$tmp/$n"; ! grep -Eq 'PRIVATE KEY' "$tmp/$n"; jq -e '.enrollment_id and .setup' "$tmp/$n" >/dev/null; jq -r .setup "$tmp/$n" | "${compose[@]}" exec -T "$s" sh -s; }
+reject_private_markers(){
+  local stage=$1; shift
+  local body
+  for body in "$@"; do
+    if grep -Eq -- '-----BEGIN [A-Z ]*PRIVATE KEY-----' "$body"; then
+      echo "STAGE=$stage private-key marker reached a public response" >&2
+      return 1
+    fi
+  done
+}
+require_unregistered(){
+  local stage=$1 name=$2
+  test "$(code "$base/api/hosts/$name")" = 404 || { echo "STAGE=$stage host remained registered" >&2; return 1; }
+}
+setup(){
+  local name=$1 address=$2 service=$3
+  api -H 'Content-Type: application/json' --data "{\"name\":\"$name\",\"address\":\"$address\",\"user\":\"clawrium\",\"labels\":{\"surface\":\"http\"}}" "$base/api/hosts/setup" >"$tmp/$name"
+  reject_private_markers "setup-$name" "$tmp/$name"
+  jq -e '.enrollment_id and .setup' "$tmp/$name" >/dev/null
+  jq -r .setup "$tmp/$name" | "${compose[@]}" exec -T "$service" sh -s
+}
 id(){ jq -r .enrollment_id "$tmp/$1"; }
 validate(){ api -X POST -H 'Content-Type: application/json' --data "{\"enrollment_id\":\"$(id "$1")\"}" "$base/api/hosts/$1/validate"; }
 init(){ api -X POST -H 'Content-Type: application/json' --data "{\"enrollment_id\":\"$(id "$1")\"}" "$base/api/hosts/$1/initialize"; }
 waitop(){ local n=$1 o=$2 w=$3 g; for _ in $(seq 1 40); do g=$(api "$base/api/hosts/$n/logs" | jq -r ".operations[]|select(.id==\"$o\")|.status"); test "$g" = "$w" && return; sleep 1; done; return 1; }
 signin
 for p in /api/hosts/setup /api/hosts/a/validate /api/hosts/a/initialize; do test "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$base$p")" = 401; done
-setup http-ready ssh-target:2222 ssh-target; validate http-ready >"$tmp/valid"; jq -e '.host.actual_state=="verified" and .host.platform=="ubuntu/x86_64"' "$tmp/valid" >/dev/null
-init http-ready >"$tmp/initial"; op=$(jq -r .operation.id "$tmp/initial"); waitop http-ready "$op" succeeded
-api "$base/api/hosts/http-ready" | jq -e '.host.actual_state=="ready" and .host.labels.surface=="http"' >/dev/null
-"${compose[@]}" exec -T ssh-target sh -c 'test "$(stat -c %a /home/clawrium/.config/clawrium)" = 700; test "$(stat -c %a /home/clawrium/.config/clawrium/host-state.json)" = 600; python3 -m json.tool /home/clawrium/.config/clawrium/host-state.json >/dev/null'
-retry=$(api -X POST "$base/api/hosts/http-ready/operations"|jq -r .id); waitop http-ready "$retry" succeeded
+setup http-ready ssh-target:2222 ssh-target
+validate http-ready >"$tmp/valid"
+reject_private_markers validate "$tmp/valid"
+jq -e '.host.actual_state=="verified" and .host.platform=="ubuntu/x86_64"' "$tmp/valid" >/dev/null
+init http-ready >"$tmp/initial"
+reject_private_markers initialize "$tmp/initial"
+op=$(jq -r .operation.id "$tmp/initial")
+waitop http-ready "$op" succeeded
+api "$base/api/hosts/http-ready" >"$tmp/ready-host"
+reject_private_markers ready-host "$tmp/ready-host"
+jq -e '.host.actual_state=="ready" and .host.labels.surface=="http"' "$tmp/ready-host" >/dev/null
+"${compose[@]}" exec -T ssh-target sh -ceu '
+  test "$(stat -c %a /home/clawrium/.config/clawrium)" = 700
+  test "$(stat -c %a /home/clawrium/.config/clawrium/host-state.json)" = 600
+  python3 -m json.tool /home/clawrium/.config/clawrium/host-state.json >/dev/null
+  sha256sum /home/clawrium/.ssh/authorized_keys
+  stat -c "%U:%G:%a:%Y" /home/clawrium/.ssh/authorized_keys /home/clawrium/.config/clawrium /home/clawrium/.config/clawrium/host-state.json
+' >"$tmp/ready-before"
+retry=$(api -X POST "$base/api/hosts/http-ready/operations" | jq -r .id)
+waitop http-ready "$retry" succeeded
+"${compose[@]}" exec -T ssh-target sh -ceu '
+  sha256sum /home/clawrium/.ssh/authorized_keys
+  stat -c "%U:%G:%a:%Y" /home/clawrium/.ssh/authorized_keys /home/clawrium/.config/clawrium /home/clawrium/.config/clawrium/host-state.json
+' >"$tmp/ready-after"
+cmp "$tmp/ready-before" "$tmp/ready-after"
 test "$(code -X POST -H 'Content-Type: application/json' --data '{"name":"http-ready","address":"ssh-target-2:2222"}' "$base/api/hosts/setup")" = 409
-setup http-unsupported ssh-unsupported:2222 ssh-unsupported; test "$(code -X POST -H 'Content-Type: application/json' --data "{\"enrollment_id\":\"$(id http-unsupported)\"}" "$base/api/hosts/http-unsupported/validate")" = 422; grep -q unsupported "$tmp/body"; test "$(code "$base/api/hosts/http-unsupported")" = 404
-api -H 'Content-Type: application/json' --data '{"name":"http-missing","address":"ssh-target-2:2222","user":"clawrium"}' "$base/api/hosts/setup" >"$tmp/http-missing"; test "$(code -X POST -H 'Content-Type: application/json' --data "{\"enrollment_id\":\"$(id http-missing)\"}" "$base/api/hosts/http-missing/validate")" = 422
-api -H 'Content-Type: application/json' --data '{"name":"http-unreachable","address":"ssh-target:2223","user":"clawrium"}' "$base/api/hosts/setup" >"$tmp/http-unreachable"; test "$(code -X POST -H 'Content-Type: application/json' --data "{\"enrollment_id\":\"$(id http-unreachable)\"}" "$base/api/hosts/http-unreachable/validate")" = 422
-setup http-durable ssh-target-2:2222 ssh-target-2; "${compose[@]}" kill server >/dev/null; "${compose[@]}" up -d server >/dev/null; for _ in $(seq 1 20); do curl -fsS "$base/healthz" >/dev/null && break; sleep 1; done; signin; validate http-durable >/dev/null
-setup http-identity ssh-identity:2222 ssh-identity; validate http-identity >/dev/null; init http-identity >"$tmp/identity"; io=$(jq -r .operation.id "$tmp/identity"); waitop http-identity "$io" succeeded; CLAWRIUM_HOSTOPS_PROJECT="$CLAWRIUM_HOSTOPS_PROJECT" "$root/scripts/host-enrollment-fixture.sh" set-machine-id ssh-identity fixture-machine-two; ir=$(api -X POST "$base/api/hosts/http-identity/operations"|jq -r .id); waitop http-identity "$ir" failed; api "$base/api/hosts/http-identity/logs"|jq -e '.operations[-1].lines|index("host identity changed; refusing to operate")' >/dev/null
-setup http-failing ssh-failing:2222 ssh-failing; validate http-failing >/dev/null; CLAWRIUM_HOSTOPS_PROJECT="$CLAWRIUM_HOSTOPS_PROJECT" "$root/scripts/host-enrollment-fixture.sh" block-prepare ssh-failing clawrium; init http-failing >"$tmp/failing"; fo=$(jq -r .operation.id "$tmp/failing"); waitop http-failing "$fo" failed; api "$base/api/hosts/http-failing"|jq -e '.host.actual_state=="failed"' >/dev/null; CLAWRIUM_HOSTOPS_PROJECT="$CLAWRIUM_HOSTOPS_PROJECT" "$root/scripts/host-enrollment-fixture.sh" clear-prepare-block ssh-failing clawrium; ro=$(api -X POST "$base/api/hosts/http-failing/operations"|jq -r .id); waitop http-failing "$ro" succeeded
+
+# Exactly one of two concurrent completion requests may register a name.
+setup http-race ssh-target-2:2222 ssh-target-2
+validate http-race >/dev/null
+curl -s -o "$tmp/race-a" -w '%{http_code}' -b "$cookie" -X POST -H 'Content-Type: application/json' --data "{\"enrollment_id\":\"$(id http-race)\"}" "$base/api/hosts/http-race/initialize" >"$tmp/race-a-code" & race_a=$!
+curl -s -o "$tmp/race-b" -w '%{http_code}' -b "$cookie" -X POST -H 'Content-Type: application/json' --data "{\"enrollment_id\":\"$(id http-race)\"}" "$base/api/hosts/http-race/initialize" >"$tmp/race-b-code" & race_b=$!
+wait "$race_a" "$race_b"
+grep -qx '202' "$tmp/race-a-code" "$tmp/race-b-code"
+grep -qx '409' "$tmp/race-a-code" "$tmp/race-b-code"
+race_op=$(jq -r '.operation.id // empty' "$tmp/race-a" "$tmp/race-b" | head -1)
+test -n "$race_op"; waitop http-race "$race_op" succeeded
+
+setup http-unsupported ssh-unsupported:2222 ssh-unsupported
+test "$(code -X POST -H 'Content-Type: application/json' --data "{\"enrollment_id\":\"$(id http-unsupported)\"}" "$base/api/hosts/http-unsupported/validate")" = 422
+grep -Fq 'unsupported platform found' "$tmp/body"
+grep -Fq 'supported platforms: ubuntu/x86_64' "$tmp/body"
+require_unregistered unsupported http-unsupported
+
+api -H 'Content-Type: application/json' --data '{"name":"http-missing","address":"ssh-target-2:2222","user":"clawrium"}' "$base/api/hosts/setup" >"$tmp/http-missing"
+test "$(code -X POST -H 'Content-Type: application/json' --data "{\"enrollment_id\":\"$(id http-missing)\"}" "$base/api/hosts/http-missing/validate")" = 422
+grep -Fq 'setup block was not run' "$tmp/body"
+require_unregistered missing http-missing
+
+api -H 'Content-Type: application/json' --data '{"name":"http-unreachable","address":"ssh-target:2223","user":"clawrium"}' "$base/api/hosts/setup" >"$tmp/http-unreachable"
+test "$(code -X POST -H 'Content-Type: application/json' --data "{\"enrollment_id\":\"$(id http-unreachable)\"}" "$base/api/hosts/http-unreachable/validate")" = 422
+grep -Fq 'host unreachable' "$tmp/body"
+require_unregistered unreachable http-unreachable
+
+setup http-durable ssh-target-2:2222 ssh-target-2
+"${compose[@]}" kill server >/dev/null
+"${compose[@]}" up -d server >/dev/null
+for _ in $(seq 1 20); do curl -fsS "$base/healthz" >/dev/null && break; sleep 1; done
+signin; validate http-durable >/dev/null
+
+setup http-identity ssh-identity:2222 ssh-identity
+validate http-identity >/dev/null
+init http-identity >"$tmp/identity"
+io=$(jq -r .operation.id "$tmp/identity"); waitop http-identity "$io" succeeded
+CLAWRIUM_HOSTOPS_PROJECT="$CLAWRIUM_HOSTOPS_PROJECT" CLAWRIUM_HOSTOPS_COMPOSE_OVERRIDE="${CLAWRIUM_HOSTOPS_COMPOSE_OVERRIDE:-}" "$root/scripts/host-enrollment-fixture.sh" set-machine-id ssh-identity fixture-machine-two
+ir=$(api -X POST "$base/api/hosts/http-identity/operations" | jq -r .id); waitop http-identity "$ir" failed
+api "$base/api/hosts/http-identity/logs" >"$tmp/identity-logs"
+reject_private_markers identity-logs "$tmp/identity-logs"
+jq -e '.operations[-1].lines|index("host identity changed; refusing to operate")' "$tmp/identity-logs" >/dev/null
+
+setup http-failing ssh-failing:2222 ssh-failing
+validate http-failing >/dev/null
+CLAWRIUM_HOSTOPS_PROJECT="$CLAWRIUM_HOSTOPS_PROJECT" CLAWRIUM_HOSTOPS_COMPOSE_OVERRIDE="${CLAWRIUM_HOSTOPS_COMPOSE_OVERRIDE:-}" "$root/scripts/host-enrollment-fixture.sh" block-prepare ssh-failing clawrium
+init http-failing >"$tmp/failing"
+fo=$(jq -r .operation.id "$tmp/failing"); waitop http-failing "$fo" failed
+api "$base/api/hosts/http-failing" >"$tmp/failing-host"
+reject_private_markers failing-host "$tmp/failing-host"
+jq -e '.host.actual_state=="failed"' "$tmp/failing-host" >/dev/null
+CLAWRIUM_HOSTOPS_PROJECT="$CLAWRIUM_HOSTOPS_PROJECT" CLAWRIUM_HOSTOPS_COMPOSE_OVERRIDE="${CLAWRIUM_HOSTOPS_COMPOSE_OVERRIDE:-}" "$root/scripts/host-enrollment-fixture.sh" clear-prepare-block ssh-failing clawrium
+ro=$(api -X POST "$base/api/hosts/http-failing/operations" | jq -r .id); waitop http-failing "$ro" succeeded
 echo 'host enrollment HTTP acceptance passed'
