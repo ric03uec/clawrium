@@ -15,7 +15,6 @@ services:
     networks: [database]
 
   server:
-    image: ${CLAWRIUM_SERVER_IMAGE:-clawrium-server:local}
     build:
       context: ..
       args:
