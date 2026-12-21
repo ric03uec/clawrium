@@ -7,7 +7,7 @@ import { PageHeader } from "@/design-system/page-header";
 import { Button } from "@/design-system/button";
 import { Input } from "@/design-system/input";
 
-type Operation = { id: string; type: string; status: string; duration_ms: number };
+type Operation = { id: string; type: string; status: string; started_at: string; duration_ms: number; lines: string[] };
 export default function HostsPage() {
   const [host, setHost] = useState(""); const [logs, setLogs] = useState<Operation[]>([]); const [notice, setNotice] = useState("");
   async function refresh(name = host) { if (!name) return; const r = await fetch(`/api/hosts/${encodeURIComponent(name)}/logs`, { credentials: "same-origin", cache: "no-store" }); if (!r.ok) { setNotice("Host is not enrolled."); return; } const body = await r.json(); setLogs(body.operations); }
@@ -26,7 +26,7 @@ export default function HostsPage() {
         <form onSubmit={enroll}><label htmlFor="host-name">Test host name</label><Input id="host-name" trackingId="hosts.input.name" value={host} onChange={(e) => setHost(e.target.value)} required /><Button trackingId="hosts.button.enroll" type="submit">Enroll test host</Button></form>
         <Button trackingId="hosts.button.initialize" onClick={initialize} disabled={!host}>Initialize</Button>
         {notice && <p role="status">{notice}</p>}
-        <h2>Host logs</h2><ul aria-live="polite">{logs.map((o) => <li key={o.id}>{o.type} {o.status} {o.duration_ms}ms</li>)}</ul>
+        <h2>Host logs</h2><ul aria-live="polite">{logs.map((o) => <li key={o.id}><strong>{o.type} {o.status}</strong> <time>{o.started_at || "waiting"}</time> {o.duration_ms}ms<ul>{o.lines.map((line, index) => <li key={index}>{line}</li>)}</ul></li>)}</ul>
       </Card>
     </PlaceholderPage>
   );
