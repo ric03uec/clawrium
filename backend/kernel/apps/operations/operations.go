@@ -132,7 +132,7 @@ func (r PlaybookRunner) Run(ctx context.Context, host Host, output func(string))
 	if host.MachineIdentity != "" {
 		identity, err := exec.CommandContext(ctx, "ssh", "-i", host.IdentityPath, "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "UserKnownHostsFile="+host.KnownHostsPath, "-p", fmt.Sprint(port), host.User+"@"+target, "cat /etc/machine-id").Output()
 		if err != nil || strings.TrimSpace(string(identity)) != host.MachineIdentity {
-			output("remote platform or health check failed")
+			output("host identity changed; refusing to operate")
 			return nil, fmt.Errorf("host identity changed or could not be verified")
 		}
 	}
@@ -175,12 +175,13 @@ func (r PlaybookRunner) Run(ctx context.Context, host Host, output func(string))
 }
 
 var safeProgressEvents = map[string]struct{}{
-	"connecting to enrolled host":             {},
-	"remote workflow started":                 {},
-	"remote platform observed: ubuntu/x86_64": {},
-	"remote health observation succeeded":     {},
-	"remote platform or health check failed":  {},
-	"unable to start fixed remote workflow":   {},
+	"connecting to enrolled host":                {},
+	"remote workflow started":                    {},
+	"remote platform observed: ubuntu/x86_64":    {},
+	"remote health observation succeeded":        {},
+	"remote platform or health check failed":     {},
+	"host identity changed; refusing to operate": {},
+	"unable to start fixed remote workflow":      {},
 }
 
 // safeProgress is an allowlist, not a secret detector. Public history must
@@ -401,7 +402,7 @@ func (s *Service) Setup(name, address, user string, labels map[string]string) (s
 }
 func setupBlock(user, publicKey string) string {
 	// The public key is intentionally the only credential in the operator block.
-	return fmt.Sprintf("user=%s\nif ! id -u \"$user\" >/dev/null 2>&1; then sudo useradd --create-home --shell /bin/bash \"$user\"; fi\nhome=$(getent passwd \"$user\" | cut -d: -f6)\ngroup=$(id -gn \"$user\")\nsudo install -d -m 700 -o \"$user\" -g \"$group\" \"$home/.ssh\"\nkey=%s\nsudo touch \"$home/.ssh/authorized_keys\"\nif ! sudo grep -qxF \"$key\" \"$home/.ssh/authorized_keys\"; then printf '%%s\\n' \"$key\" | sudo tee -a \"$home/.ssh/authorized_keys\" >/dev/null; fi\nsudo chown \"$user:$group\" \"$home/.ssh/authorized_keys\"\nsudo chmod 600 \"$home/.ssh/authorized_keys\"", shellQuote(user), shellQuote(publicKey))
+	return fmt.Sprintf("run() { if [ \"$(id -u)\" -eq 0 ]; then \"$@\"; else sudo \"$@\"; fi; }\nuser=%s\nif ! id -u \"$user\" >/dev/null 2>&1; then run useradd --create-home --shell /bin/bash \"$user\"; fi\nhome=$(getent passwd \"$user\" | cut -d: -f6)\ngroup=$(id -gn \"$user\")\nrun install -d -m 700 -o \"$user\" -g \"$group\" \"$home/.ssh\"\nkey=%s\nrun touch \"$home/.ssh/authorized_keys\"\nif ! run grep -qxF \"$key\" \"$home/.ssh/authorized_keys\"; then printf '%%s\\n' \"$key\" | run tee -a \"$home/.ssh/authorized_keys\" >/dev/null; fi\nrun chown \"$user:$group\" \"$home/.ssh/authorized_keys\"\nrun chmod 600 \"$home/.ssh/authorized_keys\"", shellQuote(user), shellQuote(publicKey))
 }
 func shellQuote(v string) string { return "'" + strings.ReplaceAll(v, "'", "'\\''") + "'" }
 func (s *Service) Validate(id string) (*Host, error) {
