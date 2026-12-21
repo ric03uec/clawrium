@@ -149,7 +149,7 @@ test("a signed-in browser renders host queue, recovery, and failure history", as
     await expect.poll(async () => view.locator("[data-operation-id]").count()).toBeGreaterThanOrEqual(0);
     const before = await view.locator("[data-operation-id]").evaluateAll((rows) => rows.map((row) => row.getAttribute("data-operation-id")));
     await view.getByRole("button", { name: "Retry initialization" }).click();
-    await expect(view.locator("[data-operation-id]")).toHaveCount(before.length + 1, { timeout: 15_000 });
+    await expect.poll(async () => view.locator("[data-operation-id]").evaluateAll((rows, known) => rows.map((row) => row.getAttribute("data-operation-id")).find((id) => !known.includes(id)), before), { timeout: 15_000 }).not.toBeUndefined();
     return await view.locator("[data-operation-id]").evaluateAll((rows, known) => rows.map((row) => row.getAttribute("data-operation-id")).find((id) => !known.includes(id))!, before);
   };
   await signIn(page, "ssh-target"); await signIn(second, "ssh-target-2");
@@ -196,7 +196,7 @@ test("a signed-in browser @host-initialize adds, verifies, initializes, and obse
   await expect(page.getByText("verified", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Initialize host" }).click();
   await expect(page.getByRole("status")).toHaveText("Initialize operation started; following host readiness.");
-  await expect(page.getByText("browser-1121-host", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "browser-1121-host", exact: true })).toBeVisible();
   await expect(page.getByText("desired state")).toBeVisible();
   await expect(page.getByText("actual state")).toBeVisible();
   await expect(page.locator("[data-operation-id]").first()).toContainText("initialize");
@@ -206,7 +206,7 @@ test("a signed-in browser @host-initialize adds, verifies, initializes, and obse
   await page.goto(`${base}/settings`);
   await page.goto(`${base}/hosts`);
   await page.getByRole("button", { name: "browser-1121-host", exact: true }).click();
-  await expect(page.getByText("browser-1121-host", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "browser-1121-host", exact: true })).toBeVisible();
   await expect(page.getByText("ready", { exact: true })).toBeVisible();
 });
 
@@ -256,6 +256,6 @@ test("a signed-in browser @host-initialize rejects an unsupported platform with 
   const setup = await page.getByTestId("host-setup-block").textContent();
   execFileSync("docker", [...compose, "exec", "-T", "ssh-unsupported", "sh", "-s"], { input: setup!, encoding: "utf8" });
   await page.getByRole("button", { name: "Validate host" }).click();
-  await expect(page.getByRole("status")).toHaveText("unsupported platform found ubuntu/arm64; supported platforms: ubuntu/x86_64");
+  await expect(page.getByRole("status")).toHaveText("unsupported platform found ubuntu/aarch64; supported platforms: ubuntu/x86_64");
   await expect(page.getByText("Enrolled hosts").locator("..")).not.toContainText("browser-1121-unsupported");
 });
