@@ -59,32 +59,52 @@ test("a signed-in browser follows host history across navigation", async ({ page
   await page.getByLabel("Test host name").fill("ssh-target");
   await page.getByRole("button", { name: "Enroll test host" }).click();
   const cli = (args: string[], input?: string) => execFileSync(clawctl!, args, { env: { ...process.env, CLAWRIUM_CONFIG_DIR: config! }, input, encoding: "utf8" });
+  const assertRecord = async (id: string, status: string) => {
+    const record = await page.evaluate(async (operationID) => {
+      const body = await (await fetch("/api/hosts/ssh-target/logs", { credentials: "same-origin" })).json();
+      return body.operations.find((operation: { id: string }) => operation.id === operationID);
+    }, id);
+    expect(record).toMatchObject({ id, status });
+    expect(record.lines).toContain("workflow initialize started");
+    expect(record.started_at).toBeTruthy();
+    if (status === "succeeded") { expect(record.duration_ms).toBeGreaterThan(0); expect(record.lines).toContain("workflow initialize succeeded"); }
+    await expect(page.locator(`[data-operation-id="${id}"]`)).toContainText(`initialize ${status}`);
+    const logs = cli(["host", "logs", "ssh-target"]);
+    expect(logs).toContain(`${id} initialize ${status}`);
+    expect(logs).toContain("workflow initialize started");
+    if (status === "succeeded") expect(logs).toContain("workflow initialize succeeded");
+  };
   cli(["server", "set", base!]); cli(["sign-in", "--password-stdin"], password!);
   const apiID = await page.evaluate(async () => (await (await fetch("/api/hosts/ssh-target/operations", { method: "POST", credentials: "same-origin" })).json()).id);
   const apiRow = page.locator(`[data-operation-id="${apiID}"]`);
   await expect(apiRow.getByText("initialize running", { exact: true })).toBeVisible();
-  expect(cli(["host", "logs", "ssh-target"])).toContain(apiID);
-  await expect(apiRow.getByText("initialize succeeded", { exact: true })).toBeVisible({ timeout: 15000 });
+  await assertRecord(apiID, "running");
   await page.goto(`${base}/settings`);
   await page.goto(`${base}/hosts`);
   await page.getByLabel("Test host name").fill("ssh-target");
   await expect(page.locator(`[data-operation-id="${apiID}"]`)).toBeVisible();
+  await expect(apiRow.getByText("initialize succeeded", { exact: true })).toBeVisible({ timeout: 15000 });
+  await assertRecord(apiID, "succeeded");
   const beforeCLI = await page.locator("[data-operation-id]").evaluateAll((rows) => rows.map((row) => row.getAttribute("data-operation-id")));
   const child = spawn(clawctl!, ["host", "initialize", "ssh-target"], { env: { ...process.env, CLAWRIUM_CONFIG_DIR: config! } });
+  const childDone = new Promise<void>((resolve, reject) => child.on("exit", (code) => code === 0 ? resolve() : reject(new Error(`clawctl exited ${code}`))));
   await expect(page.locator("[data-operation-id]")).toHaveCount(beforeCLI.length + 1, { timeout: 15000 });
   const cliID = await page.locator("[data-operation-id]").evaluateAll((rows, known) => rows.map((row) => row.getAttribute("data-operation-id")).find((id) => !known.includes(id))!, beforeCLI);
   const cliRow = page.locator(`[data-operation-id="${cliID}"]`);
   await expect(cliRow.getByText("initialize running", { exact: true })).toBeVisible();
-  await new Promise<void>((resolve, reject) => child.on("exit", (code) => code === 0 ? resolve() : reject(new Error(`clawctl exited ${code}`))));
+  await assertRecord(cliID, "running");
+  await childDone;
   await expect(cliRow.getByText("initialize succeeded", { exact: true })).toBeVisible();
+  await assertRecord(cliID, "succeeded");
   const beforeUI = await page.locator("[data-operation-id]").evaluateAll((rows) => rows.map((row) => row.getAttribute("data-operation-id")));
   await page.getByRole("button", { name: "Initialize" }).click();
   await expect(page.locator("[data-operation-id]")).toHaveCount(beforeUI.length + 1, { timeout: 15000 });
   const uiID = await page.locator("[data-operation-id]").evaluateAll((rows, known) => rows.map((row) => row.getAttribute("data-operation-id")).find((id) => !known.includes(id))!, beforeUI);
   const uiRow = page.locator(`[data-operation-id="${uiID}"]`);
   await expect(uiRow.getByText("initialize running", { exact: true })).toBeVisible();
+  await assertRecord(uiID, "running");
   await expect(uiRow.getByText("initialize succeeded", { exact: true })).toBeVisible({ timeout: 15000 });
-  expect(cli(["host", "logs", "ssh-target"])).toContain(uiID);
+  await assertRecord(uiID, "succeeded");
   if (probe) {
     await Promise.all(operationBodyReads);
     expect(operationBodies.length).toBeGreaterThan(0);
