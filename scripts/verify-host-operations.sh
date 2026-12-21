@@ -26,7 +26,8 @@ if assert_probe_absent probe-positive "$tmp/probe-positive"; then
   echo 'STAGE=probe-positive failed to reject deliberate marker' >&2
   exit 1
 fi
-docker compose -p "$project" -f "$root/build/docker-compose.yml" -f "$root/build/docker-compose.test.yml" -f "$root/build/docker-compose.host-operations.yml" --env-file /dev/null up -d --build --wait
+if test -n "${CLAWRIUM_SERVER_IMAGE:-}"; then build_flag=(); else build_flag=(--build); fi
+docker compose -p "$project" -f "$root/build/docker-compose.yml" -f "$root/build/docker-compose.test.yml" -f "$root/build/docker-compose.host-operations.yml" --env-file /dev/null up -d "${build_flag[@]}" --wait
 for _ in $(seq 1 20); do
   if docker compose -p "$project" -f "$root/build/docker-compose.yml" -f "$root/build/docker-compose.test.yml" -f "$root/build/docker-compose.host-operations.yml" --env-file /dev/null exec -T server sh -c 'ssh-keyscan -p 2222 ssh-target; ssh-keyscan -p 2222 ssh-target-2' >"$tmp/known_hosts" 2>/dev/null && test -s "$tmp/known_hosts"; then break; fi
   sleep 1

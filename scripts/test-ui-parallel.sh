@@ -17,7 +17,15 @@ fi
 if test -n "$browser_executable"; then
   fixture_env+=("PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH=$browser_executable")
 fi
-env "${fixture_env[@]}" "$root/scripts/run-test-tier.sh" ui "$root/scripts/verify-host-operations.sh" browser & fixture=$!
+build_verifier() {
+  local image="clawrium-ui-verifier-$(od -An -N6 -tx1 /dev/urandom | tr -d ' ')" context="$tmp/runtime"
+  mkdir -p "$context"
+  cp "$root/Dockerfile.verifier" "$context/Dockerfile"
+  CGO_ENABLED=0 go build -trimpath -ldflags='-s -w -X main.schemaVersion=6' -o "$context/clawrium-server" ./backend/kernel/cmd/clawrium-server
+  CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o "$context/clawrium-admin" ./backend/kernel/cmd/clawrium-admin
+  docker build -q -t "$image" "$context" >/dev/null
+  printf '%s\n' "$image"
+}
 publish_deps_status() {
   local value=$1 staged="$deps_status.$$.new"
   printf '%s\n' "$value" >"$staged"
@@ -47,20 +55,17 @@ prepare_frontend() {
   "$root/scripts/run-test-tier.sh" ui npm run lint
   "$root/scripts/run-test-tier.sh" ui npm run test
   "$root/scripts/run-test-tier.sh" ui npm run build
+  rm -rf "$root/backend/kernel/apps/gui/web"/*
+  cp -a "$root/out"/. "$root/backend/kernel/apps/gui/web"/
+  image=$(build_verifier)
+  fixture_env+=("CLAWRIUM_SERVER_IMAGE=$image")
+  env "${fixture_env[@]}" "$root/scripts/run-test-tier.sh" ui "$root/scripts/verify-host-operations.sh" browser & fixture=$!
   # These need the generated export, but not the long-lived host fixture.
   # Keep them on the frontend branch so their results overlap its tail.
   "$root/scripts/run-test-tier.sh" ui ./scripts/test-docker-context.sh
   "$root/scripts/run-test-tier.sh" ui ./scripts/test-verify-gui-integration.sh
   "$root/scripts/run-test-tier.sh" ui ./scripts/test-browser-export.sh
+  wait "$fixture"
 ) & frontend=$!
-if wait "$fixture"; then
-  fixture_status=0
-else
-  fixture_status=$?
-fi
-if wait "$frontend"; then
-  frontend_status=0
-else
-  frontend_status=$?
-fi
-test "$fixture_status" -eq 0 && test "$frontend_status" -eq 0
+if wait "$frontend"; then frontend_status=0; else frontend_status=$?; fi
+test "$frontend_status" -eq 0

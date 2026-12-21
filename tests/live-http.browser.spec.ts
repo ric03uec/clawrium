@@ -182,8 +182,8 @@ test("a signed-in browser @host-initialize adds, verifies, initializes, and obse
   await page.goto(`${base}/sign-in`);
   await page.getByLabel("Password").fill(password!);
   await page.getByRole("button", { name: "Sign in" }).click();
-  await page.getByLabel("Host name").fill("browser-1121-host");
-  await page.getByLabel("Address").fill("ssh-target:2222");
+  await page.getByLabel("Host name").fill(""); await page.getByLabel("Host name").fill("browser-1121-host");
+  await page.getByLabel("Address").fill(""); await page.getByLabel("Address").fill("ssh-target:2222");
   await page.getByLabel("SSH user").fill("clawrium");
   await page.getByLabel("Labels (JSON object)").fill('{"surface":"browser","issue":"1121"}');
   await page.getByRole("button", { name: "Request setup block" }).click();
@@ -327,7 +327,7 @@ test("a signed-in browser @host-initialize reads a GUI-created host consistently
   await page.getByRole("button", { name: "browser-1121-host", exact: true }).click();
   await expect(page.getByText("ssh-target:2222", { exact: true })).toBeVisible();
   const http = await page.evaluate(async () => (await (await fetch("/api/hosts/browser-1121-host", { credentials: "same-origin" })).json()).host);
-  const cli = execFileSync(clawctl!, ["host", "get"], { env: { ...process.env, CLAWRIUM_CONFIG_DIR: config! }, encoding: "utf8" });
+  const cli = execFileSync(clawctl!, ["host", "describe", "browser-1121-host"], { env: { ...process.env, CLAWRIUM_CONFIG_DIR: config! }, encoding: "utf8" });
   expect(http).toMatchObject({ name: "browser-1121-host", address: "ssh-target:2222", platform: "ubuntu/x86_64", desired_state: "ready", actual_state: "ready", labels: { surface: "browser", issue: "1121" } });
   expect(cli).toContain("browser-1121-host"); expect(cli).toContain("ssh-target:2222"); expect(cli).toContain("ubuntu/x86_64");
 });
