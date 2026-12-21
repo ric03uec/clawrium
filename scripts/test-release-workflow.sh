@@ -32,6 +32,9 @@ fi
 grep -Fq "ARG CLAWRIUM_VERSION=$release_version" "$root/Dockerfile"
 grep -Fq "CLAWRIUM_VERSION: \${CLAWRIUM_VERSION:-$release_version}" "$root/build/docker-compose.yml"
 grep -Fq "CLAWRIUM_VERSION:-$release_version" "$root/build/docker-compose.install.yml"
+grep -Fq -- '- clawrium-key:/var/lib/clawrium/key' "$root/build/docker-compose.install.yml"
+grep -Fq -- '- clawrium-hosts:/var/lib/clawrium/hosts' "$root/build/docker-compose.install.yml"
+grep -Fq '  clawrium-hosts:' "$root/build/docker-compose.install.yml"
 grep -Fq "var Release = \"$release_version\"" "$root/backend/system/version/version.go"
 grep -Fq "?? \"$release_version\"" "$root/src/lib/release.ts"
 grep -Fq "test \"\$version\" = \"$release_version\"" "$root/.github/workflows/release.yml"
@@ -48,4 +51,6 @@ for overlay in "$install_root"/build/docker-compose.https*.yml; do
 done
 grep -Fq "v$release_version/build/docker-compose.install.yml" "$root/docs/release.md"
 grep -Fq -- "-f build/docker-compose.install.yml -f build/docker-compose.https.yml" "$root/docs/release.md"
-echo 'release guard fixtures: valid main tag accepted; branch, wrong-version, and non-main refs rejected; active client/server/Compose/schema pins and source-free overlay layout reviewed'
+grep -Fq 'rm -s -f server' "$root/scripts/verify-release-artifacts.sh"
+grep -Fq 'persisted controller host identities' "$root/scripts/verify-release-artifacts.sh"
+echo 'release guard fixtures: valid main tag accepted; branch, wrong-version, and non-main refs rejected; active client/server/Compose/schema pins, host-identity persistence, and source-free overlay layout reviewed'

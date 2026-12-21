@@ -23,6 +23,7 @@ services:
       CLAWRIUM_ADMIN_PASSWORD: ${CLAWRIUM_ADMIN_PASSWORD:-}
     volumes:
       - clawrium-key:/var/lib/clawrium/key
+      - clawrium-hosts:/var/lib/clawrium/hosts
     ports:
       - "127.0.0.1:${CLAWRIUM_PORT:-8080}:8080"
     depends_on:
@@ -43,3 +44,4 @@ networks:
 volumes:
   clawrium-db:
   clawrium-key:
+  clawrium-hosts:
