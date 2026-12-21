@@ -942,6 +942,11 @@ func (s *Service) run(host Host, o *Operation) {
 		host.statusMu.Lock()
 		defer host.statusMu.Unlock()
 	}
+	s.mu.RLock()
+	if live := s.hosts[host.ID]; live != nil {
+		host = *cloneHost(live)
+	}
+	s.mu.RUnlock()
 	output := func(line string) {
 		line = safeProgress(line)
 		s.mu.Lock()
@@ -974,6 +979,8 @@ func (s *Service) run(host Host, o *Operation) {
 			live.IdentityPath = identityPath
 			return nil
 		})
+	} else if o.Type == RotateKey {
+		err = fmt.Errorf("key rotation workflow is unavailable")
 	} else {
 		if runner == nil {
 			runner = s.runner
