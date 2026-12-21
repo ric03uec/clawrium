@@ -58,7 +58,9 @@ curl --max-time 3 -fsS "$base/healthz" >/dev/null
 curl --max-time 3 -fsS -b "$second" "$base/api/hosts" >"$tmp/hosts.json"
 jq -e '.hosts | map(.id) | index("ssh-target") and index("ssh-target-2")' "$tmp/hosts.json" >/dev/null
 test "$(curl -fsS -b "$cookie" "$base/api/hosts/ssh-target/logs" | jq -r ".operations[] | select(.id==\"$op\").status")" = running
-for url in "$base/api/hosts" "$base/api/hosts/ssh-target/operations" "$base/api/hosts/ssh-target/logs" "$base/api/hosts/ssh-target/logs/$op/follow"; do test "$(curl --max-time 3 -s -o /dev/null -w '%{http_code}' "$url")" = 401; test "$(curl --max-time 3 -s -o /dev/null -w '%{http_code}' -H 'Cookie: clawrium_session=invalid' "$url")" = 401; done
+for url in "$base/api/hosts" "$base/api/hosts/ssh-target/logs" "$base/api/hosts/ssh-target/logs/$op/follow"; do test "$(curl --max-time 3 -s -o /dev/null -w '%{http_code}' "$url")" = 401; test "$(curl --max-time 3 -s -o /dev/null -w '%{http_code}' -H 'Cookie: clawrium_session=invalid' "$url")" = 401; done
+test "$(curl --max-time 3 -s -o /dev/null -w '%{http_code}' -X POST "$base/api/hosts/ssh-target/operations")" = 401
+test "$(curl --max-time 3 -s -o /dev/null -w '%{http_code}' -X POST -H 'Cookie: clawrium_session=invalid' "$base/api/hosts/ssh-target/operations")" = 401
 curl -fsS -b "$cookie" "$base/api/hosts/ssh-target/logs" >"$tmp/first-history.json"
 jq -e '.operations[] | select(.id != null) | .actual_state // {}' "$tmp/first-history.json" >/dev/null
 assert_probe_absent http-running-history "$tmp/first-history.json"
