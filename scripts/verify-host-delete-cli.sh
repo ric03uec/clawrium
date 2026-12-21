@@ -88,7 +88,7 @@ create_ready forced-delete ssh-target-2
 "${compose[@]}" stop ssh-target-2 >/dev/null
 must_fail unreachable 'unreachable' host delete forced-delete --confirm-name forced-delete
 require_text unreachable-preserved 'Name: forced-delete' "$(cli host describe forced-delete)"
-forced=$(cli host delete forced-delete --force)
+forced=$(cli host delete forced-delete --force --confirm-name forced-delete)
 require_text forced 'Deleted host: forced-delete' "$forced"
 cleanup_command=$(sed -n '/^Operator cleanup command:$/,$p' <<<"$forced" | tail -n +2)
 test -n "$cleanup_command" || fail forced 'missing returned cleanup command'

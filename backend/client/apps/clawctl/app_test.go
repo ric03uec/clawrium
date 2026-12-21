@@ -230,13 +230,17 @@ func TestCLIHostDelete(t *testing.T) {
 			http.Error(w, `{"error":"session is invalid or expired"}`, http.StatusUnauthorized)
 			return
 		}
-		if r.URL.Path != "/api/hosts/host-a" || r.Method != http.MethodDelete {
+		if (r.URL.Path != "/api/hosts/host-a" && r.URL.Path != "/api/hosts/host-b") || r.Method != http.MethodDelete {
 			http.NotFound(w, r)
 			return
 		}
 		deletes.Add(1)
 		if r.URL.Query().Get("force") == "true" {
 			forceQuery.Store(true)
+			if r.URL.Path == "/api/hosts/host-b" {
+				_, _ = w.Write([]byte(`{"deleted":true,"name":"host-b"}`))
+				return
+			}
 			_, _ = w.Write([]byte(`{"deleted":true,"name":"host-a","cleanupCommand":"fixture-admin revoke host-a"}`))
 			return
 		}
@@ -277,11 +281,20 @@ func TestCLIHostDelete(t *testing.T) {
 	if out, code := run("", "host", "delete", "host-a", "--confirm-name", "host-a"); code != 0 || !strings.Contains(out, "Deleted host: host-a") {
 		t.Fatalf("typed deletion: %d %s", code, out)
 	}
-	if out, code := run("", "host", "delete", "host-a", "--force"); code != 0 || !strings.Contains(out, "Operator cleanup command:\nfixture-admin revoke host-a") {
+	if out, code := run("", "host", "delete", "host-a", "--force", "--confirm-name", "wrong-host"); code == 0 || !strings.Contains(out, "host deletion declined") {
+		t.Fatalf("declined forced deletion: %d %s", code, out)
+	}
+	if got := deletes.Load(); got != 1 {
+		t.Fatalf("declined forced deletion made %d requests, want 1", got)
+	}
+	if out, code := run("", "host", "delete", "host-a", "--force", "--confirm-name", "host-a"); code != 0 || !strings.Contains(out, "Operator cleanup command:\nfixture-admin revoke host-a") {
 		t.Fatalf("forced deletion: %d %s", code, out)
 	}
-	if got := deletes.Load(); got != 2 || !forceQuery.Load() {
-		t.Fatalf("delete requests=%d force=%t, want 2 and true", got, forceQuery.Load())
+	if out, code := run("", "host", "delete", "host-b", "--force", "--confirm-name", "host-b"); code == 0 || !strings.Contains(out, "missing cleanup command") {
+		t.Fatalf("forced deletion without cleanup: %d %s", code, out)
+	}
+	if got := deletes.Load(); got != 3 || !forceQuery.Load() {
+		t.Fatalf("delete requests=%d force=%t, want 3 and true", got, forceQuery.Load())
 	}
 }
 

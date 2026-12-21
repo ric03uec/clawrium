@@ -96,12 +96,15 @@ if HOSTOPS_VERIFIER_OWNER=cli-verifier HOSTOPS_SSH_OWNER=cli-fixture HOSTOPS_RUN
   operations_override=$(write_group_override operations 10 11)
   update_override=$(write_group_override update 20 21)
   enrollment_override=$(write_group_override enrollment 30 31)
+  delete_override=$(write_group_override delete 40 41)
   run_fixture cli-operations "$operations_override" & operations=$!
   run_fixture cli-update "$update_override" & update=$!
   run_fixture cli-enrollment "$enrollment_override" & enrollment=$!
+  run_fixture cli-delete "$delete_override" & delete=$!
   if ! wait_stage 'CLI operations fixture' "$operations"; then status=1; fi
   if ! wait_stage 'CLI update fixture' "$update"; then status=1; fi
   if ! wait_stage 'CLI enrollment fixture' "$enrollment"; then status=1; fi
+  if ! wait_stage 'CLI delete fixture' "$delete"; then status=1; fi
 else
   printf 'FAIL: immutable verifier image\n' >&2
   status=1

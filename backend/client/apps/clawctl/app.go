@@ -30,8 +30,9 @@ const (
 	// Ordinary control-plane requests should fail quickly when the server is
 	// unreachable. A live host status refresh is a synchronous Ansible run,
 	// whose bounded kernel deadline is 25 seconds, so it needs its own budget.
-	timeout          = 5 * time.Second
-	hostCheckTimeout = 30 * time.Second
+	timeout           = 5 * time.Second
+	hostCheckTimeout  = 30 * time.Second
+	hostDeleteTimeout = 30 * time.Second
 )
 
 type client struct {
@@ -175,25 +176,23 @@ type hostDeleteResponse struct {
 // kernel decides whether remote cleanup can run and supplies the operator
 // command for a forced/offline deletion; clawctl never reaches the host.
 func deleteHost(c *client, name, confirmation string, force bool) {
-	if !force {
-		if confirmation == "" {
-			fmt.Fprintf(os.Stderr, "Type the host name %q to confirm deletion: ", name)
-			line, err := bufio.NewReader(os.Stdin).ReadString('\n')
-			if err != nil && len(line) == 0 {
-				fail("read deletion confirmation: %v", err)
-			}
-			confirmation = strings.TrimSpace(line)
+	if confirmation == "" {
+		fmt.Fprintf(os.Stderr, "Type the host name %q to confirm deletion: ", name)
+		line, err := bufio.NewReader(os.Stdin).ReadString('\n')
+		if err != nil && len(line) == 0 {
+			fail("read deletion confirmation: %v", err)
 		}
-		if confirmation != name {
-			fail("host deletion declined: confirmation must exactly match %q", name)
-		}
+		confirmation = strings.TrimSpace(line)
+	}
+	if confirmation != name {
+		fail("host deletion declined: confirmation must exactly match %q", name)
 	}
 
 	path := "/api/hosts/" + url.PathEscape(name)
 	if force {
 		path += "?force=true"
 	}
-	r := mustReach(c, http.MethodDelete, path, nil, true)
+	r := mustReachWithin(c, http.MethodDelete, path, nil, true, hostDeleteTimeout)
 	if r.StatusCode != http.StatusOK {
 		fail("host deletion failed: %s", message(r))
 	}
@@ -204,6 +203,9 @@ func deleteHost(c *client, name, confirmation string, force bool) {
 	}
 	if !body.Deleted || body.Name != name {
 		fail("host deletion returned a malformed response")
+	}
+	if force && body.CleanupCommand == "" {
+		fail("host deletion returned a malformed response: forced deletion is missing cleanup command")
 	}
 	fmt.Printf("Deleted host: %s\n", body.Name)
 	if body.CleanupCommand != "" {
@@ -474,7 +476,7 @@ Commands:
   host reinitialize <name>      re-apply the supported host initialization and follow its log
   host rotate-key <name>        replace the host SSH key and follow its log
   host delete <name> [--confirm-name NAME] [--force]
-                              delete a host; type its exact name to confirm unless forced
+                              delete a host; type its exact name to confirm, including with --force
   host follow <name> <operation-id> follow an operation log
   host logs <name>           read that host's operation log
   host get|list              list hosts (legacy format; --json is available on list)
