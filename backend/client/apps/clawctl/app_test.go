@@ -218,36 +218,147 @@ func TestCLIHostEnrollmentWorkflow(t *testing.T) {
 	}
 }
 
+// TestCLIHostUpdates exercises the literal compiled client request shapes. It
+// also keeps machine identity confirmation a server-bound two-request flow.
+func TestCLIHostUpdates(t *testing.T) {
+	var patched []map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if cookie, err := r.Cookie("clawrium_session"); err != nil || cookie.Value != "fixture-session" {
+			http.Error(w, `{"error":"session is invalid or expired"}`, http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/hosts/host-a":
+			if r.Method == http.MethodGet {
+				_, _ = w.Write([]byte(`{"host":{"name":"host-a","address":"old.test:2222","labels":{"zone":"lab"}}}`))
+				return
+			}
+			if r.Method != http.MethodPatch {
+				http.NotFound(w, r)
+				return
+			}
+			var patch map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&patch)
+			patched = append(patched, patch)
+			if patch["address"] == "new.test:2222" && patch["confirmationToken"] == nil {
+				w.WriteHeader(http.StatusConflict)
+				_, _ = w.Write([]byte(`{"error":"machine identity changed","confirmationToken":"candidate-bound-token"}`))
+				return
+			}
+			if patch["confirmationToken"] != nil && (patch["confirmIdentity"] != "host-a" || patch["confirmationToken"] != "candidate-bound-token") {
+				http.Error(w, `{"error":"identity confirmation rejected"}`, http.StatusConflict)
+				return
+			}
+			_, _ = w.Write([]byte(`{"host":{"name":"host-b","address":"new.test:2222","labels":{"role":"worker"}}}`))
+		case "/api/hosts/host-a/reinitialize", "/api/hosts/host-a/rotate-key":
+			if r.Method != http.MethodPost {
+				t.Errorf("operation method = %s", r.Method)
+			}
+			w.WriteHeader(http.StatusAccepted)
+			_, _ = w.Write([]byte(`{"id":"update-op"}`))
+		case "/api/hosts/host-a/logs/update-op/follow":
+			_, _ = w.Write([]byte("data: {\"line\":\"operation running\"}\n\nevent: complete\ndata: {\"status\":\"succeeded\"}\n\n"))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	bin := filepath.Join(t.TempDir(), "clawctl")
+	if out, err := exec.Command("go", "build", "-o", bin, "github.com/ric03uec/clawrium/backend/client/cmd/clawctl").CombinedOutput(); err != nil {
+		t.Fatalf("build CLI: %v: %s", err, out)
+	}
+	configDir := filepath.Join(t.TempDir(), "config")
+	t.Setenv("CLAWRIUM_CONFIG_DIR", configDir)
+	if err := config.Save(config.State{Server: server.URL, Token: "fixture-session"}); err != nil {
+		t.Fatal(err)
+	}
+	run := func(args ...string) (string, int) {
+		cmd := exec.Command(bin, args...)
+		cmd.Env = append(os.Environ(), "CLAWRIUM_CONFIG_DIR="+configDir)
+		out, err := cmd.CombinedOutput()
+		if err == nil {
+			return string(out), 0
+		}
+		return string(out), err.(*exec.ExitError).ExitCode()
+	}
+	if out, code := run("host", "edit", "host-a", "--name", "host-b", "--address", "new.test:2222", "--label", "role=worker", "--remove-label", "zone", "--confirm-name", "host-a"); code != 0 || !strings.Contains(out, "Name: host-b") {
+		t.Fatalf("edit: %d %s", code, out)
+	}
+	if len(patched) != 2 || patched[0]["confirmationToken"] != nil || patched[1]["confirmationToken"] != "candidate-bound-token" || patched[1]["confirmIdentity"] != "host-a" {
+		t.Fatalf("identity confirmation requests = %#v", patched)
+	}
+	if out, code := run("host", "reinitialize", "host-a"); code != 0 || !strings.Contains(out, "operation running") {
+		t.Fatalf("reinitialize: %d %s", code, out)
+	}
+	if out, code := run("host", "rotate-key", "host-a"); code != 0 || !strings.Contains(out, "operation running") {
+		t.Fatalf("rotate-key: %d %s", code, out)
+	}
+}
+
 func TestCLIHostStatusUsesExplicitCheckAndPreservesReads(t *testing.T) {
 	checked := 0
 	const observed = "2030-01-02T03:04:05Z"
 	ready := `{"name":"status-host","address":"fixture.test:2222","platform":"ubuntu/x86_64","desired_state":"ready","actual_state":"ready","readiness":"ready","last_checked_at":"2030-01-02T03:04:05Z","last_observed_at":"2030-01-02T03:04:05Z","observation_age_seconds":7,"observation":{"reachable":true,"platform":{"os":"ubuntu","architecture":"x86_64"},"cpu":{"logical_cores":4},"memory":{"total_bytes":1024},"disk":{"path":"/","total_bytes":2048,"free_bytes":1024},"managed_state":"present"}}`
 	unreachable := `{"name":"status-host","address":"fixture.test:2222","platform":"ubuntu/x86_64","desired_state":"ready","actual_state":"unreachable","readiness":"unreachable","last_checked_at":"2030-01-02T03:05:05Z","last_observed_at":"2030-01-02T03:04:05Z","observation_age_seconds":67,"observation":{"reachable":false,"reason":"host unreachable"},"last_known_observation":{"reachable":true,"managed_state":"present"}}`
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if cookie, err := r.Cookie("clawrium_session"); err != nil || cookie.Value != "fixture-session" { http.Error(w, `{"error":"session is invalid or expired"}`, http.StatusUnauthorized); return }
+		if cookie, err := r.Cookie("clawrium_session"); err != nil || cookie.Value != "fixture-session" {
+			http.Error(w, `{"error":"session is invalid or expired"}`, http.StatusUnauthorized)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
-		case "/api/hosts": _, _ = w.Write([]byte(`{"hosts":[` + ready + `]}`))
-		case "/api/hosts/status-host": _, _ = w.Write([]byte(`{"host":` + ready + `}`))
+		case "/api/hosts":
+			_, _ = w.Write([]byte(`{"hosts":[` + ready + `]}`))
+		case "/api/hosts/status-host":
+			_, _ = w.Write([]byte(`{"host":` + ready + `}`))
 		case "/api/hosts/status-host/check":
-			if r.Method != http.MethodPost { t.Errorf("check method = %s", r.Method) }
-			checked++; _, _ = w.Write([]byte(`{"host":` + unreachable + `}`))
-		default: http.NotFound(w, r)
+			if r.Method != http.MethodPost {
+				t.Errorf("check method = %s", r.Method)
+			}
+			checked++
+			_, _ = w.Write([]byte(`{"host":` + unreachable + `}`))
+		default:
+			http.NotFound(w, r)
 		}
 	}))
 	defer server.Close()
 	bin := filepath.Join(t.TempDir(), "clawctl")
-	if out, err := exec.Command("go", "build", "-o", bin, "github.com/ric03uec/clawrium/backend/client/cmd/clawctl").CombinedOutput(); err != nil { t.Fatalf("build CLI: %v: %s", err, out) }
+	if out, err := exec.Command("go", "build", "-o", bin, "github.com/ric03uec/clawrium/backend/client/cmd/clawctl").CombinedOutput(); err != nil {
+		t.Fatalf("build CLI: %v: %s", err, out)
+	}
 	configDir := filepath.Join(t.TempDir(), "config")
 	t.Setenv("CLAWRIUM_CONFIG_DIR", configDir)
-	if err := config.Save(config.State{Server: server.URL, Token: "fixture-session"}); err != nil { t.Fatal(err) }
-	run := func(args ...string) (string, int) { cmd := exec.Command(bin, args...); cmd.Env = append(os.Environ(), "CLAWRIUM_CONFIG_DIR="+configDir); out, err := cmd.CombinedOutput(); if err == nil { return string(out), 0 }; return string(out), err.(*exec.ExitError).ExitCode() }
-	if out, code := run("hosts"); code != 0 || !strings.Contains(out, "fixture.test:2222") || !strings.Contains(out, "last observed="+observed) { t.Fatalf("readable list: %d %s", code, out) }
-	if out, code := run("host", "list", "--json"); code != 0 || !json.Valid([]byte(out)) || !strings.Contains(out, `"logical_cores":4`) { t.Fatalf("json list: %d %s", code, out) }
-	if out, code := run("host", "describe", "status-host", "--json"); code != 0 || !json.Valid([]byte(out)) || !strings.Contains(out, `"last_observed_at":"`+observed) { t.Fatalf("json describe: %d %s", code, out) }
-	if checked != 0 { t.Fatalf("passive reads checked host %d times", checked) }
-	if out, code := run("host", "check", "status-host"); code == 0 || !strings.Contains(out, "host unreachable") || !strings.Contains(out, "Last known observation") { t.Fatalf("unreachable check: %d %s", code, out) }
-	if checked != 1 { t.Fatalf("check requests = %d, want 1", checked) }
+	if err := config.Save(config.State{Server: server.URL, Token: "fixture-session"}); err != nil {
+		t.Fatal(err)
+	}
+	run := func(args ...string) (string, int) {
+		cmd := exec.Command(bin, args...)
+		cmd.Env = append(os.Environ(), "CLAWRIUM_CONFIG_DIR="+configDir)
+		out, err := cmd.CombinedOutput()
+		if err == nil {
+			return string(out), 0
+		}
+		return string(out), err.(*exec.ExitError).ExitCode()
+	}
+	if out, code := run("hosts"); code != 0 || !strings.Contains(out, "fixture.test:2222") || !strings.Contains(out, "last observed="+observed) {
+		t.Fatalf("readable list: %d %s", code, out)
+	}
+	if out, code := run("host", "list", "--json"); code != 0 || !json.Valid([]byte(out)) || !strings.Contains(out, `"logical_cores":4`) {
+		t.Fatalf("json list: %d %s", code, out)
+	}
+	if out, code := run("host", "describe", "status-host", "--json"); code != 0 || !json.Valid([]byte(out)) || !strings.Contains(out, `"last_observed_at":"`+observed) {
+		t.Fatalf("json describe: %d %s", code, out)
+	}
+	if checked != 0 {
+		t.Fatalf("passive reads checked host %d times", checked)
+	}
+	if out, code := run("host", "check", "status-host"); code == 0 || !strings.Contains(out, "host unreachable") || !strings.Contains(out, "Last known observation") {
+		t.Fatalf("unreachable check: %d %s", code, out)
+	}
+	if checked != 1 {
+		t.Fatalf("check requests = %d, want 1", checked)
+	}
 }
 
 func TestHealthAndSessionResponseValidation(t *testing.T) {
