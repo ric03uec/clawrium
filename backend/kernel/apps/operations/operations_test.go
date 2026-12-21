@@ -86,6 +86,23 @@ func TestTrustedHostKeysDoesNotBorrowSharedEntry(t *testing.T) {
 	}
 }
 
+func TestObserveAddressStartsWithAbsentCandidatePin(t *testing.T) {
+	s := NewWithRunner(1, runner{})
+	s.verify = func(_ *enrollment, _, _, known string) (string, string, error) {
+		if _, err := os.Stat(known); !os.IsNotExist(err) {
+			t.Fatalf("candidate pin exists: %v", err)
+		}
+		if err := os.WriteFile(known, []byte("candidate ssh-ed25519 AAAAcandidate\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		return "ubuntu/x86_64", "candidate-machine", nil
+	}
+	_, err := s.observeAddress(&Host{ID: "fixture", Name: "fixture", User: "clawtest", IdentityPath: "/tmp/key"}, "candidate.example:2222")
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 type statusRunner struct {
 	observation *Observation
 	started     chan struct{}

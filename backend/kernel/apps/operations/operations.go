@@ -1202,13 +1202,15 @@ func (s *Service) observeAddress(h *Host, address string) (moveCandidate, error)
 	}
 	// Probe using a temporary known-hosts file. A candidate must never overwrite
 	// the pinned host key before the operator has confirmed the reassignment.
-	known, err := os.CreateTemp("", "clawrium-move-known-*")
+	dir, err := os.MkdirTemp("", "clawrium-move-known-*")
 	if err != nil {
 		return moveCandidate{}, err
 	}
-	knownName := known.Name()
-	_ = known.Close()
-	defer os.Remove(knownName)
+	defer os.RemoveAll(dir)
+	// The path must not exist yet: verifyEnrollment accepts an absent pin on
+	// this candidate-only probe, while a pre-created empty file means “a pin
+	// exists but changed” and rejects before any SSH observation.
+	knownName := filepath.Join(dir, "known_hosts")
 	e := &enrollment{IdentityPath: h.IdentityPath, User: h.User}
 	platform, machine, err := s.verify(e, target, port, knownName)
 	if err != nil {
