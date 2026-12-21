@@ -3,6 +3,7 @@ package operations
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -108,6 +109,15 @@ type statusRunner struct {
 	started     chan struct{}
 }
 
+type canceledStatusRunner struct{ started chan struct{} }
+
+func (r canceledStatusRunner) Check(ctx context.Context, _ Host) (*Observation, error) {
+	close(r.started)
+	<-ctx.Done()
+	// Mirrors a subprocess whose canceled context looks like an SSH failure.
+	return &Observation{Reachable: false, Reason: "host unreachable or status playbook failed"}, nil
+}
+
 func (r statusRunner) Check(_ context.Context, _ Host) (*Observation, error) {
 	if r.started != nil {
 		close(r.started)
@@ -180,6 +190,79 @@ func TestCheckSerializesWithSameHostOperation(t *testing.T) {
 	}
 	if err := <-done; err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestCheckCancellationWhileQueuedDoesNotObserveOrPublish(t *testing.T) {
+	s := NewWithRunner(1, runner{})
+	if err := s.Enroll("queued-status", "ubuntu/x86_64"); err != nil {
+		t.Fatal(err)
+	}
+	started := make(chan struct{})
+	s.checker = statusRunner{observation: observedStatus(1, 1, 1), started: started}
+	h := mustHost(t, s, "queued-status")
+	h.statusMu.Lock()
+	defer h.statusMu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	_, err := s.Check(ctx, "queued-status")
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("queued check error = %v", err)
+	}
+	select {
+	case <-started:
+		t.Fatal("queued check reached the runner")
+	default:
+	}
+	got := mustHost(t, s, "queued-status")
+	if got.LastCheckedAt != nil || got.LastObservedAt != nil || got.Observation != nil {
+		t.Fatalf("queued cancellation mutated projection: %#v", got)
+	}
+}
+
+func TestCheckCancellationWhileObservingDoesNotPublishFailure(t *testing.T) {
+	s := NewWithRunner(1, runner{})
+	if err := s.Enroll("observing-status", "ubuntu/x86_64"); err != nil {
+		t.Fatal(err)
+	}
+	started := make(chan struct{})
+	s.checker = canceledStatusRunner{started: started}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	_, err := s.Check(ctx, "observing-status")
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("observing check error = %v", err)
+	}
+	select {
+	case <-started:
+	default:
+		t.Fatal("check did not reach runner")
+	}
+	got := mustHost(t, s, "observing-status")
+	if got.LastCheckedAt != nil || got.LastObservedAt != nil || got.Observation != nil || got.Actual != "ready" {
+		t.Fatalf("canceled observation mutated projection: %#v", got)
+	}
+}
+
+func TestCheckHandlerReturnsSafeTimeoutWithoutPublishing(t *testing.T) {
+	s := NewWithRunner(1, runner{})
+	if err := s.Enroll("timeout-status", "ubuntu/x86_64"); err != nil {
+		t.Fatal(err)
+	}
+	h := mustHost(t, s, "timeout-status")
+	h.statusMu.Lock()
+	defer h.statusMu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	req := httptest.NewRequest(http.MethodPost, "/api/hosts/timeout-status/check", nil).WithContext(ctx)
+	w := httptest.NewRecorder()
+	s.Handler(w, req)
+	if w.Code != http.StatusGatewayTimeout || !strings.Contains(w.Body.String(), "timed out before observing") {
+		t.Fatalf("timeout response=%d %s", w.Code, w.Body.String())
+	}
+	got := mustHost(t, s, "timeout-status")
+	if got.LastCheckedAt != nil || got.LastObservedAt != nil || got.Observation != nil {
+		t.Fatalf("timeout handler mutated projection: %#v", got)
 	}
 }
 

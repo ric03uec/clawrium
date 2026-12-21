@@ -88,7 +88,7 @@ type Host struct {
 	Port            int               `json:"-"`
 	MachineIdentity string            `json:"-"`
 	Operations      []*Operation      `json:"operations"`
-	statusMu        *sync.Mutex
+	statusMu        *statusGate
 }
 type PlatformObservation struct {
 	OS           string `json:"os"`
@@ -148,6 +148,27 @@ type Runner interface {
 type PlaybookRunner struct{ Binary string }
 type StatusRunner interface {
 	Check(context.Context, Host) (*Observation, error)
+}
+
+// statusGate serializes status work with host operations. Unlike sync.Mutex,
+// checks can stop waiting when their HTTP deadline expires; operations always
+// retain ordinary serialization.
+type statusGate struct{ token chan struct{} }
+
+func newStatusGate() *statusGate {
+	g := &statusGate{token: make(chan struct{}, 1)}
+	g.token <- struct{}{}
+	return g
+}
+func (g *statusGate) Lock()   { <-g.token }
+func (g *statusGate) Unlock() { g.token <- struct{}{} }
+func (g *statusGate) LockContext(ctx context.Context) error {
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-g.token:
+		return nil
+	}
 }
 
 // statusCheckTimeout bounds the synchronous HTTP status refresh, including
@@ -417,7 +438,7 @@ func NewPersistent(limit int, runner Runner, db *pgxpool.Pool) (*Service, error)
 			return nil, err
 		}
 		_ = json.Unmarshal(labels, &h.Labels)
-		h.statusMu = &sync.Mutex{}
+		h.statusMu = newStatusGate()
 		var decodeErr error
 		if h.Observation, decodeErr = decodeObservation(observation); decodeErr != nil {
 			return nil, fmt.Errorf("decode persisted observation: %w", decodeErr)
@@ -836,7 +857,7 @@ func (s *Service) InitializeEnrollment(id string) (*Host, *Operation, error) {
 			return nil, nil, fmt.Errorf("persist enrollment: %w", err)
 		}
 	}
-	h.statusMu = &sync.Mutex{}
+	h.statusMu = newStatusGate()
 	h.Operations = append(h.Operations, o)
 	s.hosts[h.ID] = h
 	delete(s.enrollments, id)
@@ -914,7 +935,7 @@ func (s *Service) Enroll(id, platform string) error {
 	if err := s.persist(`INSERT INTO hosts(id,name,platform,ssh_user,ssh_identity_path,ssh_known_hosts_path,ssh_port) VALUES($1,$2,$3,$4,$5,$6,$7)`, id, id, platform, c.User, c.IdentityPath, c.KnownHostsPath, c.Port); err != nil {
 		return fmt.Errorf("persist host: %w", err)
 	}
-	s.hosts[id] = &Host{ID: id, Name: id, Kind: "host", DesiredState: "ready", Actual: "ready", Readiness: "unknown", Labels: map[string]string{}, Platform: platform, Address: id, User: c.User, IdentityPath: c.IdentityPath, KnownHostsPath: c.KnownHostsPath, Port: c.Port, statusMu: &sync.Mutex{}}
+	s.hosts[id] = &Host{ID: id, Name: id, Kind: "host", DesiredState: "ready", Actual: "ready", Readiness: "unknown", Labels: map[string]string{}, Platform: platform, Address: id, User: c.User, IdentityPath: c.IdentityPath, KnownHostsPath: c.KnownHostsPath, Port: c.Port, statusMu: newStatusGate()}
 	return nil
 }
 func (s *Service) Start(host string) (*Operation, error) {
@@ -1382,8 +1403,13 @@ func (s *Service) Check(ctx context.Context, id string) (*Host, error) {
 	input := cloneHost(h)
 	s.mu.RUnlock()
 	if input.statusMu != nil {
-		input.statusMu.Lock()
+		if err := input.statusMu.LockContext(ctx); err != nil {
+			return nil, err
+		}
 		defer input.statusMu.Unlock()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	s.mu.RLock()
 	if live := s.hosts[input.ID]; live != nil {
@@ -1397,12 +1423,21 @@ func (s *Service) Check(ctx context.Context, id string) (*Host, error) {
 	if err != nil {
 		return nil, err
 	}
+	// A timed-out SSH probe/playbook can otherwise look just like a normal
+	// unreachable observation. Never overwrite a previously good projection
+	// when this request no longer owns a live observation window.
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if o == nil {
 		return nil, fmt.Errorf("status checker returned no observation")
 	}
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	h = s.hosts[input.ID]
 	if h == nil {
 		return nil, fmt.Errorf("host not found")
@@ -1644,6 +1679,11 @@ func (s *Service) Handler(w http.ResponseWriter, r *http.Request) {
 			status := 500
 			if e.Error() == "host not found" {
 				status = 404
+			}
+			if errors.Is(e, context.DeadlineExceeded) || errors.Is(e, context.Canceled) {
+				status = http.StatusGatewayTimeout
+				write(w, status, map[string]string{"error": "host status check timed out before observing the host"})
+				return
 			}
 			write(w, status, map[string]string{"error": e.Error()})
 			return
