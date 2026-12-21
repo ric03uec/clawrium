@@ -2,22 +2,32 @@
 # Shared immutable fixture-image preparation for the parallel HTTP and CLI tiers.
 
 hostops_build_fixture_images() {
-  local root=$1 tmp=$2 image=$3 ssh_image=$4 runtime_context schema server admin verifier_owner ssh_owner
+  local root=$1 tmp=$2 image=$3 ssh_image=$4 runtime_context schema server admin runtime ssh_build runtime_build postgres_pull verifier_owner ssh_owner runtime_owner server_status admin_status runtime_status ssh_status postgres_status
   verifier_owner=${HOSTOPS_VERIFIER_OWNER:-hostops-verifier}
   ssh_owner=${HOSTOPS_SSH_OWNER:-hostops-fixture}
+  runtime_owner=${HOSTOPS_RUNTIME_OWNER:-hostops-runtime}
   runtime_context="$tmp/runtime"
+  runtime="$image-runtime"
+  HOSTOPS_RUNTIME_IMAGE=$runtime
   mkdir -p "$runtime_context"
   cp "$root/Dockerfile.verifier" "$runtime_context/Dockerfile"
   schema=$(sed -n 's/^var schemaVersion = "\([0-9]*\)".*/\1/p' "$root/backend/kernel/cmd/clawrium-server/main.go")
   test -n "$schema"
+  # Cold image layers, the SSH fixture, Postgres, and both Go binaries have no
+  # dependencies on one another. Start them together, then reap every child
+  # before deciding whether the immutable verifier can be assembled.
+  docker build --target runtime-dependencies -q --label "com.clawrium.owner=$runtime_owner" -t "$runtime" "$runtime_context" >/dev/null & runtime_build=$!
+  docker build -q --label "com.clawrium.owner=$ssh_owner" -t "$ssh_image" "${CLAWRIUM_TEST_SSH_FIXTURE_CONTEXT:-$root/tests/ssh-target}" >/dev/null & ssh_build=$!
+  docker pull pgvector/pgvector:pg17 >/dev/null & postgres_pull=$!
   GOOS=linux CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.schemaVersion=$schema" -o "$runtime_context/clawrium-server" ./backend/kernel/cmd/clawrium-server & server=$!
   GOOS=linux CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o "$runtime_context/clawrium-admin" ./backend/kernel/cmd/clawrium-admin & admin=$!
-  local server_status admin_status
   if wait "$server"; then server_status=0; else server_status=$?; fi
   if wait "$admin"; then admin_status=0; else admin_status=$?; fi
-  test "$server_status" -eq 0 && test "$admin_status" -eq 0 || return 1
+  if wait "$runtime_build"; then runtime_status=0; else runtime_status=$?; fi
+  if wait "$ssh_build"; then ssh_status=0; else ssh_status=$?; fi
+  if wait "$postgres_pull"; then postgres_status=0; else postgres_status=$?; fi
+  test "$server_status" -eq 0 && test "$admin_status" -eq 0 && test "$runtime_status" -eq 0 && test "$ssh_status" -eq 0 && test "$postgres_status" -eq 0 || return 1
   docker build -q --label "com.clawrium.owner=$verifier_owner" -t "$image" "$runtime_context" >/dev/null
-  docker build -q --label "com.clawrium.owner=$ssh_owner" -t "$ssh_image" "${CLAWRIUM_TEST_SSH_FIXTURE_CONTEXT:-$root/tests/ssh-target}" >/dev/null
 }
 
 hostops_remove_fixture_image() {

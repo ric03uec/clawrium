@@ -11,6 +11,7 @@ network_prefix=${CLAWRIUM_API_NETWORK_PREFIX:-}
 cleanup() {
   hostops_remove_fixture_image "$image" hostops-verifier
   hostops_remove_fixture_image "$ssh_image" hostops-fixture
+  hostops_remove_fixture_image "${HOSTOPS_RUNTIME_IMAGE:-}" hostops-runtime
   rm -rf "$tmp"
 }
 trap cleanup EXIT

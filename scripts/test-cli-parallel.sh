@@ -12,6 +12,7 @@ ssh_image="clawrium-cli-ssh-fixture-$(od -An -N6 -tx1 /dev/urandom | tr -d ' ')"
 cleanup() {
   hostops_remove_fixture_image "$image" cli-verifier
   hostops_remove_fixture_image "$ssh_image" cli-fixture
+  hostops_remove_fixture_image "${HOSTOPS_RUNTIME_IMAGE:-}" cli-runtime
   rm -rf "$tmp"
 }
 trap cleanup EXIT
@@ -90,19 +91,16 @@ run_fixture() {
 "$root/scripts/run-test-tier.sh" cli env CGO_ENABLED=0 go build ./backend/client/cmd/clawctl & client_build=$!
 
 status=0
-if HOSTOPS_VERIFIER_OWNER=cli-verifier HOSTOPS_SSH_OWNER=cli-fixture hostops_build_fixture_images "$root" "$tmp" "$image" "$ssh_image"; then
+if HOSTOPS_VERIFIER_OWNER=cli-verifier HOSTOPS_SSH_OWNER=cli-fixture HOSTOPS_RUNTIME_OWNER=cli-runtime hostops_build_fixture_images "$root" "$tmp" "$image" "$ssh_image"; then
   if test -n "$network_prefix"; then validate_network_prefix "$network_prefix"; fi
   operations_override=$(write_group_override operations 10 11)
   update_override=$(write_group_override update 20 21)
   enrollment_override=$(write_group_override enrollment 30 31)
   run_fixture cli-operations "$operations_override" & operations=$!
   run_fixture cli-update "$update_override" & update=$!
+  run_fixture cli-enrollment "$enrollment_override" & enrollment=$!
   if ! wait_stage 'CLI operations fixture' "$operations"; then status=1; fi
   if ! wait_stage 'CLI update fixture' "$update"; then status=1; fi
-  # Two complete Compose groups overlap on the critical path.  Releasing
-  # those owned network pairs before enrollment prevents a third group from
-  # consuming Docker's finite default subnet pool on dense hosted workers.
-  run_fixture cli-enrollment "$enrollment_override" & enrollment=$!
   if ! wait_stage 'CLI enrollment fixture' "$enrollment"; then status=1; fi
 else
   printf 'FAIL: immutable verifier image\n' >&2
