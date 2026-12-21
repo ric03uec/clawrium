@@ -181,8 +181,12 @@ verify_browser_selection_union() {
 }
 run_fixture() {
   local image=$1 group=$2
-  local -a group_env=("CLAWRIUM_HOSTOPS_BROWSER_GREP=$browser_selection")
-  if test "$group" = other; then group_env+=("CLAWRIUM_HOSTOPS_BROWSER_GREP_INVERT=@host-initialize"); fi
+  local -a group_env
+  if test "$group" = initialize; then
+    group_env=("CLAWRIUM_HOSTOPS_BROWSER_GREP=@host-initialize")
+  else
+    group_env=("CLAWRIUM_HOSTOPS_BROWSER_GREP=$browser_selection" "CLAWRIUM_HOSTOPS_BROWSER_GREP_INVERT=@host-initialize")
+  fi
   env "${fixture_env[@]}" "${group_env[@]}" "CLAWRIUM_VERIFIER_IMAGE=$image" "CLAWRIUM_HOSTOPS_COMPOSE_OVERRIDE=$ssh_compose_override" "$root/scripts/run-test-tier.sh" ui "$root/scripts/verify-host-operations.sh" browser
 }
 prepare_frontend() {
