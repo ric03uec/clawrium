@@ -54,8 +54,25 @@ case "${1:-}" in
     case "$4" in 400|600) ;; *) echo 'mode must be 400 or 600' >&2; exit 2;; esac
     "${compose[@]}" exec -T "$2" sh -ceu 'home=$(getent passwd "$1" | cut -d: -f6); chmod "$2" "$home/.ssh/authorized_keys"' sh "$3" "$4"
     ;;
+  fail-retire-after-next-key)
+    : "${2:?service is required}"
+    : "${3:?user is required}"
+    # This watches the real target file and changes permissions only after the
+    # authorize playbook has added its next key. The retire playbook therefore
+    # encounters a genuine remote write failure while both credentials remain
+    # usable for recovery testing.
+    "${compose[@]}" exec -d "$2" sh -ceu '
+      home=$(getent passwd "$1" | cut -d: -f6); file="$home/.ssh/authorized_keys"
+      before=$(sha256sum "$file")
+      for n in $(seq 1 200); do
+        test "$(sha256sum "$file")" != "$before" && { chmod 400 "$file"; exit 0; }
+        sleep 0.05
+      done
+      exit 1
+    ' sh "$3"
+    ;;
   *)
-    echo 'usage: host-enrollment-fixture.sh block-prepare SERVICE USER | clear-prepare-block SERVICE USER | set-machine-id SERVICE ID | remove-managed-state SERVICE | add-authorized-key SERVICE USER | set-authorized-keys-mode SERVICE USER MODE' >&2
+    echo 'usage: host-enrollment-fixture.sh block-prepare SERVICE USER | clear-prepare-block SERVICE USER | set-machine-id SERVICE ID | remove-managed-state SERVICE | add-authorized-key SERVICE USER | set-authorized-keys-mode SERVICE USER MODE | fail-retire-after-next-key SERVICE USER' >&2
     exit 2
     ;;
 esac

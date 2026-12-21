@@ -6,7 +6,7 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 : "${CLAWRIUM_TEST_SSH_KEY_PATH:?}"; : "${CLAWRIUM_TEST_SSH_PORT:?}"
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 base=$CLAWRIUM_HOSTOPS_URL; cookie=$tmp/cookie
-dc() { docker compose -p "$CLAWRIUM_HOSTOPS_PROJECT" -f "$root/build/docker-compose.yml" -f "$root/build/docker-compose.test.yml" -f "$root/build/docker-compose.host-operations.yml" --env-file /dev/null "$@"; }
+dc() { local override=(); test -z "${CLAWRIUM_HOSTOPS_COMPOSE_OVERRIDE:-}" || override=(-f "$CLAWRIUM_HOSTOPS_COMPOSE_OVERRIDE"); docker compose -p "$CLAWRIUM_HOSTOPS_PROJECT" -f "$root/build/docker-compose.yml" -f "$root/build/docker-compose.test.yml" -f "$root/build/docker-compose.host-operations.yml" "${override[@]}" --env-file /dev/null "$@"; }
 api() { curl -fsS -b "$cookie" "$@"; }
 ssh_opts=(-o IdentitiesOnly=yes -o IdentityAgent=none -o PreferredAuthentications=publickey -o PasswordAuthentication=no -o KbdInteractiveAuthentication=no -o ControlMaster=no -o ControlPath=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$tmp/known_hosts" -p "$CLAWRIUM_TEST_SSH_PORT")
 wait_op() { local id=$1 want=${2:-succeeded} got; for _ in $(seq 1 40); do got=$(api "$base/api/hosts/ssh-target/logs" | jq -r ".operations[] | select(.id==\"$id\") | .status"); test "$got" = "$want" && return; sleep 1; done; echo "rotation $id status=$got" >&2; return 1; }
@@ -28,7 +28,7 @@ jq -e ".operations[] | select(.id==\"$first\" and .status==\"succeeded\") | .act
 old_rejected; new_works; ssh -i "$tmp/unrelated" "${ssh_opts[@]}" clawtest@127.0.0.1 true
 
 # Remote write denial happens after authorizing the next key; the history must be safe and truthful.
-"$root/scripts/host-enrollment-fixture.sh" set-authorized-keys-mode ssh-target clawtest 400
+"$root/scripts/host-enrollment-fixture.sh" fail-retire-after-next-key ssh-target clawtest
 partial=$(api -X POST "$base/api/hosts/ssh-target/rotate-key" | jq -r .id); wait_op "$partial" failed
 "$root/scripts/host-enrollment-fixture.sh" set-authorized-keys-mode ssh-target clawtest 600
 api "$base/api/hosts/ssh-target/logs" >"$tmp/partial.json"

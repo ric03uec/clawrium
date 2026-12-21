@@ -51,7 +51,10 @@ func (r SSHKeyRotationRunner) Rotate(ctx context.Context, host Host, operationID
 	}
 	dir := r.KeyDir
 	if dir == "" {
-		dir = filepath.Dir(host.IdentityPath)
+		// Enrollment keys may arrive through a read-only fixture or deployment
+		// mount. Rotations are kernel-owned durable state, never siblings of a
+		// caller-provided connection file.
+		dir = "/var/lib/clawrium/hosts"
 	}
 	dir = filepath.Join(dir, host.ID)
 	if err := os.MkdirAll(dir, 0700); err != nil {
