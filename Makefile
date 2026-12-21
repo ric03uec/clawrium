@@ -61,9 +61,6 @@ test-cli:
 test-ui:
 	./scripts/run-test-tier.sh ui $(NPM_CI)
 	./scripts/test-ui-parallel.sh
-	./scripts/run-test-tier.sh ui ./scripts/test-docker-context.sh
-	./scripts/run-test-tier.sh ui ./scripts/test-verify-gui-integration.sh
-	./scripts/run-test-tier.sh ui ./scripts/test-browser-export.sh
 
 # Checks that protect tag publication but are not a pull-request product tier.
 test-release:

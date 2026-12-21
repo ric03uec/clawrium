@@ -41,7 +41,7 @@ if test "${1:-}" = cli; then
 fi
 if test "${1:-}" = browser; then
   go build -o "$tmp/clawctl" ./backend/client/cmd/clawctl
-  CLAWRIUM_LIVE_BASE_URL="$base" CLAWRIUM_HOSTOPS_PASSWORD='isolated-operations-password' CLAWRIUM_HOSTOPS_CLAWCTL="$tmp/clawctl" CLAWRIUM_HOSTOPS_CONFIG_DIR="$tmp/clawctl-config" CLAWRIUM_HOSTOPS_PROJECT="$project" npx playwright test tests/live-http.browser.spec.ts --grep 'follows host history|host queue'
+  PLAYWRIGHT_OUTPUT_DIR="$tmp/playwright-results" CLAWRIUM_LIVE_BASE_URL="$base" CLAWRIUM_HOSTOPS_PASSWORD='isolated-operations-password' CLAWRIUM_HOSTOPS_CLAWCTL="$tmp/clawctl" CLAWRIUM_HOSTOPS_CONFIG_DIR="$tmp/clawctl-config" CLAWRIUM_HOSTOPS_PROJECT="$project" npx playwright test tests/live-http.browser.spec.ts --grep 'follows host history|host queue'
   exit $?
 fi
 curl -fsS -b "$cookie" -X POST "$base/api/hosts/ssh-target/operations" >"$tmp/op1" & p1=$!
@@ -75,6 +75,17 @@ grep -q 'complete' "$tmp/follow.sse"
 curl -fsS -b "$cookie" "$base/api/hosts/ssh-target/logs" >"$tmp/completed-history.json"
 jq -e ".operations[] | select(.id==\"$op\" and .status==\"succeeded\") | .actual_state.platform == \"ubuntu/x86_64\" and .actual_state.health == \"observed\"" "$tmp/completed-history.json" >/dev/null
 assert_probe_absent http-success-history "$tmp/completed-history.json"
+# Finish the independent target before making it unreachable for the dedicated
+# failure case.  Persist followers before inspecting them: piping curl to grep
+# can turn a successful stream into a pipefail SIGPIPE.
+curl -fsSN -b "$cookie" "$base/api/hosts/ssh-target-2/logs/$op2/follow" >"$tmp/op2-follow.sse"
+grep -q 'complete' "$tmp/op2-follow.sse"
+curl -fsS -b "$cookie" "$base/api/hosts/ssh-target-2/logs" >"$tmp/op2-completed-history.json"
+jq -e ".operations[] | select(.id==\"$op2\" and .status==\"succeeded\")" "$tmp/op2-completed-history.json" >/dev/null
+curl -fsSN -b "$cookie" "$base/api/hosts/ssh-target/logs/$queued/follow" >"$tmp/queued-follow.sse"
+grep -q 'complete' "$tmp/queued-follow.sse"
+curl -fsS -b "$cookie" "$base/api/hosts/ssh-target/logs" >"$tmp/queued-completed-history.json"
+jq -e ".operations[] | select(.id==\"$queued\" and .status==\"succeeded\")" "$tmp/queued-completed-history.json" >/dev/null
 # Make one owned target unreachable to prove that the public failure history
 # contains the safe failure state, not raw SSH/Ansible diagnostics or canaries.
 docker compose -p "$project" -f "$root/build/docker-compose.yml" -f "$root/build/docker-compose.test.yml" -f "$root/build/docker-compose.host-operations.yml" --env-file /dev/null stop ssh-target-2 >/dev/null
@@ -85,8 +96,6 @@ jq -e ".operations[] | select(.id==\"$failed\" and .status==\"failed\") | .lines
 assert_probe_absent sse-failure "$tmp/failure.sse"
 assert_probe_absent http-failure-history "$tmp/failed-history.json"
 docker compose -p "$project" -f "$root/build/docker-compose.yml" -f "$root/build/docker-compose.test.yml" -f "$root/build/docker-compose.host-operations.yml" --env-file /dev/null up -d --wait ssh-target-2 >/dev/null
-curl -fsSN -b "$cookie" "$base/api/hosts/ssh-target-2/logs/$op2/follow" | grep -q 'complete'
-curl -fsSN -b "$cookie" "$base/api/hosts/ssh-target/logs/$queued/follow" | grep -q 'complete'
 test "$(curl -fsS -b "$cookie" "$base/api/hosts/ssh-target/logs" | jq -r ".operations[] | select(.id==\"$queued\").status")" = succeeded
 test "$(curl -fsS -b "$cookie" "$base/api/hosts/ssh-target/logs" | jq -r '.operations[0].status')" = succeeded
 test "$(curl -fsS -b "$cookie" "$base/api/hosts/ssh-target-2/logs" | jq -r '.operations[0].status')" = succeeded
