@@ -2,7 +2,7 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import Catalogue from "@/app/catalogue/page";
 import Layout from "@/app/layout";
 import HostsPage from "@/app/hosts/page";
@@ -11,6 +11,7 @@ import SignInPreview from "@/app/sign-in/page";
 import { PRIMITIVE_IDS } from "@/design-system/_registry";
 
 describe("GUI preview DOM composition", () => {
+  afterEach(() => vi.unstubAllGlobals());
   it("places the supplied design-system scope on the shared body root without a viewport inset", () => {
     const html = renderToStaticMarkup(
       <Layout>
@@ -88,8 +89,8 @@ describe("GUI preview DOM composition", () => {
       "aria-current",
       "page",
     );
-    expect(screen.getAllByText(/Explicitly enrolled Ubuntu x86_64 test hosts only/).length).toBeGreaterThan(0);
-    expect(screen.getByRole("button", { name: "Enroll test host" })).toBeVisible();
+    expect(screen.getAllByText(/Add a host once, verify it before registration/).length).toBeGreaterThan(0);
+    expect(screen.getByRole("button", { name: "Request setup block" })).toBeVisible();
     expect(
       document.querySelector('[data-i7n-name="preview.sidebar.settings"]'),
     ).toBeTruthy();
@@ -108,5 +109,36 @@ describe("GUI preview DOM composition", () => {
     expect(
       screen.getByRole("button", { name: "Sign in" }),
     ).toBeEnabled();
+  });
+
+  it("requests a pasteable setup block, validates, initializes, and renders projected host state", async () => {
+    const host = { name: "edge-1", kind: "host", address: "edge-1:22", labels: { role: "web" }, platform: "ubuntu/x86_64", platform_details: { os: "ubuntu", architecture: "x86_64" }, desired_state: "ready", actual_state: "initializing" };
+    vi.stubGlobal("fetch", vi.fn(async (input, init) => {
+      const url = String(input); const method = init?.method || "GET";
+      const body = url.endsWith("/setup") ? { enrollment_id: "enrollment-1", setup: "curl --fail setup", expires_at: "2030-01-01T00:00:00Z" }
+        : url.endsWith("/validate") ? { host: { ...host, actual_state: "verified" } }
+          : url.endsWith("/initialize") ? { host, operation: { id: "op-1", type: "initialize", status: "running", lines: ["workflow initialize started"] } }
+            : url.endsWith("/logs") ? { operations: [{ id: "op-1", type: "initialize", status: "running", lines: ["workflow initialize started"] }] }
+              : url.endsWith("/edge-1") ? { host } : method === "GET" ? { hosts: [host] } : {};
+      return new Response(JSON.stringify(body), { status: 200 });
+    }));
+    const user = userEvent.setup();
+    render(<HostsPage />);
+    await user.type(screen.getByLabelText("Host name"), "edge-1");
+    await user.type(screen.getByLabelText("Address"), "edge-1:22");
+    await user.clear(screen.getByLabelText("SSH user"));
+    await user.type(screen.getByLabelText("SSH user"), "operator");
+    await user.clear(screen.getByLabelText("Labels (JSON object)"));
+    fireEvent.change(screen.getByLabelText("Labels (JSON object)"), { target: { value: '{"role":"web"}' } });
+    await user.click(screen.getByRole("button", { name: "Request setup block" }));
+    expect(await screen.findByTestId("host-setup-block")).toHaveTextContent("curl --fail setup");
+    await user.click(screen.getByRole("button", { name: "Validate host" }));
+    expect(await screen.findByText("Host verified. Initialize when you are ready to register it.")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Initialize host" }));
+    expect(await screen.findByText("Initialize operation started; following host readiness.")).toBeVisible();
+    expect(screen.getByText("edge-1:22")).toBeVisible();
+    expect(screen.getByText("ready")).toBeVisible();
+    expect(screen.getByText("initializing")).toBeVisible();
+    expect(screen.getByText("workflow initialize started")).toBeVisible();
   });
 });

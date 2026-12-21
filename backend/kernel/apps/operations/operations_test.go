@@ -2,6 +2,7 @@ package operations
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -148,6 +149,70 @@ func TestRawRunnerDiagnosticIsNeverRetained(t *testing.T) {
 	}
 	if strings.Contains(strings.Join(got.Lines, "\n"), canary) {
 		t.Fatal("raw fixture diagnostic reached operation history")
+	}
+}
+
+// TestEnrollmentVerificationAndInitializeProjectionAreRaceFree uses a
+// deterministic verifier instead of SSH. It stresses the two paths that used
+// to share an enrollment's mutable observation and then serializes the
+// returned projection while scheduling is free to advance the live operation.
+func TestEnrollmentVerificationAndInitializeProjectionAreRaceFree(t *testing.T) {
+	s := NewWithRunner(1, runner{delay: 50 * time.Millisecond})
+	s.keyDir = t.TempDir()
+	s.enrollments["enrollment"] = &enrollment{
+		ID: "enrollment", HostID: "race-host", Address: "race-host:2222",
+		User: "clawrium", IdentityPath: filepath.Join(t.TempDir(), "key"), Labels: map[string]string{"test": "race"},
+	}
+	s.verify = func(_ *enrollment, host, port, known string) (string, string, error) {
+		if host != "race-host" || port != "2222" || !strings.HasSuffix(known, ".known_hosts") {
+			return "", "", fmt.Errorf("unexpected verification inputs")
+		}
+		return "ubuntu/x86_64", "fixture-machine", nil
+	}
+	var wg sync.WaitGroup
+	for range 24 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			h, err := s.Validate("enrollment")
+			if err != nil || h.Platform != "ubuntu/x86_64" || h.MachineIdentity != "" {
+				t.Errorf("validate host=%#v err=%v", h, err)
+			}
+		}()
+	}
+	wg.Wait()
+	h, o, err := s.InitializeEnrollment("enrollment")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 64 {
+		if _, err := json.Marshal(struct {
+			Host      *Host      `json:"host"`
+			Operation *Operation `json:"operation"`
+		}{h, o}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(h.Operations) != 1 || h.Operations[0].ID != o.ID || o.Status != "waiting" {
+		t.Fatalf("immutable initialize projection %#v %#v", h, o)
+	}
+}
+
+func TestSetupRejectsInvalidEndpointBeforeAllocatingPendingKey(t *testing.T) {
+	s := NewWithRunner(1, runner{})
+	s.keyDir = t.TempDir()
+	if _, _, err := s.Setup("bad-port", "fixture:70000", "clawrium", nil); err == nil {
+		t.Fatal("accepted out-of-range endpoint")
+	}
+	if len(s.enrollments) != 0 {
+		t.Fatal("invalid endpoint created an enrollment")
+	}
+	entries, err := os.ReadDir(s.keyDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatal("invalid endpoint allocated key material")
 	}
 }
 

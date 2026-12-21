@@ -3,7 +3,19 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/clawrium-ui-parallel.XXXXXX")
 deps_status="$tmp/frontend-deps.status"
-cleanup() { rm -rf "$tmp"; }
+runtime_status="$tmp/runtime-dependencies.status"
+verifier_image_file="$tmp/verifier-image"
+runtime_image="clawrium-ui-runtime-dependencies-$(od -An -N6 -tx1 /dev/urandom | tr -d ' ')"
+runtime_context="$tmp/runtime"
+cleanup() {
+  local image
+  if test -f "$verifier_image_file"; then
+    image=$(<"$verifier_image_file")
+    test "$(docker image inspect -f '{{ index .Config.Labels "com.clawrium.owner" }}' "$image" 2>/dev/null || true)" = ui-verifier && docker image rm -f "$image" >/dev/null 2>&1 || true
+  fi
+  test "$(docker image inspect -f '{{ index .Config.Labels "com.clawrium.owner" }}' "$runtime_image" 2>/dev/null || true)" = ui-verifier && docker image rm -f "$runtime_image" >/dev/null 2>&1 || true
+  rm -rf "$tmp"
+}
 trap cleanup EXIT
 
 # The owned Compose build can run while frontend dependencies are restored.
@@ -17,50 +29,174 @@ fi
 if test -n "$browser_executable"; then
   fixture_env+=("PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH=$browser_executable")
 fi
-env "${fixture_env[@]}" "$root/scripts/run-test-tier.sh" ui "$root/scripts/verify-host-operations.sh" browser & fixture=$!
+record_failure() {
+  local stage=$1 status=$2
+  printf 'FAIL: %s (exit %s)\n' "$stage" "$status" >&2
+}
+wait_stage() {
+  local stage=$1 pid=$2 status
+  if wait "$pid"; then
+    printf 'PASS: %s\n' "$stage"
+    return 0
+  else
+    status=$?
+    record_failure "$stage" "$status"
+    return "$status"
+  fi
+}
+build_native_verifier() {
+  local schema goarch
+  schema=$(sed -n 's/^var schemaVersion = "\([0-9]*\)".*/\1/p' "$root/backend/kernel/cmd/clawrium-server/main.go")
+  test -n "$schema"
+  goarch=${CLAWRIUM_VERIFIER_GOARCH:-$(go env GOARCH)}
+  GOOS=linux GOARCH="$goarch" CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.schemaVersion=$schema" -o "$runtime_context/clawrium-server" ./backend/kernel/cmd/clawrium-server & server_build=$!
+  GOOS=linux GOARCH="$goarch" CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o "$runtime_context/clawrium-admin" ./backend/kernel/cmd/clawrium-admin & admin_build=$!
+  local status=0
+  if ! wait_stage 'native verifier server build' "$server_build"; then status=1; fi
+  if ! wait_stage 'native verifier admin build' "$admin_build"; then status=1; fi
+  return "$status"
+}
+build_verifier_image() {
+  local image="clawrium-ui-verifier-$(od -An -N6 -tx1 /dev/urandom | tr -d ' ')"
+  if docker build -q -t "$image" "$runtime_context" >/dev/null; then :; else
+    return $?
+  fi
+  printf '%s\n' "$image" >"$verifier_image_file"
+  printf '%s\n' "$image"
+}
+prepare_runtime_dependencies() {
+  if mkdir -p "$runtime_context" && cp "$root/Dockerfile.verifier" "$runtime_context/Dockerfile" && docker build --target runtime-dependencies -q -t "$runtime_image" "$runtime_context" >/dev/null; then :; else
+    return $?
+  fi
+}
 publish_deps_status() {
   local value=$1 staged="$deps_status.$$.new"
   printf '%s\n' "$value" >"$staged"
   mv "$staged" "$deps_status"
 }
-prepare_frontend() {
+publish_runtime_status() {
+  local value=$1 staged="$runtime_status.$$.new"
+  printf '%s\n' "$value" >"$staged"
+  mv "$staged" "$runtime_status"
+}
+wait_runtime_dependencies() {
   local status
-  "$root/scripts/run-test-tier.sh" ui make frontend-deps || {
-    status=$?
-    return "$status"
-  }
-  if test -z "$browser_executable"; then
-    "$root/scripts/run-test-tier.sh" ui npx playwright install --with-deps chromium || {
-      status=$?
-      return "$status"
-    }
+  until test -f "$runtime_status"; do sleep 0.1; done
+  status=$(<"$runtime_status")
+  test "$status" -eq 0
+}
+copy_generated_export() {
+  if rm -rf "$root/backend/kernel/apps/gui/web"/* && cp -a "$root/out"/. "$root/backend/kernel/apps/gui/web"/; then :; else
+    return $?
   fi
 }
+run_frontend_checks() {
+  local status=0
+  "$root/scripts/run-test-tier.sh" ui npm run lint & lint=$!
+  "$root/scripts/run-test-tier.sh" ui npm run test & dom=$!
+  if ! wait_stage 'frontend lint' "$lint"; then status=1; fi
+  if ! wait_stage 'frontend DOM tests' "$dom"; then status=1; fi
+  return "$status"
+}
+run_export() {
+  "$root/scripts/run-test-tier.sh" ui npm run build
+}
+run_export_assertions() {
+  local status=0
+  "$root/scripts/run-test-tier.sh" ui ./scripts/test-docker-context.sh & context=$!
+  "$root/scripts/run-test-tier.sh" ui ./scripts/test-verify-gui-integration.sh & ownership=$!
+  "$root/scripts/run-test-tier.sh" ui ./scripts/test-browser-export.sh & browser=$!
+  if ! wait_stage 'Docker context assertion' "$context"; then status=1; fi
+  if ! wait_stage 'verifier ownership assertion' "$ownership"; then status=1; fi
+  if ! wait_stage 'exported Chromium assertion' "$browser"; then status=1; fi
+  return "$status"
+}
+run_fixture() {
+  local image=$1
+  env "${fixture_env[@]}" "CLAWRIUM_VERIFIER_IMAGE=$image" "$root/scripts/run-test-tier.sh" ui "$root/scripts/verify-host-operations.sh" browser
+}
+prepare_frontend() {
+  if "$root/scripts/run-test-tier.sh" ui make frontend-deps; then :; else
+    return $?
+  fi
+  if test -z "$browser_executable"; then
+    if "$root/scripts/run-test-tier.sh" ui npx playwright install --with-deps chromium; then :; else
+      return $?
+    fi
+  fi
+}
+
+# The apt layer is independent of Node work and is intentionally started before
+# npm ci. Its named stage lets the final verifier build reuse the exact layer.
 (
+  if prepare_runtime_dependencies; then
+    publish_runtime_status 0
+  else
+    runtime_failure=$?
+    publish_runtime_status "$runtime_failure"
+    exit "$runtime_failure"
+  fi
+) & runtime_dependencies=$!
+(
+  status=0
   if prepare_frontend; then
     publish_deps_status ready
   else
-    status=$?
+    frontend_status=$?
     publish_deps_status failed
-    exit "$status"
+    record_failure 'frontend dependencies' "$frontend_status"
+    exit "$frontend_status"
   fi
-  "$root/scripts/run-test-tier.sh" ui npm run lint
-  "$root/scripts/run-test-tier.sh" ui npm run test
-  "$root/scripts/run-test-tier.sh" ui npm run build
-  # These need the generated export, but not the long-lived host fixture.
-  # Keep them on the frontend branch so their results overlap its tail.
-  "$root/scripts/run-test-tier.sh" ui ./scripts/test-docker-context.sh
-  "$root/scripts/run-test-tier.sh" ui ./scripts/test-verify-gui-integration.sh
-  "$root/scripts/run-test-tier.sh" ui ./scripts/test-browser-export.sh
-) & frontend=$!
-if wait "$fixture"; then
-  fixture_status=0
-else
-  fixture_status=$?
-fi
-if wait "$frontend"; then
-  frontend_status=0
-else
-  frontend_status=$?
-fi
-test "$fixture_status" -eq 0 && test "$frontend_status" -eq 0
+
+  # Lint and DOM tests read the installed tree only; build writes the export.
+  run_frontend_checks & frontend_checks=$!
+  run_export & export_build=$!
+  if wait_stage 'frontend export build' "$export_build"; then
+    if copy_generated_export; then
+      build_native_verifier & native_verifier=$!
+    else
+      export_copy_failure=$?
+      record_failure 'generated export handoff' "$export_copy_failure"
+      status=1
+    fi
+  else
+    status=1
+  fi
+
+  if ! test "${native_verifier:-}"; then
+    # Keep the sibling checks and dependency branch observable even when the
+    # export failed before the native verifier could start.
+    native_verifier=''
+  fi
+  if ! wait_stage 'frontend checks' "$frontend_checks"; then status=1; fi
+  if wait_runtime_dependencies; then :; else
+    runtime_failure=$?
+    record_failure 'verifier runtime dependencies' "$runtime_failure"
+    status=1
+  fi
+  if test -n "$native_verifier"; then
+    if ! wait_stage 'native verifier builds' "$native_verifier"; then status=1; fi
+  else
+    printf 'SKIP: native verifier builds (frontend export unavailable)\n' >&2
+    status=1
+  fi
+  if test "$status" -ne 0; then exit "$status"; fi
+  if image=$(build_verifier_image); then :; else
+    image_failure=$?
+    record_failure 'verifier image build' "$image_failure"
+    exit "$image_failure"
+  fi
+
+  run_fixture "$image" & fixture=$!
+  run_export_assertions & export_assertions=$!
+  if ! wait_stage 'host operations fixture' "$fixture"; then status=1; fi
+  if ! wait_stage 'export assertions' "$export_assertions"; then status=1; fi
+  exit "$status"
+) & pipeline=$!
+
+status=0
+if ! wait_stage 'UI pipeline' "$pipeline"; then status=1; fi
+# A dependency failure before the frontend reaches its wait point must still be
+# reported after every independent branch has finished.
+if ! wait_stage 'verifier runtime dependency branch' "$runtime_dependencies"; then status=1; fi
+exit "$status"

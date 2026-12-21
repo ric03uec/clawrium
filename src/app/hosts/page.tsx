@@ -7,61 +7,76 @@ import { PageHeader } from "@/design-system/page-header";
 import { Button } from "@/design-system/button";
 import { Input } from "@/design-system/input";
 
-type Operation = { id: string; type: string; status: string; started_at: string; duration_ms: number; lines?: string[] };
-type HostSummary = { id: string; platform: string };
+type Operation = { id: string; type: string; status: string; started_at?: string; duration_ms?: number; lines?: string[] };
+type Host = { id?: string; name?: string; kind?: string; address?: string; labels?: Record<string, string>; platform?: string; platform_details?: { os?: string; architecture?: string }; desired_state?: string; actual_state?: string; operations?: Operation[] };
+type Setup = { enrollment_id: string; setup: string; expires_at?: string };
 
-function sameHosts(left: HostSummary[], right: HostSummary[]) {
-  return left.length === right.length && left.every((host, index) => host.id === right[index].id && host.platform === right[index].platform);
-}
+function hostName(host?: Host | null) { return host?.name || host?.id || ""; }
+function labelText(labels?: Record<string, string>) { return labels ? Object.entries(labels).map(([key, value]) => `${key}=${value}`).join(", ") || "none" : "none"; }
+function sameHosts(left: Host[], right: Host[]) { return JSON.stringify(left) === JSON.stringify(right); }
+async function responseMessage(response: Response) { const body = await response.json().catch(() => ({})); return body.error || body.message || `Request failed (${response.status}).`; }
 
 export default function HostsPage() {
-  const [host, setHost] = useState(""); const [logs, setLogs] = useState<Operation[]>([]); const [hosts, setHosts] = useState<HostSummary[]>([]); const [notice, setNotice] = useState("");
-  const selectedHost = useRef(host);
+  const [name, setName] = useState(""); const [address, setAddress] = useState(""); const [user, setUser] = useState("clawrium"); const [labels, setLabels] = useState("{}");
+  const [setup, setSetup] = useState<Setup | null>(null); const [selected, setSelected] = useState<Host | null>(null); const [logs, setLogs] = useState<Operation[]>([]); const [hosts, setHosts] = useState<Host[]>([]); const [notice, setNotice] = useState(""); const [busy, setBusy] = useState(false);
+  const selectedHost = useRef(""); const logsVersion = useRef(0);
   const refreshHosts = useCallback(async (signal?: AbortSignal) => {
-    const r = await fetch("/api/hosts", { credentials: "same-origin", cache: "no-store", signal });
-    if (!r.ok || signal?.aborted) return;
-    const body = await r.json();
-    if (!signal?.aborted) setHosts((current) => sameHosts(current, body.hosts) ? current : body.hosts);
+    const response = await fetch("/api/hosts", { credentials: "same-origin", cache: "no-store", signal });
+    if (!response.ok || signal?.aborted) return;
+    const body = await response.json(); if (!signal?.aborted) setHosts((current) => sameHosts(current, body.hosts || []) ? current : body.hosts || []);
   }, []);
-  const refresh = useCallback(async (name: string, signal?: AbortSignal) => {
-    if (!name) return;
-    const r = await fetch(`/api/hosts/${encodeURIComponent(name)}/logs`, { credentials: "same-origin", cache: "no-store", signal });
-    if (signal?.aborted || selectedHost.current !== name) return;
-    if (!r.ok) { setNotice("Host is not enrolled."); return; }
-    const body = await r.json();
-    if (!signal?.aborted && selectedHost.current === name) setLogs(body.operations);
+  const refreshHost = useCallback(async (host: string, signal?: AbortSignal) => {
+    if (!host) return; const response = await fetch(`/api/hosts/${encodeURIComponent(host)}`, { credentials: "same-origin", cache: "no-store", signal });
+    if (signal?.aborted || selectedHost.current !== host || !response.ok) return;
+    const record = (await response.json()).host; if (!signal?.aborted && selectedHost.current === host && record) { setSelected(record); if (record.operations) setLogs(record.operations); }
   }, []);
+  const refreshLogs = useCallback(async (host: string, signal?: AbortSignal) => {
+    if (!host) return; const version = logsVersion.current; const response = await fetch(`/api/hosts/${encodeURIComponent(host)}/logs`, { credentials: "same-origin", cache: "no-store", signal });
+    if (signal?.aborted || selectedHost.current !== host || !response.ok) return;
+    const body = await response.json(); if (!signal?.aborted && selectedHost.current === host && logsVersion.current === version) setLogs(body.operations || []);
+  }, []);
+  const selectHost = useCallback((host: string) => { if (selectedHost.current === host) { setName(host); return; } selectedHost.current = host; logsVersion.current++; setName(host); setSetup(null); setSelected(null); setLogs([]); setNotice(""); }, []);
   useEffect(() => {
-    const controller = new AbortController();
-    let polling = false;
-    const poll = async () => {
-      if (polling || controller.signal.aborted) return;
-      polling = true;
-      try { await Promise.all([refreshHosts(controller.signal), refresh(host, controller.signal)]); }
-      catch { /* A transient polling failure is retried by the bounded interval. */ }
-      finally { polling = false; }
-    };
-    void poll();
-    const id = window.setInterval(() => { void poll(); }, 1000);
-    return () => { controller.abort(); window.clearInterval(id); };
-  }, [host, refresh, refreshHosts]);
-  async function enroll(e: FormEvent) { e.preventDefault(); const r = await fetch("/api/hosts/enroll", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: host, platform: "ubuntu/x86_64" }) }); setNotice(r.ok ? "Host enrolled." : "Enrollment failed."); if (r.ok) { await Promise.all([refresh(host), refreshHosts()]); } }
-  async function initialize() { const name = host; const r = await fetch(`/api/hosts/${encodeURIComponent(name)}/operations`, { method: "POST", credentials: "same-origin" }); setNotice(r.ok ? "Initialize operation started; following host logs." : "Initialize failed to start."); if (r.ok) await refresh(name); }
-  return (
-    <PlaceholderPage title="Hosts" route="/hosts">
-      <PageHeader
-        trackingId="hosts.page-header.root"
-        eyebrow="Operations"
-        title="Hosts"
-        description="Explicitly enrolled Ubuntu x86_64 test hosts only."
-      />
-      <Card trackingId="hosts.card.operations">
-        <form onSubmit={enroll}><label htmlFor="host-name">Test host name</label><Input id="host-name" trackingId="hosts.input.name" value={host} onChange={(e) => { selectedHost.current = e.target.value; setHost(e.target.value); setLogs([]); }} required /><Button trackingId="hosts.button.enroll" type="submit">Enroll test host</Button></form>
-        <Button trackingId="hosts.button.initialize" type="button" onClick={initialize} disabled={!host}>Initialize</Button>
-        {notice && <p role="status">{notice}</p>}
-        <h2>Host logs</h2><ul aria-live="polite">{logs.map((o) => <li key={o.id} data-operation-id={o.id}><code>{o.id}</code> <strong>{o.type} {o.status}</strong> <time>{o.started_at || "waiting"}</time> {o.duration_ms}ms<ul>{(o.lines ?? []).map((line, index) => <li key={index}>{line}</li>)}</ul></li>)}</ul>
-        <h2>Enrolled hosts</h2><ul>{hosts.map((entry) => <li key={entry.id}>{entry.id} {entry.platform}</li>)}</ul>
-      </Card>
-    </PlaceholderPage>
-  );
+    const controller = new AbortController(); let polling = false;
+    const poll = async () => { if (polling || controller.signal.aborted) return; polling = true; try { await Promise.all([refreshHosts(controller.signal), refreshHost(selectedHost.current, controller.signal), refreshLogs(selectedHost.current, controller.signal)]); } catch { /* next bounded poll recovers a restarted kernel */ } finally { polling = false; } };
+    void poll(); const id = window.setInterval(() => { void poll(); }, 1000); return () => { controller.abort(); window.clearInterval(id); };
+  }, [refreshHost, refreshHosts, refreshLogs]);
+  async function requestSetup(event: FormEvent) {
+    event.preventDefault(); setBusy(true); setNotice("");
+    let parsedLabels: Record<string, string>; try { parsedLabels = JSON.parse(labels); } catch { setNotice("Labels must be a JSON object of string keys and values."); setBusy(false); return; }
+    if (!parsedLabels || Array.isArray(parsedLabels) || Object.values(parsedLabels).some((value) => typeof value !== "string")) { setNotice("Labels must be a JSON object of string keys and values."); setBusy(false); return; }
+    try {
+      const response = await fetch("/api/hosts/setup", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name, address, user, labels: parsedLabels }) });
+      if (!response.ok) { setNotice(await responseMessage(response)); return; }
+      setSetup(await response.json()); selectedHost.current = name; setNotice("Paste the setup block on the host, then validate it.");
+    } catch { setNotice("Could not request host setup."); } finally { setBusy(false); }
+  }
+  async function validate() {
+    if (!setup) return; setBusy(true); setNotice("");
+    try { const response = await fetch(`/api/hosts/${encodeURIComponent(name)}/validate`, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enrollment_id: setup.enrollment_id }) }); if (!response.ok) { setNotice(await responseMessage(response)); return; } const body = await response.json(); setSelected(body.host || body); setNotice("Host verified. Initialize when you are ready to register it."); }
+    catch { setNotice("Could not validate the host."); } finally { setBusy(false); }
+  }
+  async function initialize() {
+    if (!setup) return; setBusy(true); setNotice("");
+    try { const response = await fetch(`/api/hosts/${encodeURIComponent(name)}/initialize`, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enrollment_id: setup.enrollment_id }) }); if (!response.ok) { setNotice(await responseMessage(response)); return; } const body = await response.json(); setSelected(body.host || selected); if (body.operation) { logsVersion.current++; setLogs((current) => [body.operation, ...current.filter((operation) => operation.id !== body.operation.id)]); } setSetup(null); setNotice("Initialize operation started; following host readiness."); await Promise.all([refreshHosts(), refreshHost(name), refreshLogs(name)]); }
+    catch { setNotice("Could not start initialization."); } finally { setBusy(false); }
+  }
+  async function retry() {
+    const host = hostName(selected) || name; if (!host) return; setBusy(true); setNotice("");
+    try { const response = await fetch(`/api/hosts/${encodeURIComponent(host)}/operations`, { method: "POST", credentials: "same-origin" }); if (!response.ok) { setNotice(await responseMessage(response)); return; } const body = await response.json(); const operation = body.operation || body; if (operation.id) { logsVersion.current++; setLogs((current) => [operation, ...current.filter((item) => item.id !== operation.id)]); } setNotice("Retry operation started; following host readiness."); await Promise.all([refreshHost(host), refreshLogs(host)]); }
+    catch { setNotice("Could not start retry."); } finally { setBusy(false); }
+  }
+  const displayedHost = selected || hosts.find((host) => hostName(host) === name);
+  return <PlaceholderPage title="Hosts" route="/hosts">
+    <PageHeader trackingId="hosts.page-header.root" eyebrow="Operations" title="Hosts" description="Add a host once, verify it before registration, then follow its readiness." />
+    <Card trackingId="hosts.card.setup"><h2>Add a host</h2><form onSubmit={requestSetup}>
+      <label htmlFor="host-name">Host name</label><Input id="host-name" trackingId="hosts.input.name" value={name} onChange={(event) => selectHost(event.target.value)} required />
+      <label htmlFor="host-address">Address</label><Input id="host-address" trackingId="hosts.input.address" value={address} onChange={(event) => setAddress(event.target.value)} placeholder="host:port" required />
+      <label htmlFor="host-user">SSH user</label><Input id="host-user" trackingId="hosts.input.user" value={user} onChange={(event) => setUser(event.target.value)} required />
+      <label htmlFor="host-labels">Labels (JSON object)</label><Input id="host-labels" trackingId="hosts.input.labels" value={labels} onChange={(event) => setLabels(event.target.value)} required />
+      <Button trackingId="hosts.button.request-setup" type="submit" disabled={busy}>Request setup block</Button>
+    </form>{setup && <section aria-label="Host setup"><h3>Run this setup block on {name}</h3><pre data-testid="host-setup-block">{setup.setup}</pre>{setup.expires_at && <p>Expires: <time>{setup.expires_at}</time></p>}<Button trackingId="hosts.button.validate" type="button" onClick={validate} disabled={busy}>Validate host</Button><Button trackingId="hosts.button.initialize" type="button" onClick={initialize} disabled={busy}>Initialize host</Button></section>}{notice && <p role="status">{notice}</p>}</Card>
+    <Card trackingId="hosts.card.details"><h2>Selected host</h2>{displayedHost ? <dl><dt>Name</dt><dd>{hostName(displayedHost)}</dd><dt>Kind</dt><dd>{displayedHost.kind || "host"}</dd><dt>Address</dt><dd>{displayedHost.address || "pending verification"}</dd><dt>Labels</dt><dd>{labelText(displayedHost.labels)}</dd><dt>Platform</dt><dd>{displayedHost.platform || "pending verification"}{displayedHost.platform_details && ` (${displayedHost.platform_details.os || "unknown"}/${displayedHost.platform_details.architecture || "unknown"})`}</dd><dt>Desired state</dt><dd>{displayedHost.desired_state || "pending"}</dd><dt>Actual state</dt><dd>{displayedHost.actual_state || "pending"}</dd></dl> : <p>Select or validate a host to inspect its state.</p>}<Button trackingId="hosts.button.retry" type="button" onClick={retry} disabled={busy || !displayedHost}>Retry initialization</Button><h2>Host logs</h2><ul aria-live="polite">{logs.map((operation) => <li key={operation.id} data-operation-id={operation.id}><code>{operation.id}</code> <strong>{operation.type} {operation.status}</strong> <time>{operation.started_at || "waiting"}</time> {operation.duration_ms ?? 0}ms<ul>{(operation.lines || []).map((line, index) => <li key={index}>{line}</li>)}</ul></li>)}</ul></Card>
+    <Card trackingId="hosts.card.enrolled"><h2>Enrolled hosts</h2><ul>{hosts.map((host) => <li key={hostName(host)}><Button trackingId="hosts.button.select" type="button" variant="ghost" onClick={() => selectHost(hostName(host))}>{hostName(host)}</Button> {host.platform || "pending verification"} — desired {host.desired_state || "pending"}, actual {host.actual_state || "pending"}</li>)}</ul></Card>
+  </PlaceholderPage>;
 }

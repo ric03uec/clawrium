@@ -1,0 +1,4 @@
+services:
+  server:
+    image: ${CLAWRIUM_VERIFIER_IMAGE:?set by the UI verifier harness}
+    build: !reset null

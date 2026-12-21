@@ -1,10 +1,14 @@
 #!/bin/sh
 # Disposable fixture only: make the fixed remote observation long enough to
 # exercise following and emit an opaque raw probe that production must drain.
-if test "$#" -eq 1 && test "$1" = -sr; then
+if test "$#" -eq 1 && test "$1" = -sr && test "$(id -un)" = clawtest; then
   if test -n "${CLAWRIUM_TEST_RAW_PROBE:-}"; then
     printf '%s\n' "$CLAWRIUM_TEST_RAW_PROBE" >&2
   fi
   sleep "${CLAWRIUM_TEST_OPERATION_DELAY:-3}"
 fi
-exec /usr/bin/uname "$@"
+if test "$#" -eq 1 && test "$1" = -m && test "$(cat /etc/clawrium-test-host-platform 2>/dev/null || true)" = ubuntu/arm64; then
+	echo aarch64
+	exit 0
+fi
+exec /usr/bin/uname.real "$@"

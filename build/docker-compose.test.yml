@@ -18,3 +18,25 @@ services:
       CLAWRIUM_TEST_RAW_PROBE: ${CLAWRIUM_TEST_RAW_PROBE:-}
       CLAWRIUM_TEST_OPERATION_DELAY: ${CLAWRIUM_TEST_OPERATION_DELAY:-3}
     networks: [edge]
+  # These are dedicated, disposable resources for enrollment acceptance. They
+  # exercise real SSH/OS observations rather than fabricated HTTP responses.
+  ssh-unsupported:
+    build:
+      context: ../tests/ssh-target
+    environment:
+      CLAWRIUM_TEST_SSH_AUTHORIZED_KEY: ${CLAWRIUM_TEST_SSH_AUTHORIZED_KEY:?set by the test harness}
+      CLAWRIUM_TEST_HOST_PLATFORM: ubuntu/arm64
+    networks: [edge]
+  ssh-failing:
+    build:
+      context: ../tests/ssh-target
+    environment:
+      CLAWRIUM_TEST_SSH_AUTHORIZED_KEY: ${CLAWRIUM_TEST_SSH_AUTHORIZED_KEY:?set by the test harness}
+    networks: [edge]
+  ssh-identity:
+    build:
+      context: ../tests/ssh-target
+    environment:
+      CLAWRIUM_TEST_SSH_AUTHORIZED_KEY: ${CLAWRIUM_TEST_SSH_AUTHORIZED_KEY:?set by the test harness}
+      CLAWRIUM_TEST_MACHINE_ID: fixture-machine-one
+    networks: [edge]

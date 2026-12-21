@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/json"
 	"encoding/pem"
 	"math/big"
 	"net/http"
@@ -109,6 +110,111 @@ func TestCLICommandBehavior(t *testing.T) {
 	}
 	if out, code := run("", "status"); code == 0 || !strings.Contains(out, "not signed in") {
 		t.Fatalf("signed-out status: %d %s", code, out)
+	}
+}
+
+// TestCLIHostEnrollmentWorkflow is a literal, compiled-client acceptance
+// fixture. The kernel API is intentionally represented only by HTTP here: it
+// proves that clawctl does not acquire keys or reach hosts itself.
+func TestCLIHostEnrollmentWorkflow(t *testing.T) {
+	const enrollment = "owned-fixture-enrollment"
+	var setupRequest struct {
+		Name, Address, User string
+		Labels              map[string]string
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if cookie, err := r.Cookie("clawrium_session"); err != nil || cookie.Value != "fixture-session" {
+			http.Error(w, `{"error":"session is invalid or expired"}`, http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/hosts/setup":
+			if r.Method != http.MethodPost {
+				t.Errorf("setup method = %s", r.Method)
+			}
+			if err := json.NewDecoder(r.Body).Decode(&setupRequest); err != nil {
+				t.Errorf("decode setup: %v", err)
+			}
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"enrollment_id":"owned-fixture-enrollment","setup":"curl -fsSL https://kernel.example/setup | sh","expires_at":"2030-01-02T03:04:05Z"}`))
+		case "/api/hosts/host-a/validate":
+			var body map[string]string
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			if body["enrollment_id"] != enrollment {
+				http.Error(w, `{"error":"setup block has not run"}`, http.StatusBadRequest)
+				return
+			}
+			_, _ = w.Write([]byte(`{"host":{"name":"host-a","kind":"host","address":"fixture.test:2222","labels":{"zone":"lab"},"platform":"ubuntu/x86_64","desired_state":"ready","actual_state":"verified"}}`))
+		case "/api/hosts/host-a/initialize":
+			var body map[string]string
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			if body["enrollment_id"] != enrollment {
+				http.Error(w, `{"error":"setup block has not run"}`, http.StatusBadRequest)
+				return
+			}
+			w.WriteHeader(http.StatusAccepted)
+			_, _ = w.Write([]byte(`{"host":{"name":"host-a"},"operation":{"id":"initial-op"}}`))
+		case "/api/hosts/host-a/logs/initial-op/follow":
+			_, _ = w.Write([]byte("data: {\"line\":\"workflow initialize started\"}\n\nevent: complete\ndata: {\"status\":\"succeeded\"}\n\n"))
+		case "/api/hosts":
+			_, _ = w.Write([]byte(`{"hosts":[{"name":"host-a","platform":"ubuntu/x86_64","desired_state":"ready","actual_state":"ready"}]}`))
+		case "/api/hosts/host-a":
+			_, _ = w.Write([]byte(`{"host":{"name":"host-a","kind":"host","address":"fixture.test:2222","labels":{"zone":"lab"},"platform":"ubuntu/x86_64","desired_state":"ready","actual_state":"ready"}}`))
+		case "/api/hosts/host-a/logs":
+			_, _ = w.Write([]byte(`{"id":"host-a","operations":[{"id":"initial-op","type":"initialize","status":"succeeded","started_at":"2030-01-02T03:04:05Z","duration_ms":1,"lines":["workflow initialize succeeded"]}]}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	bin := filepath.Join(t.TempDir(), "clawctl")
+	build := exec.Command("go", "build", "-o", bin, "github.com/ric03uec/clawrium/backend/client/cmd/clawctl")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build CLI: %v: %s", err, out)
+	}
+	configDir := filepath.Join(t.TempDir(), "config")
+	t.Setenv("CLAWRIUM_CONFIG_DIR", configDir)
+	if err := config.Save(config.State{Server: server.URL, Token: "fixture-session"}); err != nil {
+		t.Fatal(err)
+	}
+	run := func(args ...string) (string, int) {
+		t.Helper()
+		cmd := exec.Command(bin, args...)
+		cmd.Env = append(os.Environ(), "CLAWRIUM_CONFIG_DIR="+configDir)
+		out, err := cmd.CombinedOutput()
+		if err == nil {
+			return string(out), 0
+		}
+		if exit, ok := err.(*exec.ExitError); ok {
+			return string(out), exit.ExitCode()
+		}
+		t.Fatal(err)
+		return "", -1
+	}
+	if out, code := run("host", "create", "fixture.test", "--port", "2222", "--user", "ubuntu", "--alias", "host-a", "--label", "zone=lab"); code != 0 || !strings.Contains(out, "Run this setup block") || !strings.Contains(out, enrollment) {
+		t.Fatalf("create: %d %s", code, out)
+	}
+	if setupRequest.Name != "host-a" || setupRequest.Address != "fixture.test:2222" || setupRequest.User != "ubuntu" || setupRequest.Labels["zone"] != "lab" {
+		t.Fatalf("unexpected setup request: %#v", setupRequest)
+	}
+	if out, code := run("host", "validate", "host-a", enrollment); code != 0 || !strings.Contains(out, "Actual state: verified") {
+		t.Fatalf("validate: %d %s", code, out)
+	}
+	if out, code := run("host", "initialize", "host-a", enrollment); code != 0 || !strings.Contains(out, "workflow initialize started") {
+		t.Fatalf("initialize: %d %s", code, out)
+	}
+	if out, code := run("host", "list"); code != 0 || !strings.Contains(out, "host-a ubuntu/x86_64 ready ready") {
+		t.Fatalf("list: %d %s", code, out)
+	}
+	if out, code := run("host", "describe", "host-a"); code != 0 || !strings.Contains(out, "Address: fixture.test:2222") {
+		t.Fatalf("describe: %d %s", code, out)
+	}
+	if out, code := run("host", "logs", "host-a"); code != 0 || !strings.Contains(out, "workflow initialize succeeded") {
+		t.Fatalf("logs: %d %s", code, out)
+	}
+	if out, code := run("host", "validate", "host-a", "wrong"); code == 0 || !strings.Contains(out, "setup block has not run") {
+		t.Fatalf("validation failure: %d %s", code, out)
 	}
 }
 
