@@ -54,6 +54,8 @@ test-api:
 	./scripts/run-test-tier.sh api ./scripts/verify-https.sh
 
 test-cli:
+	# The isolated host-operation CLI fixture is enabled by its explicit URL/password environment.
+	@if [ -n "$$CLAWRIUM_HOSTOPS_URL" ]; then ./scripts/verify-host-operations-cli.sh; fi
 	./scripts/run-test-tier.sh cli go vet ./backend/client/...
 	./scripts/run-test-tier.sh cli go test ./backend/client/...
 	./scripts/run-test-tier.sh cli go build ./backend/kernel/cmd/clawrium-server
