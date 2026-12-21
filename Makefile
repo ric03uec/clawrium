@@ -57,7 +57,7 @@ test-cli:
 	./scripts/run-test-tier.sh cli go test ./backend/client/...
 	./scripts/run-test-tier.sh cli go build ./backend/kernel/cmd/clawrium-server
 	./scripts/run-test-tier.sh cli env CGO_ENABLED=0 go build ./backend/client/cmd/clawctl
-	./scripts/run-test-tier.sh cli ./scripts/verify-compose.sh
+	# app_test drives clawctl's sign-in/status/logout commands over httptest HTTP.
 
 test-ui:
 	./scripts/run-test-tier.sh ui $(NPM_CI)
@@ -72,6 +72,7 @@ test-ui:
 test-release:
 	./scripts/run-test-tier.sh release ./scripts/test-verify-release-artifacts.sh
 	./scripts/run-test-tier.sh release ./scripts/test-release-workflow.sh
+	./scripts/run-test-tier.sh release ./scripts/verify-compose.sh
 	./scripts/run-test-tier.sh release env CLAWRIUM_GUI_VERIFY_RUN_ID=release-$$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n') CLAWRIUM_GUI_VERIFY_PORT=18096 CLAWRIUM_GUI_VERIFY_SSH_PORT=18226 CLAWRIUM_GUI_VERIFY_LOG=$${TMPDIR:-/tmp}/clawrium-release-$$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n').log CLAWRIUM_GUI_VERIFY_EXIT=$${TMPDIR:-/tmp}/clawrium-release-$$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n').exit ./scripts/verify-gui-integration.sh
 
 full-test: test-unit test-api test-cli test-ui test-release
