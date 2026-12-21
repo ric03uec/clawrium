@@ -80,6 +80,9 @@ func (r SSHHostDeleteRunner) Delete(ctx context.Context, host Host, keys []strin
 	}
 	args := []string{"-i", target + ",", "-u", host.User, "--private-key", host.IdentityPath, "--extra-vars", "ansible_port=" + fmt.Sprint(host.Port), "--extra-vars", "@" + vars, "--ssh-common-args=-o IdentitiesOnly=yes -o IdentityAgent=none -o PreferredAuthentications=publickey -o PasswordAuthentication=no -o KbdInteractiveAuthentication=no -o ControlMaster=no -o ControlPath=none -o UserKnownHostsFile=" + host.KnownHostsPath + " -o StrictHostKeyChecking=yes", playbook}
 	cmd := exec.CommandContext(ctx, binary, args...)
+	// Run the final module over the established SSH stream. A separate remote
+	// temp-file cleanup would require the credential that was just removed.
+	cmd.Env = append(os.Environ(), "ANSIBLE_PIPELINING=True")
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return err
