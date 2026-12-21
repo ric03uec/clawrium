@@ -17,6 +17,86 @@ type runner struct {
 	err   error
 }
 
+type statusRunner struct {
+	observation *Observation
+	started     chan struct{}
+}
+
+func (r statusRunner) Check(_ context.Context, _ Host) (*Observation, error) {
+	if r.started != nil {
+		close(r.started)
+	}
+	return cloneObservation(r.observation), nil
+}
+
+func TestCheckStoresLastKnownSnapshotAndPassiveReadsDoNotRefresh(t *testing.T) {
+	s := NewWithRunner(1, runner{})
+	if err := s.Enroll("status-host", "ubuntu/x86_64"); err != nil {
+		t.Fatal(err)
+	}
+	s.checker = statusRunner{observation: &Observation{Reachable: true, Platform: PlatformObservation{OS: "ubuntu", Architecture: "x86_64"}, CPU: CPUObservation{LogicalCores: 2}, Memory: MemoryObservation{TotalBytes: 1024}, Disk: DiskObservation{Path: "/", TotalBytes: 4096, FreeBytes: 2048}, ManagedState: "present"}}
+	ready, err := s.Check(context.Background(), "status-host")
+	if err != nil || ready.Actual != "ready" || ready.LastObservedAt == nil || ready.LastKnown == nil {
+		t.Fatalf("ready=%#v err=%v", ready, err)
+	}
+	checked := *ready.LastCheckedAt
+	before := *ready.LastObservedAt
+	time.Sleep(time.Millisecond)
+	for _, h := range append(s.Hosts(), mustHost(t, s, "status-host")) {
+		if !h.LastCheckedAt.Equal(checked) || !h.LastObservedAt.Equal(before) || h.ObservationAge < 0 {
+			t.Fatalf("passive projection mutated timestamps: %#v", h)
+		}
+	}
+	s.checker = statusRunner{observation: &Observation{Reachable: false, Reason: "fixture unreachable"}}
+	failed, err := s.Check(context.Background(), "status-host")
+	if err != nil || failed.Actual != "unreachable" || failed.LastKnown == nil || !failed.LastKnown.Reachable || !failed.LastObservedAt.Equal(before) {
+		t.Fatalf("failed=%#v err=%v", failed, err)
+	}
+}
+
+func mustHost(t *testing.T, s *Service, id string) *Host {
+	t.Helper()
+	h, err := s.Host(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return h
+}
+
+func TestCheckSerializesWithSameHostOperation(t *testing.T) {
+	r := &firstRunnerBarrier{started: make(chan struct{}), release: make(chan struct{})}
+	s := NewWithRunner(1, r)
+	if err := s.Enroll("same-host", "ubuntu/x86_64"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Start("same-host"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-r.started:
+	case <-time.After(time.Second):
+		t.Fatal("operation did not start")
+	}
+	statusStarted := make(chan struct{})
+	s.checker = statusRunner{observation: &Observation{Reachable: true, Platform: PlatformObservation{OS: "ubuntu", Architecture: "x86_64"}, CPU: CPUObservation{LogicalCores: 1}, Memory: MemoryObservation{TotalBytes: 1}, Disk: DiskObservation{Path: "/", TotalBytes: 1}, ManagedState: "present"}, started: statusStarted}
+	done := make(chan error, 1)
+	go func() { _, err := s.Check(context.Background(), "same-host"); done <- err }()
+	select {
+	case <-statusStarted:
+		t.Fatal("check overlapped same-host operation")
+	case <-time.After(30 * time.Millisecond):
+	}
+	close(r.release)
+	select {
+	case <-statusStarted:
+	case <-time.After(time.Second):
+		t.Fatal("check did not run after operation")
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
 func (r runner) Run(_ context.Context, _ Host, out func(string)) (map[string]string, error) {
 	out("runner output")
 	time.Sleep(r.delay)
