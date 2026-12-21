@@ -180,8 +180,10 @@ verify_browser_selection_union() {
   printf 'PASS: browser selection union (%s cases; 15 today)\n' "$all_count"
 }
 run_fixture() {
-  local image=$1
-  env "${fixture_env[@]}" "CLAWRIUM_VERIFIER_IMAGE=$image" "CLAWRIUM_HOSTOPS_COMPOSE_OVERRIDE=$ssh_compose_override" "$root/scripts/run-test-tier.sh" ui "$root/scripts/verify-host-operations.sh" browser
+  local image=$1 group=$2
+  local -a group_env=("CLAWRIUM_HOSTOPS_BROWSER_GREP=$browser_selection")
+  if test "$group" = other; then group_env+=("CLAWRIUM_HOSTOPS_BROWSER_GREP_INVERT=@host-initialize"); fi
+  env "${fixture_env[@]}" "${group_env[@]}" "CLAWRIUM_VERIFIER_IMAGE=$image" "CLAWRIUM_HOSTOPS_COMPOSE_OVERRIDE=$ssh_compose_override" "$root/scripts/run-test-tier.sh" ui "$root/scripts/verify-host-operations.sh" browser
 }
 prepare_frontend() {
   if "$root/scripts/run-test-tier.sh" ui make frontend-deps; then :; else
@@ -298,13 +300,22 @@ prepare_frontend() {
     exit "$image_failure"
   fi
 
-  run_fixture "$image" & fixture=$!
+  if ! verify_browser_selection_union; then
+    record_failure 'browser selection union' 1
+    reap_frontend_checks
+    exit 1
+  fi
+  # The initialize-tagged cases retain source order in one owned fixture; the
+  # complement runs in a second isolated Compose project and browser output.
+  run_fixture "$image" initialize & fixture_initialize=$!
+  run_fixture "$image" other & fixture_other=$!
   run_export_assertions & export_assertions=$!
   # These checks have no dependency on a running host fixture.  Deliberately
   # wait only after the fixture has begun so a lint or DOM tail cannot delay
   # the real browser surface.
   reap_frontend_checks
-  if ! wait_stage 'host operations fixture' "$fixture"; then status=1; fi
+  if ! wait_stage 'host operations initialize fixture' "$fixture_initialize"; then status=1; fi
+  if ! wait_stage 'host operations other fixture' "$fixture_other"; then status=1; fi
   if ! wait_stage 'export assertions' "$export_assertions"; then status=1; fi
   exit "$status"
 ) & pipeline=$!
