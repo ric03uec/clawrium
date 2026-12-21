@@ -141,4 +141,23 @@ describe("GUI preview DOM composition", () => {
     expect(screen.getByText("initializing")).toBeVisible();
     expect(screen.getByText("workflow initialize started")).toBeVisible();
   });
+
+  it("renders recorded host observations and only checks on the explicit action", async () => {
+    const host = { name: "status-edge", address: "edge.test:22", desired_state: "ready", actual_state: "unreachable", readiness: "unreachable", last_checked_at: "2030-01-02T03:05:05Z", last_observed_at: "2030-01-02T03:04:05Z", observation_age_seconds: 61, observation: { reachable: false, reason: "host unreachable" }, last_known_observation: { reachable: true, managed_state: "present", cpu: { logical_cores: 4 }, memory: { total_bytes: 1024 }, disk: { path: "/", total_bytes: 2048, free_bytes: 1024 } } };
+    let checks = 0;
+    vi.stubGlobal("fetch", vi.fn(async (input, init) => {
+      const url = String(input); if (url.endsWith("/check")) { checks++; return new Response(JSON.stringify({ host }), { status: 200 }); }
+      return new Response(JSON.stringify(url.endsWith("/status-edge") ? { host } : { hosts: [host] }), { status: 200 });
+    }));
+    const user = userEvent.setup();
+    render(<HostsPage />);
+    expect(await screen.findByRole("button", { name: "status-edge" })).toBeVisible();
+    expect(checks).toBe(0);
+    await user.click(screen.getByRole("button", { name: "status-edge" }));
+    await user.click(await screen.findByRole("button", { name: "Check host" }));
+    expect(checks).toBe(1);
+    expect(await screen.findByRole("status")).toHaveTextContent("Host check: host unreachable");
+    expect(screen.getAllByText(/61s ago/)[0]).toBeVisible();
+    expect(screen.getByText(/CPU: 4 logical cores/)).toBeVisible();
+  });
 });

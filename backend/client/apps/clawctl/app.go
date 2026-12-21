@@ -39,14 +39,41 @@ type health struct {
 }
 
 type host struct {
-	ID           string            `json:"id"`
-	Name         string            `json:"name"`
-	Kind         string            `json:"kind"`
-	Address      string            `json:"address"`
-	Labels       map[string]string `json:"labels"`
-	Platform     string            `json:"platform"`
-	DesiredState string            `json:"desired_state"`
-	ActualState  string            `json:"actual_state"`
+	ID                    string            `json:"id"`
+	Name                  string            `json:"name"`
+	Kind                  string            `json:"kind"`
+	Address               string            `json:"address"`
+	Labels                map[string]string `json:"labels"`
+	Platform              string            `json:"platform"`
+	DesiredState          string            `json:"desired_state"`
+	ActualState           string            `json:"actual_state"`
+	Readiness             string            `json:"readiness"`
+	LastCheckedAt         string            `json:"last_checked_at"`
+	LastObservedAt        string            `json:"last_observed_at"`
+	ObservationAgeSeconds *int64            `json:"observation_age_seconds"`
+	Observation           observation       `json:"observation"`
+	LastKnownObservation  observation       `json:"last_known_observation"`
+}
+
+type observation struct {
+	Reachable    *bool  `json:"reachable"`
+	Reason       string `json:"reason"`
+	ManagedState string `json:"managed_state"`
+	Platform     *struct {
+		OS           string `json:"os"`
+		Architecture string `json:"architecture"`
+	} `json:"platform"`
+	CPU *struct {
+		LogicalCores int `json:"logical_cores"`
+	} `json:"cpu"`
+	Memory *struct {
+		TotalBytes int64 `json:"total_bytes"`
+	} `json:"memory"`
+	Disk *struct {
+		Path       string `json:"path"`
+		TotalBytes int64  `json:"total_bytes"`
+		FreeBytes  int64  `json:"free_bytes"`
+	} `json:"disk"`
 }
 
 func hostName(h host) string {
@@ -57,7 +84,7 @@ func hostName(h host) string {
 }
 
 func printHostSummary(h host) {
-	fmt.Printf("%s %s %s %s\n", hostName(h), h.Platform, h.DesiredState, h.ActualState)
+	fmt.Printf("%s %s readiness=%s actual=%s last observed=%s\n", hostName(h), h.Address, valueOr(h.Readiness, "unknown"), valueOr(h.ActualState, "unknown"), observedText(h))
 }
 
 func printHost(h host) {
@@ -66,10 +93,70 @@ func printHost(h host) {
 		labels = append(labels, key+"="+value)
 	}
 	sort.Strings(labels)
-	fmt.Printf("Name: %s\nKind: %s\nAddress: %s\nPlatform: %s\nDesired state: %s\nActual state: %s\n", hostName(h), h.Kind, h.Address, h.Platform, h.DesiredState, h.ActualState)
+	fmt.Printf("Name: %s\nKind: %s\nAddress: %s\nPlatform: %s\nDesired state: %s\nActual state: %s\nReadiness: %s\nLast checked: %s\nLast observed: %s\n", hostName(h), h.Kind, h.Address, h.Platform, h.DesiredState, h.ActualState, valueOr(h.Readiness, "unknown"), valueOr(h.LastCheckedAt, "never"), observedText(h))
 	if len(labels) > 0 {
 		fmt.Printf("Labels: %s\n", strings.Join(labels, ", "))
 	}
+	printObservation(h.Observation, "Observation")
+	if h.LastKnownObservation.Reachable != nil && h.Observation.Reachable != nil && !*h.Observation.Reachable {
+		printObservation(h.LastKnownObservation, "Last known observation")
+	}
+}
+
+func valueOr(value, fallback string) string {
+	if value == "" {
+		return fallback
+	}
+	return value
+}
+func observedText(h host) string {
+	if h.LastObservedAt == "" {
+		return "never"
+	}
+	if h.ObservationAgeSeconds == nil {
+		return h.LastObservedAt
+	}
+	return fmt.Sprintf("%s (%ds ago)", h.LastObservedAt, *h.ObservationAgeSeconds)
+}
+func printObservation(o observation, label string) {
+	if o.Reachable == nil && o.Reason == "" && o.ManagedState == "" {
+		return
+	}
+	parts := []string{}
+	if o.Reachable != nil {
+		parts = append(parts, fmt.Sprintf("reachable=%t", *o.Reachable))
+	}
+	if o.Reason != "" {
+		parts = append(parts, "reason="+o.Reason)
+	}
+	if o.ManagedState != "" {
+		parts = append(parts, "managed state="+o.ManagedState)
+	}
+	if o.Platform != nil {
+		parts = append(parts, "platform="+o.Platform.OS+"/"+o.Platform.Architecture)
+	}
+	if o.CPU != nil {
+		parts = append(parts, fmt.Sprintf("cpu=%d logical cores", o.CPU.LogicalCores))
+	}
+	if o.Memory != nil {
+		parts = append(parts, fmt.Sprintf("memory=%d bytes", o.Memory.TotalBytes))
+	}
+	if o.Disk != nil {
+		parts = append(parts, fmt.Sprintf("disk %s=%d/%d bytes free", o.Disk.Path, o.Disk.FreeBytes, o.Disk.TotalBytes))
+	}
+	fmt.Printf("%s: %s\n", label, strings.Join(parts, "; "))
+}
+func checkReason(h host) string {
+	if h.Observation.Reason != "" {
+		return h.Observation.Reason
+	}
+	if h.Observation.ManagedState != "" && h.Observation.ManagedState != "present" {
+		return "managed state is " + h.Observation.ManagedState
+	}
+	return "host is " + valueOr(h.Readiness, h.ActualState)
+}
+func checkFailed(h host) bool {
+	return h.Readiness == "unreachable" || h.Readiness == "not_ready" || h.Readiness == "not-ready"
 }
 
 // parseHostCreate retains the previous one-hostname operator form while also
@@ -222,8 +309,10 @@ Commands:
                               complete enrollment (with an ID), or retry and follow it
   host follow <name> <operation-id> follow an operation log
   host logs <name>           read that host's operation log
-  host get|list              list hosts
-  host describe <name>       show one host
+  host get                   list hosts (legacy format)
+  host list [--json]         list hosts with readiness and observation time
+  host describe <name> [--json] show one host and its observation
+  host check <name>          explicitly check a host now
   providers|agents unavailable in this release
   version
 
@@ -579,7 +668,8 @@ func Run() {
 		}
 		return
 	}
-	if (len(args) == 1 && args[0] == "hosts") || (len(args) == 2 && args[0] == "host" && (args[1] == "get" || args[1] == "list")) {
+	listJSON := (len(args) == 3 && args[0] == "host" && args[1] == "list" && args[2] == "--json") || (len(args) == 2 && args[0] == "hosts" && args[1] == "--json")
+	if (len(args) == 1 && args[0] == "hosts") || listJSON || (len(args) == 2 && args[0] == "host" && (args[1] == "get" || args[1] == "list")) {
 		r := mustReach(c, http.MethodGet, "/api/hosts", nil, true)
 		if r.StatusCode != http.StatusOK {
 			fail("host get failed: %s", message(r))
@@ -592,7 +682,13 @@ func Run() {
 			fail("read hosts: %v", err)
 		}
 		r.Body.Close()
-		legacyGet := len(args) == 2 && args[1] == "get"
+		if listJSON {
+			if err := json.NewEncoder(os.Stdout).Encode(v); err != nil {
+				fail("write host list: %v", err)
+			}
+			return
+		}
+		legacyGet := len(args) == 2 && args[0] == "host" && args[1] == "get"
 		for _, h := range v.Hosts {
 			if legacyGet {
 				fmt.Printf("%s %s\n", hostName(h), h.Platform)
@@ -602,7 +698,8 @@ func Run() {
 		}
 		return
 	}
-	if len(args) == 3 && args[0] == "host" && args[1] == "describe" {
+	describeJSON := len(args) == 4 && args[0] == "host" && args[1] == "describe" && args[3] == "--json"
+	if (len(args) == 3 || describeJSON) && args[0] == "host" && args[1] == "describe" {
 		r := mustReach(c, http.MethodGet, "/api/hosts/"+url.PathEscape(args[2]), nil, true)
 		if r.StatusCode != http.StatusOK {
 			fail("host describe failed: %s", message(r))
@@ -618,7 +715,35 @@ func Run() {
 		if v.Host.Name == "" && v.Host.ID == "" {
 			fail("host describe returned a malformed response")
 		}
+		if describeJSON {
+			if err := json.NewEncoder(os.Stdout).Encode(v); err != nil {
+				fail("write host description: %v", err)
+			}
+		} else {
+			printHost(v.Host)
+		}
+		return
+	}
+	if len(args) == 3 && args[0] == "host" && args[1] == "check" {
+		r := mustReach(c, http.MethodPost, "/api/hosts/"+url.PathEscape(args[2])+"/check", nil, true)
+		if r.StatusCode != http.StatusOK {
+			fail("host check failed: %s", message(r))
+		}
+		var v struct {
+			Host host `json:"host"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&v); err != nil {
+			r.Body.Close()
+			fail("read host check response: %v", err)
+		}
+		r.Body.Close()
+		if v.Host.Name == "" && v.Host.ID == "" {
+			fail("host check returned a malformed response")
+		}
 		printHost(v.Host)
+		if checkFailed(v.Host) {
+			fail("host check: %s; last known state: %s", checkReason(v.Host), observedText(v.Host))
+		}
 		return
 	}
 	if (len(args) == 3 || len(args) == 4) && args[0] == "host" && args[1] == "initialize" {
