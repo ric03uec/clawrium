@@ -164,9 +164,9 @@ run_export_assertions() {
   if ! wait_stage 'exported Chromium assertion' "$browser"; then status=1; fi
   return "$status"
 }
-browser_selection='follows host history|host queue|@host-initialize|@host-status|@host-update|updates, repairs, and safely rotates'
+browser_selection='follows host history|host queue|@host-initialize|@host-status|@host-update|@host-delete|updates, repairs, and safely rotates'
 browser_initialize_selection='@host-status|@host-initialize'
-browser_update_selection='@host-update'
+browser_update_selection='@host-update|@host-delete'
 browser_other_exclusion="$browser_initialize_selection|$browser_update_selection"
 list_browser_selection() {
   npx playwright test tests/live-http.browser.spec.ts --list --grep "$1" "${@:2}" | sed -n 's/^  .*› /› /p' | LC_ALL=C sort
@@ -188,7 +188,7 @@ verify_browser_selection_union() {
   test -n "$other"
   test "$all" = "$raw_union"
   test "$all_count" = "$union_count"
-  printf 'PASS: browser selection union (%s cases; 15 today)\n' "$all_count"
+  printf 'PASS: browser selection union (%s cases)\n' "$all_count"
 }
 run_fixture() {
   local image=$1 group=$2
@@ -339,8 +339,8 @@ prepare_frontend() {
     exit "$image_failure"
   fi
 
-  # Initialization retains source order. The independent update workflow has
-  # its own stack, leaving queue/history in a third owned project.
+  # Initialization retains source order. Update and delete exercise generated
+  # enrollments, leaving the legacy queue and history targets in their own stack.
   run_fixture "$image" initialize & fixture_initialize=$!
   run_fixture "$image" update & fixture_update=$!
   run_fixture "$image" other & fixture_other=$!

@@ -160,4 +160,67 @@ describe("GUI preview DOM composition", () => {
     expect(screen.getAllByText(/61s ago/)[0]).toBeVisible();
     expect(screen.getByText(/CPU: 4 logical cores/)).toBeVisible();
   });
+
+  it("names a host before deletion and only uses force after an unreachable failure", async () => {
+    const host = { name: "delete-edge", address: "edge.test:22", desired_state: "ready", actual_state: "ready" };
+    const requests: Array<{ url: string; method: string }> = [];
+    vi.stubGlobal("fetch", vi.fn(async (input, init) => {
+      const url = String(input); const method = init?.method || "GET";
+      requests.push({ url, method });
+      if (method === "DELETE" && url.endsWith("?force=true")) return new Response(JSON.stringify({ deleted: true, name: host.name, cleanupCommand: "clawrium-cleanup" }), { status: 200 });
+      if (method === "DELETE") return new Response(JSON.stringify({ error: "host unreachable", forceEligible: true }), { status: 422 });
+      return new Response(JSON.stringify(url.endsWith(`/${host.name}`) ? { host } : { hosts: [host] }), { status: 200 });
+    }));
+    const user = userEvent.setup();
+    render(<HostsPage />);
+    await user.click(await screen.findByRole("button", { name: host.name }));
+    expect(screen.getByRole("button", { name: "Delete host" })).toBeDisabled();
+    await user.type(screen.getByLabelText(`Type ${host.name} to confirm deletion`), host.name);
+    await user.click(screen.getByRole("button", { name: "Delete host" }));
+    expect(await screen.findByRole("alert", { name: "Deletion failed" })).toHaveTextContent("host unreachable");
+    expect(requests.filter((request) => request.method === "DELETE")).toEqual([{ url: `/api/hosts/${host.name}`, method: "DELETE" }]);
+    await user.clear(screen.getByLabelText(`Type ${host.name} to confirm deletion`));
+    await user.click(screen.getByRole("button", { name: "Force delete host" }));
+    expect(requests.filter((request) => request.method === "DELETE")).toEqual([{ url: `/api/hosts/${host.name}`, method: "DELETE" }]);
+    await user.type(screen.getByLabelText(`Type ${host.name} to confirm deletion`), host.name);
+    await user.click(screen.getByRole("button", { name: "Force delete host" }));
+    expect(await screen.findByTestId("host-cleanup-command")).toHaveTextContent("clawrium-cleanup");
+    expect(requests.filter((request) => request.method === "DELETE")).toEqual([
+      { url: `/api/hosts/${host.name}`, method: "DELETE" },
+      { url: `/api/hosts/${host.name}?force=true`, method: "DELETE" },
+    ]);
+  });
+
+  it("keeps deletion failures and forced retries scoped to the selected host", async () => {
+    const first = { name: "delete-first", address: "first.test:22", desired_state: "ready", actual_state: "ready" };
+    const second = { name: "delete-second", address: "second.test:22", desired_state: "ready", actual_state: "ready" };
+    let resolveFirstDelete: ((response: Response) => void) | undefined;
+    const deletes: string[] = [];
+    vi.stubGlobal("fetch", vi.fn((input, init) => {
+      const url = String(input); const method = init?.method || "GET";
+      if (method === "DELETE") {
+        deletes.push(url);
+        if (url.endsWith(`/${first.name}`)) return new Promise<Response>((resolve) => { resolveFirstDelete = resolve; });
+        return Promise.resolve(new Response(JSON.stringify({ error: "host unreachable", forceEligible: false }), { status: 422 }));
+      }
+      const host = url.endsWith(`/${first.name}`) ? first : url.endsWith(`/${second.name}`) ? second : undefined;
+      return Promise.resolve(new Response(JSON.stringify(host ? { host } : { hosts: [first, second] }), { status: 200 }));
+    }));
+    const user = userEvent.setup();
+    render(<HostsPage />);
+    await user.click(await screen.findByRole("button", { name: first.name }));
+    await user.type(screen.getByLabelText(`Type ${first.name} to confirm deletion`), first.name);
+    await user.click(screen.getByRole("button", { name: "Delete host" }));
+    await user.click(screen.getByRole("button", { name: second.name }));
+    const secondConfirmation = screen.getByLabelText(`Type ${second.name} to confirm deletion`);
+    expect(secondConfirmation).toHaveValue("");
+    resolveFirstDelete?.(new Response(JSON.stringify({ error: "host unreachable", forceEligible: true }), { status: 422 }));
+    await Promise.resolve();
+    expect(screen.queryByRole("alert", { name: "Deletion failed" })).not.toBeInTheDocument();
+    await user.type(secondConfirmation, second.name);
+    await user.click(screen.getByRole("button", { name: "Delete host" }));
+    await screen.findByText("host unreachable");
+    expect(screen.queryByRole("alert", { name: "Deletion failed" })).not.toBeInTheDocument();
+    expect(deletes).toEqual([`/api/hosts/${first.name}`, `/api/hosts/${second.name}`]);
+  });
 });

@@ -51,6 +51,11 @@ type HostUpdate = {
   confirmationToken?: string;
 };
 type IdentityCandidate = { address?: string; machine_identity?: string; platform?: string };
+type DeleteFailure = {
+  host: string;
+  reason: string;
+  forceEligible: boolean;
+};
 
 function hostName(host?: Host | null) {
   return host?.name || host?.id || "";
@@ -130,8 +135,12 @@ export default function HostsPage() {
     candidate: IdentityCandidate;
   } | null>(null);
   const [identityName, setIdentityName] = useState("");
+  const [deleteConfirmation, setDeleteConfirmation] = useState("");
+  const [deleteFailure, setDeleteFailure] = useState<DeleteFailure | null>(null);
+  const [cleanupCommand, setCleanupCommand] = useState("");
   const selectedHost = useRef("");
   const logsVersion = useRef(0);
+  const deleteRequest = useRef(0);
   const refreshHosts = useCallback(async (signal?: AbortSignal) => {
     const response = await fetch("/api/hosts", {
       credentials: "same-origin",
@@ -188,6 +197,7 @@ export default function HostsPage() {
       setName(host);
       return;
     }
+    deleteRequest.current++;
     selectedHost.current = host;
     logsVersion.current++;
     setName(host);
@@ -195,6 +205,10 @@ export default function HostsPage() {
     setSelected(null);
     setLogs([]);
     setNotice("");
+    setBusy(false);
+    setDeleteConfirmation("");
+    setDeleteFailure(null);
+    setCleanupCommand("");
   }, []);
   useEffect(() => {
     const controller = new AbortController();
@@ -513,6 +527,86 @@ export default function HostsPage() {
   }
   const displayedHost =
     selected || hosts.find((host) => hostName(host) === name);
+  const deleteName = hostName(displayedHost) || name;
+  async function deleteHost(force = false) {
+    const target = deleteName;
+    const failure = deleteFailure;
+    if (!target || deleteConfirmation !== target) {
+      setNotice(`Type ${target} exactly to confirm deletion.`);
+      return;
+    }
+    if (
+      force &&
+      (!failure ||
+        failure.host !== target ||
+        !failure.forceEligible)
+    ) {
+      setNotice("Forced deletion is available only after an unreachable deletion failure.");
+      return;
+    }
+    const request = ++deleteRequest.current;
+    setBusy(true);
+    setNotice("");
+    if (!force) setDeleteFailure(null);
+    try {
+      const query = force ? "?force=true" : "";
+      const response = await fetch(
+        `/api/hosts/${encodeURIComponent(target)}${query}`,
+        { method: "DELETE", credentials: "same-origin" },
+      );
+      const body = await response.json().catch(() => ({}));
+      if (request !== deleteRequest.current) return;
+      if (!response.ok) {
+        const reason = body.error || body.message || `Request failed (${response.status}).`;
+        setNotice(reason);
+        if (!force)
+          setDeleteFailure({
+            host: target,
+            reason,
+            forceEligible: body.forceEligible === true,
+          });
+        return;
+      }
+      if (!body.deleted || body.name !== target) {
+        setNotice("Host deletion did not complete.");
+        return;
+      }
+      if (force && typeof body.cleanupCommand !== "string") {
+        setNotice("Forced deletion did not return a cleanup command.");
+        return;
+      }
+      if (force && !body.cleanupCommand.trim()) {
+        setNotice("Forced deletion returned an empty cleanup command.");
+        return;
+      }
+      selectedHost.current = "";
+      logsVersion.current++;
+      setSelected(null);
+      setLogs([]);
+      setName("");
+      setDeleteConfirmation("");
+      setDeleteFailure(null);
+      setCleanupCommand(body.cleanupCommand || "");
+      setNotice(
+        body.cleanupCommand
+          ? `${body.name} was removed from Clawrium. Run the cleanup command on the unreachable machine.`
+          : `${body.name} was deleted.`,
+      );
+      await refreshHosts();
+    } catch {
+      if (request === deleteRequest.current) setNotice("Could not delete the host.");
+    } finally {
+      if (request === deleteRequest.current) setBusy(false);
+    }
+  }
+  async function copyCleanupCommand() {
+    try {
+      await navigator.clipboard.writeText(cleanupCommand);
+      setNotice("Cleanup command copied.");
+    } catch {
+      setNotice("Could not copy the cleanup command.");
+    }
+  }
   return (
     <PlaceholderPage title="Hosts" route="/hosts">
       <PageHeader
@@ -691,9 +785,65 @@ export default function HostsPage() {
             >
               Rotate SSH key
             </Button>
+            <section aria-label="Delete host">
+              <h3>Delete host</h3>
+              <p>
+                Delete <strong>{hostName(displayedHost)}</strong> from Clawrium.
+                This cleans the machine before its host record and logs are removed.
+              </p>
+              <label htmlFor="delete-host-name">
+                Type {hostName(displayedHost)} to confirm deletion
+              </label>
+              <Input
+                id="delete-host-name"
+                trackingId="hosts.input.delete-confirmation"
+                value={deleteConfirmation}
+                onChange={(event) => setDeleteConfirmation(event.target.value)}
+              />
+              <Button
+                trackingId="hosts.button.delete"
+                type="button"
+                onClick={() => void deleteHost()}
+                disabled={busy || deleteConfirmation !== hostName(displayedHost)}
+              >
+                Delete host
+              </Button>
+              {deleteFailure?.host === hostName(displayedHost) &&
+                deleteFailure.forceEligible && (
+                <section role="alert" aria-label="Deletion failed">
+                  <p>Deletion failed: {deleteFailure.reason}</p>
+                  <p>
+                    The host was not removed. If it cannot be reached, you can
+                    remove Clawrium&apos;s records and clean the machine manually.
+                  </p>
+                  <Button
+                    trackingId="hosts.button.force-delete"
+                    type="button"
+                    onClick={() => void deleteHost(true)}
+                    disabled={busy}
+                  >
+                    Force delete host
+                  </Button>
+                </section>
+              )}
+            </section>
           </>
         ) : (
           <p>Select or validate a host to inspect its state.</p>
+        )}
+        {cleanupCommand && (
+          <section aria-label="Forced deletion cleanup">
+            <h3>Clean up the unreachable machine</h3>
+            <p>Run this command on the machine to remove Clawrium access.</p>
+            <pre data-testid="host-cleanup-command">{cleanupCommand}</pre>
+            <Button
+              trackingId="hosts.button.copy-cleanup-command"
+              type="button"
+              onClick={() => void copyCleanupCommand()}
+            >
+              Copy cleanup command
+            </Button>
+          </section>
         )}
         <Button
           trackingId="hosts.button.retry"

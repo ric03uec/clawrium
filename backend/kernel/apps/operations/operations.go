@@ -36,6 +36,7 @@ var ubuntuStatus string
 const (
 	Initialize   = "initialize"
 	Reinitialize = "reinitialize"
+	Delete       = "delete"
 )
 
 func Migration() string {
@@ -55,6 +56,9 @@ func StatusMigration() string {
 // constraint. Host IDs remain the foreign-key target for all historic rows.
 func UpdateMigration() string {
 	return `ALTER TABLE hosts ADD COLUMN IF NOT EXISTS name text; UPDATE hosts SET name=id WHERE name IS NULL OR name=''; ALTER TABLE hosts ALTER COLUMN name SET NOT NULL; CREATE UNIQUE INDEX IF NOT EXISTS hosts_name_unique ON hosts(name); ALTER TABLE host_operations DROP CONSTRAINT IF EXISTS host_operations_operation_type_check; ALTER TABLE host_operations ADD CONSTRAINT host_operations_operation_type_check CHECK(operation_type IN ('initialize','reinitialize','rotate-key'));`
+}
+func DeleteMigration() string {
+	return `ALTER TABLE host_operations DROP CONSTRAINT IF EXISTS host_operations_operation_type_check; ALTER TABLE host_operations ADD CONSTRAINT host_operations_operation_type_check CHECK(operation_type IN ('initialize','reinitialize','rotate-key','delete'));`
 }
 
 type Operation struct {
@@ -378,17 +382,26 @@ type Service struct {
 	runner               Runner
 	runners              map[string]Runner
 	keyRotator           KeyRotationRunner
+	deleter              HostDeleteRunner
 	checker              StatusRunner
 	verify               func(*enrollment, string, string, string) (string, string, error)
 	db                   *pgxpool.Pool
 	keyDir               string
 	pendingMoves         map[string]moveCandidate
+	waiters              map[string]chan struct{}
 }
 
 type moveCandidate struct {
 	Address, Platform, MachineIdentity, Token string
 	HostKeys                                  []byte
 }
+
+// purgeCommittedError means the durable row is already gone. Callers must
+// remove the in-memory projection even if a later best-effort local artifact
+// cleanup reported an error, otherwise a stale host can be operated on.
+type purgeCommittedError struct{ err error }
+
+func (e *purgeCommittedError) Error() string { return e.err.Error() }
 
 func New(limit int) *Service {
 	if limit < 1 {
@@ -400,7 +413,7 @@ func NewWithRunner(limit int, runner Runner) *Service {
 	if limit < 1 {
 		limit = 2
 	}
-	return &Service{hosts: map[string]*Host{}, enrollments: map[string]*enrollment{}, limit: limit, wake: make(chan struct{}, 1), runner: runner, runners: map[string]Runner{Initialize: runner, Reinitialize: runner}, checker: StatusPlaybookRunner{}, verify: verifyEnrollment, keyDir: os.Getenv("CLAWRIUM_HOST_KEY_DIR"), pendingMoves: map[string]moveCandidate{}}
+	return &Service{hosts: map[string]*Host{}, enrollments: map[string]*enrollment{}, limit: limit, wake: make(chan struct{}, 1), runner: runner, runners: map[string]Runner{Initialize: runner, Reinitialize: runner}, checker: StatusPlaybookRunner{}, verify: verifyEnrollment, keyDir: os.Getenv("CLAWRIUM_HOST_KEY_DIR"), pendingMoves: map[string]moveCandidate{}, deleter: SSHHostDeleteRunner{}, waiters: map[string]chan struct{}{}}
 }
 
 // SetRunner is the narrow workflow registration seam used by a separately
@@ -417,11 +430,23 @@ func (s *Service) SetKeyRotationRunner(runner KeyRotationRunner) {
 	defer s.mu.Unlock()
 	s.keyRotator = runner
 }
+func (s *Service) SetDeleteRunner(runner HostDeleteRunner) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.deleter = runner
+}
 func NewPersistent(limit int, runner Runner, db *pgxpool.Pool) (*Service, error) {
 	s := NewWithRunner(limit, runner)
 	s.db = db
 	if s.keyDir == "" {
 		s.keyDir = "/var/lib/clawrium/hosts"
+	}
+	if err := cleanupRetiredArtifacts(s.keyDir, func(id string) (bool, error) {
+		var exists bool
+		err := db.QueryRow(context.Background(), `SELECT EXISTS(SELECT 1 FROM host_operations WHERE id=$1 AND operation_type='delete')`, id).Scan(&exists)
+		return exists, err
+	}); err != nil {
+		return nil, fmt.Errorf("cleanup retired host artifacts: %w", err)
 	}
 	// Recovery may schedule durable waiting work below, so production rotation
 	// must be registered before that scheduler can observe an operation.
@@ -948,8 +973,17 @@ func (s *Service) StartType(host, operationType string) (*Operation, error) {
 		s.mu.Unlock()
 		return nil, fmt.Errorf("host not found")
 	}
+	for _, pending := range h.Operations {
+		if pending.Type == Delete && (pending.Status == "waiting" || pending.Status == "running") {
+			s.mu.Unlock()
+			return nil, fmt.Errorf("host deletion is already pending")
+		}
+	}
 	_, supported := s.runners[operationType]
 	if operationType == RotateKey && s.keyRotator != nil {
+		supported = true
+	}
+	if operationType == Delete && s.deleter != nil {
 		supported = true
 	}
 	if !supported {
@@ -974,6 +1008,73 @@ func (s *Service) StartType(host, operationType string) (*Operation, error) {
 	s.signal()
 	go s.scheduler()
 	return response, nil
+}
+
+// DeleteHost queues a host retirement behind all earlier work for that host,
+// then waits for the terminal outcome.  The operation remains observable via
+// the normal host and log routes while it is waiting or running.
+func (s *Service) DeleteHost(reference string, force bool) (string, error) {
+	s.mu.Lock()
+	h := s.resolveLocked(reference)
+	if h == nil {
+		s.mu.Unlock()
+		return "", fmt.Errorf("host not found")
+	}
+	if s.deleter == nil {
+		s.mu.Unlock()
+		return "", fmt.Errorf("host deletion is unavailable")
+	}
+	for _, pending := range h.Operations {
+		if pending.Type == Delete && (pending.Status == "waiting" || pending.Status == "running") {
+			s.mu.Unlock()
+			return "", fmt.Errorf("host deletion is already pending")
+		}
+	}
+	b := make([]byte, 12)
+	if _, err := rand.Read(b); err != nil {
+		s.mu.Unlock()
+		return "", err
+	}
+	state := map[string]string{}
+	if force {
+		state["force"] = "true"
+	}
+	o := &Operation{ID: fmt.Sprintf("op-%s", hex.EncodeToString(b)), Type: Delete, Status: "waiting", ActualState: state}
+	h.Operations = append(h.Operations, o)
+	stateJSON, _ := json.Marshal(state)
+	if err := s.persist(`INSERT INTO host_operations(id,host_id,operation_type,status,actual_state) VALUES($1,$2,$3,$4,$5)`, o.ID, h.ID, o.Type, o.Status, stateJSON); err != nil {
+		h.Operations = h.Operations[:len(h.Operations)-1]
+		s.mu.Unlock()
+		return "", fmt.Errorf("persist delete operation: %w", err)
+	}
+	done := make(chan struct{})
+	s.waiters[o.ID] = done
+	s.mu.Unlock()
+	s.signal()
+	go s.scheduler()
+	<-done
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.waiters, o.ID)
+	if o.Status != "succeeded" {
+		return "", &DeleteFailure{Reason: "host deletion failed: " + terminalReason(o), ForceEligible: o.ActualState["force_eligible"] == "true"}
+	}
+	if force {
+		return o.ActualState["cleanup_command"], nil
+	}
+	return "", nil
+}
+
+func terminalReason(o *Operation) string {
+	if reason := o.ActualState["failure_reason"]; reason != "" {
+		return reason
+	}
+	for i := len(o.Lines) - 1; i >= 0; i-- {
+		if strings.Contains(o.Lines[i], "failed") || strings.Contains(o.Lines[i], "retained") {
+			return o.Lines[i]
+		}
+	}
+	return "cleanup did not complete"
 }
 func (s *Service) scheduler() {
 	s.mu.Lock()
@@ -1047,14 +1148,29 @@ func (s *Service) run(host Host, o *Operation) {
 		s.persist(`INSERT INTO host_operation_logs(operation_id,line) VALUES($1,$2)`, o.ID, line)
 	}
 	s.mu.RLock()
-	runner, keyRotator := s.runners[o.Type], s.keyRotator
+	runner, keyRotator, deleter := s.runners[o.Type], s.keyRotator, s.deleter
+	forceDelete := o.ActualState["force"] == "true"
 	if o.Type == Initialize {
 		runner = s.runner
 	}
 	s.mu.RUnlock()
 	var result map[string]string
 	var err error
-	if o.Type == RotateKey && keyRotator != nil {
+	var cleanupCommand string
+	if o.Type == Delete {
+		// Collect at execution, after all earlier queued work for this host has
+		// settled. A rotation ahead of delete may have changed the active key.
+		keys, keyErr := ManagedPublicKeys(host, s.keyDir)
+		if keyErr != nil {
+			err = keyErr
+		} else if forceDelete {
+			cleanupCommand = ForceCleanupCommand(host, keys)
+		} else if deleter == nil {
+			err = fmt.Errorf("host deletion is unavailable")
+		} else {
+			err = deleter.Delete(context.Background(), host, keys, output)
+		}
+	} else if o.Type == RotateKey && keyRotator != nil {
 		result, err = keyRotator.Rotate(context.Background(), host, o.ID, output, func(identityPath string) error {
 			if !strings.HasPrefix(identityPath, "/") {
 				return fmt.Errorf("invalid rotated key path")
@@ -1101,20 +1217,40 @@ func (s *Service) run(host Host, o *Operation) {
 		return
 	}
 	staged := cloneHost(owner)
+	if cleanupCommand != "" {
+		if o.ActualState == nil {
+			o.ActualState = map[string]string{}
+		}
+		o.ActualState["cleanup_command"] = cleanupCommand
+	}
 	// Workflows may return a safe structured partial result with an error (most
 	// notably key rotation after new-key verification). Project it immediately
 	// so live readers agree with durable terminal history.
-	o.ActualState = maps.Clone(result)
+	if result != nil {
+		o.ActualState = maps.Clone(result)
+	}
+	if o.Type == Delete && err != nil {
+		var failure *DeleteFailure
+		if errors.As(err, &failure) {
+			if o.ActualState == nil {
+				o.ActualState = map[string]string{}
+			}
+			o.ActualState["failure_reason"] = failure.Reason
+			if failure.ForceEligible {
+				o.ActualState["force_eligible"] = "true"
+			}
+		}
+	}
 	if err != nil {
 		o.Status = "failed"
-		if o.Type != RotateKey {
+		if o.Type != RotateKey && o.Type != Delete {
 			// A failed workflow is not an observation proving the old readiness.
 			staged.Actual, staged.Readiness, staged.Observation = "failed", "unknown", nil
 		}
 		o.Lines = append(o.Lines, "workflow "+o.Type+" failed")
 	} else {
 		o.Status = "succeeded"
-		if o.Type != RotateKey {
+		if o.Type != RotateKey && o.Type != Delete {
 			// Initialization's fixed playbook observed the supported platform and
 			// successfully wrote the managed state, but it did not measure capacity.
 			observed := &Observation{Reachable: true, Platform: &PlatformObservation{OS: "ubuntu", Architecture: "x86_64"}, ManagedState: "present"}
@@ -1125,12 +1261,26 @@ func (s *Service) run(host Host, o *Operation) {
 	}
 	o.FinishedAt = &now
 	o.DurationMS = now.Sub(o.StartedAt).Milliseconds()
-	state, _ := json.Marshal(result)
+	state, _ := json.Marshal(o.ActualState)
 	terminal := []string{"workflow " + o.Type + " failed"}
 	if o.Status == "succeeded" {
 		terminal = []string{"host " + o.Type + " succeeded", "workflow " + o.Type + " succeeded"}
 	}
-	if e := s.persistTerminal(o, now, state, terminal, staged); e != nil {
+	if o.Type == Delete && o.Status == "succeeded" {
+		if e := s.purgeHostLocked(owner, o.ID); e != nil {
+			var committed *purgeCommittedError
+			if errors.As(e, &committed) {
+				// The SQL cascade has committed; never keep a stale live host.
+				delete(s.hosts, owner.ID)
+			} else {
+				o.Status = "failed"
+				o.Lines = append(o.Lines, "controller cleanup failed; host was retained")
+				_ = s.persistTerminal(o, now, state, []string{"controller cleanup failed; host was retained"}, staged)
+			}
+		} else {
+			delete(s.hosts, owner.ID)
+		}
+	} else if e := s.persistTerminal(o, now, state, terminal, staged); e != nil {
 		o.Status = "failed"
 		o.Lines = append(o.Lines, "terminal persistence failed")
 	} else {
@@ -1138,9 +1288,13 @@ func (s *Service) run(host Host, o *Operation) {
 		owner.Observation, owner.LastKnown, owner.LastObservedAt = staged.Observation, staged.LastKnown, staged.LastObservedAt
 	}
 	s.running--
+	if done := s.waiters[o.ID]; done != nil {
+		close(done)
+	}
 	s.signal()
 	go s.scheduler()
 }
+
 func clone(o *Operation) *Operation {
 	x := *o
 	x.Lines = append([]string{}, o.Lines...)
@@ -1511,6 +1665,41 @@ func (s *Service) Handler(w http.ResponseWriter, r *http.Request) {
 	p := strings.Split(strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/hosts"), "/"), "/")
 	if len(p) == 1 && p[0] == "" && r.Method == "GET" {
 		write(w, 200, map[string]any{"hosts": s.Hosts()})
+		return
+	}
+	if len(p) == 1 && p[0] != "" && r.Method == http.MethodDelete {
+		host, hostErr := s.Host(p[0])
+		if hostErr != nil {
+			write(w, http.StatusNotFound, map[string]string{"error": hostErr.Error()})
+			return
+		}
+		force := false
+		if values, present := r.URL.Query()["force"]; present {
+			if len(values) != 1 || values[0] != "true" {
+				write(w, http.StatusBadRequest, map[string]string{"error": "force must be requested exactly as ?force=true"})
+				return
+			}
+			force = true
+		}
+		cleanupCommand, err := s.DeleteHost(p[0], force)
+		if err != nil {
+			status := http.StatusUnprocessableEntity
+			if err.Error() == "host not found" {
+				status = http.StatusNotFound
+			}
+			response := map[string]any{"error": err.Error()}
+			var failure *DeleteFailure
+			if errors.As(err, &failure) && failure.ForceEligible {
+				response["forceEligible"] = true
+			}
+			write(w, status, response)
+			return
+		}
+		response := map[string]any{"deleted": true, "name": host.Name}
+		if cleanupCommand != "" {
+			response["cleanupCommand"] = cleanupCommand
+		}
+		write(w, http.StatusOK, response)
 		return
 	}
 	if len(p) == 1 && p[0] == "setup" && r.Method == "POST" {

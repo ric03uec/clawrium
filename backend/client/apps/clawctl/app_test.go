@@ -219,6 +219,85 @@ func TestCLIHostEnrollmentWorkflow(t *testing.T) {
 	}
 }
 
+// TestCLIHostDelete is a compiled-client acceptance fixture. It proves the
+// terminal confirmation boundary and request shape without giving the client
+// any direct access to the server's host state or SSH material.
+func TestCLIHostDelete(t *testing.T) {
+	var deletes atomic.Int32
+	var forceQuery atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if cookie, err := r.Cookie("clawrium_session"); err != nil || cookie.Value != "fixture-session" {
+			http.Error(w, `{"error":"session is invalid or expired"}`, http.StatusUnauthorized)
+			return
+		}
+		if (r.URL.Path != "/api/hosts/host-a" && r.URL.Path != "/api/hosts/host-b") || r.Method != http.MethodDelete {
+			http.NotFound(w, r)
+			return
+		}
+		deletes.Add(1)
+		if r.URL.Query().Get("force") == "true" {
+			forceQuery.Store(true)
+			if r.URL.Path == "/api/hosts/host-b" {
+				_, _ = w.Write([]byte(`{"deleted":true,"name":"host-b"}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"deleted":true,"name":"host-a","cleanupCommand":"fixture-admin revoke host-a"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"deleted":true,"name":"host-a"}`))
+	}))
+	defer server.Close()
+	bin := filepath.Join(t.TempDir(), "clawctl")
+	build := exec.Command("go", "build", "-o", bin, "github.com/ric03uec/clawrium/backend/client/cmd/clawctl")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build CLI: %v: %s", err, out)
+	}
+	configDir := filepath.Join(t.TempDir(), "config")
+	t.Setenv("CLAWRIUM_CONFIG_DIR", configDir)
+	if err := config.Save(config.State{Server: server.URL, Token: "fixture-session"}); err != nil {
+		t.Fatal(err)
+	}
+	run := func(input string, args ...string) (string, int) {
+		t.Helper()
+		cmd := exec.Command(bin, args...)
+		cmd.Env = append(os.Environ(), "CLAWRIUM_CONFIG_DIR="+configDir)
+		cmd.Stdin = strings.NewReader(input)
+		out, err := cmd.CombinedOutput()
+		if err == nil {
+			return string(out), 0
+		}
+		if exit, ok := err.(*exec.ExitError); ok {
+			return string(out), exit.ExitCode()
+		}
+		t.Fatal(err)
+		return "", -1
+	}
+	if out, code := run("wrong-host\n", "host", "delete", "host-a"); code == 0 || !strings.Contains(out, "host deletion declined") {
+		t.Fatalf("declined deletion: %d %s", code, out)
+	}
+	if got := deletes.Load(); got != 0 {
+		t.Fatalf("declined deletion made %d requests", got)
+	}
+	if out, code := run("", "host", "delete", "host-a", "--confirm-name", "host-a"); code != 0 || !strings.Contains(out, "Deleted host: host-a") {
+		t.Fatalf("typed deletion: %d %s", code, out)
+	}
+	if out, code := run("", "host", "delete", "host-a", "--force", "--confirm-name", "wrong-host"); code == 0 || !strings.Contains(out, "host deletion declined") {
+		t.Fatalf("declined forced deletion: %d %s", code, out)
+	}
+	if got := deletes.Load(); got != 1 {
+		t.Fatalf("declined forced deletion made %d requests, want 1", got)
+	}
+	if out, code := run("", "host", "delete", "host-a", "--force", "--confirm-name", "host-a"); code != 0 || !strings.Contains(out, "Operator cleanup command:\nfixture-admin revoke host-a") {
+		t.Fatalf("forced deletion: %d %s", code, out)
+	}
+	if out, code := run("", "host", "delete", "host-b", "--force", "--confirm-name", "host-b"); code == 0 || !strings.Contains(out, "missing cleanup command") {
+		t.Fatalf("forced deletion without cleanup: %d %s", code, out)
+	}
+	if got := deletes.Load(); got != 3 || !forceQuery.Load() {
+		t.Fatalf("delete requests=%d force=%t, want 3 and true", got, forceQuery.Load())
+	}
+}
+
 // TestCLIHostUpdates exercises the literal compiled client request shapes. It
 // also keeps machine identity confirmation a server-bound two-request flow.
 func TestCLIHostUpdates(t *testing.T) {

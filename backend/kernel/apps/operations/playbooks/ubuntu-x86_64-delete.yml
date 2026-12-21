@@ -1,0 +1,52 @@
+---
+# Retire only the state and exact SSH keys that Clawrium installed.  The
+# enrolled account itself, its other keys, and any unrelated configuration are
+# deliberately left in place.
+- name: remove Clawrium management from Ubuntu x86_64 host
+  hosts: all
+  gather_facts: true
+  tasks:
+    - name: verify the enrolled Ubuntu x86_64 platform remotely
+      ansible.builtin.assert:
+        that:
+          - ansible_distribution == 'Ubuntu'
+          - ansible_architecture == 'x86_64'
+    - name: remove Clawrium host state only
+      ansible.builtin.file:
+        path: "{{ ansible_env.HOME }}/.config/clawrium/host-state.json"
+        state: absent
+    - name: remove empty Clawrium configuration directory only
+      ansible.builtin.command: "rmdir {{ ansible_env.HOME }}/.config/clawrium"
+      register: clawrium_remove_config_dir
+      changed_when: clawrium_remove_config_dir.rc == 0
+      failed_when: false
+    # This must be the final remote action. SSH multiplexing is explicitly
+    # disabled, so a loop that removes the active key one task at a time would
+    # strand subsequent cleanup tasks. The exact-line filter preserves any
+    # pre-existing key and replaces the file atomically as the target user.
+    - name: remove all Clawrium managed SSH keys as final action
+      ansible.builtin.shell: |
+        python3 - <<'PY'
+        import json
+        import os
+        import stat
+        import tempfile
+
+        keys = set({{ clawrium_managed_public_keys | to_json }})
+        path = os.path.expanduser("~/.ssh/authorized_keys")
+        if keys and os.path.exists(path):
+            info = os.stat(path)
+            with open(path, "r", encoding="utf-8") as source:
+                lines = source.readlines()
+            fd, temporary = tempfile.mkstemp(prefix=".clawrium-", dir=os.path.dirname(path))
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as target:
+                    target.writelines(line for line in lines if line.rstrip("\r\n") not in keys)
+                os.chmod(temporary, stat.S_IMODE(info.st_mode))
+                os.replace(temporary, path)
+            except BaseException:
+                os.unlink(temporary)
+                raise
+        PY
+      args:
+        executable: /bin/sh

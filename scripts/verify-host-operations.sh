@@ -5,7 +5,7 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 mode=${1:-}
 case "$mode" in
-  ''|api-enrollment-update|api-rotation|api-operations|cli|cli-operations|cli-update|cli-enrollment|browser) ;;
+  ''|api-enrollment-update|api-rotation|api-operations|api-delete|cli|cli-operations|cli-update|cli-enrollment|cli-delete|browser) ;;
   *) echo "unknown host operations verifier mode: $mode" >&2; exit 2 ;;
 esac
 id="ops1120-$(od -An -N6 -tx1 /dev/urandom | tr -d ' ')"
@@ -50,6 +50,10 @@ curl -fsS -c "$cookie" -H 'Content-Type: application/json' --data '{"username":"
 test "$(curl -s -o /dev/null -w '%{http_code}' "$base/api/hosts/ssh-target/logs")" = 401
 curl -fsS -b "$cookie" -H 'Content-Type: application/json' --data '{"id":"ssh-target","platform":"ubuntu/x86_64"}' "$base/api/hosts/enroll" >/dev/null
 curl -fsS -b "$cookie" -H 'Content-Type: application/json' --data '{"id":"ssh-target-2","platform":"ubuntu/x86_64"}' "$base/api/hosts/enroll" >/dev/null
+if test "$mode" = api-delete; then
+  (source "$root/scripts/verify-host-delete-api.sh")
+  exit 0
+fi
 if test -z "$mode" || test "$mode" = api-enrollment-update; then
   CLAWRIUM_HOSTOPS_URL="$base" CLAWRIUM_HOSTOPS_PROJECT="$project" "$root/scripts/verify-host-enrollment-api.sh"
   CLAWRIUM_HOSTOPS_URL="$base" CLAWRIUM_HOSTOPS_PROJECT="$project" CLAWRIUM_HOSTOPS_COOKIE="$cookie" CLAWRIUM_HOSTOPS_TMP="$tmp" "$root/scripts/verify-host-update-api.sh"
@@ -68,6 +72,9 @@ if [[ "$mode" = cli* ]]; then
   if test "$mode" = cli || test "$mode" = cli-enrollment; then
     CLAWRIUM_HOSTOPS_URL="$base" CLAWRIUM_HOSTOPS_PASSWORD='isolated-operations-password' CLAWRIUM_HOSTOPS_PROJECT="$project" "$root/scripts/verify-host-enrollment-cli.sh"
   fi
+  if test "$mode" = cli || test "$mode" = cli-delete; then
+    CLAWRIUM_HOSTOPS_URL="$base" CLAWRIUM_HOSTOPS_PASSWORD='isolated-operations-password' CLAWRIUM_HOSTOPS_PROJECT="$project" "$root/scripts/verify-host-delete-cli.sh"
+  fi
   exit $?
 fi
 if test "$mode" = browser; then
@@ -82,7 +89,7 @@ if test "$mode" = browser; then
     done
     test -f "$CLAWRIUM_HOSTOPS_BROWSER_READY_FILE" || { echo 'STAGE=frontend-deps readiness timed out' >&2; exit 1; }
   fi
-  browser_args=(tests/live-http.browser.spec.ts --grep "${CLAWRIUM_HOSTOPS_BROWSER_GREP:-follows host history|host queue|@host-initialize|@host-status|@host-update}")
+  browser_args=(tests/live-http.browser.spec.ts --grep "${CLAWRIUM_HOSTOPS_BROWSER_GREP:-follows host history|host queue|@host-initialize|@host-status|@host-update|@host-delete}")
   if test -n "${CLAWRIUM_HOSTOPS_BROWSER_GREP_INVERT:-}"; then browser_args+=(--grep-invert "$CLAWRIUM_HOSTOPS_BROWSER_GREP_INVERT"); fi
   PLAYWRIGHT_OUTPUT_DIR="$tmp/playwright-results" CLAWRIUM_LIVE_BASE_URL="$base" CLAWRIUM_HOSTOPS_PASSWORD='isolated-operations-password' CLAWRIUM_HOSTOPS_CLAWCTL="$tmp/clawctl" CLAWRIUM_HOSTOPS_CONFIG_DIR="$tmp/clawctl-config" CLAWRIUM_HOSTOPS_PROJECT="$project" npx playwright test "${browser_args[@]}"
   exit $?
@@ -160,3 +167,5 @@ test "$(curl -fsS -b "$cookie" "$base/api/hosts/ssh-target/logs" | jq -r ".opera
 for _ in $(seq 1 20); do test "$(curl -fsS -b "$cookie" "$base/api/hosts/ssh-target-2/logs" | jq -r ".operations[] | select(.id==\"$waiting\").status")" = succeeded && break; sleep 1; done
 test "$(curl -fsS -b "$cookie" "$base/api/hosts/ssh-target-2/logs" | jq -r ".operations[] | select(.id==\"$waiting\").status")" = succeeded
 echo 'host operations API acceptance passed'
+
+(source "$root/scripts/verify-host-delete-api.sh")
