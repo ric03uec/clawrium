@@ -160,8 +160,7 @@ test("a signed-in browser @host-delete removes reachable and unreachable hosts",
       const response = await fetch(`/api/hosts/${encodeURIComponent(name)}`, { credentials: "same-origin" });
       return response.ok ? (await response.json()).host.actual_state : "missing";
     }, host), { timeout: 30_000 }).toBe("ready");
-    await page.keyboard.press("Escape");
-    await openHostDetail(page, host);
+    await expect(page.getByRole("dialog", { name: host, exact: true })).toBeVisible();
     return setupBody;
   };
   const snapshotManagedKey = (enrollmentID: string, name: string) => execFileSync("docker", [...compose, "exec", "-T", "server", "sh", "-ceu", "key=$(find /var/lib/clawrium/hosts -type f -name \"$1\" ! -name '*.pub' | head -n1); test -n \"$key\"; cp \"$key\" \"/tmp/$2\"; chmod 600 \"/tmp/$2\"", "sh", enrollmentID, name]);
@@ -747,8 +746,7 @@ test("@host-update a signed-in browser updates, repairs, and safely rotates a ho
   await page.getByRole("button", { name: "Validate host", exact: true }).click();
   await page.getByRole("button", { name: "Initialize host", exact: true }).click();
   await expect.poll(async () => (await read("browser-1123-source"))?.actual_state, { timeout: 30_000 }).toBe("ready");
-  await page.keyboard.press("Escape");
-  await openHostDetail(page, "browser-1123-source");
+  await expect(page.getByRole("dialog", { name: "browser-1123-source", exact: true })).toBeVisible();
 
   // A same-machine address, name, and label edit originates in the painted UI.
   const beforeMetadata = await page.evaluate(async () =>
