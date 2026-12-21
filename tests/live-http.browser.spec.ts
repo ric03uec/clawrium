@@ -65,9 +65,10 @@ test("a signed-in browser @host-status explicitly checks a host and shares its o
     expect(missing.status).not.toBe(0);
     const missingState = await page.evaluate(async (host) => (await (await fetch(`/api/hosts/${encodeURIComponent(host)}`, { credentials: "same-origin" })).json()).host, name);
     expect(missingState.observation.managed_state).not.toBe("present");
-    expect(missing.output.join("")).toContain(missingState.observation.reason);
+    const missingReason = missingState.observation.reason || `managed state is ${missingState.observation.managed_state}`;
+    expect(missing.output.join("")).toContain(missingReason);
     await page.getByRole("button", { name: "Check host" }).click();
-    await expect(page.getByRole("status")).toContainText(missingState.observation.reason);
+    await expect(page.getByRole("status")).toContainText(missingReason);
     execFileSync(clawctl!, ["host", "initialize", name], { env, encoding: "utf8" });
     await expect.poll(async () => page.evaluate(async (host) => (await (await fetch(`/api/hosts/${encodeURIComponent(host)}`, { credentials: "same-origin" })).json()).host.actual_state, name), { timeout: 20_000 }).toBe("ready");
     execFileSync("docker", [...compose, "stop", "ssh-target"], { stdio: "ignore" });

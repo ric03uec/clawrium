@@ -18,6 +18,7 @@ function sameHosts(left: Host[], right: Host[]) { return JSON.stringify(left) ==
 async function responseMessage(response: Response) { const body = await response.json().catch(() => ({})); return body.error || body.message || `Request failed (${response.status}).`; }
 function observedText(host?: Host | null) { if (!host?.last_observed_at) return "never"; return host.observation_age_seconds === undefined ? host.last_observed_at : `${host.last_observed_at} (${host.observation_age_seconds}s ago)`; }
 function observationText(observation?: Observation) { if (!observation) return "No observation recorded."; const details = []; if (observation.reachable !== undefined) details.push(observation.reachable ? "reachable" : "unreachable"); if (observation.reason) details.push(observation.reason); if (observation.managed_state) details.push(`managed state: ${observation.managed_state}`); if (observation.platform) details.push(`platform: ${observation.platform.os || "unknown"}/${observation.platform.architecture || "unknown"}`); if (observation.cpu) details.push(`CPU: ${observation.cpu.logical_cores ?? "unknown"} logical cores`); if (observation.memory) details.push(`Memory: ${observation.memory.total_bytes ?? "unknown"} bytes`); if (observation.disk) details.push(`Disk ${observation.disk.path || "/"}: ${observation.disk.free_bytes ?? "unknown"}/${observation.disk.total_bytes ?? "unknown"} bytes free`); return details.join("; "); }
+function observationReason(observation?: Observation) { return observation?.reason || (observation?.managed_state && observation.managed_state !== "present" ? `managed state is ${observation.managed_state}` : ""); }
 
 export default function HostsPage() {
   const [name, setName] = useState(""); const [address, setAddress] = useState(""); const [user, setUser] = useState("clawrium"); const [labels, setLabels] = useState("{}");
@@ -71,7 +72,7 @@ export default function HostsPage() {
   }
   async function check() {
     const host = hostName(displayedHost) || name; if (!host) return; setBusy(true); setNotice("");
-    try { const response = await fetch(`/api/hosts/${encodeURIComponent(host)}/check`, { method: "POST", credentials: "same-origin" }); if (!response.ok) { setNotice(await responseMessage(response)); return; } const body = await response.json(); const checked = body.host || body; setSelected(checked); setNotice(checked.observation?.reason ? `Host check: ${checked.observation.reason}` : "Host check completed."); }
+    try { const response = await fetch(`/api/hosts/${encodeURIComponent(host)}/check`, { method: "POST", credentials: "same-origin" }); if (!response.ok) { setNotice(await responseMessage(response)); return; } const body = await response.json(); const checked = body.host || body; setSelected(checked); const reason = observationReason(checked.observation); setNotice(reason ? `Host check: ${reason}` : "Host check completed."); }
     catch { setNotice("Could not check the host."); } finally { setBusy(false); }
   }
   const displayedHost = selected || hosts.find((host) => hostName(host) === name);
