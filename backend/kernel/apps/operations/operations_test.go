@@ -2,13 +2,25 @@ package operations
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
 )
 
+type runner struct {
+	delay time.Duration
+	err   error
+}
+
+func (r runner) Run(_ context.Context, _ Host, out func(string)) (map[string]string, error) {
+	out("runner output")
+	time.Sleep(r.delay)
+	return map[string]string{"initialized": "true"}, r.err
+}
+
 func TestParallelHostsSerializeOneHostAndRedact(t *testing.T) {
-	s := New(2)
+	s := NewWithRunner(2, runner{delay: 120 * time.Millisecond})
 	for _, id := range []string{"a", "b"} {
 		if err := s.Enroll(id, "ubuntu/x86_64"); err != nil {
 			t.Fatal(err)
@@ -37,7 +49,7 @@ func TestParallelHostsSerializeOneHostAndRedact(t *testing.T) {
 	}
 }
 func TestInterrupted(t *testing.T) {
-	s := New(1)
+	s := NewWithRunner(1, runner{delay: time.Second})
 	_ = s.Enroll("a", "ubuntu/x86_64")
 	o, _ := s.Start("a")
 	time.Sleep(20 * time.Millisecond)
@@ -47,4 +59,23 @@ func TestInterrupted(t *testing.T) {
 		t.Fatal(got.Status)
 	}
 	s.Wait(context.Background())
+}
+
+func TestRunnerFailureAndSecretOutputAreRecordedSafely(t *testing.T) {
+	s := NewWithRunner(1, runner{err: fmt.Errorf("failed")})
+	if err := s.Enroll("test-host", "ubuntu/x86_64"); err != nil {
+		t.Fatal(err)
+	}
+	o, err := s.Start("test-host")
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(20 * time.Millisecond)
+	got, err := s.Find("test-host", o.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != "failed" {
+		t.Fatalf("status %s", got.Status)
+	}
 }

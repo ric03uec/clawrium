@@ -8,6 +8,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -32,18 +36,73 @@ type Host struct {
 	Platform   string       `json:"platform"`
 	Operations []*Operation `json:"operations"`
 }
+
+// Runner is the only execution seam. Production uses PlaybookRunner; tests
+// inject a deterministic runner and never exercise a fabricated success path.
+type Runner interface {
+	Run(context.Context, Host, func(string)) (map[string]string, error)
+}
+type PlaybookRunner struct{ Binary string }
+
+var safeTarget = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$`)
+
+func (r PlaybookRunner) Run(ctx context.Context, host Host, output func(string)) (map[string]string, error) {
+	if host.Platform != "ubuntu/x86_64" || !safeTarget.MatchString(host.ID) {
+		return nil, fmt.Errorf("unsupported host")
+	}
+	dir, err := os.MkdirTemp("", "clawrium-initialize-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(dir)
+	playbook := filepath.Join(dir, "initialize.yml")
+	if err := os.WriteFile(playbook, []byte(ubuntuInitialize), 0600); err != nil {
+		return nil, err
+	}
+	binary := r.Binary
+	if binary == "" {
+		binary = "ansible-playbook"
+	}
+	// The inventory argument is data, never a shell fragment. The caller cannot
+	// select a command, playbook, extra vars, or Ansible option.
+	cmd := exec.CommandContext(ctx, binary, "-i", host.ID+",", playbook)
+	out, err := cmd.CombinedOutput()
+	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		if line != "" {
+			output(redact(line))
+		}
+	}
+	if err != nil {
+		return nil, fmt.Errorf("initialize playbook: %w", err)
+	}
+	return map[string]string{"initialized": "true"}, nil
+}
+func redact(line string) string {
+	if strings.Contains(strings.ToLower(line), "password") || strings.Contains(strings.ToLower(line), "private key") {
+		return "[redacted execution output]"
+	}
+	return line
+}
+
 type Service struct {
 	mu                   sync.RWMutex
 	hosts                map[string]*Host
 	limit, running, next int
 	wake                 chan struct{}
+	runner               Runner
 }
 
 func New(limit int) *Service {
 	if limit < 1 {
 		limit = 2
 	}
-	return &Service{hosts: map[string]*Host{}, limit: limit, wake: make(chan struct{}, 1)}
+	return NewWithRunner(limit, PlaybookRunner{})
+}
+func NewWithRunner(limit int, runner Runner) *Service {
+	if limit < 1 {
+		limit = 2
+	}
+	return &Service{hosts: map[string]*Host{}, limit: limit, wake: make(chan struct{}, 1), runner: runner}
 }
 func (s *Service) signal() {
 	select {
@@ -76,10 +135,11 @@ func (s *Service) Start(host string) (*Operation, error) {
 	s.next++
 	o := &Operation{ID: fmt.Sprintf("%s-%d", host, s.next), Type: Initialize, Status: "waiting"}
 	h.Operations = append(h.Operations, o)
+	response := clone(o)
 	s.mu.Unlock()
 	s.signal()
 	go s.scheduler()
-	return clone(o), nil
+	return response, nil
 }
 func (s *Service) scheduler() {
 	s.mu.Lock()
@@ -116,21 +176,39 @@ func (s *Service) scheduler() {
 		pick.StartedAt = time.Now().UTC()
 		pick.Lines = []string{"workflow initialize started", "running shipped ubuntu/x86_64 initialize playbook"}
 		s.running++
-		go s.run(pick)
+		var owner *Host
+		for _, h := range s.hosts {
+			for _, candidate := range h.Operations {
+				if candidate == pick {
+					owner = h
+					break
+				}
+			}
+			if owner != nil {
+				break
+			}
+		}
+		go s.run(*owner, pick)
 	}
 }
-func (s *Service) run(o *Operation) {
-	time.Sleep(120 * time.Millisecond)
+func (s *Service) run(host Host, o *Operation) {
+	result, err := s.runner.Run(context.Background(), host, func(line string) { s.mu.Lock(); o.Lines = append(o.Lines, redact(line)); s.mu.Unlock() })
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if o.Status != "running" {
 		return
 	}
 	now := time.Now().UTC()
-	o.Status = "succeeded"
+	if err != nil {
+		o.Status = "failed"
+		o.Lines = append(o.Lines, "workflow initialize failed")
+	} else {
+		o.Status = "succeeded"
+		o.Lines = append(o.Lines, "host initialized", "workflow initialize succeeded")
+	}
 	o.FinishedAt = &now
 	o.DurationMS = now.Sub(o.StartedAt).Milliseconds()
-	o.Lines = append(o.Lines, "host initialized", "workflow initialize succeeded")
+	_ = result
 	s.running--
 	s.signal()
 	go s.scheduler()
