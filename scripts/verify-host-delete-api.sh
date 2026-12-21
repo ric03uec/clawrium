@@ -91,7 +91,7 @@ test "$(status -X DELETE "$base/api/hosts/$host?force=true")" = 401
 key_login normal
 # The synchronous request remains in flight while another authenticated reader
 # watches its operation. Only this one request may trigger the deletion.
-api -X DELETE "$base/api/hosts/$host" >"$work/deleted" & deleting=$!
+curl --max-time 90 -sS -b "$cookie" -X DELETE "$base/api/hosts/$host" -o "$work/deleted" -w '%{http_code}' >"$work/delete-status" & deleting=$!
 logged=false
 for _ in $(seq 1 120); do
   if api "$base/api/hosts/$host/logs" 2>/dev/null | jq -e 'any(.operations[]; .type=="delete" and .status=="running" and (.lines|length)>0)' >/dev/null; then
@@ -102,6 +102,10 @@ for _ in $(seq 1 120); do
   sleep 0.1
 done
 wait "$deleting"
+if test "$(cat "$work/delete-status")" != 200; then
+  jq -r '.error // "No public reason for deletion failure"' "$work/deleted" >&2
+  exit 1
+fi
 test "$logged" = true
 jq -e --arg host "$host" '.deleted == true and .name == $host' "$work/deleted" >/dev/null
 assert_forgotten
