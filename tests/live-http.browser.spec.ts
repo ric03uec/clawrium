@@ -136,3 +136,40 @@ test("a signed-in browser follows host history across navigation", async ({ brow
     await expect(page.locator("body")).not.toContainText(probe);
   }
 });
+
+test("a signed-in browser renders host queue, recovery, and failure history", async ({ browser, page }) => {
+  test.setTimeout(90_000);
+  const password = process.env.CLAWRIUM_HOSTOPS_PASSWORD;
+  const project = process.env.CLAWRIUM_HOSTOPS_PROJECT;
+  test.skip(!password || !project, "requires isolated host-operation fixture");
+  const secondContext = await browser.newContext();
+  const second = await secondContext.newPage();
+  const signIn = async (view: typeof page, host: string) => { await view.goto(`${base}/sign-in`); await view.getByLabel("Password").fill(password!); await view.getByRole("button", { name: "Sign in" }).click(); await view.getByLabel("Test host name").fill(host); };
+  const startPainted = async (view: typeof page, host: string) => {
+    await view.getByLabel("Test host name").fill(host);
+    await expect.poll(async () => view.locator("[data-operation-id]").count()).toBeGreaterThanOrEqual(0);
+    const before = await view.locator("[data-operation-id]").evaluateAll((rows) => rows.map((row) => row.getAttribute("data-operation-id")));
+    await view.getByRole("button", { name: "Initialize" }).click();
+    await expect(view.locator("[data-operation-id]")).toHaveCount(before.length + 1, { timeout: 15_000 });
+    return await view.locator("[data-operation-id]").evaluateAll((rows, known) => rows.map((row) => row.getAttribute("data-operation-id")).find((id) => !known.includes(id))!, before);
+  };
+  await signIn(page, "ssh-target"); await signIn(second, "ssh-target-2");
+  const first = await startPainted(page, "ssh-target"); const other = await startPainted(second, "ssh-target-2"); const queued = await startPainted(page, "ssh-target");
+  await expect(page.locator(`[data-operation-id="${first}"]`).getByText("initialize running", { exact: true })).toBeVisible();
+  await expect(second.locator(`[data-operation-id="${other}"]`).getByText("initialize running", { exact: true })).toBeVisible();
+  await expect(page.locator(`[data-operation-id="${queued}"]`).getByText("initialize waiting", { exact: true })).toBeVisible();
+  await expect(page.locator(`[data-operation-id="${queued}"]`).getByText("initialize succeeded", { exact: true })).toBeVisible({ timeout: 20_000 });
+  const compose = ["compose", "-p", project!, "-f", "build/docker-compose.yml", "-f", "build/docker-compose.test.yml", "-f", "build/docker-compose.host-operations.yml", "--env-file", "/dev/null"];
+  process.env.CLAWRIUM_OPERATION_LIMIT = "1"; execFileSync("docker", [...compose, "kill", "server"], { stdio: "ignore" }); execFileSync("docker", [...compose, "up", "-d", "server"], { stdio: "ignore" });
+  await expect.poll(async () => page.evaluate(async () => { try { return (await (await fetch("/healthz")).json()).status; } catch { return "unavailable"; } }), { timeout: 15_000 }).toBe("healthy");
+  const running = await startPainted(page, "ssh-target"); const waiting = await startPainted(second, "ssh-target-2");
+  await expect(second.locator(`[data-operation-id="${waiting}"]`).getByText("initialize waiting", { exact: true })).toBeVisible();
+  execFileSync("docker", [...compose, "kill", "server"], { stdio: "ignore" }); execFileSync("docker", [...compose, "up", "-d", "server"], { stdio: "ignore" });
+  await expect.poll(async () => page.evaluate(async () => { try { return (await (await fetch("/healthz")).json()).status; } catch { return "unavailable"; } }), { timeout: 15_000 }).toBe("healthy");
+  await expect(page.locator(`[data-operation-id="${running}"]`).getByText("initialize interrupted", { exact: true })).toBeVisible({ timeout: 15_000 });
+  await expect(second.locator(`[data-operation-id="${waiting}"]`).getByText("initialize succeeded", { exact: true })).toBeVisible({ timeout: 20_000 });
+  execFileSync("docker", [...compose, "stop", "ssh-target-2"], { stdio: "ignore" }); const failed = await startPainted(second, "ssh-target-2");
+  await expect(second.locator(`[data-operation-id="${failed}"]`).getByText("initialize failed", { exact: true })).toBeVisible({ timeout: 20_000 });
+  await expect(second.locator(`[data-operation-id="${failed}"]`)).toContainText("remote platform or health check failed");
+  execFileSync("docker", [...compose, "up", "-d", "--wait", "ssh-target-2"], { stdio: "ignore" }); await secondContext.close();
+});
