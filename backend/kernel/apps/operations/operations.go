@@ -366,9 +366,11 @@ func (s *Service) run(host Host, o *Operation) {
 	if err != nil {
 		o.Status = "failed"
 		o.Lines = append(o.Lines, "workflow initialize failed")
+		_ = s.persist(`INSERT INTO host_operation_logs(operation_id,line) VALUES($1,$2)`, o.ID, "workflow initialize failed")
 	} else {
 		o.Status = "succeeded"
 		o.Lines = append(o.Lines, "host initialized", "workflow initialize succeeded")
+		_ = s.persist(`INSERT INTO host_operation_logs(operation_id,line) VALUES($1,$2),($1,$3)`, o.ID, "host initialized", "workflow initialize succeeded")
 	}
 	o.FinishedAt = &now
 	o.DurationMS = now.Sub(o.StartedAt).Milliseconds()
