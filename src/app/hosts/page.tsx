@@ -1,23 +1,32 @@
+"use client";
+
+import { FormEvent, useEffect, useState } from "react";
 import { PlaceholderPage } from "@/app/_components/placeholder-page";
-import { Callout } from "@/design-system/callout";
 import { Card } from "@/design-system/card";
 import { PageHeader } from "@/design-system/page-header";
+import { Button } from "@/design-system/button";
+import { Input } from "@/design-system/input";
+
+type Operation = { id: string; type: string; status: string; duration_ms: number };
 export default function HostsPage() {
+  const [host, setHost] = useState(""); const [logs, setLogs] = useState<Operation[]>([]); const [notice, setNotice] = useState("");
+  async function refresh(name = host) { if (!name) return; const r = await fetch(`/api/hosts/${encodeURIComponent(name)}/logs`, { credentials: "same-origin", cache: "no-store" }); if (!r.ok) { setNotice("Host is not enrolled."); return; } const body = await r.json(); setLogs(body.operations); }
+  useEffect(() => { const id = window.setInterval(() => refresh(), 300); return () => window.clearInterval(id); });
+  async function enroll(e: FormEvent) { e.preventDefault(); const r = await fetch("/api/hosts/enroll", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: host, platform: "ubuntu/x86_64" }) }); setNotice(r.ok ? "Host enrolled." : "Enrollment failed."); if (r.ok) refresh(); }
+  async function initialize() { const r = await fetch(`/api/hosts/${encodeURIComponent(host)}/operations`, { method: "POST", credentials: "same-origin" }); setNotice(r.ok ? "Initialize operation started; following host logs." : "Initialize failed to start."); if (r.ok) refresh(); }
   return (
     <PlaceholderPage title="Hosts" route="/hosts">
       <PageHeader
-        trackingId="preview.page-header.hosts"
-        eyebrow="Coming soon"
+        trackingId="hosts.page-header.root"
+        eyebrow="Operations"
         title="Hosts"
-        description="Host management is not available yet."
+        description="Explicitly enrolled Ubuntu x86_64 test hosts only."
       />
-      <Card trackingId="preview.card.hosts">
-        <Callout
-          trackingId="preview.callout.hosts"
-          title="Not available yet"
-        >
-          Host management is not available yet.
-        </Callout>
+      <Card trackingId="hosts.card.operations">
+        <form onSubmit={enroll}><label htmlFor="host-name">Test host name</label><Input id="host-name" trackingId="hosts.input.name" value={host} onChange={(e) => setHost(e.target.value)} required /><Button trackingId="hosts.button.enroll" type="submit">Enroll test host</Button></form>
+        <Button trackingId="hosts.button.initialize" onClick={initialize} disabled={!host}>Initialize</Button>
+        {notice && <p role="status">{notice}</p>}
+        <h2>Host logs</h2><ul aria-live="polite">{logs.map((o) => <li key={o.id}>{o.type} {o.status} {o.duration_ms}ms</li>)}</ul>
       </Card>
     </PlaceholderPage>
   );

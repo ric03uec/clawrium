@@ -1,0 +1,10 @@
+---
+# This is intentionally the only operation shipped in this milestone.  It is
+# idempotent and has no operator-provided command or arguments.
+- name: initialize enrolled Ubuntu x86_64 host
+  hosts: all
+  gather_facts: false
+  tasks:
+    - name: record initialized state
+      ansible.builtin.debug:
+        msg: "Clawrium host initialized"

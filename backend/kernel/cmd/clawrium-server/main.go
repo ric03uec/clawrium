@@ -19,6 +19,7 @@ import (
 	"github.com/ric03uec/clawrium/backend/kernel/apps/access"
 	"github.com/ric03uec/clawrium/backend/kernel/apps/gui"
 	"github.com/ric03uec/clawrium/backend/kernel/apps/health"
+	"github.com/ric03uec/clawrium/backend/kernel/apps/operations"
 	kernelcrypto "github.com/ric03uec/clawrium/backend/kernel/system/crypto"
 	"github.com/ric03uec/clawrium/backend/system/version"
 )
@@ -269,6 +270,10 @@ func main() {
 		}
 	}()
 	mux := http.NewServeMux()
+	// Host work remains in the kernel boundary.  The authenticated client and
+	// browser only request the fixed workflow; neither receives a shell.
+	hostOperations := operations.New(2)
+	mux.HandleFunc("/api/hosts/", hostOperations.Handler)
 	mux.Handle("/", gui.Handler())
 	mux.Handle("/healthz", health.Handler(func() health.Snapshot {
 		k.mu.RLock()
