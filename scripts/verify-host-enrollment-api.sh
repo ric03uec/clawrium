@@ -139,8 +139,10 @@ setup http-durable ssh-target-2:2222 ssh-target-2
 "${compose[@]}" up -d server >/dev/null
 for _ in $(seq 1 20); do curl -fsS "$base/healthz" >/dev/null && break; sleep 1; done
 curl -fsS "$base/healthz" >/dev/null
-for _ in $(seq 1 20); do if signin; then break; fi; sleep 1; done
-signin; validate http-durable >/dev/null
+signed=0
+for _ in $(seq 1 20); do if signin; then signed=1; break; fi; sleep 1; done
+test "$signed" = 1
+validate http-durable >/dev/null
 stage=status-recovery-survives-kernel-restart
 api "$base/api/hosts/http-ready" >"$tmp/status-recovered-after-restart"
 api "$base/api/hosts" >"$tmp/status-list-after-restart"
