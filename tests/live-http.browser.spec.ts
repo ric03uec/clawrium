@@ -322,7 +322,9 @@ test("a signed-in browser follows host history across navigation", async ({ brow
     expect(record.lines).toContain("workflow initialize started");
     expect(record.started_at).toBeTruthy();
     if (status === "succeeded") { expect(record.duration_ms).toBeGreaterThan(0); expect(record.lines).toContain("workflow initialize succeeded"); }
-    await expect(page.locator(`[data-operation-id="${id}"]`)).toContainText(`initialize ${status}`);
+    const row = page.locator(`[data-operation-id="${id}"]`);
+    await expect(row.getByRole("button")).toContainText("initialize");
+    await expect(row).toContainText(status);
     const logs = cli(["host", "logs", "ssh-target"]);
     expect(logs).toContain(`${id} initialize ${status}`);
     expect(logs).toContain("workflow initialize started");
@@ -351,7 +353,13 @@ test("a signed-in browser follows host history across navigation", async ({ brow
   } finally {
     await secondContext.close();
   }
+  await apiRow.getByRole("button").click();
+  const liveLog = page.getByRole("dialog", { name: "initialize operation log" });
+  await expect(liveLog).toContainText(apiID);
+  await expect(liveLog).toContainText("workflow initialize started");
   fixture(["release-operation", "ssh-target"]);
+  await expect(liveLog).toContainText("workflow initialize succeeded", { timeout: 15_000 });
+  await page.keyboard.press("Escape");
   await page.goto(`${base}/settings`);
   await page.goto(`${base}/hosts`);
   await page.getByRole("button", { name: "ssh-target", exact: true }).click();
@@ -399,12 +407,12 @@ test("a signed-in browser renders host queue, recovery, and failure history", as
     await view.getByRole("button", { name: "Sign in" }).click();
     await posted;
     await expect(view).toHaveURL(/\/hosts$/);
-    await expect(view.getByRole("table", { name: "Hosts" })).toBeVisible();
+    await expect(view.getByRole("table")).toBeVisible();
     await expect(view.getByRole("button", { name: host, exact: true })).toBeVisible();
     await view.getByRole("button", { name: host, exact: true }).click();
   };
   const startPainted = async (view: typeof page, host: string) => {
-    if (await view.getByRole("button", { name: host, exact: true }).count()) await view.getByRole("button", { name: host, exact: true }).click();
+    await expect(view.getByRole("dialog", { name: host, exact: true })).toBeVisible();
     const posted = view.waitForResponse((response) => response.request().method() === "POST" && response.url().endsWith(`/api/hosts/${host}/operations`) && response.status() === 202);
     await view.getByRole("button", { name: "Retry initialization" }).click();
     const operation = await (await posted).json() as { id: string };
@@ -428,7 +436,10 @@ test("a signed-in browser renders host queue, recovery, and failure history", as
   await expect(second.locator(`[data-operation-id="${waiting}"]`)).toContainText(/initialize.*succeeded/, { timeout: 20_000 });
   execFileSync("docker", [...compose, "stop", "ssh-target-2"], { stdio: "ignore" }); const failed = await startPainted(second, "ssh-target-2");
   await expect(second.locator(`[data-operation-id="${failed}"]`)).toContainText(/initialize.*failed/, { timeout: 20_000 });
-  await expect(second.locator(`[data-operation-id="${failed}"]`)).toContainText("remote platform or health check failed");
+  await second.locator(`[data-operation-id="${failed}"]`).getByRole("button").click();
+  const failedLog = second.getByRole("dialog", { name: "initialize operation log" });
+  await expect(failedLog).toContainText(failed);
+  await expect(failedLog).toContainText("remote platform or health check failed");
   execFileSync("docker", [...compose, "up", "-d", "--wait", "ssh-target-2"], { stdio: "ignore" }); await secondContext.close();
 });
 
