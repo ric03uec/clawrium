@@ -1,0 +1,113 @@
+package operations
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+)
+
+type deleteRunner struct {
+	started chan struct{}
+	release <-chan struct{}
+	err     error
+}
+
+func (r deleteRunner) Delete(_ context.Context, _ Host, _ []string, _ func(string)) error {
+	if r.started != nil {
+		close(r.started)
+	}
+	if r.release != nil {
+		<-r.release
+	}
+	return r.err
+}
+
+func deleteFixture(s *Service, name string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.hosts[name] = &Host{ID: name, Name: name, Kind: "host", Platform: "ubuntu/x86_64", User: "clawrium", Address: "fixture.example:2222", IdentityPath: "/foreign/key", KnownHostsPath: "/foreign/known", Port: 2222, MachineIdentity: "fixture-machine", Labels: map[string]string{}, statusMu: newStatusGate()}
+}
+
+func TestDeleteHTTPWaitsForVisibleOperationThenPurgesHost(t *testing.T) {
+	s := NewWithRunner(1, runner{})
+	started, release := make(chan struct{}), make(chan struct{})
+	s.SetDeleteRunner(deleteRunner{started: started, release: release})
+	deleteFixture(s, "delete-visible")
+	w := httptest.NewRecorder()
+	done := make(chan struct{})
+	go func() {
+		s.Handler(w, httptest.NewRequest(http.MethodDelete, "/api/hosts/delete-visible", nil))
+		close(done)
+	}()
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("delete runner did not start")
+	}
+	h, err := s.Host("delete-visible")
+	if err != nil || len(h.Operations) != 1 || h.Operations[0].Type != Delete || h.Operations[0].Status != "running" {
+		t.Fatalf("visible delete operation = %#v, %v", h, err)
+	}
+	close(release)
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("delete response did not wait for completion")
+	}
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"deleted":true`) || !strings.Contains(w.Body.String(), `"name":"delete-visible"`) {
+		t.Fatalf("delete response = %d %s", w.Code, w.Body.String())
+	}
+	if _, err := s.Host("delete-visible"); err == nil {
+		t.Fatal("deleted host remains projected")
+	}
+}
+
+func TestDeleteFailureRetainsHostAndReturnsSafeReason(t *testing.T) {
+	s := NewWithRunner(1, runner{})
+	s.SetDeleteRunner(deleteRunner{err: errors.New("host unreachable or cleanup playbook failed")})
+	deleteFixture(s, "delete-unreachable")
+	w := httptest.NewRecorder()
+	s.Handler(w, httptest.NewRequest(http.MethodDelete, "/api/hosts/delete-unreachable", nil))
+	if w.Code < 400 || !strings.Contains(w.Body.String(), "host deletion failed") || strings.Contains(w.Body.String(), "/foreign") {
+		t.Fatalf("failure response = %d %s", w.Code, w.Body.String())
+	}
+	if _, err := s.Host("delete-unreachable"); err != nil {
+		t.Fatalf("failed delete erased host: %v", err)
+	}
+}
+
+func TestForcedDeleteRequiresExactQueryAndReturnsCleanupCommand(t *testing.T) {
+	s := NewWithRunner(1, runner{})
+	deleteFixture(s, "delete-force")
+	bad := httptest.NewRecorder()
+	s.Handler(bad, httptest.NewRequest(http.MethodDelete, "/api/hosts/delete-force?force=false", nil))
+	if bad.Code != http.StatusBadRequest {
+		t.Fatalf("force=false status = %d", bad.Code)
+	}
+	w := httptest.NewRecorder()
+	s.Handler(w, httptest.NewRequest(http.MethodDelete, "/api/hosts/delete-force?force=true", nil))
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "cleanupCommand") || strings.Contains(w.Body.String(), "/foreign/key") {
+		t.Fatalf("force response = %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestDeleteCleanupContractsPreserveUnrelatedAccess(t *testing.T) {
+	key := "ssh-ed25519 PUBLIC clawrium-host-fixture"
+	command := ForceCleanupCommand(Host{User: "clawrium"}, []string{key})
+	for _, want := range []string{"sudo -u \"$user\"", "test -s \"$keys\"", "awk", "host-state.json"} {
+		if !strings.Contains(command, want) {
+			t.Fatalf("force cleanup lacks %q: %s", want, command)
+		}
+	}
+	if strings.Contains(command, "NR==FNR { drop[$0]=1; next } !($0 in drop)") && !strings.Contains(command, "test -s \"$keys\"") {
+		t.Fatal("empty managed key list could discard unrelated authorized keys")
+	}
+	stateAt, keysAt := strings.Index(ubuntuDelete, "remove Clawrium host state only"), strings.Index(ubuntuDelete, "remove all Clawrium managed SSH keys as final action")
+	if stateAt < 0 || keysAt < 0 || stateAt > keysAt || !strings.Contains(ubuntuDelete, "os.replace") {
+		t.Fatal("delete playbook does not remove state before one atomic final key cleanup")
+	}
+}

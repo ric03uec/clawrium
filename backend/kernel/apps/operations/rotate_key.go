@@ -6,12 +6,14 @@ import (
 	_ "embed"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 )
@@ -45,6 +47,98 @@ type SSHKeyRotationRunner struct {
 type rotationPredecessor struct {
 	IdentityPath string `json:"identity_path"`
 	PublicKey    string `json:"public_key"`
+}
+
+// ManagedPublicKeys returns every controller-generated credential that may
+// still grant this host access.  A rotation can be interrupted after the next
+// key is authorized but before its predecessor is retired, so the active key
+// alone is not sufficient for host retirement.  The inventory is deliberately
+// derived only from controller-owned rotation state and keys carrying this
+// host's generated key comment: an operator's pre-existing account, keys, and
+// files are never inferred from the SSH user name or from authorized_keys.
+//
+// Delete workflows use this inventory to remove exact public-key lines.  It is
+// also safe to run repeatedly: duplicates are coalesced and no remote state is
+// changed here.
+func ManagedPublicKeys(host Host, keyDir string) ([]string, error) {
+	wantComment := "clawrium-host-" + host.ID
+	keys := map[string]struct{}{}
+	add := func(raw string) error {
+		key, err := managedPublicKey(raw, wantComment)
+		if err != nil {
+			return err
+		}
+		keys[key] = struct{}{}
+		return nil
+	}
+	// The current identity may have been supplied through legacy connection
+	// configuration.  Include it only when its public half proves that the
+	// kernel generated it for this exact host.
+	if host.IdentityPath != "" {
+		if raw, err := os.ReadFile(host.IdentityPath + ".pub"); err == nil {
+			if key, keyErr := managedPublicKey(string(raw), wantComment); keyErr == nil {
+				keys[key] = struct{}{}
+			}
+		}
+	}
+	if keyDir == "" {
+		keyDir = "/var/lib/clawrium/hosts"
+	}
+	dir := filepath.Join(keyDir, host.ID)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return sortedManagedKeys(keys), nil
+		}
+		return nil, fmt.Errorf("read managed key inventory: %w", err)
+	}
+	for _, entry := range entries {
+		if entry.IsDir() || entry.Type()&os.ModeSymlink != 0 {
+			continue
+		}
+		name := entry.Name()
+		path := filepath.Join(dir, name)
+		switch {
+		case strings.HasPrefix(name, "managed-") && !strings.HasSuffix(name, ".pub"):
+			raw, readErr := os.ReadFile(path + ".pub")
+			if readErr != nil {
+				continue
+			}
+			if err := add(string(raw)); err != nil {
+				return nil, fmt.Errorf("read managed key inventory: %w", err)
+			}
+		case strings.HasPrefix(name, "predecessor-") && strings.HasSuffix(name, ".json"):
+			raw, readErr := os.ReadFile(path)
+			if readErr != nil {
+				return nil, fmt.Errorf("read managed key inventory: %w", readErr)
+			}
+			var predecessor rotationPredecessor
+			if json.Unmarshal(raw, &predecessor) != nil {
+				return nil, fmt.Errorf("read managed key inventory: invalid rotation predecessor")
+			}
+			if err := add(predecessor.PublicKey); err != nil {
+				return nil, fmt.Errorf("read managed key inventory: %w", err)
+			}
+		}
+	}
+	return sortedManagedKeys(keys), nil
+}
+
+func managedPublicKey(raw, wantComment string) (string, error) {
+	fields := strings.Fields(strings.TrimSpace(raw))
+	if len(fields) != 3 || !strings.HasPrefix(fields[0], "ssh-") || fields[1] == "" || fields[2] != wantComment {
+		return "", fmt.Errorf("not a controller-managed key")
+	}
+	return strings.Join(fields, " "), nil
+}
+
+func sortedManagedKeys(keys map[string]struct{}) []string {
+	out := make([]string, 0, len(keys))
+	for key := range keys {
+		out = append(out, key)
+	}
+	sort.Strings(out)
+	return out
 }
 
 func (r SSHKeyRotationRunner) Rotate(ctx context.Context, host Host, operationID string, output func(string), activate func(string) error) (map[string]string, error) {
