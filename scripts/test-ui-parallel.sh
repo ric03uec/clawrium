@@ -7,6 +7,8 @@ root=$(cd "$(dirname "$0")/.." && pwd)
   "$root/scripts/run-test-tier.sh" ui npm run test
   "$root/scripts/run-test-tier.sh" ui npm run build
 ) & frontend=$!
+set +e
 wait "$fixture"; a=$?
 wait "$frontend"; b=$?
+set -e
 test "$a" -eq 0 && test "$b" -eq 0
