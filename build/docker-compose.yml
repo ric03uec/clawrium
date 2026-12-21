@@ -23,6 +23,7 @@ services:
     environment:
       DATABASE_URL: postgres://clawrium:clawrium@db:5432/clawrium?sslmode=disable
       CLAWRIUM_ADMIN_PASSWORD: ${CLAWRIUM_ADMIN_PASSWORD:-}
+      CLAWRIUM_OPERATION_LIMIT: ${CLAWRIUM_OPERATION_LIMIT:-2}
     volumes:
       - clawrium-key:/var/lib/clawrium/key
     ports:

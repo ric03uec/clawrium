@@ -62,6 +62,14 @@ func env(key, fallback string) string {
 	}
 	return fallback
 }
+func positiveEnv(key string, fallback int) (int, error) {
+	value := env(key, strconv.Itoa(fallback))
+	n, err := strconv.Atoi(value)
+	if err != nil || n < 1 {
+		return 0, fmt.Errorf("%s must be a positive integer", key)
+	}
+	return n, nil
+}
 
 func secureCookiesFromEnv() (bool, error) {
 	value, present := os.LookupEnv("CLAWRIUM_SECURE_COOKIES")
@@ -236,6 +244,10 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	operationLimit, err := positiveEnv("CLAWRIUM_OPERATION_LIMIT", 2)
+	if err != nil {
+		log.Fatal(err)
+	}
 	if err := kernelcrypto.EnsureKey(env("CLAWRIUM_KEY_PATH", "/var/lib/clawrium/key/encryption.key")); err != nil {
 		log.Fatal(err)
 	}
@@ -276,7 +288,7 @@ func main() {
 	// browser only request the fixed workflow; neither receives a shell.
 	var hostOperations *operations.Service
 	if accessService != nil {
-		persisted, persistErr := operations.NewPersistent(2, operations.PlaybookRunner{}, accessService.DB)
+		persisted, persistErr := operations.NewPersistent(operationLimit, operations.PlaybookRunner{}, accessService.DB)
 		if persistErr != nil {
 			log.Printf("operations persistence unavailable: %v", persistErr)
 		} else {
