@@ -1,7 +1,13 @@
-.PHONY: build test vet lint compose-verify https-verify client-build gui-build kernel-build full-test release-artifacts
+.PHONY: build test vet lint compose-verify https-verify client-build gui-build frontend-deps kernel-build test-unit test-api test-cli test-ui test-release full-test release-artifacts
 
-gui-build:
-	npm ci
+# CI installs browser dependencies before Playwright; callers that already did
+# the immutable install may set NPM_CI=: without weakening the local target.
+NPM_CI ?= npm ci
+
+frontend-deps:
+	$(NPM_CI)
+
+gui-build: frontend-deps
 	npm run build
 	rm -rf backend/kernel/apps/gui/web/*
 	cp -a out/. backend/kernel/apps/gui/web/
@@ -33,27 +39,42 @@ https-verify-fixtures:
 	./scripts/test-verify-https-ownership.sh
 	./scripts/test-https-entrypoint.sh
 
-# This is the one local command required before a release. It keeps the
-# immutable GUI checks, Go checks, real Postgres/HTTP/CLI verification, and
-# the disposable SSH handshake together.
-full-test:
-	npm ci
-	npm run lint
-	npm run test
-	$(MAKE) gui-build
-	go vet ./...
-	go test ./...
-	go build ./backend/kernel/cmd/clawrium-server
-	CGO_ENABLED=0 go build ./backend/client/cmd/clawctl
-	./scripts/test-docker-context.sh
-	./scripts/test-verify-gui-integration.sh
-	./scripts/test-verify-release-artifacts.sh
-	./scripts/test-release-workflow.sh
-	./scripts/test-verify-https-ownership.sh
-	./scripts/test-https-entrypoint.sh
-	./scripts/verify-https.sh
-	run_id=full-$$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n'); CLAWRIUM_VERIFY_RUN_ID=$$run_id CLAWRIUM_VERIFY_PORT=18097 ./scripts/verify-compose.sh
-	run_id=full-$$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n'); CLAWRIUM_GUI_VERIFY_RUN_ID=$$run_id CLAWRIUM_GUI_VERIFY_PORT=18096 CLAWRIUM_GUI_VERIFY_SSH_PORT=18226 CLAWRIUM_GUI_VERIFY_LOG=$${TMPDIR:-/tmp}/clawrium-$$run_id.log CLAWRIUM_GUI_VERIFY_EXIT=$${TMPDIR:-/tmp}/clawrium-$$run_id.exit ./scripts/verify-gui-integration.sh
+# These targets are intentionally disjoint. Each one is independently runnable
+# on a checkout; full-test remains the complete local and release gate.
+test-unit:
+	# Kernel GUI embed contracts require the generated production export.
+	./scripts/run-test-tier.sh unit $(MAKE) gui-build
+	./scripts/run-test-tier.sh unit go vet ./backend/kernel/...
+	./scripts/run-test-tier.sh unit go test ./backend/kernel/...
+
+test-api:
+	./scripts/run-test-tier.sh api ./scripts/test-verify-https-ownership.sh
+	./scripts/run-test-tier.sh api ./scripts/test-https-entrypoint.sh
+	./scripts/run-test-tier.sh api ./scripts/verify-https.sh
+
+test-cli:
+	./scripts/run-test-tier.sh cli go vet ./backend/client/...
+	./scripts/run-test-tier.sh cli go test ./backend/client/...
+	./scripts/run-test-tier.sh cli go build ./backend/kernel/cmd/clawrium-server
+	./scripts/run-test-tier.sh cli env CGO_ENABLED=0 go build ./backend/client/cmd/clawctl
+	./scripts/run-test-tier.sh cli ./scripts/verify-compose.sh
+
+test-ui:
+	./scripts/run-test-tier.sh ui $(NPM_CI)
+	./scripts/run-test-tier.sh ui npm run lint
+	./scripts/run-test-tier.sh ui npm run test
+	./scripts/run-test-tier.sh ui npm run build
+	./scripts/run-test-tier.sh ui ./scripts/test-docker-context.sh
+	./scripts/run-test-tier.sh ui ./scripts/test-verify-gui-integration.sh
+	./scripts/run-test-tier.sh ui ./scripts/test-browser-export.sh
+
+# Checks that protect tag publication but are not a pull-request product tier.
+test-release:
+	./scripts/run-test-tier.sh release ./scripts/test-verify-release-artifacts.sh
+	./scripts/run-test-tier.sh release ./scripts/test-release-workflow.sh
+	./scripts/run-test-tier.sh release env CLAWRIUM_GUI_VERIFY_RUN_ID=release-$$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n') CLAWRIUM_GUI_VERIFY_PORT=18096 CLAWRIUM_GUI_VERIFY_SSH_PORT=18226 CLAWRIUM_GUI_VERIFY_LOG=$${TMPDIR:-/tmp}/clawrium-release-$$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n').log CLAWRIUM_GUI_VERIFY_EXIT=$${TMPDIR:-/tmp}/clawrium-release-$$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n').exit ./scripts/verify-gui-integration.sh
+
+full-test: test-unit test-api test-cli test-ui test-release
 
 release-artifacts:
 	./scripts/verify-release-artifacts.sh

@@ -30,9 +30,13 @@ jobs:
         run: |
           git fetch origin main
           ./scripts/release-gate-guard.sh
+      - name: Install Chromium for the complete browser gate
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
       - name: Run complete release gate
         run: |
-          make full-test
+          make NPM_CI=: full-test
           run_id="release-gate-$(od -An -N8 -tx1 /dev/urandom | tr -d ' ')"
           CLAWRIUM_RELEASE_VERIFY_RUN_ID="$run_id" CLAWRIUM_RELEASE_VERIFY_PORT=18099 ./scripts/verify-release-artifacts.sh
 

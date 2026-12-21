@@ -7,12 +7,15 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
-  full-suite:
-    name: full-suite
+  test:
+    name: test-${{ matrix.tier }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    env:
+      NPM_CI: ${{ matrix.tier == 'ui' && ':' || 'npm ci' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -23,5 +26,39 @@ jobs:
         with:
           go-version: '1.26.0'
           check-latest: true
-      - name: Run the release gate
-        run: make full-test
+      - name: Install UI dependencies and Chromium for the browser tier
+        if: matrix.tier == 'ui'
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+      - name: Run ${{ matrix.tier }} tier (180 second budget per step)
+        run: make test-${{ matrix.tier }}
+    strategy:
+      fail-fast: false
+      matrix:
+        tier: [unit, api, cli, ui]
+
+  suite-budget:
+    name: suite-budget
+    needs: test
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Report and enforce total PR wall clock budget
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUDGET_SECONDS: '180'
+        run: |
+          set -euo pipefail
+          jobs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs" --paginate)
+          selected=$(jq '[.jobs[] | select(.name | startswith("test-")) | {name, started_at, completed_at, conclusion}]' <<<"$jobs")
+          test "$(jq length <<<"$selected")" -eq 4
+          earliest=$(jq -r '[.[].started_at | fromdateiso8601] | min' <<<"$selected")
+          latest=$(jq -r '[.[].completed_at | fromdateiso8601] | max' <<<"$selected")
+          elapsed=$((latest - earliest))
+          printf 'SUITE_WALL_SECONDS=%s budget=%s\n' "$elapsed" "$BUDGET_SECONDS"
+          jq -r '.[] | "SUITE_TIER name=\(.name) started=\(.started_at) completed=\(.completed_at) conclusion=\(.conclusion)"' <<<"$selected"
+          if (( elapsed > BUDGET_SECONDS )); then
+            printf 'SUITE_BUDGET_EXCEEDED seconds=%s budget=%s\n' "$elapsed" "$BUDGET_SECONDS" >&2
+            exit 1
+          fi
