@@ -4,7 +4,9 @@
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 id="ops1120-$(od -An -N6 -tx1 /dev/urandom | tr -d ' ')"
-tmp=$(mktemp -d); project="clawrium-${id}"; port=18121; ssh_port=18221
+tmp=$(mktemp -d); project="clawrium-${id}"
+free_port() { local port; while :; do port=$(shuf -i 20000-50000 -n 1); ss -ltn "sport = :$port" | grep -q LISTEN || { printf '%s\n' "$port"; return; }; done; }
+port=$(free_port); ssh_port=$(free_port)
 cleanup(){ test "${CLAWRIUM_KEEP_HOSTOPS:-0}" = 1 || docker compose -p "$project" -f "$root/build/docker-compose.yml" -f "$root/build/docker-compose.test.yml" --env-file /dev/null down -v --remove-orphans >/dev/null 2>&1 || true; test "${CLAWRIUM_KEEP_HOSTOPS:-0}" = 1 || rm -rf "$tmp"; }; trap cleanup EXIT
 ssh-keygen -q -t ed25519 -N '' -f "$tmp/id_ed25519"
 export CLAWRIUM_TEST_SSH_AUTHORIZED_KEY CLAWRIUM_TEST_SSH_KEY_PATH CLAWRIUM_TEST_SSH_KNOWN_HOSTS
