@@ -3,8 +3,18 @@
 # idempotent and has no operator-provided command or arguments.
 - name: initialize enrolled Ubuntu x86_64 host
   hosts: all
-  gather_facts: false
+  gather_facts: true
   tasks:
-    - name: record initialized state
+    - name: verify the enrolled Ubuntu x86_64 platform remotely
+      ansible.builtin.assert:
+        that:
+          - ansible_distribution == 'Ubuntu'
+          - ansible_architecture == 'x86_64'
+        fail_msg: "enrolled host is not Ubuntu x86_64"
+    - name: observe remote kernel identity
+      ansible.builtin.command: uname -sr
+      changed_when: false
+      register: clawrium_remote_observation
+    - name: publish remote observation
       ansible.builtin.debug:
-        msg: "Clawrium host initialized"
+        msg: "clawrium_observed={{ clawrium_remote_observation.stdout }}"

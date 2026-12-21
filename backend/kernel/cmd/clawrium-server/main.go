@@ -273,15 +273,24 @@ func main() {
 	mux := http.NewServeMux()
 	// Host work remains in the kernel boundary.  The authenticated client and
 	// browser only request the fixed workflow; neither receives a shell.
-	hostOperations := operations.New(2)
+	var hostOperations *operations.Service
 	if accessService != nil {
-		if persisted, persistErr := operations.NewPersistent(2, operations.PlaybookRunner{}, accessService.DB); persistErr != nil {
+		persisted, persistErr := operations.NewPersistent(2, operations.PlaybookRunner{}, accessService.DB)
+		if persistErr != nil {
 			log.Printf("operations persistence unavailable: %v", persistErr)
 		} else {
 			hostOperations = persisted
 		}
 	}
-	mux.HandleFunc("/api/hosts/", hostOperations.Handler)
+	mux.HandleFunc("/api/hosts/", func(w http.ResponseWriter, r *http.Request) {
+		if hostOperations == nil {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"error":"operations temporarily unavailable"}`))
+			return
+		}
+		hostOperations.Handler(w, r)
+	})
 	mux.Handle("/", gui.Handler())
 	mux.Handle("/healthz", health.Handler(func() health.Snapshot {
 		k.mu.RLock()

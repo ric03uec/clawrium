@@ -3,10 +3,14 @@
 package operations
 
 import (
+	"bufio"
 	"context"
+	"crypto/rand"
 	_ "embed"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"os/exec"
@@ -72,16 +76,42 @@ func (r PlaybookRunner) Run(ctx context.Context, host Host, output func(string))
 	// The inventory argument is data, never a shell fragment. The caller cannot
 	// select a command, playbook, extra vars, or Ansible option.
 	cmd := exec.CommandContext(ctx, binary, "-i", host.ID+",", playbook)
-	out, err := cmd.CombinedOutput()
-	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-		if line != "" {
-			output(redact(line))
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
+	stderr, err := cmd.StderrPipe()
+	if err != nil {
+		return nil, err
+	}
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	var wg sync.WaitGroup
+	var emitted int
+	var eventMu sync.Mutex
+	pump := func(r io.Reader) {
+		defer wg.Done()
+		scanner := bufio.NewScanner(r)
+		scanner.Buffer(make([]byte, 1024), 8192)
+		for scanner.Scan() {
+			eventMu.Lock()
+			if emitted < 256 {
+				output(redact(scanner.Text()))
+				emitted++
+			}
+			eventMu.Unlock()
 		}
 	}
+	wg.Add(2)
+	go pump(stdout)
+	go pump(stderr)
+	err = cmd.Wait()
+	wg.Wait()
 	if err != nil {
 		return nil, fmt.Errorf("initialize playbook: %w", err)
 	}
-	return map[string]string{"initialized": "true"}, nil
+	return map[string]string{"initialized": "true", "platform": host.Platform}, nil
 }
 func redact(line string) string {
 	if strings.Contains(strings.ToLower(line), "password") || strings.Contains(strings.ToLower(line), "private key") {
@@ -165,12 +195,13 @@ func NewPersistent(limit int, runner Runner, db *pgxpool.Pool) (*Service, error)
 	}
 	return s, nil
 }
-func (s *Service) persist(sql string, args ...any) {
+func (s *Service) persist(sql string, args ...any) error {
 	if s.db != nil {
 		if _, err := s.db.Exec(context.Background(), sql, args...); err != nil {
-			fmt.Printf("operation persistence failed: %v\n", err)
+			return err
 		}
 	}
+	return nil
 }
 func (s *Service) signal() {
 	select {
@@ -190,8 +221,10 @@ func (s *Service) Enroll(id, platform string) error {
 	if _, ok := s.hosts[id]; ok {
 		return fmt.Errorf("host already enrolled")
 	}
+	if err := s.persist(`INSERT INTO hosts(id,platform) VALUES($1,$2)`, id, platform); err != nil {
+		return fmt.Errorf("persist host: %w", err)
+	}
 	s.hosts[id] = &Host{ID: id, Platform: platform}
-	s.persist(`INSERT INTO hosts(id,platform) VALUES($1,$2)`, id, platform)
 	return nil
 }
 func (s *Service) Start(host string) (*Operation, error) {
@@ -202,9 +235,18 @@ func (s *Service) Start(host string) (*Operation, error) {
 		return nil, fmt.Errorf("host not enrolled")
 	}
 	s.next++
-	o := &Operation{ID: fmt.Sprintf("%s-%d", host, s.next), Type: Initialize, Status: "waiting"}
+	b := make([]byte, 12)
+	if _, err := rand.Read(b); err != nil {
+		s.mu.Unlock()
+		return nil, err
+	}
+	o := &Operation{ID: fmt.Sprintf("op-%s", hex.EncodeToString(b)), Type: Initialize, Status: "waiting"}
 	h.Operations = append(h.Operations, o)
-	s.persist(`INSERT INTO host_operations(id,host_id,operation_type,status) VALUES($1,$2,$3,$4)`, o.ID, host, o.Type, o.Status)
+	if err := s.persist(`INSERT INTO host_operations(id,host_id,operation_type,status) VALUES($1,$2,$3,$4)`, o.ID, host, o.Type, o.Status); err != nil {
+		h.Operations = h.Operations[:len(h.Operations)-1]
+		s.mu.Unlock()
+		return nil, fmt.Errorf("persist operation: %w", err)
+	}
 	response := clone(o)
 	s.mu.Unlock()
 	s.signal()
