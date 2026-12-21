@@ -27,6 +27,10 @@ failure_address=${CLAWRIUM_1121_FAILURE_ADDRESS:-"$CLAWRIUM_1121_FAILURE_TARGET:
 identity_address=${CLAWRIUM_1121_IDENTITY_ADDRESS:-"$CLAWRIUM_1121_IDENTITY_TARGET:2222"}
 
 compose=(docker compose -p "$CLAWRIUM_HOSTOPS_PROJECT" -f "$root/build/docker-compose.yml" -f "$root/build/docker-compose.test.yml" -f "$root/build/docker-compose.host-operations.yml" --env-file /dev/null)
+if test -n "${CLAWRIUM_HOSTOPS_COMPOSE_OVERRIDE:-}"; then
+  test -f "$CLAWRIUM_HOSTOPS_COMPOSE_OVERRIDE"
+  compose=(docker compose -p "$CLAWRIUM_HOSTOPS_PROJECT" -f "$root/build/docker-compose.yml" -f "$root/build/docker-compose.test.yml" -f "$root/build/docker-compose.host-operations.yml" -f "$CLAWRIUM_HOSTOPS_COMPOSE_OVERRIDE" --env-file /dev/null)
+fi
 bin="$tmp/clawctl"
 config="$tmp/config"
 go build -o "$bin" ./backend/client/cmd/clawctl

@@ -55,6 +55,10 @@ test "$(jq -r '.hosts[] | select(.name == "ssh-target") | .last_observed_at' "$t
 test "$(jq -r '.host.last_observed_at' "$tmp/status-read-again.json")" = "$observed"
 test -n "${CLAWRIUM_HOSTOPS_PROJECT:-}" || { echo 'CLAWRIUM_HOSTOPS_PROJECT required' >&2; exit 2; }
 compose=(docker compose -p "$CLAWRIUM_HOSTOPS_PROJECT" -f "$root/build/docker-compose.yml" -f "$root/build/docker-compose.test.yml" -f "$root/build/docker-compose.host-operations.yml" --env-file /dev/null)
+if test -n "${CLAWRIUM_HOSTOPS_COMPOSE_OVERRIDE:-}"; then
+  test -f "$CLAWRIUM_HOSTOPS_COMPOSE_OVERRIDE"
+  compose=(docker compose -p "$CLAWRIUM_HOSTOPS_PROJECT" -f "$root/build/docker-compose.yml" -f "$root/build/docker-compose.test.yml" -f "$root/build/docker-compose.host-operations.yml" -f "$CLAWRIUM_HOSTOPS_COMPOSE_OVERRIDE" --env-file /dev/null)
+fi
 # The literal client starts two independent hosts and a same-host successor.
 # The fixture-only remote observation delay keeps this state inspectable.
 "$tmp/clawctl" host initialize ssh-target >"$tmp/overlap-a.out" 2>"$tmp/overlap-a.err" & overlap_a=$!

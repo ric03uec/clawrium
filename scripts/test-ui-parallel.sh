@@ -11,6 +11,8 @@ ssh_image_file="$tmp/ssh-fixture-image"
 ssh_compose_override="$tmp/ssh-fixture-image.yml"
 runtime_image="clawrium-ui-runtime-dependencies-$(od -An -N6 -tx1 /dev/urandom | tr -d ' ')"
 runtime_context="$tmp/runtime"
+postgres_pull=
+ssh_fixture_build=
 cleanup() {
   local image ssh_image
   if test -f "$verifier_image_file"; then
@@ -73,8 +75,10 @@ build_verifier_image() {
   printf '%s\n' "$image"
 }
 build_ssh_fixture_image() {
-  local image="clawrium-ui-ssh-fixture-$(od -An -N6 -tx1 /dev/urandom | tr -d ' ')"
-  docker build -q --label com.clawrium.owner=ui-verifier -t "$image" "$root/tests/ssh-target" >/dev/null
+  local image="clawrium-ui-ssh-fixture-$(od -An -N6 -tx1 /dev/urandom | tr -d ' ')" context=${CLAWRIUM_TEST_SSH_FIXTURE_CONTEXT:-"$root/tests/ssh-target"}
+  if docker build -q --label com.clawrium.owner=ui-verifier -t "$image" "$context" >/dev/null; then :; else
+    return $?
+  fi
   printf '%s\n' "$image" >"$ssh_image_file"
 }
 write_ssh_compose_override() {
@@ -114,8 +118,14 @@ wait_runtime_dependencies() {
   test "$status" -eq 0
 }
 wait_background_status() {
-  local stage=$1 file=$2 status
-  until test -f "$file"; do sleep 0.1; done
+  local stage=$1 file=$2 pid=$3 status
+  until test -f "$file"; do
+    if ! kill -0 "$pid" 2>/dev/null; then
+      record_failure "$stage" 'missing status from exited child'
+      return 1
+    fi
+    sleep 0.1
+  done
   status=$(<"$file")
   if test "$status" -eq 0; then
     printf 'PASS: %s\n' "$stage"
@@ -175,7 +185,7 @@ prepare_frontend() {
     publish_background_status "$postgres_status" "$pull_failure"
     exit "$pull_failure"
   fi
-) &
+) & postgres_pull=$!
 (
   if build_ssh_fixture_image; then
     publish_background_status "$ssh_fixture_status" 0
@@ -184,7 +194,7 @@ prepare_frontend() {
     publish_background_status "$ssh_fixture_status" "$image_failure"
     exit "$image_failure"
   fi
-) &
+) & ssh_fixture_build=$!
 
 # The apt layer is independent of Node work and is intentionally started before
 # npm ci. Its named stage lets the final verifier build reuse the exact layer.
@@ -199,6 +209,13 @@ prepare_frontend() {
 ) & runtime_dependencies=$!
 (
   status=0
+  frontend_checks=
+  reap_frontend_checks() {
+    if test -n "$frontend_checks"; then
+      if ! wait_stage 'frontend checks' "$frontend_checks"; then status=1; fi
+      frontend_checks=
+    fi
+  }
   if prepare_frontend; then
     publish_deps_status ready
   else
@@ -239,18 +256,26 @@ prepare_frontend() {
     printf 'SKIP: native verifier builds (frontend export unavailable)\n' >&2
     status=1
   fi
-  if ! wait_background_status 'shared SSH fixture image build' "$ssh_fixture_status"; then status=1; fi
-  if ! wait_background_status 'Postgres image pull' "$postgres_status"; then status=1; fi
+  if ! wait_background_status 'shared SSH fixture image build' "$ssh_fixture_status" "$ssh_fixture_build"; then status=1; fi
+  if ! wait_background_status 'Postgres image pull' "$postgres_status" "$postgres_pull"; then status=1; fi
   if test -f "$ssh_image_file"; then
-    write_ssh_compose_override "$(<"$ssh_image_file")"
+    if write_ssh_compose_override "$(<"$ssh_image_file")"; then :; else
+      override_failure=$?
+      record_failure 'SSH fixture override' "$override_failure"
+      status=1
+    fi
   else
     printf 'SKIP: SSH fixture override (fixture image unavailable)\n' >&2
     status=1
   fi
-  if test "$status" -ne 0; then exit "$status"; fi
+  if test "$status" -ne 0; then
+    reap_frontend_checks
+    exit "$status"
+  fi
   if image=$(build_verifier_image); then :; else
     image_failure=$?
     record_failure 'verifier image build' "$image_failure"
+    reap_frontend_checks
     exit "$image_failure"
   fi
 
@@ -259,7 +284,7 @@ prepare_frontend() {
   # These checks have no dependency on a running host fixture.  Deliberately
   # wait only after the fixture has begun so a lint or DOM tail cannot delay
   # the real browser surface.
-  if ! wait_stage 'frontend checks' "$frontend_checks"; then status=1; fi
+  reap_frontend_checks
   if ! wait_stage 'host operations fixture' "$fixture"; then status=1; fi
   if ! wait_stage 'export assertions' "$export_assertions"; then status=1; fi
   exit "$status"
@@ -270,6 +295,6 @@ if ! wait_stage 'UI pipeline' "$pipeline"; then status=1; fi
 # A dependency failure before the frontend reaches its wait point must still be
 # reported after every independent branch has finished.
 if ! wait_stage 'verifier runtime dependency branch' "$runtime_dependencies"; then status=1; fi
-if ! wait_background_status 'shared SSH fixture image build' "$ssh_fixture_status"; then status=1; fi
-if ! wait_background_status 'Postgres image pull' "$postgres_status"; then status=1; fi
+if ! wait_stage 'shared SSH fixture image build' "$ssh_fixture_build"; then status=1; fi
+if ! wait_stage 'Postgres image pull' "$postgres_pull"; then status=1; fi
 exit "$status"
