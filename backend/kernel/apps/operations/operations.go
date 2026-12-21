@@ -404,8 +404,12 @@ type purgeCommittedError struct{ err error }
 func (e *purgeCommittedError) Error() string { return e.err.Error() }
 
 type stagedArtifact struct{ original, retired string }
+type retiredManifest struct {
+	HostID, OperationID string
+	Artifacts           []stagedArtifact
+}
 
-func cleanupRetiredArtifacts(root string) error {
+func cleanupRetiredArtifacts(root string, db *pgxpool.Pool) error {
 	entries, err := os.ReadDir(root)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -414,10 +418,34 @@ func cleanupRetiredArtifacts(root string) error {
 		return err
 	}
 	for _, entry := range entries {
-		if strings.HasPrefix(entry.Name(), ".clawrium-delete-") {
-			if err := os.RemoveAll(filepath.Join(root, entry.Name())); err != nil {
+		if !strings.HasPrefix(entry.Name(), ".clawrium-delete-") || !strings.HasSuffix(entry.Name(), ".json") {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(root, entry.Name()))
+		if err != nil {
+			return err
+		}
+		var m retiredManifest
+		if json.Unmarshal(raw, &m) != nil || m.HostID == "" || m.OperationID == "" {
+			return fmt.Errorf("invalid retired artifact manifest")
+		}
+		var pending bool
+		if err := db.QueryRow(context.Background(), `SELECT EXISTS(SELECT 1 FROM host_operations WHERE id=$1 AND host_id=$2)`, m.OperationID, m.HostID).Scan(&pending); err != nil {
+			return err
+		}
+		for i := len(m.Artifacts) - 1; i >= 0; i-- {
+			a := m.Artifacts[i]
+			if pending {
+				err = os.Rename(a.retired, a.original)
+			} else {
+				err = os.RemoveAll(a.retired)
+			}
+			if err != nil && !errors.Is(err, os.ErrNotExist) {
 				return err
 			}
+		}
+		if err := os.Remove(filepath.Join(root, entry.Name())); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
 		}
 	}
 	return nil
@@ -461,7 +489,7 @@ func NewPersistent(limit int, runner Runner, db *pgxpool.Pool) (*Service, error)
 	if s.keyDir == "" {
 		s.keyDir = "/var/lib/clawrium/hosts"
 	}
-	if err := cleanupRetiredArtifacts(s.keyDir); err != nil {
+	if err := cleanupRetiredArtifacts(s.keyDir, db); err != nil {
 		return nil, fmt.Errorf("cleanup retired host artifacts: %w", err)
 	}
 	// Recovery may schedule durable waiting work below, so production rotation
@@ -1283,7 +1311,7 @@ func (s *Service) run(host Host, o *Operation) {
 		terminal = []string{"host " + o.Type + " succeeded", "workflow " + o.Type + " succeeded"}
 	}
 	if o.Type == Delete && o.Status == "succeeded" {
-		if e := s.purgeHostLocked(owner); e != nil {
+		if e := s.purgeHostLocked(owner, o.ID); e != nil {
 			var committed *purgeCommittedError
 			if errors.As(e, &committed) {
 				// The SQL cascade has committed; never keep a stale live host.
@@ -1314,7 +1342,7 @@ func (s *Service) run(host Host, o *Operation) {
 // purgeHostLocked clears only controller-owned local artifacts and then
 // deletes the durable host row in one transaction. Foreign connection files
 // are deliberately outside keyDir and are never touched.
-func (s *Service) purgeHostLocked(h *Host) error {
+func (s *Service) purgeHostLocked(h *Host, operationID string) error {
 	root := s.keyDir
 	if root == "" {
 		root = "/var/lib/clawrium/hosts"
@@ -1357,7 +1385,10 @@ func (s *Service) purgeHostLocked(h *Host) error {
 		add(h.KnownHostsPath)
 	}
 	if h.ID != "." && h.ID != ".." && safeTarget.MatchString(h.ID) {
-		add(filepath.Join(root, h.ID))
+		rotation := filepath.Join(root, h.ID)
+		if info, err := os.Lstat(rotation); err == nil && info.IsDir() && info.Mode()&os.ModeSymlink == 0 {
+			add(rotation)
+		}
 	}
 	// Setup credentials predate the durable host row.  They may still exist
 	// after a rotation or address move, so use their generated public-key
@@ -1395,6 +1426,28 @@ func (s *Service) purgeHostLocked(h *Host) error {
 		return err
 	}
 	staged := make([]stagedArtifact, 0, len(paths))
+	for i, path := range paths {
+		nested := false
+		for _, prior := range staged {
+			if strings.HasPrefix(path, prior.original+string(os.PathSeparator)) {
+				nested = true
+				break
+			}
+		}
+		if !nested {
+			staged = append(staged, stagedArtifact{path, filepath.Join(root, fmt.Sprintf(".clawrium-delete-%x-%d", nonce, i))})
+		}
+	}
+	manifestPath := filepath.Join(root, fmt.Sprintf(".clawrium-delete-%x.json", nonce))
+	if len(staged) > 0 {
+		raw, err := json.Marshal(retiredManifest{HostID: h.ID, OperationID: operationID, Artifacts: staged})
+		if err != nil {
+			return err
+		}
+		if err = os.WriteFile(manifestPath, raw, 0600); err != nil {
+			return err
+		}
+	}
 	restore := func() {
 		for i := len(staged) - 1; i >= 0; i-- {
 			_ = os.Rename(staged[i].retired, staged[i].original)
@@ -1420,7 +1473,7 @@ func (s *Service) purgeHostLocked(h *Host) error {
 			restore()
 			return fmt.Errorf("stage controller artifact: %w", err)
 		}
-		staged = append(staged, stagedArtifact{original: path, retired: retired})
+		_ = retired
 	}
 	if s.db != nil {
 		tx, err := s.db.Begin(context.Background())
@@ -1447,6 +1500,7 @@ func (s *Service) purgeHostLocked(h *Host) error {
 			return &purgeCommittedError{err: fmt.Errorf("remove controller artifact: %w", err)}
 		}
 	}
+	_ = os.Remove(manifestPath)
 	delete(s.pendingMoves, h.ID)
 	return nil
 }
