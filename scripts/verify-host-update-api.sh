@@ -15,9 +15,12 @@ alias_code=$(curl -sS "${auth[@]}" -X PATCH -d '{"address":"ssh-target-alias:222
 test "$alias_code" = 200 || { jq . "$tmp/alias.json" >&2; exit 1; }
 jq -e '.host.address=="ssh-target-alias:2222"' "$tmp/alias.json" >/dev/null
 echo 'SCENARIO=foreign-identity-rejected-confirmed'
-curl -sS "${auth[@]}" -X PATCH -d '{"address":"ssh-target-2:2222"}' "$base/api/hosts/updated-target" >"$tmp/rejected.json" -w '%{http_code}' >"$tmp/rejected-code"
+curl -sS "${auth[@]}" -X PATCH -d '{"address":"ssh-target-2:2222"}' "$base/api/hosts/updated-target" -o "$tmp/rejected.json" -w '%{http_code}' >"$tmp/rejected-code"
 test "$(cat "$tmp/rejected-code")" = 409
 token=$(jq -r .confirmationToken "$tmp/rejected.json"); test -n "$token" -a "$token" != null
+curl -fsS -b "$cookie" "$base/api/hosts/updated-target" | jq -e '.host.address=="ssh-target-alias:2222"' >/dev/null
+test "$(curl -sS "${auth[@]}" -X PATCH -d "{\"address\":\"ssh-target-2:2222\",\"confirmIdentity\":\"wrong\",\"confirmationToken\":\"$token\"}" -o "$tmp/wrong-name.json" -w '%{http_code}' "$base/api/hosts/updated-target")" = 409
+test "$(curl -sS "${auth[@]}" -X PATCH -d '{"address":"ssh-target-2:2222","confirmIdentity":"updated-target","confirmationToken":"wrong"}' -o "$tmp/wrong-token.json" -w '%{http_code}' "$base/api/hosts/updated-target")" = 409
 curl -fsS -b "$cookie" "$base/api/hosts/updated-target" | jq -e '.host.address=="ssh-target-alias:2222"' >/dev/null
 curl -fsS "${auth[@]}" -X PATCH -d "{\"address\":\"ssh-target-2:2222\",\"confirmIdentity\":\"updated-target\",\"confirmationToken\":\"$token\"}" "$base/api/hosts/updated-target" | jq -e '.host.address=="ssh-target-2:2222"' >/dev/null
 echo 'SCENARIO=reinitialize-history'
@@ -26,11 +29,13 @@ for _ in $(seq 1 30); do s=$(curl -fsS -b "$cookie" "$base/api/hosts/updated-tar
 test "$s" = succeeded
 curl -fsS -b "$cookie" "$base/api/hosts/updated-target/logs" | jq -e ".operations[]|select(.id==\"$op\" and .type==\"reinitialize\" and .status==\"succeeded\")" >/dev/null
 echo 'SCENARIO=reinitialize-repairs-managed-file'
-docker compose -p "$project" -f "$root/build/docker-compose.yml" -f "$root/build/docker-compose.test.yml" -f "$root/build/docker-compose.host-operations.yml" --env-file /dev/null exec -T ssh-target-2 sh -ceu 'rm -f /home/clawrium/.config/clawrium/host-state.json; chmod 777 /home/clawrium/.config/clawrium'
+docker compose -p "$project" -f "$root/build/docker-compose.yml" -f "$root/build/docker-compose.test.yml" -f "$root/build/docker-compose.host-operations.yml" --env-file /dev/null exec -T ssh-target-2 sh -ceu 'printf "{}\n" >/home/clawrium/.config/clawrium/host-state.json; chmod 777 /home/clawrium/.config/clawrium /home/clawrium/.config/clawrium/host-state.json'
 repair=$(curl -fsS "${auth[@]}" -X POST -d '{}' "$base/api/hosts/updated-target/reinitialize" | jq -r .id)
 for _ in $(seq 1 30); do s=$(curl -fsS -b "$cookie" "$base/api/hosts/updated-target/logs" | jq -r ".operations[]|select(.id==\"$repair\").status"); test "$s" = succeeded && break; sleep 1; done; test "$s" = succeeded
-docker compose -p "$project" -f "$root/build/docker-compose.yml" -f "$root/build/docker-compose.test.yml" -f "$root/build/docker-compose.host-operations.yml" --env-file /dev/null exec -T ssh-target-2 sh -ceu 'test "$(stat -c %a /home/clawrium/.config/clawrium)" = 700; test "$(stat -c %a /home/clawrium/.config/clawrium/host-state.json)" = 600; python3 -m json.tool /home/clawrium/.config/clawrium/host-state.json >/dev/null'
-curl -sS "${auth[@]}" -X PATCH -d '{"address":"ssh-target:2222"}' "$base/api/hosts/updated-target" >"$tmp/restore.json" -w '%{http_code}' >"$tmp/restore-code"
+docker compose -p "$project" -f "$root/build/docker-compose.yml" -f "$root/build/docker-compose.test.yml" -f "$root/build/docker-compose.host-operations.yml" --env-file /dev/null exec -T ssh-target-2 sh -ceu 'test "$(stat -c %a /home/clawrium/.config/clawrium)" = 700; test "$(stat -c %a /home/clawrium/.config/clawrium/host-state.json)" = 600; test "$(cat /home/clawrium/.config/clawrium/host-state.json)" = "{\"managed_by\":\"clawrium\",\"state\":\"initialized\"}"; rm -f /home/clawrium/.config/clawrium/host-state.json'
+deleted=$(curl -fsS "${auth[@]}" -X POST -d '{}' "$base/api/hosts/updated-target/reinitialize" | jq -r .id); for _ in $(seq 1 30); do s=$(curl -fsS -b "$cookie" "$base/api/hosts/updated-target/logs" | jq -r ".operations[]|select(.id==\"$deleted\").status"); test "$s" = succeeded && break; sleep 1; done; test "$s" = succeeded
+docker compose -p "$project" -f "$root/build/docker-compose.yml" -f "$root/build/docker-compose.test.yml" -f "$root/build/docker-compose.host-operations.yml" --env-file /dev/null exec -T ssh-target-2 sh -ceu 'test "$(stat -c %a /home/clawrium/.config/clawrium)" = 700; test "$(stat -c %a /home/clawrium/.config/clawrium/host-state.json)" = 600; test "$(cat /home/clawrium/.config/clawrium/host-state.json)" = "{\"managed_by\":\"clawrium\",\"state\":\"initialized\"}"'
+curl -sS "${auth[@]}" -X PATCH -d '{"address":"ssh-target:2222"}' "$base/api/hosts/updated-target" -o "$tmp/restore.json" -w '%{http_code}' >"$tmp/restore-code"
 test "$(cat "$tmp/restore-code")" = 409
 restore_token=$(jq -r .confirmationToken "$tmp/restore.json")
 curl -fsS "${auth[@]}" -X PATCH -d "{\"address\":\"ssh-target:2222\",\"confirmIdentity\":\"updated-target\",\"confirmationToken\":\"$restore_token\"}" "$base/api/hosts/updated-target" >/dev/null
