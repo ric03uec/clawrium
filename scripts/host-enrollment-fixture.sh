@@ -99,7 +99,10 @@ case "${1:-}" in
     "${compose[@]}" exec -T server sh -c ': > /tmp/clawrium-retire-release'
     ;;
   remove-retire-barrier)
-    "${compose[@]}" exec -T server sh -ceu 'rm -f /tmp/clawrium-retire-armed /tmp/clawrium-retire-ready /tmp/clawrium-retire-release /usr/bin/ansible-playbook; mv /usr/bin/ansible-playbook.real /usr/bin/ansible-playbook'
+    # Do not remove the live binary unless this verifier installed its owned
+    # wrapper first. The assertion must run before any destructive cleanup so
+    # a missing barrier reports its original failure and leaves Ansible intact.
+    "${compose[@]}" exec -T server sh -ceu 'test -e /usr/bin/ansible-playbook.real; rm -f /tmp/clawrium-retire-armed /tmp/clawrium-retire-ready /tmp/clawrium-retire-release /usr/bin/ansible-playbook; mv /usr/bin/ansible-playbook.real /usr/bin/ansible-playbook'
     ;;
   block-authorized-key-writes)
     : "${2:?service is required}"; : "${3:?user is required}"

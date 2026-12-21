@@ -41,6 +41,13 @@ safe_log() {
     fail "$stage" 'unsafe credential or controller path reached the operator log'
   fi
 }
+retire_barrier_installed=0
+remove_retire_barrier() {
+  if (( retire_barrier_installed )); then
+    "$root/scripts/host-enrollment-fixture.sh" remove-retire-barrier
+    retire_barrier_installed=0
+  fi
+}
 
 # Keep the one-time enrollment capability in process memory, not an artifact.
 setup_block=""
@@ -168,14 +175,23 @@ require_text rotation-log 'new managed key works; prior managed key retired' "$(
 # The shared barrier stops precisely before retirement.  While the compiled
 # client follows the real operation, deny the remote write and then release it.
 "$root/scripts/host-enrollment-fixture.sh" install-retire-barrier
+retire_barrier_installed=1
 partial_out="$tmp/partial-rotation.out"
 ( set +e; cli host rotate-key repair-host >"$partial_out" 2>&1; echo $? >"$tmp/partial-rotation.status" ) & partial_pid=$!
-"$root/scripts/host-enrollment-fixture.sh" wait-retire-barrier
+if "$root/scripts/host-enrollment-fixture.sh" wait-retire-barrier; then :; else
+  barrier_status=$?
+  # Preserve the failed barrier assertion as the verifier result. Cleanup is
+  # best effort here and can run only after this invocation installed it.
+  if ! remove_retire_barrier; then
+    echo 'STAGE=retire-barrier-cleanup owned barrier cleanup failed' >&2
+  fi
+  exit "$barrier_status"
+fi
 "$root/scripts/host-enrollment-fixture.sh" block-authorized-key-writes ssh-target-2 clawrium
 "$root/scripts/host-enrollment-fixture.sh" release-retire-barrier
 wait "$partial_pid"
 "$root/scripts/host-enrollment-fixture.sh" allow-authorized-key-writes ssh-target-2 clawrium
-"$root/scripts/host-enrollment-fixture.sh" remove-retire-barrier
+remove_retire_barrier
 test "$(<"$tmp/partial-rotation.status")" -ne 0 || fail rotation-partial 'command unexpectedly succeeded'
 require_text rotation-partial 'operation did not succeed' "$(<"$partial_out")"
 key_works 'managed-*' ssh-target-2 last

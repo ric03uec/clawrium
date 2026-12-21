@@ -24,7 +24,28 @@ jobs:
         with:
           go-version: '1.26.0'
           check-latest: true
+      - name: Identify UI dependency runtime
+        if: matrix.tier == 'ui'
+        id: ui-runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          : "${ImageOS:?GitHub runner image OS is required}" "${ImageVersion:?GitHub runner image version is required}"
+          identity=$(printf '%s\0' "$ImageOS" "$ImageVersion" "$RUNNER_OS" "$(uname -m)" "$(node --version)" "$(node -p 'process.arch')" | sha256sum | cut -d' ' -f1)
+          printf 'identity=%s\n' "$identity" >> "$GITHUB_OUTPUT"
+      - name: Restore exact UI dependencies
+        if: matrix.tier == 'ui'
+        id: ui-dependencies
+        uses: actions/cache@v4
+        with:
+          path: node_modules
+          key: ui-dependencies-${{ steps.ui-runtime.outputs.identity }}-${{ hashFiles('package.json', 'package-lock.json') }}
+      - name: Verify restored UI dependencies
+        if: matrix.tier == 'ui' && steps.ui-dependencies.outputs.cache-hit == 'true'
+        run: npm ls --all >/dev/null
       - name: Run ${{ matrix.tier }} tier (180 second budget per step)
+        env:
+          NPM_CI: ${{ matrix.tier == 'ui' && steps.ui-dependencies.outputs.cache-hit == 'true' && ':' || 'npm ci' }}
         run: make test-${{ matrix.tier }}
     strategy:
       fail-fast: false
