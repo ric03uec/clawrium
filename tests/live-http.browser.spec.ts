@@ -484,7 +484,9 @@ test("a signed-in browser @host-initialize adds, verifies, initializes, and obse
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: base! });
   await page.getByRole("button", { name: "Copy setup block", exact: true }).click();
   await expect(page.getByRole("status")).toHaveText("Setup block copied.");
-  execFileSync("docker", [...compose, "exec", "-T", "ssh-target", "sh", "-s"], { input: setup!, encoding: "utf8" });
+  const copiedSetup = await page.evaluate(() => navigator.clipboard.readText());
+  expect(copiedSetup.trimEnd() === setup.trimEnd()).toBe(true);
+  execFileSync("docker", [...compose, "exec", "-T", "ssh-target", "sh", "-s"], { input: copiedSetup, encoding: "utf8" });
   await page.getByRole("button", { name: "Validate host" }).click();
   await expect(page.getByRole("status")).toHaveText("Host verified. Initialize when you are ready to register it.");
   const initialized = page.waitForResponse((response) => response.request().method() === "POST" && response.url().endsWith("/initialize") && response.status() === 202);
