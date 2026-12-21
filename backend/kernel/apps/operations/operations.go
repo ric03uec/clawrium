@@ -31,6 +31,9 @@ const Initialize = "initialize"
 func Migration() string {
 	return `CREATE TABLE IF NOT EXISTS hosts (id text PRIMARY KEY, platform text NOT NULL CHECK(platform='ubuntu/x86_64'), created_at timestamptz NOT NULL DEFAULT now()); CREATE TABLE IF NOT EXISTS host_operations (id text PRIMARY KEY, host_id text NOT NULL REFERENCES hosts(id) ON DELETE CASCADE, operation_type text NOT NULL CHECK(operation_type='initialize'), status text NOT NULL CHECK(status IN ('waiting','running','succeeded','failed','interrupted')), started_at timestamptz, finished_at timestamptz, duration_ms bigint NOT NULL DEFAULT 0, actual_state jsonb NOT NULL DEFAULT '{}'::jsonb, sequence bigserial NOT NULL); CREATE TABLE IF NOT EXISTS host_operation_logs (operation_id text NOT NULL REFERENCES host_operations(id) ON DELETE CASCADE, sequence bigserial PRIMARY KEY, line text NOT NULL, created_at timestamptz NOT NULL DEFAULT now()); CREATE INDEX IF NOT EXISTS host_operations_host_sequence ON host_operations(host_id, sequence);`
 }
+func ConnectionMigration() string {
+	return `ALTER TABLE hosts ADD COLUMN IF NOT EXISTS ssh_user text; ALTER TABLE hosts ADD COLUMN IF NOT EXISTS ssh_identity_path text; ALTER TABLE hosts ADD COLUMN IF NOT EXISTS ssh_known_hosts_path text; ALTER TABLE hosts ADD COLUMN IF NOT EXISTS ssh_port integer;`
+}
 
 type Operation struct {
 	ID         string     `json:"id"`
@@ -47,7 +50,26 @@ type Host struct {
 	User           string       `json:"-"`
 	IdentityPath   string       `json:"-"`
 	KnownHostsPath string       `json:"-"`
+	Port           int          `json:"-"`
 	Operations     []*Operation `json:"operations"`
+}
+type connection struct {
+	User           string `json:"user"`
+	IdentityPath   string `json:"identity_path"`
+	KnownHostsPath string `json:"known_hosts_path"`
+	Port           int    `json:"port"`
+}
+
+func configuredConnection(id string) (connection, error) {
+	var all map[string]connection
+	if err := json.Unmarshal([]byte(os.Getenv("CLAWRIUM_HOST_CONNECTIONS")), &all); err != nil {
+		return connection{}, fmt.Errorf("host connection configuration is invalid")
+	}
+	c, ok := all[id]
+	if !ok || c.User == "" || !strings.HasPrefix(c.IdentityPath, "/") || !strings.HasPrefix(c.KnownHostsPath, "/") || c.Port < 1 || c.Port > 65535 {
+		return connection{}, fmt.Errorf("host connection configuration is unavailable")
+	}
+	return c, nil
 }
 
 // Runner is the only execution seam. Production uses PlaybookRunner; tests
@@ -81,14 +103,11 @@ func (r PlaybookRunner) Run(ctx context.Context, host Host, output func(string))
 	if host.User == "" || host.IdentityPath == "" || host.KnownHostsPath == "" {
 		return nil, fmt.Errorf("host connection is not enrolled")
 	}
-	port := os.Getenv("CLAWRIUM_HOST_SSH_PORT")
-	if port == "" {
-		port = "22"
-	}
-	if !regexp.MustCompile(`^[0-9]{1,5}$`).MatchString(port) {
+	port := host.Port
+	if port < 1 || port > 65535 {
 		return nil, fmt.Errorf("invalid host connection configuration")
 	}
-	args := []string{"-i", host.ID + ",", "-u", host.User, "--private-key", host.IdentityPath, "--extra-vars", "ansible_port=" + port, "--ssh-common-args=-o UserKnownHostsFile=" + host.KnownHostsPath + " -o StrictHostKeyChecking=yes"}
+	args := []string{"-i", host.ID + ",", "-u", host.User, "--private-key", host.IdentityPath, "--extra-vars", fmt.Sprintf("ansible_port=%d", port), "--ssh-common-args=-o UserKnownHostsFile=" + host.KnownHostsPath + " -o StrictHostKeyChecking=yes"}
 	args = append(args, playbook)
 	cmd := exec.CommandContext(ctx, binary, args...)
 	stdout, err := cmd.StdoutPipe()
@@ -159,14 +178,14 @@ func NewWithRunner(limit int, runner Runner) *Service {
 func NewPersistent(limit int, runner Runner, db *pgxpool.Pool) (*Service, error) {
 	s := NewWithRunner(limit, runner)
 	s.db = db
-	rows, err := db.Query(context.Background(), `SELECT id, platform FROM hosts`)
+	rows, err := db.Query(context.Background(), `SELECT id, platform,COALESCE(ssh_user,''),COALESCE(ssh_identity_path,''),COALESCE(ssh_known_hosts_path,''),COALESCE(ssh_port,0) FROM hosts`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		h := &Host{}
-		if err := rows.Scan(&h.ID, &h.Platform); err != nil {
+		if err := rows.Scan(&h.ID, &h.Platform, &h.User, &h.IdentityPath, &h.KnownHostsPath, &h.Port); err != nil {
 			return nil, err
 		}
 		s.hosts[h.ID] = h
@@ -231,23 +250,23 @@ func (s *Service) Enroll(id, platform string) error {
 	if platform != "ubuntu/x86_64" {
 		return fmt.Errorf("unsupported platform")
 	}
-	user, key, known := os.Getenv("CLAWRIUM_HOST_SSH_USER"), os.Getenv("CLAWRIUM_HOST_SSH_IDENTITY_PATH"), os.Getenv("CLAWRIUM_HOST_SSH_KNOWN_HOSTS")
-	target := os.Getenv("CLAWRIUM_HOST_SSH_TARGET")
-	if target != "" {
-		id = target
-	}
-	if s.db != nil && (user == "" || key == "" || known == "") {
-		return fmt.Errorf("host connection configuration is unavailable")
+	c := connection{}
+	if s.db != nil {
+		var err error
+		c, err = configuredConnection(id)
+		if err != nil {
+			return err
+		}
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if _, ok := s.hosts[id]; ok {
 		return fmt.Errorf("host already enrolled")
 	}
-	if err := s.persist(`INSERT INTO hosts(id,platform) VALUES($1,$2)`, id, platform); err != nil {
+	if err := s.persist(`INSERT INTO hosts(id,platform,ssh_user,ssh_identity_path,ssh_known_hosts_path,ssh_port) VALUES($1,$2,$3,$4,$5,$6)`, id, platform, c.User, c.IdentityPath, c.KnownHostsPath, c.Port); err != nil {
 		return fmt.Errorf("persist host: %w", err)
 	}
-	s.hosts[id] = &Host{ID: id, Platform: platform, User: user, IdentityPath: key, KnownHostsPath: known}
+	s.hosts[id] = &Host{ID: id, Platform: platform, User: c.User, IdentityPath: c.IdentityPath, KnownHostsPath: c.KnownHostsPath, Port: c.Port}
 	return nil
 }
 func (s *Service) Start(host string) (*Operation, error) {
