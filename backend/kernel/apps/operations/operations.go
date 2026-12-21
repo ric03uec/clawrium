@@ -403,6 +403,26 @@ type purgeCommittedError struct{ err error }
 
 func (e *purgeCommittedError) Error() string { return e.err.Error() }
 
+type stagedArtifact struct{ original, retired string }
+
+func cleanupRetiredArtifacts(root string) error {
+	entries, err := os.ReadDir(root)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), ".clawrium-delete-") {
+			if err := os.RemoveAll(filepath.Join(root, entry.Name())); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 func New(limit int) *Service {
 	if limit < 1 {
 		limit = 2
@@ -440,6 +460,9 @@ func NewPersistent(limit int, runner Runner, db *pgxpool.Pool) (*Service, error)
 	s.db = db
 	if s.keyDir == "" {
 		s.keyDir = "/var/lib/clawrium/hosts"
+	}
+	if err := cleanupRetiredArtifacts(s.keyDir); err != nil {
+		return nil, fmt.Errorf("cleanup retired host artifacts: %w", err)
 	}
 	// Recovery may schedule durable waiting work below, so production rotation
 	// must be registered before that scheduler can observe an operation.
@@ -1359,27 +1382,68 @@ func (s *Service) purgeHostLocked(h *Host) error {
 			add(base + ".known_hosts")
 		}
 	}
-	// Commit the durable purge before local artifact removal. If the database
-	// transaction fails, every credential and pin remains available for a
-	// retry; no successful remote cleanup is turned into an unusable record.
+	// Move owned artifacts into a controller-private retirement area before the
+	// database transaction. A failed transaction restores every original path;
+	// a committed transaction leaves only restart-retryable retired artifacts.
+	paths := make([]string, 0, len(artifacts))
+	for path := range artifacts {
+		paths = append(paths, path)
+	}
+	sort.Slice(paths, func(i, j int) bool { return len(paths[i]) > len(paths[j]) })
+	var nonce [8]byte
+	if _, err := rand.Read(nonce[:]); err != nil {
+		return err
+	}
+	staged := make([]stagedArtifact, 0, len(paths))
+	restore := func() {
+		for i := len(staged) - 1; i >= 0; i-- {
+			_ = os.Rename(staged[i].retired, staged[i].original)
+		}
+	}
+	for i, path := range paths {
+		// A parent directory already staged also owns all its children.
+		nested := false
+		for _, prior := range staged {
+			if strings.HasPrefix(path, prior.original+string(os.PathSeparator)) {
+				nested = true
+				break
+			}
+		}
+		if nested {
+			continue
+		}
+		retired := filepath.Join(root, fmt.Sprintf(".clawrium-delete-%x-%d", nonce, i))
+		if err := os.Rename(path, retired); err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			restore()
+			return fmt.Errorf("stage controller artifact: %w", err)
+		}
+		staged = append(staged, stagedArtifact{original: path, retired: retired})
+	}
 	if s.db != nil {
 		tx, err := s.db.Begin(context.Background())
 		if err != nil {
+			restore()
 			return err
 		}
 		defer tx.Rollback(context.Background())
 		if _, err = tx.Exec(context.Background(), `DELETE FROM host_enrollments WHERE host_id=$1`, h.ID); err != nil {
+			restore()
 			return err
 		}
 		if _, err = tx.Exec(context.Background(), `DELETE FROM hosts WHERE id=$1`, h.ID); err != nil {
+			restore()
 			return err
 		}
 		if err = tx.Commit(context.Background()); err != nil {
+			restore()
 			return err
 		}
 	}
-	for path := range artifacts {
-		if err := os.RemoveAll(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+	for _, artifact := range staged {
+		if err := os.RemoveAll(artifact.retired); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return &purgeCommittedError{err: fmt.Errorf("remove controller artifact: %w", err)}
 		}
 	}

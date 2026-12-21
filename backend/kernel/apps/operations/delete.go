@@ -138,7 +138,7 @@ func ForceCleanupCommand(host Host, keys []string) string {
 	var b strings.Builder
 	// Keep all failure exits in a child shell. Operators can paste this into an
 	// interactive session without a cleanup error terminating their shell.
-	b.WriteString("sh -ceu <<'CLAWRIUM_CLEANUP'\n")
+	b.WriteString("sh -seu <<'CLAWRIUM_CLEANUP'\n")
 	b.WriteString("user=" + shellQuote(host.User) + "\n")
 	b.WriteString("home=$(getent passwd \"$user\" | cut -d: -f6)\n")
 	b.WriteString("test -n \"$home\" || { echo 'user not found' >&2; exit 1; }\n")

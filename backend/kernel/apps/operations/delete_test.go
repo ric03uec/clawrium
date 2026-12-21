@@ -152,7 +152,7 @@ func TestForcedDeleteRequiresExactQueryAndReturnsCleanupCommand(t *testing.T) {
 func TestDeleteCleanupContractsPreserveUnrelatedAccess(t *testing.T) {
 	key := "ssh-ed25519 PUBLIC clawrium-host-fixture"
 	command := ForceCleanupCommand(Host{User: "clawrium"}, []string{key})
-	for _, want := range []string{"sh -ceu <<'CLAWRIUM_CLEANUP'", "sudo -u \"$user\"", "test -s \"$keys\"", "awk", "host-state.json", "CLAWRIUM_CLEANUP\n"} {
+	for _, want := range []string{"sh -seu <<'CLAWRIUM_CLEANUP'", "sudo -u \"$user\"", "test -s \"$keys\"", "awk", "host-state.json", "CLAWRIUM_CLEANUP\n"} {
 		if !strings.Contains(command, want) {
 			t.Fatalf("force cleanup lacks %q: %s", want, command)
 		}
