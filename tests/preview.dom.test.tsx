@@ -160,4 +160,30 @@ describe("GUI preview DOM composition", () => {
     expect(screen.getAllByText(/61s ago/)[0]).toBeVisible();
     expect(screen.getByText(/CPU: 4 logical cores/)).toBeVisible();
   });
+
+  it("names a host before deletion and only uses force after an unreachable failure", async () => {
+    const host = { name: "delete-edge", address: "edge.test:22", desired_state: "ready", actual_state: "ready" };
+    const requests: Array<{ url: string; method: string }> = [];
+    vi.stubGlobal("fetch", vi.fn(async (input, init) => {
+      const url = String(input); const method = init?.method || "GET";
+      requests.push({ url, method });
+      if (method === "DELETE" && url.endsWith("?force=true")) return new Response(JSON.stringify({ deleted: true, name: host.name, cleanupCommand: "clawrium-cleanup" }), { status: 200 });
+      if (method === "DELETE") return new Response(JSON.stringify({ error: "host unreachable" }), { status: 422 });
+      return new Response(JSON.stringify(url.endsWith(`/${host.name}`) ? { host } : { hosts: [host] }), { status: 200 });
+    }));
+    const user = userEvent.setup();
+    render(<HostsPage />);
+    await user.click(await screen.findByRole("button", { name: host.name }));
+    expect(screen.getByRole("button", { name: "Delete host" })).toBeDisabled();
+    await user.type(screen.getByLabelText(`Type ${host.name} to confirm deletion`), host.name);
+    await user.click(screen.getByRole("button", { name: "Delete host" }));
+    expect(await screen.findByRole("alert", { name: "Deletion failed" })).toHaveTextContent("host unreachable");
+    expect(requests.filter((request) => request.method === "DELETE")).toEqual([{ url: `/api/hosts/${host.name}`, method: "DELETE" }]);
+    await user.click(screen.getByRole("button", { name: "Force delete host" }));
+    expect(await screen.findByTestId("host-cleanup-command")).toHaveTextContent("clawrium-cleanup");
+    expect(requests.filter((request) => request.method === "DELETE")).toEqual([
+      { url: `/api/hosts/${host.name}`, method: "DELETE" },
+      { url: `/api/hosts/${host.name}?force=true`, method: "DELETE" },
+    ]);
+  });
 });

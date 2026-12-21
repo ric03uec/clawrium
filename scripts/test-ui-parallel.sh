@@ -164,7 +164,7 @@ run_export_assertions() {
   if ! wait_stage 'exported Chromium assertion' "$browser"; then status=1; fi
   return "$status"
 }
-browser_selection='follows host history|host queue|@host-initialize|@host-status|@host-update|updates, repairs, and safely rotates'
+browser_selection='follows host history|host queue|@host-initialize|@host-status|@host-update|@host-delete|updates, repairs, and safely rotates'
 browser_initialize_selection='@host-status|@host-initialize'
 browser_update_selection='@host-update'
 browser_other_exclusion="$browser_initialize_selection|$browser_update_selection"
@@ -188,7 +188,7 @@ verify_browser_selection_union() {
   test -n "$other"
   test "$all" = "$raw_union"
   test "$all_count" = "$union_count"
-  printf 'PASS: browser selection union (%s cases; 15 today)\n' "$all_count"
+  printf 'PASS: browser selection union (%s cases)\n' "$all_count"
 }
 run_fixture() {
   local image=$1 group=$2

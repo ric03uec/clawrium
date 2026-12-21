@@ -100,6 +100,92 @@ test("a signed-in browser @host-status explicitly checks a host and shares its o
   }
 });
 
+test("a signed-in browser @host-delete removes reachable and unreachable hosts", async ({ page }) => {
+  test.setTimeout(90_000);
+  const password = process.env.CLAWRIUM_HOSTOPS_PASSWORD;
+  const clawctl = process.env.CLAWRIUM_HOSTOPS_CLAWCTL;
+  const config = process.env.CLAWRIUM_HOSTOPS_CONFIG_DIR;
+  const project = process.env.CLAWRIUM_HOSTOPS_PROJECT;
+  test.skip(!password || !clawctl || !config || !project, "requires the isolated host-operation fixture and built clawctl");
+  const env = { ...process.env, CLAWRIUM_CONFIG_DIR: config! };
+  const compose = composeArgs(project!);
+  const enrollInGUI = async (host: string, service: string) => {
+    await page.getByLabel("Host name").fill(host);
+    await page.getByLabel("Address", { exact: true }).fill(`${service}:2222`);
+    await page.getByLabel("SSH user").fill("clawrium");
+    await page.getByLabel("Labels (JSON object)").fill('{"origin":"browser-delete"}');
+    await page.getByRole("button", { name: "Request setup block" }).click();
+    const setup = await page.getByTestId("host-setup-block").textContent();
+    execFileSync("docker", [...compose, "exec", "-T", service, "sh", "-s"], { input: setup!, encoding: "utf8" });
+    await page.getByRole("button", { name: "Validate host", exact: true }).click();
+    await page.getByRole("button", { name: "Initialize host", exact: true }).click();
+    await expect.poll(async () => page.evaluate(async (name) => {
+      const response = await fetch(`/api/hosts/${encodeURIComponent(name)}`, { credentials: "same-origin" });
+      return response.ok ? (await response.json()).host.actual_state : "missing";
+    }, host), { timeout: 30_000 }).toBe("ready");
+  };
+  const expectRemovedEverywhere = async (host: string) => {
+    expect((await page.evaluate(async (name) => {
+      const response = await fetch(`/api/hosts/${encodeURIComponent(name)}`, { credentials: "same-origin" });
+      return response.status;
+    }, host))).toBe(404);
+    expect((await page.evaluate(async (name) => {
+      const response = await fetch(`/api/hosts/${encodeURIComponent(name)}/logs`, { credentials: "same-origin" });
+      return response.status;
+    }, host))).toBe(404);
+    expect(spawnSync(clawctl!, ["host", "describe", host, "--json"], { env, encoding: "utf8" }).status).not.toBe(0);
+    expect(spawnSync(clawctl!, ["host", "logs", host], { env, encoding: "utf8" }).status).not.toBe(0);
+    await expect(page.getByText(host, { exact: true })).toHaveCount(0);
+    await expect(page.locator("[data-operation-id]")).toHaveCount(0);
+  };
+
+  await page.goto(`${base}/sign-in`);
+  await page.getByLabel("Password").fill(password!);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page).toHaveURL(/\/hosts$/);
+  execFileSync(clawctl!, ["server", "set", base!], { env, encoding: "utf8" });
+  execFileSync(clawctl!, ["sign-in", "--password-stdin"], { env, input: password!, encoding: "utf8" });
+
+  const normal = "browser-1124-normal";
+  await enrollInGUI(normal, "ssh-target");
+  await page.getByLabel(`Type ${normal} to confirm deletion`).fill(normal);
+  const normalDelete = page.waitForResponse((response) => response.request().method() === "DELETE" && response.url().endsWith(`/api/hosts/${normal}`));
+  await page.getByRole("button", { name: "Delete host", exact: true }).click();
+  const normalResponse = await normalDelete;
+  expect(normalResponse.status()).toBe(200);
+  expect(await normalResponse.json()).toMatchObject({ deleted: true, name: normal });
+  await expect(page.getByRole("status")).toHaveText(`${normal} was deleted.`);
+  await expectRemovedEverywhere(normal);
+  // The same name is accepted again from the literal browser setup flow.
+  await enrollInGUI(normal, "ssh-target");
+
+  const forced = "browser-1124-forced";
+  await enrollInGUI(forced, "ssh-target-2");
+  execFileSync("docker", [...compose, "stop", "ssh-target-2"], { stdio: "ignore" });
+  try {
+    await page.getByRole("button", { name: forced, exact: true }).click();
+    await page.getByLabel(`Type ${forced} to confirm deletion`).fill(forced);
+    const failedDelete = page.waitForResponse((response) => response.request().method() === "DELETE" && response.url().endsWith(`/api/hosts/${forced}`));
+    await page.getByRole("button", { name: "Delete host", exact: true }).click();
+    expect((await failedDelete).status()).not.toBe(200);
+    await expect(page.getByRole("alert", { name: "Deletion failed" })).toContainText("unreachable");
+    const forceDelete = page.waitForResponse((response) => response.request().method() === "DELETE" && response.url().includes(`/api/hosts/${forced}?force=true`));
+    await page.getByRole("button", { name: "Force delete host", exact: true }).click();
+    const forcedResponse = await forceDelete;
+    expect(forcedResponse.status()).toBe(200);
+    const forcedBody = await forcedResponse.json();
+    expect(forcedBody).toMatchObject({ deleted: true, name: forced, cleanupCommand: expect.any(String) });
+    await expect(page.getByTestId("host-cleanup-command")).toHaveText(forcedBody.cleanupCommand);
+    await expect(page.getByRole("button", { name: "Copy cleanup command" })).toBeVisible();
+    await expectRemovedEverywhere(forced);
+    execFileSync("docker", [...compose, "up", "-d", "--wait", "ssh-target-2"], { stdio: "ignore" });
+    execFileSync("docker", [...compose, "exec", "-T", "ssh-target-2", "sh", "-s"], { input: forcedBody.cleanupCommand, encoding: "utf8" });
+    execFileSync("docker", [...compose, "exec", "-T", "ssh-target-2", "test", "!", "-e", "/home/clawrium/.config/clawrium/host-state.json"]);
+  } finally {
+    execFileSync("docker", [...compose, "up", "-d", "--wait", "ssh-target-2"], { stdio: "ignore" });
+  }
+});
+
 test("the real browser receives the exported sign-in surface", async ({ page }) => {
   await page.goto(`${base}/sign-in`);
   await expect(page.getByText("Admin sign in")).toBeVisible();
