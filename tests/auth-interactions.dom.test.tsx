@@ -46,11 +46,11 @@ describe("browser authentication interactions", () => {
   });
 
   it("loads live settings, clears fields on success, and never renders arbitrary API errors", async () => {
-    const fetch = vi.fn((url: string) => Promise.resolve(url === "/healthz" ? response(200, { version: "26.12.2", database: "connected" }) : url === "/api/auth/password" ? response(500, { error: "internal database address" }) : response(200, { status: "signed in" })));
+    const fetch = vi.fn((url: string) => Promise.resolve(url === "/healthz" ? response(200, { version: "26.12.3", database: "connected" }) : url === "/api/auth/password" ? response(500, { error: "internal database address" }) : response(200, { status: "signed in" })));
     vi.stubGlobal("fetch", fetch);
     const user = userEvent.setup();
     render(<Settings />);
-    expect(await screen.findByText("Version: 26.12.2")).toBeVisible();
+    expect(await screen.findByText("Version: 26.12.3")).toBeVisible();
     expect(screen.getByText("Database: connected")).toBeVisible();
     await user.type(screen.getByLabelText("Current password"), "old-password-123");
     await user.type(screen.getByLabelText("New password"), "new-password-456");

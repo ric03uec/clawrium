@@ -4,6 +4,7 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/clawrium1099-release-guard.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
+release_version=26.12.3
 git -C "$tmp" init -q -b main
 git -C "$tmp" config user.email release-guard@example.invalid
 git -C "$tmp" config user.name release-guard
@@ -19,13 +20,32 @@ run_guard() {
   local ref_type=$1 ref_name=$2 sha=$3
   (cd "$tmp" && GITHUB_REF_TYPE="$ref_type" GITHUB_REF_NAME="$ref_name" GITHUB_SHA="$sha" CLAWRIUM_RELEASE_MAIN_REF=main "$root/scripts/release-gate-guard.sh")
 }
-run_guard tag v26.12.2 "$main_sha"
-if run_guard branch v26.12.2 "$main_sha"; then echo 'branch ref was accepted' >&2; exit 1; fi
+run_guard tag "v$release_version" "$main_sha"
+if run_guard branch "v$release_version" "$main_sha"; then echo 'branch ref was accepted' >&2; exit 1; fi
 if run_guard tag v26.12.1 "$main_sha"; then echo 'wrong release version was accepted' >&2; exit 1; fi
-if run_guard tag v26.12.2 "$side_sha"; then echo 'non-main commit was accepted' >&2; exit 1; fi
+if run_guard tag "v$release_version" "$side_sha"; then echo 'non-main commit was accepted' >&2; exit 1; fi
 # This is structural review of GitHub scheduling, not a local simulation.
 grep -Fq 'needs: gate' "$root/.github/workflows/release.yml"
 if grep -A3 '^  publish:' "$root/.github/workflows/release.yml" | grep -Eq 'always\(|continue-on-error'; then
   echo 'publish dependency override found' >&2; exit 1
 fi
-echo 'release guard fixtures: valid main tag accepted; branch, wrong-version, and non-main refs rejected; publish dependency structurally reviewed'
+grep -Fq "ARG CLAWRIUM_VERSION=$release_version" "$root/Dockerfile"
+grep -Fq "CLAWRIUM_VERSION: \${CLAWRIUM_VERSION:-$release_version}" "$root/build/docker-compose.yml"
+grep -Fq "CLAWRIUM_VERSION:-$release_version" "$root/build/docker-compose.install.yml"
+grep -Fq "var Release = \"$release_version\"" "$root/backend/system/version/version.go"
+grep -Fq "?? \"$release_version\"" "$root/src/lib/release.ts"
+grep -Fq "test \"\$version\" = \"$release_version\"" "$root/.github/workflows/release.yml"
+schema=$(sed -n 's/^var schemaVersion = "\([0-9]*\)".*/\1/p' "$root/backend/kernel/cmd/clawrium-server/main.go")
+test -n "$schema"
+grep -Fq "KERNEL_SCHEMA_VERSION: \${KERNEL_SCHEMA_VERSION:-$schema}" "$root/build/docker-compose.yml"
+grep -Fq "KERNEL_SCHEMA_VERSION=$schema" "$root/build/.env.example"
+install_root="$tmp/source-free"
+mkdir -p "$install_root/build" "$install_root/deploy/https"
+cp "$root/build/docker-compose.install.yml" "$root/build/docker-compose.https.yml" "$root/build/docker-compose.https.internal.yml" "$root/build/docker-compose.https.supplied.yml" "$install_root/build/"
+cp "$root/deploy/https/Caddyfile.managed" "$root/deploy/https/Caddyfile.internal" "$root/deploy/https/Caddyfile.supplied" "$root/deploy/https/validate-and-run.sh" "$install_root/deploy/https/"
+for overlay in "$install_root"/build/docker-compose.https*.yml; do
+  while IFS= read -r input; do test -f "$(dirname "$overlay")/$input"; done < <(sed -n 's|^[[:space:]]*- \(\.\./deploy/https/[^:]*\):.*|\1|p' "$overlay")
+done
+grep -Fq "v$release_version/build/docker-compose.install.yml" "$root/docs/release.md"
+grep -Fq -- "-f build/docker-compose.install.yml -f build/docker-compose.https.yml" "$root/docs/release.md"
+echo 'release guard fixtures: valid main tag accepted; branch, wrong-version, and non-main refs rejected; active client/server/Compose/schema pins and source-free overlay layout reviewed'

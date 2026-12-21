@@ -6,7 +6,7 @@ The legacy Python product is unsupported. Its source and history remain at the i
 
 ## Release status
 
-Build the server and `clawctl` from the same checkout of `main` to use the host commands below. The published [v26.12.1 release](https://github.com/ric03uec/clawrium/releases/tag/v26.12.1) predates these commands.
+Build the server and `clawctl` from the same checkout of `main` to use the host commands below. For source-free installation of the current release, follow [the v26.12.3 release runbook](docs/release.md).
 
 ## Install on Ubuntu x86_64
 
