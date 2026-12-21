@@ -118,6 +118,7 @@ dc stop ssh-target >/dev/null
 response=$(status -b "$cookie" -X DELETE "$base/api/hosts/$host")
 [[ $response == 4?? || $response == 5?? ]]
 jq -e '.error | type=="string" and test("unreachable|reach|connect";"i")' "$work/response.json" >/dev/null
+jq -e '.forceEligible == true' "$work/response.json" >/dev/null
 api "$base/api/hosts/$host" | jq -e --arg host "$host" '.host.name==$host' >/dev/null
 api "$base/api/hosts/$host/logs" | jq -e --arg id "$initial" 'any(.operations[]; .id==$id and .status=="succeeded")' >/dev/null
 
