@@ -19,7 +19,7 @@ async function responseMessage(response: Response) { const body = await response
 export default function HostsPage() {
   const [name, setName] = useState(""); const [address, setAddress] = useState(""); const [user, setUser] = useState("clawrium"); const [labels, setLabels] = useState("{}");
   const [setup, setSetup] = useState<Setup | null>(null); const [selected, setSelected] = useState<Host | null>(null); const [logs, setLogs] = useState<Operation[]>([]); const [hosts, setHosts] = useState<Host[]>([]); const [notice, setNotice] = useState(""); const [busy, setBusy] = useState(false);
-  const selectedHost = useRef("");
+  const selectedHost = useRef(""); const logsVersion = useRef(0);
   const refreshHosts = useCallback(async (signal?: AbortSignal) => {
     const response = await fetch("/api/hosts", { credentials: "same-origin", cache: "no-store", signal });
     if (!response.ok || signal?.aborted) return;
@@ -31,11 +31,11 @@ export default function HostsPage() {
     const record = (await response.json()).host; if (!signal?.aborted && selectedHost.current === host && record) { setSelected(record); if (record.operations) setLogs(record.operations); }
   }, []);
   const refreshLogs = useCallback(async (host: string, signal?: AbortSignal) => {
-    if (!host) return; const response = await fetch(`/api/hosts/${encodeURIComponent(host)}/logs`, { credentials: "same-origin", cache: "no-store", signal });
+    if (!host) return; const version = logsVersion.current; const response = await fetch(`/api/hosts/${encodeURIComponent(host)}/logs`, { credentials: "same-origin", cache: "no-store", signal });
     if (signal?.aborted || selectedHost.current !== host || !response.ok) return;
-    const body = await response.json(); if (!signal?.aborted && selectedHost.current === host) setLogs(body.operations || []);
+    const body = await response.json(); if (!signal?.aborted && selectedHost.current === host && logsVersion.current === version) setLogs(body.operations || []);
   }, []);
-  const selectHost = useCallback((host: string) => { selectedHost.current = host; setName(host); setSetup(null); setSelected(null); setLogs([]); setNotice(""); }, []);
+  const selectHost = useCallback((host: string) => { if (selectedHost.current === host) { setName(host); return; } selectedHost.current = host; logsVersion.current++; setName(host); setSetup(null); setSelected(null); setLogs([]); setNotice(""); }, []);
   useEffect(() => {
     const controller = new AbortController(); let polling = false;
     const poll = async () => { if (polling || controller.signal.aborted) return; polling = true; try { await Promise.all([refreshHosts(controller.signal), refreshHost(selectedHost.current, controller.signal), refreshLogs(selectedHost.current, controller.signal)]); } catch { /* next bounded poll recovers a restarted kernel */ } finally { polling = false; } };
@@ -58,12 +58,12 @@ export default function HostsPage() {
   }
   async function initialize() {
     if (!setup) return; setBusy(true); setNotice("");
-    try { const response = await fetch(`/api/hosts/${encodeURIComponent(name)}/initialize`, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enrollment_id: setup.enrollment_id }) }); if (!response.ok) { setNotice(await responseMessage(response)); return; } const body = await response.json(); setSelected(body.host || selected); if (body.operation) setLogs((current) => [body.operation, ...current.filter((operation) => operation.id !== body.operation.id)]); setSetup(null); setNotice("Initialize operation started; following host readiness."); await Promise.all([refreshHosts(), refreshHost(name), refreshLogs(name)]); }
+    try { const response = await fetch(`/api/hosts/${encodeURIComponent(name)}/initialize`, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enrollment_id: setup.enrollment_id }) }); if (!response.ok) { setNotice(await responseMessage(response)); return; } const body = await response.json(); setSelected(body.host || selected); if (body.operation) { logsVersion.current++; setLogs((current) => [body.operation, ...current.filter((operation) => operation.id !== body.operation.id)]); } setSetup(null); setNotice("Initialize operation started; following host readiness."); await Promise.all([refreshHosts(), refreshHost(name), refreshLogs(name)]); }
     catch { setNotice("Could not start initialization."); } finally { setBusy(false); }
   }
   async function retry() {
     const host = hostName(selected) || name; if (!host) return; setBusy(true); setNotice("");
-    try { const response = await fetch(`/api/hosts/${encodeURIComponent(host)}/operations`, { method: "POST", credentials: "same-origin" }); if (!response.ok) { setNotice(await responseMessage(response)); return; } const body = await response.json(); const operation = body.operation || body; if (operation.id) setLogs((current) => [operation, ...current.filter((item) => item.id !== operation.id)]); setNotice("Retry operation started; following host readiness."); await Promise.all([refreshHost(host), refreshLogs(host)]); }
+    try { const response = await fetch(`/api/hosts/${encodeURIComponent(host)}/operations`, { method: "POST", credentials: "same-origin" }); if (!response.ok) { setNotice(await responseMessage(response)); return; } const body = await response.json(); const operation = body.operation || body; if (operation.id) { logsVersion.current++; setLogs((current) => [operation, ...current.filter((item) => item.id !== operation.id)]); } setNotice("Retry operation started; following host readiness."); await Promise.all([refreshHost(host), refreshLogs(host)]); }
     catch { setNotice("Could not start retry."); } finally { setBusy(false); }
   }
   const displayedHost = selected || hosts.find((host) => hostName(host) === name);

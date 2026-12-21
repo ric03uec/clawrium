@@ -145,12 +145,12 @@ test("a signed-in browser renders host queue, recovery, and failure history", as
   const second = await secondContext.newPage();
   const signIn = async (view: typeof page, host: string) => { await view.goto(`${base}/sign-in`); await view.getByLabel("Password").fill(password!); await view.getByRole("button", { name: "Sign in" }).click(); await view.getByRole("button", { name: host, exact: true }).click(); };
   const startPainted = async (view: typeof page, host: string) => {
-    await view.getByRole("button", { name: host, exact: true }).click();
-    await expect.poll(async () => view.locator("[data-operation-id]").count()).toBeGreaterThanOrEqual(0);
-    const before = await view.locator("[data-operation-id]").evaluateAll((rows) => rows.map((row) => row.getAttribute("data-operation-id")));
+    if (await view.getByRole("button", { name: host, exact: true }).count()) await view.getByRole("button", { name: host, exact: true }).click();
+    const posted = view.waitForResponse((response) => response.request().method() === "POST" && response.url().endsWith(`/api/hosts/${host}/operations`) && response.status() === 202);
     await view.getByRole("button", { name: "Retry initialization" }).click();
-    await expect.poll(async () => view.locator("[data-operation-id]").evaluateAll((rows, known) => rows.map((row) => row.getAttribute("data-operation-id")).find((id) => !known.includes(id)), before), { timeout: 15_000 }).not.toBeUndefined();
-    return await view.locator("[data-operation-id]").evaluateAll((rows, known) => rows.map((row) => row.getAttribute("data-operation-id")).find((id) => !known.includes(id))!, before);
+    const operation = await (await posted).json() as { id: string };
+    await expect(view.locator(`[data-operation-id="${operation.id}"]`)).toBeVisible({ timeout: 15_000 });
+    return operation.id;
   };
   await signIn(page, "ssh-target"); await signIn(second, "ssh-target-2");
   const first = await startPainted(page, "ssh-target"); const other = await startPainted(second, "ssh-target-2"); const queued = await startPainted(page, "ssh-target");
