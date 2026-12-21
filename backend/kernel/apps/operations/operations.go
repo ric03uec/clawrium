@@ -885,7 +885,7 @@ func (s *Service) run(host Host, o *Operation) {
 	if o.Status != "running" {
 		return
 	}
-	now := time.Now().UTC()
+	now := time.Now().UTC().Truncate(time.Microsecond)
 	var owner *Host
 	for _, h := range s.hosts {
 		for _, candidate := range h.Operations {
@@ -1010,7 +1010,7 @@ func (s *Service) Check(ctx context.Context, id string) (*Host, error) {
 	if o == nil {
 		return nil, fmt.Errorf("status checker returned no observation")
 	}
-	now := time.Now().UTC()
+	now := time.Now().UTC().Truncate(time.Microsecond)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	h = s.hosts[id]
