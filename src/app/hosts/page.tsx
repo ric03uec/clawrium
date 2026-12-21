@@ -3,7 +3,6 @@
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
 import { PreviewShell } from "@/app/_components/preview-shell";
-import { Card } from "@/design-system/card";
 import { PageHeader } from "@/design-system/page-header";
 import { Button } from "@/design-system/button";
 import { Input } from "@/design-system/input";
@@ -87,35 +86,31 @@ async function responseMessage(response: Response) {
 }
 function observedText(host?: Host | null) {
   if (!host?.last_observed_at) return "never";
+  const timestamp = formatTimestamp(host.last_observed_at);
   return host.observation_age_seconds === undefined
-    ? host.last_observed_at
-    : `${host.last_observed_at} (${host.observation_age_seconds}s ago)`;
+    ? timestamp
+    : `${timestamp} (${host.observation_age_seconds}s ago)`;
 }
-function observationText(observation?: Observation) {
-  if (!observation) return "No observation recorded.";
-  const details = [];
-  if (observation.reachable !== undefined)
-    details.push(observation.reachable ? "reachable" : "unreachable");
-  if (observation.reason) details.push(observation.reason);
-  if (observation.managed_state)
-    details.push(`managed state: ${observation.managed_state}`);
-  if (observation.platform)
-    details.push(
-      `platform: ${observation.platform.os || "unknown"}/${observation.platform.architecture || "unknown"}`,
-    );
-  if (observation.cpu)
-    details.push(
-      `CPU: ${observation.cpu.logical_cores ?? "unknown"} logical cores`,
-    );
-  if (observation.memory)
-    details.push(
-      `Memory: ${observation.memory.total_bytes ?? "unknown"} bytes`,
-    );
-  if (observation.disk)
-    details.push(
-      `Disk ${observation.disk.path || "/"}: ${observation.disk.free_bytes ?? "unknown"}/${observation.disk.total_bytes ?? "unknown"} bytes free`,
-    );
-  return details.join("; ");
+function formatTimestamp(value?: string) {
+  if (!value) return "never";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
+}
+function formatBytes(bytes?: number) {
+  if (bytes === undefined) return "unknown";
+  const units = ["B", "KiB", "MiB", "GiB", "TiB"];
+  let value = bytes;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit++;
+  }
+  return `${value >= 10 || unit === 0 ? Math.round(value) : value.toFixed(1)} ${units[unit]}`;
+}
+function diskText(observation?: Observation) {
+  const disk = observation?.disk;
+  if (!disk) return "unknown";
+  return `${formatBytes(disk.free_bytes)} free of ${formatBytes(disk.total_bytes)}${disk.path ? ` (${disk.path})` : ""}`;
 }
 function observationReason(observation?: Observation) {
   return (
@@ -233,6 +228,11 @@ export default function HostsPage() {
     setDeleteFailure(null);
     setCleanupCommand("");
     setSelectedOperationId(null);
+    setPendingIdentity(null);
+    setIdentityName("");
+    setUpdateName("");
+    setUpdateAddress("");
+    setUpdateLabels("");
     setDetailOpen(true);
   }, []);
   useEffect(() => {
@@ -402,6 +402,7 @@ export default function HostsPage() {
   async function check() {
     const host = hostName(displayedHost) || name;
     if (!host) return;
+    const selection = deleteRequest.current;
     setBusy(true);
     setNotice("");
     try {
@@ -409,6 +410,7 @@ export default function HostsPage() {
         `/api/hosts/${encodeURIComponent(host)}/check`,
         { method: "POST", credentials: "same-origin" },
       );
+      if (selection !== deleteRequest.current || selectedHost.current !== host) return;
       if (!response.ok) {
         setNotice(await responseMessage(response));
         return;
@@ -427,6 +429,7 @@ export default function HostsPage() {
   async function updateHost(update: HostUpdate) {
     const host = hostName(displayedHost) || name;
     if (!host) return;
+    const selection = deleteRequest.current;
     setBusy(true);
     setNotice("");
     try {
@@ -437,6 +440,7 @@ export default function HostsPage() {
         body: JSON.stringify(update),
       });
       const body = await response.json().catch(() => ({}));
+      if (selection !== deleteRequest.current || selectedHost.current !== host) return;
       if (
         response.status === 409 &&
         body.confirmationToken &&
@@ -672,8 +676,7 @@ export default function HostsPage() {
         description="Manage host connectivity, initialization, and recorded operations."
         actions={<Button trackingId="hosts.button.add" type="button" onClick={() => { setAddNotice(""); setSetup(null); setAddOpen(true); }}>Add host</Button>}
       />
-      <Card trackingId="hosts.card.list">
-        <DataTable
+      <DataTable
           trackingId="hosts.table.list"
           title="Hosts"
           columns={hostColumns}
@@ -682,8 +685,7 @@ export default function HostsPage() {
           itemLabel={{ one: "host", other: "hosts" }}
           emptyMessage="No hosts enrolled yet."
           onRowClick={(host) => selectHost(hostName(host))}
-        />
-      </Card>
+      />
 
       <Dialog open={addOpen} onOpenChange={setAddOpen}>
         <DialogContent trackingId="hosts.dialog.add" className="sm:max-w-2xl max-h-[90vh] overflow-y-auto">
@@ -743,8 +745,28 @@ export default function HostsPage() {
           <>
             <DialogHeader><DialogTitle>{hostName(displayedHost)}</DialogTitle><DialogDescription>{displayedHost.address || "Pending verification"} · {displayedHost.account || "SSH account pending"}</DialogDescription></DialogHeader>
             <StatusChip trackingId="hosts.status.detail" status={displayedHost.readiness || displayedHost.actual_state || "unknown"} label={`${displayedHost.desired_state || "pending"} / ${displayedHost.actual_state || "pending"}`} />
-            <div className="grid grid-cols-1 gap-5 lg:grid-cols-2"><section aria-label="Machine"><h3>Machine</h3><KeyValueList trackingId="hosts.key-value.machine"><KeyValueItem label="Platform">{displayedHost.platform || "pending verification"}</KeyValueItem><KeyValueItem label="Operating system">{displayedHost.platform_details?.os || displayedHost.observation?.platform?.os || "unknown"}</KeyValueItem><KeyValueItem label="CPU">{displayedHost.observation?.cpu?.logical_cores ?? "unknown"} logical cores</KeyValueItem><KeyValueItem label="Memory">{displayedHost.observation?.memory?.total_bytes ?? "unknown"} bytes</KeyValueItem><KeyValueItem label="Disk">{observationText(displayedHost.observation)}</KeyValueItem></KeyValueList></section>
-            <section aria-label="Connectivity"><h3>Connectivity</h3><KeyValueList trackingId="hosts.key-value.connectivity"><KeyValueItem label="Address">{displayedHost.address || "pending verification"}</KeyValueItem><KeyValueItem label="Account">{displayedHost.account || "pending verification"}</KeyValueItem><KeyValueItem label="Last status check">{displayedHost.last_checked_at || "never"}</KeyValueItem><KeyValueItem label="Last observation">{observedText(displayedHost)}</KeyValueItem><KeyValueItem label="Status reason">{observationReason(displayedHost.observation) || "No failure reported."}</KeyValueItem></KeyValueList></section></div>
+            <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+              <section aria-label="Machine" className="space-y-3">
+                <h3>Machine</h3>
+                <KeyValueList trackingId="hosts.key-value.machine">
+                  <KeyValueItem label="Platform">{displayedHost.platform || "pending verification"}</KeyValueItem>
+                  <KeyValueItem label="Operating system">{displayedHost.platform_details?.os || displayedHost.observation?.platform?.os || "unknown"}</KeyValueItem>
+                  <KeyValueItem label="CPU">{displayedHost.observation?.cpu?.logical_cores ?? "unknown"} logical cores</KeyValueItem>
+                  <KeyValueItem label="Memory">{formatBytes(displayedHost.observation?.memory?.total_bytes)}</KeyValueItem>
+                  <KeyValueItem label="Disk">{diskText(displayedHost.observation)}</KeyValueItem>
+                </KeyValueList>
+              </section>
+              <section aria-label="Connectivity" className="space-y-3">
+                <h3>Connectivity</h3>
+                <KeyValueList trackingId="hosts.key-value.connectivity">
+                  <KeyValueItem label="Address">{displayedHost.address || "pending verification"}</KeyValueItem>
+                  <KeyValueItem label="Account">{displayedHost.account || "pending verification"}</KeyValueItem>
+                  <KeyValueItem label="Last status check">{formatTimestamp(displayedHost.last_checked_at)}</KeyValueItem>
+                  <KeyValueItem label="Last observation">{observedText(displayedHost)}</KeyValueItem>
+                  <KeyValueItem label="Status reason">{observationReason(displayedHost.observation) || "No failure reported."}</KeyValueItem>
+                </KeyValueList>
+              </section>
+            </div>
             <Button
               trackingId="hosts.button.check"
               type="button"
