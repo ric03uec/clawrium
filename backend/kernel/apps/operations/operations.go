@@ -522,7 +522,7 @@ func (s *Service) follow(w http.ResponseWriter, r *http.Request, host, id string
 			f.Flush()
 		}
 		if o.Status != "waiting" && o.Status != "running" {
-			b, _ := json.Marshal(o)
+			b, _ := json.Marshal(map[string]string{"id": o.ID, "status": o.Status})
 			fmt.Fprintf(w, "event: complete\ndata: %s\n\n", b)
 			f.Flush()
 			return

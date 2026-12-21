@@ -376,7 +376,13 @@ func Run() {
 			fail("read initialize response: %v", err)
 		}
 		r.Body.Close()
-		stream, err := c.request(context.Background(), http.MethodGet, "/api/hosts/"+args[2]+"/logs/"+o.ID+"/follow", nil, true)
+		follow := *c.http
+		follow.Timeout = 0
+		req, err := http.NewRequest(http.MethodGet, c.base+"/api/hosts/"+args[2]+"/logs/"+o.ID+"/follow", nil)
+		if err == nil {
+			req.Header.Set("Cookie", "clawrium_session="+c.token)
+		}
+		stream, err := follow.Do(req)
 		if err != nil {
 			fail("follow initialize: %v", err)
 		}
@@ -385,23 +391,34 @@ func Run() {
 		}
 		defer stream.Body.Close()
 		scanner := bufio.NewScanner(stream.Body)
-		scanner.Buffer(make([]byte, 1024), 8192)
+		scanner.Buffer(make([]byte, 1024), 65536)
 		complete := false
 		succeeded := false
+		event := "message"
 		for scanner.Scan() {
 			line := scanner.Text()
+			if strings.HasPrefix(line, "event: ") {
+				event = strings.TrimPrefix(line, "event: ")
+				continue
+			}
 			if strings.HasPrefix(line, "data: ") {
 				payload := strings.TrimPrefix(line, "data: ")
-				fmt.Println(payload)
-				if strings.Contains(payload, `"status":"succeeded"`) {
-					succeeded = true
+				if event == "complete" {
+					var v struct {
+						Status string `json:"status"`
+					}
+					_ = json.Unmarshal([]byte(payload), &v)
+					complete = true
+					succeeded = v.Status == "succeeded"
+				} else {
+					var v struct {
+						Line string `json:"line"`
+					}
+					if json.Unmarshal([]byte(payload), &v) == nil {
+						fmt.Println(v.Line)
+					}
 				}
-				if strings.Contains(payload, `"status":"failed"`) || strings.Contains(payload, `"status":"interrupted"`) {
-					succeeded = false
-				}
-			}
-			if line == "event: complete" {
-				complete = true
+				event = "message"
 			}
 		}
 		if err := scanner.Err(); err != nil {
