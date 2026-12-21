@@ -71,8 +71,38 @@ case "${1:-}" in
       exit 1
     ' sh "$3"
     ;;
+  install-retire-barrier)
+    # This wrapper is verifier-only and delegates all non-armed invocations to
+    # the real Ansible binary. Its two marker files stay inside the owned
+    # kernel container and are removed by remove-retire-barrier.
+    "${compose[@]}" exec -T server sh -ceu '
+      test ! -e /usr/bin/ansible-playbook.real
+      mv /usr/bin/ansible-playbook /usr/bin/ansible-playbook.real
+      printf "%s\\n" "#!/bin/sh" "for playbook; do :; done" "if test -f /tmp/clawrium-retire-armed && grep -q \"state: absent\" \"\$playbook\"; then touch /tmp/clawrium-retire-ready; while test ! -f /tmp/clawrium-retire-release; do sleep 0.02; done; fi" "exec /usr/bin/ansible-playbook.real \"\$@\"" > /usr/bin/ansible-playbook
+      chmod 755 /usr/bin/ansible-playbook
+      : > /tmp/clawrium-retire-armed
+    '
+    ;;
+  wait-retire-barrier)
+    for n in $(seq 1 500); do "${compose[@]}" exec -T server test -f /tmp/clawrium-retire-ready && exit 0; sleep 0.02; done
+    echo 'retire barrier was not reached' >&2; exit 1
+    ;;
+  release-retire-barrier)
+    "${compose[@]}" exec -T server sh -c ': > /tmp/clawrium-retire-release'
+    ;;
+  remove-retire-barrier)
+    "${compose[@]}" exec -T server sh -ceu 'rm -f /tmp/clawrium-retire-armed /tmp/clawrium-retire-ready /tmp/clawrium-retire-release /usr/bin/ansible-playbook; mv /usr/bin/ansible-playbook.real /usr/bin/ansible-playbook'
+    ;;
+  block-authorized-key-writes)
+    : "${2:?service is required}"; : "${3:?user is required}"
+    "${compose[@]}" exec -T "$2" sh -ceu 'home=$(getent passwd "$1" | cut -d: -f6); chmod 500 "$home/.ssh"' sh "$3"
+    ;;
+  allow-authorized-key-writes)
+    : "${2:?service is required}"; : "${3:?user is required}"
+    "${compose[@]}" exec -T "$2" sh -ceu 'home=$(getent passwd "$1" | cut -d: -f6); chmod 700 "$home/.ssh"' sh "$3"
+    ;;
   *)
-    echo 'usage: host-enrollment-fixture.sh block-prepare SERVICE USER | clear-prepare-block SERVICE USER | set-machine-id SERVICE ID | remove-managed-state SERVICE | add-authorized-key SERVICE USER | set-authorized-keys-mode SERVICE USER MODE | fail-retire-after-next-key SERVICE USER' >&2
+    echo 'usage: host-enrollment-fixture.sh block-prepare SERVICE USER | clear-prepare-block SERVICE USER | set-machine-id SERVICE ID | remove-managed-state SERVICE | add-authorized-key SERVICE USER | set-authorized-keys-mode SERVICE USER MODE | install-retire-barrier | wait-retire-barrier | release-retire-barrier | remove-retire-barrier | block-authorized-key-writes SERVICE USER | allow-authorized-key-writes SERVICE USER' >&2
     exit 2
     ;;
 esac
