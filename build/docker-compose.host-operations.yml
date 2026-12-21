@@ -1,5 +1,11 @@
 services:
   server:
+    environment:
+      CLAWRIUM_HOST_SSH_TARGET: ssh-target
+      CLAWRIUM_HOST_SSH_USER: clawtest
+      CLAWRIUM_HOST_SSH_PORT: "2222"
+      CLAWRIUM_HOST_SSH_IDENTITY_PATH: /run/clawrium-test/id_ed25519
+      CLAWRIUM_HOST_SSH_KNOWN_HOSTS: /run/clawrium-test/known_hosts
     volumes:
       - ${CLAWRIUM_TEST_SSH_KEY_PATH:?set by the host-operation harness}:/run/clawrium-test/id_ed25519:ro
       - ${CLAWRIUM_TEST_SSH_KNOWN_HOSTS:?set by the host-operation harness}:/run/clawrium-test/known_hosts:ro

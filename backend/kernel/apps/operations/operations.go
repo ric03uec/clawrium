@@ -81,7 +81,14 @@ func (r PlaybookRunner) Run(ctx context.Context, host Host, output func(string))
 	if host.User == "" || host.IdentityPath == "" || host.KnownHostsPath == "" {
 		return nil, fmt.Errorf("host connection is not enrolled")
 	}
-	args := []string{"-i", host.ID + ",", "-u", host.User, "--private-key", host.IdentityPath, "--ssh-common-args=-o UserKnownHostsFile=" + host.KnownHostsPath + " -o StrictHostKeyChecking=yes"}
+	port := os.Getenv("CLAWRIUM_HOST_SSH_PORT")
+	if port == "" {
+		port = "22"
+	}
+	if !regexp.MustCompile(`^[0-9]{1,5}$`).MatchString(port) {
+		return nil, fmt.Errorf("invalid host connection configuration")
+	}
+	args := []string{"-i", host.ID + ",", "-u", host.User, "--private-key", host.IdentityPath, "--extra-vars", "ansible_port=" + port, "--ssh-common-args=-o UserKnownHostsFile=" + host.KnownHostsPath + " -o StrictHostKeyChecking=yes"}
 	args = append(args, playbook)
 	cmd := exec.CommandContext(ctx, binary, args...)
 	stdout, err := cmd.StdoutPipe()
@@ -224,6 +231,14 @@ func (s *Service) Enroll(id, platform string) error {
 	if platform != "ubuntu/x86_64" {
 		return fmt.Errorf("unsupported platform")
 	}
+	user, key, known := os.Getenv("CLAWRIUM_HOST_SSH_USER"), os.Getenv("CLAWRIUM_HOST_SSH_IDENTITY_PATH"), os.Getenv("CLAWRIUM_HOST_SSH_KNOWN_HOSTS")
+	target := os.Getenv("CLAWRIUM_HOST_SSH_TARGET")
+	if target != "" {
+		id = target
+	}
+	if s.db != nil && (user == "" || key == "" || known == "") {
+		return fmt.Errorf("host connection configuration is unavailable")
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if _, ok := s.hosts[id]; ok {
@@ -232,20 +247,7 @@ func (s *Service) Enroll(id, platform string) error {
 	if err := s.persist(`INSERT INTO hosts(id,platform) VALUES($1,$2)`, id, platform); err != nil {
 		return fmt.Errorf("persist host: %w", err)
 	}
-	s.hosts[id] = &Host{ID: id, Platform: platform}
-	return nil
-}
-func (s *Service) ConfigureConnection(id, user, key, known string) error {
-	if user == "" || !strings.HasPrefix(key, "/") || !strings.HasPrefix(known, "/") {
-		return fmt.Errorf("invalid connection")
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	h := s.hosts[id]
-	if h == nil {
-		return fmt.Errorf("host not enrolled")
-	}
-	h.User, h.IdentityPath, h.KnownHostsPath = user, key, known
+	s.hosts[id] = &Host{ID: id, Platform: platform, User: user, IdentityPath: key, KnownHostsPath: known}
 	return nil
 }
 func (s *Service) Start(host string) (*Operation, error) {
@@ -414,13 +416,10 @@ func (s *Service) Handler(w http.ResponseWriter, r *http.Request) {
 	p := strings.Split(strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/hosts/"), "/"), "/")
 	if len(p) == 1 && p[0] == "enroll" && r.Method == "POST" {
 		var in struct {
-			ID             string `json:"id"`
-			Platform       string `json:"platform"`
-			User           string `json:"user"`
-			IdentityPath   string `json:"identity_path"`
-			KnownHostsPath string `json:"known_hosts_path"`
+			ID       string `json:"id"`
+			Platform string `json:"platform"`
 		}
-		if json.NewDecoder(r.Body).Decode(&in) != nil || s.Enroll(in.ID, in.Platform) != nil || s.ConfigureConnection(in.ID, in.User, in.IdentityPath, in.KnownHostsPath) != nil {
+		if json.NewDecoder(r.Body).Decode(&in) != nil || s.Enroll(in.ID, in.Platform) != nil {
 			write(w, 400, map[string]string{"error": "invalid enrollment"})
 			return
 		}
