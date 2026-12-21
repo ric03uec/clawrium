@@ -753,7 +753,7 @@ func sharesHostKey(a, b []byte) bool {
 // authority for an address reassignment.
 func trustedHostKeys(path, host, port string) ([]byte, error) {
 	var out []byte
-	for _, query := range []string{host, net.JoinHostPort(host, port)} {
+	for _, query := range []string{host, "[" + host + "]:" + port} {
 		result, err := exec.Command("ssh-keygen", "-F", query, "-f", path).Output()
 		if err != nil {
 			continue
