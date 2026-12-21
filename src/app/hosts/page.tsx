@@ -50,6 +50,7 @@ type HostUpdate = {
   confirmIdentity?: string;
   confirmationToken?: string;
 };
+type IdentityCandidate = { address?: string; machine_identity?: string; platform?: string };
 
 function hostName(host?: Host | null) {
   return host?.name || host?.id || "";
@@ -126,6 +127,7 @@ export default function HostsPage() {
   const [pendingIdentity, setPendingIdentity] = useState<{
     update: HostUpdate;
     token: string;
+    candidate: IdentityCandidate;
   } | null>(null);
   const [identityName, setIdentityName] = useState("");
   const selectedHost = useRef("");
@@ -399,7 +401,7 @@ export default function HostsPage() {
         body.confirmationToken &&
         !update.confirmationToken
       ) {
-        setPendingIdentity({ update, token: body.confirmationToken });
+        setPendingIdentity({ update, token: body.confirmationToken, candidate: body.candidate || {} });
         setNotice(
           body.error ||
             "Machine identity changed. Confirm the intended machine to continue.",
@@ -708,6 +710,9 @@ export default function HostsPage() {
               Changing the address found a different machine. Type the current
               host name to confirm this is the intended machine.
             </p>
+            <p>Proposed address: {pendingIdentity.candidate.address || "unknown"}</p>
+            <p>Candidate machine identity: {pendingIdentity.candidate.machine_identity || "unknown"}</p>
+            <p>Candidate platform: {pendingIdentity.candidate.platform || "unknown"}</p>
             <label htmlFor="identity-name">Current host name</label>
             <Input
               id="identity-name"

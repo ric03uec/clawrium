@@ -243,7 +243,7 @@ func TestCLIHostUpdates(t *testing.T) {
 			patched = append(patched, patch)
 			if patch["address"] == "new.test:2222" && patch["confirmationToken"] == nil {
 				w.WriteHeader(http.StatusConflict)
-				_, _ = w.Write([]byte(`{"error":"machine identity changed","confirmationToken":"candidate-bound-token"}`))
+				_, _ = w.Write([]byte(`{"error":"machine identity changed","candidate":{"address":"new.test:2222","machine_identity":"candidate-machine","platform":"ubuntu/x86_64"},"confirmationToken":"candidate-bound-token"}`))
 				return
 			}
 			if patch["confirmationToken"] != nil && (patch["confirmIdentity"] != "host-a" || patch["confirmationToken"] != "candidate-bound-token") {
@@ -273,20 +273,25 @@ func TestCLIHostUpdates(t *testing.T) {
 	if err := config.Save(config.State{Server: server.URL, Token: "fixture-session"}); err != nil {
 		t.Fatal(err)
 	}
-	run := func(args ...string) (string, int) {
+	runInput := func(input string, args ...string) (string, int) {
 		cmd := exec.Command(bin, args...)
 		cmd.Env = append(os.Environ(), "CLAWRIUM_CONFIG_DIR="+configDir)
+		cmd.Stdin = strings.NewReader(input)
 		out, err := cmd.CombinedOutput()
 		if err == nil {
 			return string(out), 0
 		}
 		return string(out), err.(*exec.ExitError).ExitCode()
 	}
+	run := func(args ...string) (string, int) { return runInput("", args...) }
 	if out, code := run("host", "edit", "host-a", "--name", "host-b", "--address", "new.test:2222", "--label", "role=worker", "--remove-label", "zone", "--confirm-name", "host-a"); code != 0 || !strings.Contains(out, "Name: host-b") {
 		t.Fatalf("edit: %d %s", code, out)
 	}
 	if len(patched) != 2 || patched[0]["confirmationToken"] != nil || patched[1]["confirmationToken"] != "candidate-bound-token" || patched[1]["confirmIdentity"] != "host-a" {
 		t.Fatalf("identity confirmation requests = %#v", patched)
+	}
+	if out, code := runInput("host-a\n", "host", "edit", "host-a", "--address", "new.test:2222"); code != 0 || !strings.Contains(out, "Proposed address: new.test:2222") || !strings.Contains(out, "Candidate machine identity:") {
+		t.Fatalf("interactive identity confirmation: %d %s", code, out)
 	}
 	if out, code := run("host", "reinitialize", "host-a"); code != 0 || !strings.Contains(out, "operation running") {
 		t.Fatalf("reinitialize: %d %s", code, out)

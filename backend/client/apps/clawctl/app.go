@@ -170,8 +170,9 @@ type hostPatch struct {
 }
 
 type identityConflict struct {
-	Error             string `json:"error"`
-	ConfirmationToken string `json:"confirmationToken"`
+	Error             string            `json:"error"`
+	Candidate         map[string]string `json:"candidate"`
+	ConfirmationToken string            `json:"confirmationToken"`
 }
 
 func getHost(c *client, name string) host {
@@ -189,7 +190,16 @@ func getHost(c *client, name string) host {
 	return body.Host
 }
 
-func confirmHostIdentity(name string) string {
+func confirmHostIdentity(name string, candidate map[string]string) string {
+	if address := candidate["address"]; address != "" {
+		fmt.Fprintf(os.Stderr, "Proposed address: %s\n", address)
+	}
+	if identity := candidate["machine_identity"]; identity != "" {
+		fmt.Fprintf(os.Stderr, "Candidate machine identity: %s\n", identity)
+	}
+	if platform := candidate["platform"]; platform != "" {
+		fmt.Fprintf(os.Stderr, "Candidate platform: %s\n", platform)
+	}
 	fmt.Fprintf(os.Stderr, "Machine identity changed. Type the host name %q to confirm this is the intended machine: ", name)
 	line, err := bufio.NewReader(os.Stdin).ReadString('\n')
 	if err != nil && len(line) == 0 {
@@ -209,7 +219,7 @@ func patchHost(c *client, name string, patch hostPatch) {
 		}
 		confirmed := patch.ConfirmIdentity
 		if confirmed == "" {
-			confirmed = confirmHostIdentity(name)
+			confirmed = confirmHostIdentity(name, conflict.Candidate)
 		}
 		if confirmed != name {
 			fail("host update rejected: identity confirmation must exactly match %q", name)
