@@ -26,7 +26,13 @@ import (
 	"golang.org/x/term"
 )
 
-const timeout = 5 * time.Second
+const (
+	// Ordinary control-plane requests should fail quickly when the server is
+	// unreachable. A live host status refresh is a synchronous Ansible run,
+	// whose bounded kernel deadline is 25 seconds, so it needs its own budget.
+	timeout          = 5 * time.Second
+	hostCheckTimeout = 30 * time.Second
+)
 
 type client struct {
 	base, token string
@@ -520,9 +526,18 @@ func message(res *http.Response) string {
 	return res.Status
 }
 func mustReach(c *client, method, path string, body any, auth bool) *http.Response {
-	res, err := c.request(context.Background(), method, path, body, auth)
+	return mustReachWithin(c, method, path, body, auth, timeout)
+}
+func mustReachWithin(c *client, method, path string, body any, auth bool, requestTimeout time.Duration) *http.Response {
+	// Do not change the shared client: ordinary commands issued afterwards
+	// retain their short transport deadline.
+	scoped := *c
+	httpClient := *c.http
+	httpClient.Timeout = requestTimeout
+	scoped.http = &httpClient
+	res, err := scoped.request(context.Background(), method, path, body, auth)
 	if err != nil {
-		fail("server %s is unreachable within %s: %v", c.base, timeout, err)
+		fail("server %s is unreachable within %s: %v", c.base, requestTimeout, err)
 	}
 	return res
 }
@@ -839,7 +854,7 @@ func Run() {
 		return
 	}
 	if len(args) == 3 && args[0] == "host" && args[1] == "check" {
-		r := mustReach(c, http.MethodPost, "/api/hosts/"+url.PathEscape(args[2])+"/check", nil, true)
+		r := mustReachWithin(c, http.MethodPost, "/api/hosts/"+url.PathEscape(args[2])+"/check", nil, true, hostCheckTimeout)
 		if r.StatusCode != http.StatusOK {
 			fail("host check failed: %s", message(r))
 		}

@@ -366,6 +366,37 @@ func TestCLIHostStatusUsesExplicitCheckAndPreservesReads(t *testing.T) {
 	}
 }
 
+func TestCLIHostCheckAllowsBoundedStatusPlaybookTime(t *testing.T) {
+	const response = `{"host":{"name":"slow-status","address":"fixture.test:2222","desired_state":"ready","actual_state":"ready","readiness":"ready","observation":{"reachable":true}}}`
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/hosts/slow-status/check" || r.Method != http.MethodPost {
+			http.NotFound(w, r)
+			return
+		}
+		// This crosses the ordinary five-second transport deadline while
+		// remaining comfortably inside the kernel's bounded status operation.
+		time.Sleep(timeout + 150*time.Millisecond)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(response))
+	}))
+	defer server.Close()
+	bin := filepath.Join(t.TempDir(), "clawctl")
+	if out, err := exec.Command("go", "build", "-o", bin, "github.com/ric03uec/clawrium/backend/client/cmd/clawctl").CombinedOutput(); err != nil {
+		t.Fatalf("build CLI: %v: %s", err, out)
+	}
+	configDir := filepath.Join(t.TempDir(), "config")
+	t.Setenv("CLAWRIUM_CONFIG_DIR", configDir)
+	if err := config.Save(config.State{Server: server.URL, Token: "fixture-session"}); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(bin, "host", "check", "slow-status")
+	cmd.Env = append(os.Environ(), "CLAWRIUM_CONFIG_DIR="+configDir)
+	out, err := cmd.CombinedOutput()
+	if err != nil || !strings.Contains(string(out), "Name: slow-status") {
+		t.Fatalf("bounded check: %v %s", err, out)
+	}
+}
+
 func TestHealthAndSessionResponseValidation(t *testing.T) {
 	if validHealth(health{Status: "healthy", Version: "26.12.1", Database: "connected"}) == false {
 		t.Fatal("valid health rejected")

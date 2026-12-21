@@ -149,6 +149,12 @@ type PlaybookRunner struct{ Binary string }
 type StatusRunner interface {
 	Check(context.Context, Host) (*Observation, error)
 }
+
+// statusCheckTimeout bounds the synchronous HTTP status refresh, including
+// its pinned SSH probe and the fixed status playbook. The client keeps a small
+// transport allowance beyond this deadline.
+const statusCheckTimeout = 25 * time.Second
+
 type StatusPlaybookRunner struct{ Binary string }
 
 var safeTarget = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$`)
@@ -1631,7 +1637,9 @@ func (s *Service) Handler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(p) == 2 && p[1] == "check" && r.Method == "POST" {
-		h, e := s.Check(r.Context(), host)
+		ctx, cancel := context.WithTimeout(r.Context(), statusCheckTimeout)
+		defer cancel()
+		h, e := s.Check(ctx, host)
 		if e != nil {
 			status := 500
 			if e.Error() == "host not found" {
