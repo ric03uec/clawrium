@@ -11,4 +11,4 @@ if test "$#" -eq 1 && test "$1" = -m && test -f /run/clawrium-test-platform && t
 	echo aarch64
 	exit 0
 fi
-exec /usr/bin/uname "$@"
+exec /usr/bin/uname.real "$@"
