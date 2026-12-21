@@ -4,11 +4,11 @@ set -euo pipefail
 base=${CLAWRIUM_HOSTOPS_URL:?}; cookie=${CLAWRIUM_HOSTOPS_COOKIE:?}; tmp=${CLAWRIUM_HOSTOPS_TMP:?}; project=${CLAWRIUM_HOSTOPS_PROJECT:?}; root=$(cd "$(dirname "$0")/.." && pwd)
 auth=(-b "$cookie" -H 'Content-Type: application/json')
 echo 'SCENARIO=update-unauthenticated'
-test "$(curl -s -o /dev/null -w '%{http_code}' -X PATCH -d '{"name":"nope"}' "$base/api/hosts/ssh-target")" = 401
-test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -d '{}' "$base/api/hosts/ssh-target/reinitialize")" = 401
+test "$(curl -s -o /dev/null -w '%{http_code}' -X PATCH -d '{"name":"nope"}' "$base/api/hosts/http-ready")" = 401
+test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -d '{}' "$base/api/hosts/http-ready/reinitialize")" = 401
 echo 'SCENARIO=rename-labels-history'
-curl -fsS "${auth[@]}" -X PATCH -d '{"name":"updated-target","labels":{"site":"west"}}' "$base/api/hosts/ssh-target" >"$tmp/update.json"
-jq -e '.host.id=="ssh-target" and .host.name=="updated-target" and .host.labels.site=="west"' "$tmp/update.json" >/dev/null
+curl -fsS "${auth[@]}" -X PATCH -d '{"name":"updated-target","labels":{"site":"west"}}' "$base/api/hosts/http-ready" >"$tmp/update.json"
+jq -e '.host.id=="http-ready" and .host.name=="updated-target" and .host.labels.site=="west"' "$tmp/update.json" >/dev/null
 curl -fsS "${auth[@]}" -X PATCH -d '{"labels":{}}' "$base/api/hosts/updated-target" | jq -e '.host.labels=={}' >/dev/null
 echo 'SCENARIO=alias-move-no-prompt'
 alias_code=$(curl -sS "${auth[@]}" -X PATCH -d '{"address":"ssh-target-alias:2222"}' "$base/api/hosts/updated-target" -o "$tmp/alias.json" -w '%{http_code}')
@@ -34,5 +34,5 @@ curl -sS "${auth[@]}" -X PATCH -d '{"address":"ssh-target:2222"}' "$base/api/hos
 test "$(cat "$tmp/restore-code")" = 409
 restore_token=$(jq -r .confirmationToken "$tmp/restore.json")
 curl -fsS "${auth[@]}" -X PATCH -d "{\"address\":\"ssh-target:2222\",\"confirmIdentity\":\"updated-target\",\"confirmationToken\":\"$restore_token\"}" "$base/api/hosts/updated-target" >/dev/null
-curl -fsS "${auth[@]}" -X PATCH -d '{"name":"ssh-target"}' "$base/api/hosts/updated-target" >/dev/null
+curl -fsS "${auth[@]}" -X PATCH -d '{"name":"http-ready"}' "$base/api/hosts/updated-target" >/dev/null
 echo 'host update API acceptance passed'
