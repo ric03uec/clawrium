@@ -88,6 +88,13 @@ stage=status-unreachable-last-known
 api -X POST "$base/api/hosts/http-ready/check" >"$tmp/status-unreachable"
 jq -e '.host.actual_state=="unreachable" and .host.observation.reachable==false and .host.observation.reason=="host unreachable or status playbook failed" and .host.last_known_observation.reachable and .host.last_observed_at and .host.observation_age_seconds>=0' "$tmp/status-unreachable" >/dev/null
 "${compose[@]}" start ssh-target >/dev/null
+stage=status-reinitialize-recovery
+recovery=$(api -X POST "$base/api/hosts/http-ready/operations" | jq -r .id)
+waitop http-ready "$recovery" succeeded
+api "$base/api/hosts/http-ready" >"$tmp/status-recovered"
+jq -e '.host.actual_state=="ready" and .host.readiness=="ready" and .host.observation.reachable and .host.observation.managed_state=="present" and .host.last_observed_at and .host.last_checked_at' "$tmp/status-recovered" >/dev/null
+recovered_observed=$(jq -r '.host.last_observed_at' "$tmp/status-recovered")
+recovered_checked=$(jq -r '.host.last_checked_at' "$tmp/status-recovered")
 stage=duplicate-setup
 test "$(code -X POST -H 'Content-Type: application/json' --data '{"name":"http-ready","address":"ssh-target-2:2222"}' "$base/api/hosts/setup")" = 409
 
@@ -131,7 +138,13 @@ setup http-durable ssh-target-2:2222 ssh-target-2
 "${compose[@]}" kill server >/dev/null
 "${compose[@]}" up -d server >/dev/null
 for _ in $(seq 1 20); do curl -fsS "$base/healthz" >/dev/null && break; sleep 1; done
+curl -fsS "$base/healthz" >/dev/null
 signin; validate http-durable >/dev/null
+stage=status-recovery-survives-kernel-restart
+api "$base/api/hosts/http-ready" >"$tmp/status-recovered-after-restart"
+api "$base/api/hosts" >"$tmp/status-list-after-restart"
+jq -e --arg observed "$recovered_observed" --arg checked "$recovered_checked" '.host.actual_state=="ready" and .host.readiness=="ready" and .host.observation.reachable and .host.last_observed_at==$observed and .host.last_checked_at==$checked' "$tmp/status-recovered-after-restart" >/dev/null
+jq -e --arg observed "$recovered_observed" --arg checked "$recovered_checked" '.hosts[]|select(.name=="http-ready")|.actual_state=="ready" and .readiness=="ready" and .last_observed_at==$observed and .last_checked_at==$checked' "$tmp/status-list-after-restart" >/dev/null
 
 stage=identity-change
 setup http-identity ssh-identity:2222 ssh-identity

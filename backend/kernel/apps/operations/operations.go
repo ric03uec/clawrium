@@ -96,14 +96,14 @@ type DiskObservation struct {
 	FreeBytes  int64  `json:"free_bytes"`
 }
 type Observation struct {
-	Reachable    bool                `json:"reachable"`
-	Reason       string              `json:"reason,omitempty"`
-	Platform     PlatformObservation `json:"platform,omitempty"`
-	CPU          CPUObservation      `json:"cpu,omitempty"`
-	Memory       MemoryObservation   `json:"memory,omitempty"`
-	Disk         DiskObservation     `json:"disk,omitempty"`
-	ManagedState string              `json:"managed_state,omitempty"`
-	Missing      []string            `json:"missing,omitempty"`
+	Reachable    bool                 `json:"reachable"`
+	Reason       string               `json:"reason,omitempty"`
+	Platform     *PlatformObservation `json:"platform,omitempty"`
+	CPU          *CPUObservation      `json:"cpu,omitempty"`
+	Memory       *MemoryObservation   `json:"memory,omitempty"`
+	Disk         *DiskObservation     `json:"disk,omitempty"`
+	ManagedState string               `json:"managed_state,omitempty"`
+	Missing      []string             `json:"missing,omitempty"`
 }
 type enrollment struct {
 	mu                                                                            sync.Mutex
@@ -276,7 +276,7 @@ func (r StatusPlaybookRunner) Check(ctx context.Context, host Host) (*Observatio
 		return &Observation{Reachable: false, Reason: "status playbook returned no observation"}, nil
 	}
 	o := &Observation{}
-	if err := json.Unmarshal(raw, o); err != nil || !o.Reachable || o.Platform.OS != "ubuntu" || o.Platform.Architecture != "x86_64" || o.CPU.LogicalCores < 1 || o.Memory.TotalBytes < 1 || o.Disk.TotalBytes < 1 {
+	if err := json.Unmarshal(raw, o); err != nil || !o.Reachable || o.Platform == nil || o.CPU == nil || o.Memory == nil || o.Disk == nil || o.Platform.OS != "ubuntu" || o.Platform.Architecture != "x86_64" || o.CPU.LogicalCores < 1 || o.Memory.TotalBytes < 1 || o.Disk.TotalBytes < 1 {
 		return &Observation{Reachable: false, Reason: "status playbook returned an invalid observation"}, nil
 	}
 	if o.ManagedState == "missing" {
@@ -349,13 +349,12 @@ func NewPersistent(limit int, runner Runner, db *pgxpool.Pool) (*Service, error)
 		}
 		_ = json.Unmarshal(labels, &h.Labels)
 		h.statusMu = &sync.Mutex{}
-		if len(observation) > 2 {
-			h.Observation = &Observation{}
-			_ = json.Unmarshal(observation, h.Observation)
+		var decodeErr error
+		if h.Observation, decodeErr = decodeObservation(observation); decodeErr != nil {
+			return nil, fmt.Errorf("decode persisted observation: %w", decodeErr)
 		}
-		if len(lastKnown) > 2 {
-			h.LastKnown = &Observation{}
-			_ = json.Unmarshal(lastKnown, h.LastKnown)
+		if h.LastKnown, decodeErr = decodeObservation(lastKnown); decodeErr != nil {
+			return nil, fmt.Errorf("decode persisted last known observation: %w", decodeErr)
 		}
 		h.Name, h.Kind, h.DesiredState = h.ID, "host", "ready"
 		s.hosts[h.ID] = h
@@ -435,6 +434,17 @@ func NewPersistent(limit int, runner Runner, db *pgxpool.Pool) (*Service, error)
 	go s.scheduler()
 	return s, nil
 }
+func decodeObservation(raw []byte) (*Observation, error) {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" || trimmed == "{}" {
+		return nil, nil
+	}
+	var observation *Observation
+	if err := json.Unmarshal(raw, &observation); err != nil {
+		return nil, err
+	}
+	return observation, nil
+}
 
 // recoverTerminalObservation upgrades v6 rows using only durable terminal
 // operation evidence. A host with no successful terminal record stays unknown.
@@ -447,7 +457,7 @@ func recoverTerminalObservation(h *Host) bool {
 		if o.Status != "succeeded" || o.FinishedAt == nil || o.ActualState["health"] != "observed" || o.ActualState["platform"] != "ubuntu/x86_64" {
 			continue
 		}
-		observed := &Observation{Reachable: true, Platform: PlatformObservation{OS: "ubuntu", Architecture: "x86_64"}, ManagedState: "present"}
+		observed := &Observation{Reachable: true, Platform: &PlatformObservation{OS: "ubuntu", Architecture: "x86_64"}, ManagedState: "present"}
 		h.LastKnown, h.LastObservedAt = observed, o.FinishedAt
 		changed = true
 	}
@@ -725,6 +735,22 @@ func cloneObservation(o *Observation) *Observation {
 	}
 	x := *o
 	x.Missing = append([]string{}, o.Missing...)
+	if o.Platform != nil {
+		p := *o.Platform
+		x.Platform = &p
+	}
+	if o.CPU != nil {
+		p := *o.CPU
+		x.CPU = &p
+	}
+	if o.Memory != nil {
+		p := *o.Memory
+		x.Memory = &p
+	}
+	if o.Disk != nil {
+		p := *o.Disk
+		x.Disk = &p
+	}
 	return &x
 }
 func setObservationAge(h *Host) {
@@ -884,7 +910,7 @@ func (s *Service) run(host Host, o *Operation) {
 		o.Status = "succeeded"
 		// Initialization's fixed playbook observed the supported platform and
 		// successfully wrote the managed state, but it did not measure capacity.
-		observed := &Observation{Reachable: true, Platform: PlatformObservation{OS: "ubuntu", Architecture: "x86_64"}, ManagedState: "present"}
+		observed := &Observation{Reachable: true, Platform: &PlatformObservation{OS: "ubuntu", Architecture: "x86_64"}, ManagedState: "present"}
 		staged.Actual, staged.Readiness = "ready", "ready"
 		staged.Observation, staged.LastKnown, staged.LastObservedAt = observed, cloneObservation(observed), &now
 		o.ActualState = result

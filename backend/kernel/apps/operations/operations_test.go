@@ -34,7 +34,7 @@ func TestCheckStoresLastKnownSnapshotAndPassiveReadsDoNotRefresh(t *testing.T) {
 	if err := s.Enroll("status-host", "ubuntu/x86_64"); err != nil {
 		t.Fatal(err)
 	}
-	s.checker = statusRunner{observation: &Observation{Reachable: true, Platform: PlatformObservation{OS: "ubuntu", Architecture: "x86_64"}, CPU: CPUObservation{LogicalCores: 2}, Memory: MemoryObservation{TotalBytes: 1024}, Disk: DiskObservation{Path: "/", TotalBytes: 4096, FreeBytes: 2048}, ManagedState: "present"}}
+	s.checker = statusRunner{observation: observedStatus(2, 1024, 4096)}
 	ready, err := s.Check(context.Background(), "status-host")
 	if err != nil || ready.Actual != "ready" || ready.LastObservedAt == nil || ready.LastKnown == nil {
 		t.Fatalf("ready=%#v err=%v", ready, err)
@@ -78,7 +78,7 @@ func TestCheckSerializesWithSameHostOperation(t *testing.T) {
 		t.Fatal("operation did not start")
 	}
 	statusStarted := make(chan struct{})
-	s.checker = statusRunner{observation: &Observation{Reachable: true, Platform: PlatformObservation{OS: "ubuntu", Architecture: "x86_64"}, CPU: CPUObservation{LogicalCores: 1}, Memory: MemoryObservation{TotalBytes: 1}, Disk: DiskObservation{Path: "/", TotalBytes: 1}, ManagedState: "present"}, started: statusStarted}
+	s.checker = statusRunner{observation: observedStatus(1, 1, 1), started: statusStarted}
 	done := make(chan error, 1)
 	go func() { _, err := s.Check(context.Background(), "same-host"); done <- err }()
 	select {
@@ -135,6 +135,10 @@ func waitTerminal(t *testing.T, s *Service, host, id string) {
 		time.Sleep(time.Millisecond)
 	}
 	t.Fatalf("operation %s did not become terminal", id)
+}
+
+func observedStatus(cores int, memory, disk int64) *Observation {
+	return &Observation{Reachable: true, Platform: &PlatformObservation{OS: "ubuntu", Architecture: "x86_64"}, CPU: &CPUObservation{LogicalCores: cores}, Memory: &MemoryObservation{TotalBytes: memory}, Disk: &DiskObservation{Path: "/", TotalBytes: disk}, ManagedState: "present"}
 }
 
 func (r runner) Run(_ context.Context, _ Host, out func(string)) (map[string]string, error) {
