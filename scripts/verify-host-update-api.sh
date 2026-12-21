@@ -43,4 +43,22 @@ test "$(cat "$tmp/restore-code")" = 409
 restore_token=$(jq -r .confirmationToken "$tmp/restore.json")
 curl -fsS "${auth[@]}" -X PATCH -d "{\"address\":\"ssh-target:2222\",\"confirmIdentity\":\"updated-target\",\"confirmationToken\":\"$restore_token\"}" "$base/api/hosts/updated-target" >/dev/null
 curl -fsS "${auth[@]}" -X PATCH -d '{"name":"http-ready"}' "$base/api/hosts/updated-target" >/dev/null
+stage=synchronous-action-history
+echo 'SCENARIO=synchronous-action-history'
+curl -fsS -b "$cookie" "$base/api/hosts/http-ready/logs" >"$tmp/updated-host-history.json"
+jq -e '
+  def recorded($action; $status):
+    any(.operations[];
+      .type == $action and .status == $status and
+      (.started_at | type == "string") and (.finished_at | type == "string") and
+      (.duration_ms | type == "number" and . >= 0) and
+      (.lines | index("host " + $action + " started") != null) and
+      (.lines | index("workflow " + $action + " " + $status) != null));
+  recorded("check"; "succeeded") and
+  recorded("update"; "succeeded") and
+  recorded("edit-labels"; "succeeded") and
+  recorded("change-address"; "failed") and
+  recorded("change-address"; "succeeded") and
+  recorded("rename"; "succeeded")
+' "$tmp/updated-host-history.json" >/dev/null
 echo 'host update API acceptance passed'
