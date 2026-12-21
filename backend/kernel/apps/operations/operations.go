@@ -1067,6 +1067,10 @@ func (s *Service) run(host Host, o *Operation) {
 		return
 	}
 	staged := cloneHost(owner)
+	// Workflows may return a safe structured partial result with an error (most
+	// notably key rotation after new-key verification). Project it immediately
+	// so live readers agree with durable terminal history.
+	o.ActualState = maps.Clone(result)
 	if err != nil {
 		o.Status = "failed"
 		if o.Type != RotateKey {
@@ -1083,7 +1087,6 @@ func (s *Service) run(host Host, o *Operation) {
 			staged.Actual, staged.Readiness = "ready", "ready"
 			staged.Observation, staged.LastKnown, staged.LastObservedAt = observed, cloneObservation(observed), &now
 		}
-		o.ActualState = result
 		o.Lines = append(o.Lines, "host "+o.Type+" succeeded", "workflow "+o.Type+" succeeded")
 	}
 	o.FinishedAt = &now
