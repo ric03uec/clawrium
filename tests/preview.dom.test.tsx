@@ -1,5 +1,5 @@
 /** Nonvisual DOM/component integration tests. JSDOM supplies no layout or font fidelity. */
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -89,8 +89,8 @@ describe("GUI preview DOM composition", () => {
       "aria-current",
       "page",
     );
-    expect(screen.getAllByText(/Add a host once, verify it before registration/).length).toBeGreaterThan(0);
-    expect(screen.getByRole("button", { name: "Request setup block" })).toBeVisible();
+    expect(screen.getByText(/Manage host connectivity, initialization/)).toBeVisible();
+    expect(screen.getAllByRole("button", { name: "Add host" }).length).toBeGreaterThan(0);
     expect(
       document.querySelector('[data-i7n-name="preview.sidebar.settings"]'),
     ).toBeTruthy();
@@ -124,6 +124,7 @@ describe("GUI preview DOM composition", () => {
     }));
     const user = userEvent.setup();
     render(<HostsPage />);
+    await user.click(screen.getAllByRole("button", { name: "Add host" })[0]);
     await user.type(screen.getByLabelText("Host name"), "edge-1");
     await user.type(screen.getByLabelText("Address"), "edge-1:22");
     await user.clear(screen.getByLabelText("SSH user"));
@@ -132,14 +133,15 @@ describe("GUI preview DOM composition", () => {
     fireEvent.change(screen.getByLabelText("Labels (JSON object)"), { target: { value: '{"role":"web"}' } });
     await user.click(screen.getByRole("button", { name: "Request setup block" }));
     expect(await screen.findByTestId("host-setup-block")).toHaveTextContent("curl --fail setup");
+    expect(screen.getByRole("button", { name: "Copy setup block" })).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Validate host" }));
     expect(await screen.findByText("Host verified. Initialize when you are ready to register it.")).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Initialize host" }));
     expect(await screen.findByText("Initialize operation started; following host readiness.")).toBeVisible();
-    expect(screen.getByText("edge-1:22")).toBeVisible();
+    expect(screen.getByRole("button", { name: /initialize.*waiting/i })).toBeVisible();
+    expect(screen.getAllByText("edge-1:22")[0]).toBeVisible();
     expect(screen.getByText("ready")).toBeVisible();
-    expect(screen.getByText("initializing")).toBeVisible();
-    expect(screen.getByText("workflow initialize started")).toBeVisible();
+    expect(screen.getAllByText("initializing")[0]).toBeVisible();
   });
 
   it("renders recorded host observations and only checks on the explicit action", async () => {
@@ -158,7 +160,28 @@ describe("GUI preview DOM composition", () => {
     expect(checks).toBe(1);
     expect(await screen.findByRole("status")).toHaveTextContent("Host check: host unreachable");
     expect(screen.getAllByText(/61s ago/)[0]).toBeVisible();
-    expect(screen.getByText(/CPU: 4 logical cores/)).toBeVisible();
+    expect(screen.getByRole("region", { name: "Machine" })).toHaveTextContent("logical cores");
+  });
+
+  it("keeps an open detail attached to the stable host id after an external rename", async () => {
+    let renamed = false;
+    let removed = false;
+    vi.stubGlobal("fetch", vi.fn(async (input) => {
+      const url = String(input);
+      const host = { id: "host-1", name: renamed ? "edge-renamed" : "edge-original", address: "edge.test:22", readiness: "ready" };
+      if (url.endsWith("/api/hosts")) return new Response(JSON.stringify({ hosts: removed ? [] : [host] }));
+      if (url.endsWith("/host-1")) return removed ? new Response(null, {status: 404}) : new Response(JSON.stringify({ host }));
+      if (url.endsWith("/logs")) return new Response(JSON.stringify({ operations: [] }));
+      if (url.includes("/api/hosts/")) return new Response(null, {status: 404});
+      return new Response(JSON.stringify({}));
+    }));
+    const user = userEvent.setup();
+    render(<HostsPage />);
+    await user.click(await screen.findByRole("button", { name: "edge-original" }));
+    renamed = true;
+    await waitFor(() => expect(screen.getByRole("dialog", { name: "edge-renamed" })).toBeVisible(), { timeout: 1500 });
+    removed = true;
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument(), {timeout: 1800});
   });
 
   it("names a host before deletion and only uses force after an unreachable failure", async () => {
@@ -174,16 +197,14 @@ describe("GUI preview DOM composition", () => {
     const user = userEvent.setup();
     render(<HostsPage />);
     await user.click(await screen.findByRole("button", { name: host.name }));
+    await user.click(screen.getByRole("button", { name: "Delete host" }));
     expect(screen.getByRole("button", { name: "Delete host" })).toBeDisabled();
     await user.type(screen.getByLabelText(`Type ${host.name} to confirm deletion`), host.name);
     await user.click(screen.getByRole("button", { name: "Delete host" }));
     expect(await screen.findByRole("alert", { name: "Deletion failed" })).toHaveTextContent("host unreachable");
     expect(requests.filter((request) => request.method === "DELETE")).toEqual([{ url: `/api/hosts/${host.name}`, method: "DELETE" }]);
-    await user.clear(screen.getByLabelText(`Type ${host.name} to confirm deletion`));
     await user.click(screen.getByRole("button", { name: "Force delete host" }));
-    expect(requests.filter((request) => request.method === "DELETE")).toEqual([{ url: `/api/hosts/${host.name}`, method: "DELETE" }]);
-    await user.type(screen.getByLabelText(`Type ${host.name} to confirm deletion`), host.name);
-    await user.click(screen.getByRole("button", { name: "Force delete host" }));
+    expect(requests.filter((request) => request.method === "DELETE")).toEqual([{ url: `/api/hosts/${host.name}`, method: "DELETE" }, { url: `/api/hosts/${host.name}?force=true`, method: "DELETE" }]);
     expect(await screen.findByTestId("host-cleanup-command")).toHaveTextContent("clawrium-cleanup");
     expect(requests.filter((request) => request.method === "DELETE")).toEqual([
       { url: `/api/hosts/${host.name}`, method: "DELETE" },
@@ -209,9 +230,13 @@ describe("GUI preview DOM composition", () => {
     const user = userEvent.setup();
     render(<HostsPage />);
     await user.click(await screen.findByRole("button", { name: first.name }));
+    await user.click(screen.getByRole("button", { name: "Delete host" }));
     await user.type(screen.getByLabelText(`Type ${first.name} to confirm deletion`), first.name);
     await user.click(screen.getByRole("button", { name: "Delete host" }));
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    await user.click(screen.getByRole("button", { name: "Close" }));
     await user.click(screen.getByRole("button", { name: second.name }));
+    await user.click(screen.getByRole("button", { name: "Delete host" }));
     const secondConfirmation = screen.getByLabelText(`Type ${second.name} to confirm deletion`);
     expect(secondConfirmation).toHaveValue("");
     resolveFirstDelete?.(new Response(JSON.stringify({ error: "host unreachable", forceEligible: true }), { status: 422 }));
@@ -219,7 +244,7 @@ describe("GUI preview DOM composition", () => {
     expect(screen.queryByRole("alert", { name: "Deletion failed" })).not.toBeInTheDocument();
     await user.type(secondConfirmation, second.name);
     await user.click(screen.getByRole("button", { name: "Delete host" }));
-    await screen.findByText("host unreachable");
+    expect(await screen.findAllByText("host unreachable")).toHaveLength(2);
     expect(screen.queryByRole("alert", { name: "Deletion failed" })).not.toBeInTheDocument();
     expect(deletes).toEqual([`/api/hosts/${first.name}`, `/api/hosts/${second.name}`]);
   });

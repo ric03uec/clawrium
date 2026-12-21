@@ -1,0 +1,25 @@
+.dialog {
+  grid-template-columns: minmax(0, 1fr);
+  max-height: 90dvh;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+
+.dialog > * {
+  min-width: 0;
+}
+
+@media (max-width: 640px) {
+  .dialog :global(.ds-kv-item) {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+    gap: 0.75rem;
+  }
+
+  .dialog :global(.ds-button) {
+    max-width: 100%;
+    height: auto;
+    min-height: 2rem;
+    padding-block: 0.4rem;
+    white-space: normal;
+  }
+}

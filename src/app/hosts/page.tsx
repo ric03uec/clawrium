@@ -1,11 +1,33 @@
 "use client";
 
-import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
-import { PlaceholderPage } from "@/app/_components/placeholder-page";
-import { Card } from "@/design-system/card";
+import styles from "./hosts.module.css";
+
+import {
+  FormEvent,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import type { ColumnDef } from "@tanstack/react-table";
+import { PreviewShell } from "@/app/_components/preview-shell";
 import { PageHeader } from "@/design-system/page-header";
 import { Button } from "@/design-system/button";
 import { Input } from "@/design-system/input";
+import { Field } from "@/design-system/field";
+import { StatusChip } from "@/design-system/status-chip";
+import { Terminal } from "@/design-system/terminal";
+import { DataTable } from "@/design-system/data-table";
+import { KeyValueItem, KeyValueList } from "@/design-system/key-value-list";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/design-system/ui/dialog";
 
 type Operation = {
   id: string;
@@ -40,6 +62,10 @@ type Host = {
   observation_age_seconds?: number;
   observation?: Observation;
   last_known_observation?: Observation;
+  account?: string;
+  ssh_port?: number;
+  ssh_key_fingerprint?: string;
+  machine_identity?: string;
   operations?: Operation[];
 };
 type Setup = { enrollment_id: string; setup: string; expires_at?: string };
@@ -50,7 +76,11 @@ type HostUpdate = {
   confirmIdentity?: string;
   confirmationToken?: string;
 };
-type IdentityCandidate = { address?: string; machine_identity?: string; platform?: string };
+type IdentityCandidate = {
+  address?: string;
+  machine_identity?: string;
+  platform?: string;
+};
 type DeleteFailure = {
   host: string;
   reason: string;
@@ -61,10 +91,11 @@ function hostName(host?: Host | null) {
   return host?.name || host?.id || "";
 }
 function labelText(labels?: Record<string, string>) {
-  return labels
-    ? Object.entries(labels)
-        .map(([key, value]) => `${key}=${value}`)
-        .join(", ") || "none"
+  const entries = Object.entries(labels || {}).sort(([left], [right]) =>
+    left.localeCompare(right),
+  );
+  return entries.length
+    ? entries.map(([key, value]) => `${key}=${value}`).join(", ")
     : "none";
 }
 function sameHosts(left: Host[], right: Host[]) {
@@ -76,35 +107,51 @@ async function responseMessage(response: Response) {
 }
 function observedText(host?: Host | null) {
   if (!host?.last_observed_at) return "never";
+  const timestamp = formatTimestamp(host.last_observed_at);
   return host.observation_age_seconds === undefined
-    ? host.last_observed_at
-    : `${host.last_observed_at} (${host.observation_age_seconds}s ago)`;
+    ? timestamp
+    : `${timestamp} (${host.observation_age_seconds}s ago)`;
 }
-function observationText(observation?: Observation) {
+function formatTimestamp(value?: string) {
+  if (!value) return "never";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
+}
+function formatBytes(bytes?: number) {
+  if (bytes === undefined) return "unknown";
+  const units = ["B", "KiB", "MiB", "GiB", "TiB"];
+  let value = bytes;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit++;
+  }
+  return `${value >= 10 || unit === 0 ? Math.round(value) : value.toFixed(1)} ${units[unit]}`;
+}
+function diskText(observation?: Observation) {
+  const disk = observation?.disk;
+  if (!disk) return "unknown";
+  return `${formatBytes(disk.free_bytes)} free of ${formatBytes(disk.total_bytes)}${disk.path ? ` (${disk.path})` : ""}`;
+}
+function observationFacts(observation?: Observation) {
   if (!observation) return "No observation recorded.";
-  const details = [];
-  if (observation.reachable !== undefined)
-    details.push(observation.reachable ? "reachable" : "unreachable");
-  if (observation.reason) details.push(observation.reason);
-  if (observation.managed_state)
-    details.push(`managed state: ${observation.managed_state}`);
-  if (observation.platform)
-    details.push(
-      `platform: ${observation.platform.os || "unknown"}/${observation.platform.architecture || "unknown"}`,
-    );
-  if (observation.cpu)
-    details.push(
-      `CPU: ${observation.cpu.logical_cores ?? "unknown"} logical cores`,
-    );
-  if (observation.memory)
-    details.push(
-      `Memory: ${observation.memory.total_bytes ?? "unknown"} bytes`,
-    );
-  if (observation.disk)
-    details.push(
-      `Disk ${observation.disk.path || "/"}: ${observation.disk.free_bytes ?? "unknown"}/${observation.disk.total_bytes ?? "unknown"} bytes free`,
-    );
-  return details.join("; ");
+  return (
+    [
+      observation.reachable === undefined
+        ? ""
+        : observation.reachable
+          ? "reachable"
+          : "unreachable",
+      observation.managed_state
+        ? `managed state: ${observation.managed_state}`
+        : "",
+      observation.platform
+        ? `${observation.platform.os || "unknown"}/${observation.platform.architecture || "unknown"}`
+        : "",
+    ]
+      .filter(Boolean)
+      .join(" · ") || "No observation recorded."
+  );
 }
 function observationReason(observation?: Observation) {
   return (
@@ -113,6 +160,14 @@ function observationReason(observation?: Observation) {
       ? `managed state is ${observation.managed_state}`
       : "")
   );
+}
+function chipStatus(status?: string) {
+  if (status === "ready" || status === "succeeded") return "online";
+  if (status === "running" || status === "waiting" || status === "initializing")
+    return "checking";
+  if (status === "failed") return "error";
+  if (status === "unreachable") return "offline";
+  return status || "unknown";
 }
 
 export default function HostsPage() {
@@ -124,7 +179,11 @@ export default function HostsPage() {
   const [selected, setSelected] = useState<Host | null>(null);
   const [logs, setLogs] = useState<Operation[]>([]);
   const [hosts, setHosts] = useState<Host[]>([]);
-  const [notice, setNotice] = useState("");
+  const [addNotice, setAddNotice] = useState("");
+  const [detailNotice, setDetailNotice] = useState("");
+  const [deleteNotice, setDeleteNotice] = useState("");
+  const [inventoryNotice, setInventoryNotice] = useState("");
+  const [identityNotice, setIdentityNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [updateName, setUpdateName] = useState("");
   const [updateAddress, setUpdateAddress] = useState("");
@@ -136,11 +195,32 @@ export default function HostsPage() {
   } | null>(null);
   const [identityName, setIdentityName] = useState("");
   const [deleteConfirmation, setDeleteConfirmation] = useState("");
-  const [deleteFailure, setDeleteFailure] = useState<DeleteFailure | null>(null);
+  const [deleteFailure, setDeleteFailure] = useState<DeleteFailure | null>(
+    null,
+  );
   const [cleanupCommand, setCleanupCommand] = useState("");
+  const [addOpen, setAddOpen] = useState(false);
+  const [detailOpen, setDetailOpen] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [selectedOperationId, setSelectedOperationId] = useState<string | null>(
+    null,
+  );
+  const [actionOperationId, setActionOperationId] = useState<string | null>(
+    null,
+  );
   const selectedHost = useRef("");
+  const selectedId = useRef("");
+  const deletingHost = useRef(false);
   const logsVersion = useRef(0);
   const deleteRequest = useRef(0);
+  const setNotice = useCallback(
+    (message: string) => {
+      if (deleteOpen) setDeleteNotice(message);
+      else if (addOpen) setAddNotice(message);
+      else setDetailNotice(message);
+    },
+    [addOpen, deleteOpen],
+  );
   const refreshHosts = useCallback(async (signal?: AbortSignal) => {
     const response = await fetch("/api/hosts", {
       credentials: "same-origin",
@@ -157,15 +237,38 @@ export default function HostsPage() {
   const refreshHost = useCallback(
     async (host: string, signal?: AbortSignal) => {
       if (!host) return;
-      const response = await fetch(`/api/hosts/${encodeURIComponent(host)}`, {
+      const reference = selectedId.current || host;
+      const response = await fetch(`/api/hosts/${encodeURIComponent(reference)}`, {
         credentials: "same-origin",
         cache: "no-store",
         signal,
       });
-      if (signal?.aborted || selectedHost.current !== host || !response.ok)
+      if (signal?.aborted || selectedHost.current !== host) return;
+      if (response.status === 404 && selectedId.current && !deletingHost.current) {
+        selectedId.current = "";
+        selectedHost.current = "";
+        deleteRequest.current++;
+        logsVersion.current++;
+        setSelected(null);
+        setLogs([]);
+        setSelectedOperationId(null);
+        setPendingIdentity(null);
+        setDeleteOpen(false);
+        setDetailOpen(false);
+        setName("");
         return;
-      const record = (await response.json()).host;
+      }
+      if (!response.ok) return;
+      const record: Host = (await response.json()).host;
       if (!signal?.aborted && selectedHost.current === host && record) {
+        selectedId.current = record.id || reference;
+        if (hostName(record) !== host) {
+          selectedHost.current = hostName(record);
+          setName(hostName(record));
+          setDeleteConfirmation("");
+          setDeleteFailure(null);
+          setPendingIdentity(null);
+        }
         setSelected(record);
         if (record.operations) setLogs(record.operations);
       }
@@ -192,23 +295,34 @@ export default function HostsPage() {
     },
     [],
   );
-  const selectHost = useCallback((host: string) => {
+  const selectHost = useCallback((record: Host) => {
+    const host = hostName(record);
     if (selectedHost.current === host) {
       setName(host);
+      setDetailOpen(true);
       return;
     }
     deleteRequest.current++;
+    deletingHost.current = false;
     selectedHost.current = host;
+    selectedId.current = record.id || host;
     logsVersion.current++;
     setName(host);
     setSetup(null);
     setSelected(null);
     setLogs([]);
-    setNotice("");
+    setDetailNotice("");
     setBusy(false);
     setDeleteConfirmation("");
     setDeleteFailure(null);
     setCleanupCommand("");
+    setSelectedOperationId(null);
+    setPendingIdentity(null);
+    setIdentityName("");
+    setUpdateName("");
+    setUpdateAddress("");
+    setUpdateLabels("");
+    setDetailOpen(true);
   }, []);
   useEffect(() => {
     const controller = new AbortController();
@@ -326,6 +440,7 @@ export default function HostsPage() {
       const body = await response.json();
       setSelected(body.host || selected);
       if (body.operation) {
+        setActionOperationId(body.operation.id);
         logsVersion.current++;
         setLogs((current) => [
           body.operation,
@@ -333,7 +448,11 @@ export default function HostsPage() {
         ]);
       }
       setSetup(null);
-      setNotice("Initialize operation started; following host readiness.");
+      setAddOpen(false);
+      setDetailOpen(true);
+      setDetailNotice(
+        "Initialize operation started; following host readiness.",
+      );
       await Promise.all([refreshHosts(), refreshHost(name), refreshLogs(name)]);
     } catch {
       setNotice("Could not start initialization.");
@@ -358,6 +477,7 @@ export default function HostsPage() {
       const body = await response.json();
       const operation = body.operation || body;
       if (operation.id) {
+        setActionOperationId(operation.id);
         logsVersion.current++;
         setLogs((current) => [
           operation,
@@ -375,6 +495,7 @@ export default function HostsPage() {
   async function check() {
     const host = hostName(displayedHost) || name;
     if (!host) return;
+    const selection = deleteRequest.current;
     setBusy(true);
     setNotice("");
     try {
@@ -382,6 +503,8 @@ export default function HostsPage() {
         `/api/hosts/${encodeURIComponent(host)}/check`,
         { method: "POST", credentials: "same-origin" },
       );
+      if (selection !== deleteRequest.current || selectedHost.current !== host)
+        return;
       if (!response.ok) {
         setNotice(await responseMessage(response));
         return;
@@ -400,6 +523,7 @@ export default function HostsPage() {
   async function updateHost(update: HostUpdate) {
     const host = hostName(displayedHost) || name;
     if (!host) return;
+    const selection = deleteRequest.current;
     setBusy(true);
     setNotice("");
     try {
@@ -410,12 +534,18 @@ export default function HostsPage() {
         body: JSON.stringify(update),
       });
       const body = await response.json().catch(() => ({}));
+      if (selection !== deleteRequest.current || selectedHost.current !== host)
+        return;
       if (
         response.status === 409 &&
         body.confirmationToken &&
         !update.confirmationToken
       ) {
-        setPendingIdentity({ update, token: body.confirmationToken, candidate: body.candidate || {} });
+        setPendingIdentity({
+          update,
+          token: body.confirmationToken,
+          candidate: body.candidate || {},
+        });
         setNotice(
           body.error ||
             "Machine identity changed. Confirm the intended machine to continue.",
@@ -430,9 +560,9 @@ export default function HostsPage() {
       setSelected(changed);
       selectedHost.current = hostName(changed) || host;
       setName(hostName(changed) || host);
-      setUpdateName(hostName(changed) || host);
-      setUpdateAddress(changed.address || "");
-      setUpdateLabels(JSON.stringify(changed.labels || {}));
+      setUpdateName("");
+      setUpdateAddress("");
+      setUpdateLabels("");
       setPendingIdentity(null);
       setIdentityName("");
       setNotice("Host updated.");
@@ -479,7 +609,9 @@ export default function HostsPage() {
     if (!pendingIdentity) return;
     const host = hostName(displayedHost) || name;
     if (identityName !== host) {
-      setNotice(`Type ${host} exactly to confirm the intended machine.`);
+      setIdentityNotice(
+        `Type ${host} exactly to confirm the intended machine.`,
+      );
       return;
     }
     await updateHost({
@@ -509,6 +641,7 @@ export default function HostsPage() {
       }
       const operation = await response.json();
       if (operation.id) {
+        setActionOperationId(operation.id);
         logsVersion.current++;
         setLogs((current) => [
           operation,
@@ -537,14 +670,15 @@ export default function HostsPage() {
     }
     if (
       force &&
-      (!failure ||
-        failure.host !== target ||
-        !failure.forceEligible)
+      (!failure || failure.host !== target || !failure.forceEligible)
     ) {
-      setNotice("Forced deletion is available only after an unreachable deletion failure.");
+      setNotice(
+        "Forced deletion is available only after an unreachable deletion failure.",
+      );
       return;
     }
     const request = ++deleteRequest.current;
+    deletingHost.current = true;
     setBusy(true);
     setNotice("");
     if (!force) setDeleteFailure(null);
@@ -557,7 +691,8 @@ export default function HostsPage() {
       const body = await response.json().catch(() => ({}));
       if (request !== deleteRequest.current) return;
       if (!response.ok) {
-        const reason = body.error || body.message || `Request failed (${response.status}).`;
+        const reason =
+          body.error || body.message || `Request failed (${response.status}).`;
         setNotice(reason);
         if (!force)
           setDeleteFailure({
@@ -580,6 +715,7 @@ export default function HostsPage() {
         return;
       }
       selectedHost.current = "";
+      selectedId.current = "";
       logsVersion.current++;
       setSelected(null);
       setLogs([]);
@@ -587,16 +723,24 @@ export default function HostsPage() {
       setDeleteConfirmation("");
       setDeleteFailure(null);
       setCleanupCommand(body.cleanupCommand || "");
-      setNotice(
-        body.cleanupCommand
-          ? `${body.name} was removed from Clawrium. Run the cleanup command on the unreachable machine.`
-          : `${body.name} was deleted.`,
-      );
+      if (body.cleanupCommand) {
+        setDeleteNotice(
+          `${body.name} was removed from Clawrium. Run the cleanup command on the unreachable machine.`,
+        );
+      } else {
+        setDeleteOpen(false);
+        setDetailOpen(false);
+        setInventoryNotice(`${body.name} was deleted.`);
+      }
       await refreshHosts();
     } catch {
-      if (request === deleteRequest.current) setNotice("Could not delete the host.");
+      if (request === deleteRequest.current)
+        setNotice("Could not delete the host.");
     } finally {
-      if (request === deleteRequest.current) setBusy(false);
+      if (request === deleteRequest.current) {
+        deletingHost.current = false;
+        setBusy(false);
+      }
     }
   }
   async function copyCleanupCommand() {
@@ -607,323 +751,676 @@ export default function HostsPage() {
       setNotice("Could not copy the cleanup command.");
     }
   }
+  async function copySetupBlock() {
+    if (!setup) return;
+    try {
+      await navigator.clipboard.writeText(setup.setup);
+      setAddNotice("Setup block copied.");
+    } catch {
+      setAddNotice("Could not copy the setup block.");
+    }
+  }
+  const operationLines = (operation?: Operation | null) =>
+    (
+      operation?.lines || ["No log lines were recorded for this operation."]
+    ).map((text) => ({
+      text,
+      ok: operation?.status === "succeeded",
+      err: operation?.status === "failed",
+    }));
+  const selectedOperation = selectedOperationId
+    ? logs.find((operation) => operation.id === selectedOperationId) || null
+    : null;
+  const actionFailure = actionOperationId
+    ? logs.find(
+        (operation) =>
+          operation.id === actionOperationId && operation.status === "failed",
+      )
+    : null;
+  const hostColumns = useMemo<ColumnDef<Host, unknown>[]>(
+    () => [
+      {
+        accessorFn: hostName,
+        id: "name",
+        header: "Name",
+        cell: ({ row }) => (
+          <Button
+            trackingId="hosts.button.select"
+            type="button"
+            variant="ghost"
+            onClick={() => selectHost(row.original)}
+          >
+            {hostName(row.original)}
+          </Button>
+        ),
+      },
+      {
+        accessorKey: "address",
+        header: "Address",
+        cell: ({ row }) => row.original.address || "pending address",
+      },
+      {
+        accessorKey: "readiness",
+        header: "Readiness",
+        cell: ({ row }) => (
+          <StatusChip
+            trackingId="hosts.status.readiness"
+            status={chipStatus(
+              row.original.readiness || row.original.actual_state,
+            )}
+            label={
+              row.original.readiness || row.original.actual_state || "unknown"
+            }
+          />
+        ),
+      },
+      {
+        accessorKey: "last_observed_at",
+        header: "Last observation",
+        cell: ({ row }) => observedText(row.original),
+      },
+    ],
+    [selectHost],
+  );
   return (
-    <PlaceholderPage title="Hosts" route="/hosts">
+    <PreviewShell title="Hosts" subtitle="Host operations" active="/hosts">
       <PageHeader
         trackingId="hosts.page-header.root"
         eyebrow="Operations"
         title="Hosts"
-        description="Add a host once, verify it before registration, then follow its readiness."
-      />
-      <Card trackingId="hosts.card.setup">
-        <h2>Add a host</h2>
-        <form onSubmit={requestSetup}>
-          <label htmlFor="host-name">Host name</label>
-          <Input
-            id="host-name"
-            trackingId="hosts.input.name"
-            value={name}
-            onChange={(event) => selectHost(event.target.value)}
-            required
-          />
-          <label htmlFor="host-address">Address</label>
-          <Input
-            id="host-address"
-            trackingId="hosts.input.address"
-            value={address}
-            onChange={(event) => setAddress(event.target.value)}
-            placeholder="host:port"
-            required
-          />
-          <label htmlFor="host-user">SSH user</label>
-          <Input
-            id="host-user"
-            trackingId="hosts.input.user"
-            value={user}
-            onChange={(event) => setUser(event.target.value)}
-            required
-          />
-          <label htmlFor="host-labels">Labels (JSON object)</label>
-          <Input
-            id="host-labels"
-            trackingId="hosts.input.labels"
-            value={labels}
-            onChange={(event) => setLabels(event.target.value)}
-            required
-          />
+        description="Manage host connectivity, initialization, and recorded operations."
+        actions={
           <Button
-            trackingId="hosts.button.request-setup"
-            type="submit"
-            disabled={busy}
+            trackingId="hosts.button.add"
+            type="button"
+            onClick={() => {
+              selectedHost.current = "";
+              selectedId.current = "";
+              logsVersion.current++;
+              deleteRequest.current++;
+              setSelected(null);
+              setLogs([]);
+              setName("");
+              setAddress("");
+              setUser("clawrium");
+              setLabels("{}");
+              setInventoryNotice("");
+              setAddNotice("");
+              setSetup(null);
+              setAddOpen(true);
+            }}
           >
-            Request setup block
+            Add host
           </Button>
-        </form>
-        {setup && (
-          <section aria-label="Host setup">
-            <h3>Run this setup block on {name}</h3>
-            <pre data-testid="host-setup-block">{setup.setup}</pre>
-            {setup.expires_at && (
-              <p>
-                Expires: <time>{setup.expires_at}</time>
-              </p>
-            )}
-            <Button
-              trackingId="hosts.button.validate"
-              type="button"
-              onClick={validate}
-              disabled={busy}
+        }
+      />
+      <DataTable
+        trackingId="hosts.table.list"
+        title="Hosts"
+        columns={hostColumns}
+        data={hosts}
+        searchable={false}
+        itemLabel={{ one: "host", other: "hosts" }}
+        emptyMessage="No hosts enrolled yet."
+        onRowClick={selectHost}
+      />
+      {inventoryNotice && <p role="status">{inventoryNotice}</p>}
+
+      <Dialog open={addOpen} onOpenChange={setAddOpen}>
+        <DialogContent
+          trackingId="hosts.dialog.add"
+          className={`${styles.dialog} sm:max-w-2xl max-h-[90vh] overflow-y-auto`}
+        >
+          <DialogHeader>
+            <DialogTitle>Add host</DialogTitle>
+            <DialogDescription>
+              Generate a setup block, validate the enrolled machine, then follow
+              initialization live.
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={requestSetup} className="grid gap-4">
+            <Field
+              trackingId="hosts.field.name"
+              label="Host name"
+              htmlFor="host-name"
             >
-              Validate host
-            </Button>
-            <Button
-              trackingId="hosts.button.initialize"
-              type="button"
-              onClick={initialize}
-              disabled={busy}
-            >
-              Initialize host
-            </Button>
-          </section>
-        )}
-        {notice && <p role="status">{notice}</p>}
-      </Card>
-      <Card trackingId="hosts.card.details">
-        <h2>Selected host</h2>
-        {displayedHost ? (
-          <>
-            <dl>
-              <dt>Name</dt>
-              <dd>{hostName(displayedHost)}</dd>
-              <dt>Kind</dt>
-              <dd>{displayedHost.kind || "host"}</dd>
-              <dt>Address</dt>
-              <dd>{displayedHost.address || "pending verification"}</dd>
-              <dt>Labels</dt>
-              <dd>{labelText(displayedHost.labels)}</dd>
-              <dt>Platform</dt>
-              <dd>
-                {displayedHost.platform || "pending verification"}
-                {displayedHost.platform_details &&
-                  ` (${displayedHost.platform_details.os || "unknown"}/${displayedHost.platform_details.architecture || "unknown"})`}
-              </dd>
-              <dt>Desired state</dt>
-              <dd>{displayedHost.desired_state || "pending"}</dd>
-              <dt>Actual state</dt>
-              <dd>{displayedHost.actual_state || "pending"}</dd>
-              <dt>Readiness</dt>
-              <dd>{displayedHost.readiness || "unknown"}</dd>
-              <dt>Last checked</dt>
-              <dd>{displayedHost.last_checked_at || "never"}</dd>
-              <dt>Last observed</dt>
-              <dd>{observedText(displayedHost)}</dd>
-              <dt>Observation</dt>
-              <dd>{observationText(displayedHost.observation)}</dd>
-              {displayedHost.observation?.reachable === false &&
-                displayedHost.last_known_observation && (
-                  <>
-                    <dt>Last known state</dt>
-                    <dd>
-                      {observationText(displayedHost.last_known_observation)}
-                    </dd>
-                  </>
-                )}
-            </dl>
-            <Button
-              trackingId="hosts.button.check"
-              type="button"
-              onClick={check}
-              disabled={busy}
-            >
-              Check host
-            </Button>
-            <form onSubmit={submitUpdate}>
-              <h3>Update host</h3>
-              <label htmlFor="update-name">New host name (optional)</label>
               <Input
-                id="update-name"
-                trackingId="hosts.input.update-name"
-                value={updateName}
-                onChange={(event) => setUpdateName(event.target.value)}
-                placeholder={hostName(displayedHost)}
+                id="host-name"
+                trackingId="hosts.input.name"
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+                required
               />
-              <label htmlFor="update-address">New address (optional)</label>
+            </Field>
+            <Field
+              trackingId="hosts.field.address"
+              label="Address"
+              htmlFor="host-address"
+            >
               <Input
-                id="update-address"
-                trackingId="hosts.input.update-address"
-                value={updateAddress}
-                onChange={(event) => setUpdateAddress(event.target.value)}
-                placeholder={displayedHost.address || "host:port"}
+                id="host-address"
+                trackingId="hosts.input.address"
+                value={address}
+                onChange={(event) => setAddress(event.target.value)}
+                placeholder="host:port"
+                required
               />
-              <label htmlFor="update-labels">
-                Replacement labels (JSON object, optional)
-              </label>
+            </Field>
+            <Field
+              trackingId="hosts.field.user"
+              label="SSH user"
+              htmlFor="host-user"
+            >
               <Input
-                id="update-labels"
-                trackingId="hosts.input.update-labels"
-                value={updateLabels}
-                onChange={(event) => setUpdateLabels(event.target.value)}
-                placeholder={JSON.stringify(displayedHost.labels || {})}
+                id="host-user"
+                trackingId="hosts.input.user"
+                value={user}
+                onChange={(event) => setUser(event.target.value)}
+                required
               />
-              <Button trackingId="hosts.button.save" type="submit" disabled={busy}>
-                Save host changes
-              </Button>
-            </form>
+            </Field>
+            <Field
+              trackingId="hosts.field.labels"
+              label="Labels (JSON object)"
+              htmlFor="host-labels"
+            >
+              <Input
+                id="host-labels"
+                trackingId="hosts.input.labels"
+                value={labels}
+                onChange={(event) => setLabels(event.target.value)}
+                required
+              />
+            </Field>
             <Button
-              trackingId="hosts.button.reinitialize"
-              type="button"
-              onClick={() => hostOperation("reinitialize")}
+              trackingId="hosts.button.request-setup"
+              className="justify-self-end"
+              type="submit"
               disabled={busy}
             >
-              Reinitialize host
+              Request setup block
             </Button>
-            <Button
-              trackingId="hosts.button.rotate-key"
-              type="button"
-              onClick={() => hostOperation("rotate-key")}
-              disabled={busy}
-            >
-              Rotate SSH key
-            </Button>
-            <section aria-label="Delete host">
-              <h3>Delete host</h3>
-              <p>
-                Delete <strong>{hostName(displayedHost)}</strong> from Clawrium.
-                This cleans the machine before its host record and logs are removed.
-              </p>
-              <label htmlFor="delete-host-name">
-                Type {hostName(displayedHost)} to confirm deletion
-              </label>
-              <Input
-                id="delete-host-name"
-                trackingId="hosts.input.delete-confirmation"
-                value={deleteConfirmation}
-                onChange={(event) => setDeleteConfirmation(event.target.value)}
+          </form>
+          {setup && (
+            <section aria-label="Host setup">
+              <h3>Run this setup block on {name}</h3>
+              <Terminal
+                trackingId="hosts.terminal.setup"
+                lines={[{ text: setup.setup }]}
+                data-testid="host-setup-block"
               />
               <Button
-                trackingId="hosts.button.delete"
+                trackingId="hosts.button.copy-setup"
                 type="button"
-                onClick={() => void deleteHost()}
-                disabled={busy || deleteConfirmation !== hostName(displayedHost)}
+                onClick={() => void copySetupBlock()}
               >
-                Delete host
+                Copy setup block
               </Button>
-              {deleteFailure?.host === hostName(displayedHost) &&
-                deleteFailure.forceEligible && (
-                <section role="alert" aria-label="Deletion failed">
-                  <p>Deletion failed: {deleteFailure.reason}</p>
-                  <p>
-                    The host was not removed. If it cannot be reached, you can
-                    remove Clawrium&apos;s records and clean the machine manually.
-                  </p>
+              {setup.expires_at && (
+                <p>
+                  Expires: <time>{setup.expires_at}</time>
+                </p>
+              )}
+              <Button
+                trackingId="hosts.button.validate"
+                type="button"
+                onClick={validate}
+                disabled={busy}
+              >
+                Validate host
+              </Button>
+              <Button
+                trackingId="hosts.button.initialize"
+                type="button"
+                onClick={initialize}
+                disabled={busy}
+              >
+                Initialize host
+              </Button>
+            </section>
+          )}
+          {addNotice && <p role="status">{addNotice}</p>}
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={detailOpen && !!displayedHost && !selectedOperationId && !pendingIdentity && !deleteOpen} onOpenChange={setDetailOpen}>
+        <DialogContent
+          trackingId="hosts.dialog.detail"
+          className={`${styles.dialog} sm:max-w-4xl max-h-[90vh] overflow-y-auto`}
+        >
+          {displayedHost ? (
+            <>
+              <DialogHeader>
+                <DialogTitle>{hostName(displayedHost)}</DialogTitle>
+                <DialogDescription>
+                  {displayedHost.address || "Pending verification"} ·{" "}
+                  {displayedHost.account || "SSH account pending"}
+                </DialogDescription>
+              </DialogHeader>
+              <StatusChip
+                trackingId="hosts.status.detail"
+                status={chipStatus(displayedHost.readiness)}
+                label={displayedHost.readiness || "unknown"}
+              />
+              <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+                <section aria-label="Machine" className="space-y-3">
+                  <h3>Machine</h3>
+                  <KeyValueList trackingId="hosts.key-value.machine">
+                    <KeyValueItem label="Platform">
+                      {displayedHost.platform || "pending verification"}
+                    </KeyValueItem>
+                    <KeyValueItem label="Operating system">
+                      {displayedHost.platform_details?.os ||
+                        displayedHost.observation?.platform?.os ||
+                        "unknown"}
+                    </KeyValueItem>
+                    <KeyValueItem label="CPU">
+                      {displayedHost.observation?.cpu?.logical_cores ??
+                        "unknown"}{" "}
+                      logical cores
+                    </KeyValueItem>
+                    <KeyValueItem label="Memory">
+                      {formatBytes(
+                        displayedHost.observation?.memory?.total_bytes,
+                      )}
+                    </KeyValueItem>
+                    <KeyValueItem label="Disk">
+                      {diskText(displayedHost.observation)}
+                    </KeyValueItem>
+                  </KeyValueList>
+                </section>
+                <section aria-label="Connectivity" className="space-y-3">
+                  <h3>Connectivity</h3>
+                  <KeyValueList trackingId="hosts.key-value.connectivity">
+                    <KeyValueItem label="Address">
+                      {displayedHost.address || "pending verification"}
+                    </KeyValueItem>
+                    <KeyValueItem label="Account">
+                      {displayedHost.account || "pending verification"}
+                    </KeyValueItem>
+                    <KeyValueItem label="Labels">
+                      {labelText(displayedHost.labels)}
+                    </KeyValueItem>
+                    <KeyValueItem label="Desired state">
+                      {displayedHost.desired_state || "pending"}
+                    </KeyValueItem>
+                    <KeyValueItem label="Actual state">
+                      {displayedHost.actual_state || "pending"}
+                    </KeyValueItem>
+                    <KeyValueItem label="Current managed state">
+                      {displayedHost.observation?.managed_state || "unknown"}
+                    </KeyValueItem>
+                    <KeyValueItem label="Last status check">
+                      {displayedHost.last_checked_at ? (
+                        <time dateTime={displayedHost.last_checked_at}>
+                          {formatTimestamp(displayedHost.last_checked_at)}
+                        </time>
+                      ) : (
+                        "never"
+                      )}
+                    </KeyValueItem>
+                    <KeyValueItem label="Last observation">
+                      {displayedHost.last_observed_at ? (
+                        <time dateTime={displayedHost.last_observed_at}>
+                          {observedText(displayedHost)}
+                        </time>
+                      ) : (
+                        "never"
+                      )}
+                    </KeyValueItem>
+                    <KeyValueItem label="Status reason">
+                      {observationReason(displayedHost.observation) ||
+                        "No failure reported."}
+                    </KeyValueItem>
+                    {displayedHost.observation?.reachable === false &&
+                      displayedHost.last_known_observation && (
+                        <KeyValueItem label="Last known state">
+                          {observationFacts(
+                            displayedHost.last_known_observation,
+                          )}
+                        </KeyValueItem>
+                      )}
+                  </KeyValueList>
+                </section>
+              </div>
+              <Button
+                trackingId="hosts.button.check"
+                className="justify-self-start"
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={check}
+                disabled={busy}
+              >
+                Check host
+              </Button>
+              <section aria-label="Actions" className="grid gap-3">
+                <h3>Actions</h3>
+                <form
+                  onSubmit={submitUpdate}
+                  className="grid gap-3 sm:grid-cols-2"
+                >
+                  <Field
+                    trackingId="hosts.field.update-name"
+                    label="New host name (optional)"
+                    htmlFor="update-name"
+                  >
+                    <Input
+                      id="update-name"
+                      trackingId="hosts.input.update-name"
+                      value={updateName}
+                      onChange={(event) => setUpdateName(event.target.value)}
+                      placeholder={hostName(displayedHost)}
+                    />
+                  </Field>
+                  <Field
+                    trackingId="hosts.field.update-address"
+                    label="New address (optional)"
+                    htmlFor="update-address"
+                  >
+                    <Input
+                      id="update-address"
+                      trackingId="hosts.input.update-address"
+                      value={updateAddress}
+                      onChange={(event) => setUpdateAddress(event.target.value)}
+                      placeholder={displayedHost.address || "host:port"}
+                    />
+                  </Field>
+                  <Field
+                    trackingId="hosts.field.update-labels"
+                    label="Replacement labels (JSON object, optional)"
+                    htmlFor="update-labels"
+                  >
+                    <Input
+                      id="update-labels"
+                      trackingId="hosts.input.update-labels"
+                      value={updateLabels}
+                      onChange={(event) => setUpdateLabels(event.target.value)}
+                      placeholder={JSON.stringify(displayedHost.labels || {})}
+                    />
+                  </Field>
                   <Button
-                    trackingId="hosts.button.force-delete"
-                    type="button"
-                    onClick={() => void deleteHost(true)}
+                    trackingId="hosts.button.save"
+                    className="self-end justify-self-start"
+                    type="submit"
                     disabled={busy}
                   >
-                    Force delete host
+                    Save host changes
                   </Button>
-                </section>
-              )}
-            </section>
-          </>
-        ) : (
-          <p>Select or validate a host to inspect its state.</p>
-        )}
-        {cleanupCommand && (
-          <section aria-label="Forced deletion cleanup">
-            <h3>Clean up the unreachable machine</h3>
-            <p>Run this command on the machine to remove Clawrium access.</p>
-            <pre data-testid="host-cleanup-command">{cleanupCommand}</pre>
+                </form>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    trackingId="hosts.button.reinitialize"
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => hostOperation("reinitialize")}
+                    disabled={busy}
+                  >
+                    Reinitialize host
+                  </Button>
+                  <Button
+                    trackingId="hosts.button.rotate-key"
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => hostOperation("rotate-key")}
+                    disabled={busy}
+                  >
+                    Rotate SSH key
+                  </Button>
+
+                  <Button
+                    trackingId="hosts.button.delete-open"
+                    type="button"
+                    variant="destructive"
+                    onClick={() => {
+                      setDeleteConfirmation("");
+                      setDeleteFailure(null);
+                      setCleanupCommand("");
+                      setDeleteOpen(true);
+                    }}
+                  >
+                    Delete host
+                  </Button>
+                </div>
+                {actionFailure && (
+                  <p role="alert">
+                    {actionFailure.type} failed:{" "}
+                    {actionFailure.lines
+                      ?.filter((line) => !line.startsWith("workflow "))
+                      .at(-1) || "See the operation log for details."}
+                  </p>
+                )}
+                {detailNotice && <p role="status">{detailNotice}</p>}
+              </section>
+              <section aria-label="SSH identity">
+                <h3>SSH identity</h3>
+                <p>
+                  Clawrium verifies this host with its recorded machine identity
+                  and managed SSH key.
+                </p>
+                <dl>
+                  <dt>Machine identity</dt>
+                  <dd>{displayedHost.machine_identity || "not recorded"}</dd>
+                  <dt>SSH key fingerprint</dt>
+                  <dd>{displayedHost.ssh_key_fingerprint || "not recorded"}</dd>
+                </dl>
+              </section>
+              <section aria-label="Host logs">
+                <h3>Host logs</h3>
+                {logs.length ? (
+                  <ul aria-live="polite">
+                    {logs.map((operation) => (
+                      <li key={operation.id} data-operation-id={operation.id}>
+                        <Button
+                          trackingId="hosts.button.operation-log"
+                          type="button"
+                          variant="ghost"
+                          onClick={() => setSelectedOperationId(operation.id)}
+                        >
+                          {operation.type} · {operation.started_at || "waiting"}{" "}
+                          · {operation.duration_ms ?? 0}ms
+                        </Button>{" "}
+                        <StatusChip
+                          trackingId="hosts.status.operation"
+                          status={chipStatus(operation.status)}
+                          label={operation.status}
+                        />
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p>No operations recorded.</p>
+                )}
+              </section>
+            </>
+          ) : null}
+          <DialogFooter>
             <Button
-              trackingId="hosts.button.copy-cleanup-command"
+              trackingId="hosts.button.retry"
               type="button"
-              onClick={() => void copyCleanupCommand()}
+              onClick={retry}
+              disabled={busy || !displayedHost}
             >
-              Copy cleanup command
+              Retry initialization
             </Button>
-          </section>
-        )}
-        <Button
-          trackingId="hosts.button.retry"
-          type="button"
-          onClick={retry}
-          disabled={busy || !displayedHost}
-        >
-          Retry initialization
-        </Button>
-        {pendingIdentity && (
-          <section role="dialog" aria-label="Confirm machine identity">
-            <h3>Confirm machine identity</h3>
-            <p>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={!!selectedOperationId}
+        onOpenChange={(open) => !open && setSelectedOperationId(null)}
+      >
+        <DialogContent trackingId="hosts.dialog.operation-log" className={styles.dialog}>
+          <DialogHeader>
+            <DialogTitle>{selectedOperation?.type} operation log</DialogTitle>
+            <DialogDescription>{selectedOperation?.id}</DialogDescription>
+          </DialogHeader>
+          <Terminal
+            trackingId="hosts.terminal.operation-log"
+            chrome
+            title="Operation output"
+            lines={operationLines(selectedOperation)}
+          />
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={deleteOpen} onOpenChange={setDeleteOpen}>
+        <DialogContent trackingId="hosts.dialog.delete" className={styles.dialog}>
+          <DialogHeader>
+            <DialogTitle>
+              {cleanupCommand
+                ? "Clean up the unreachable machine"
+                : deleteFailure
+                  ? "Delete failed, nothing was removed"
+                  : `Delete ${deleteName}`}
+            </DialogTitle>
+            <DialogDescription>
+              {cleanupCommand
+                ? "Run this command on the unreachable machine to remove Clawrium access."
+                : deleteFailure
+                  ? deleteFailure.reason
+                  : `This removes ${deleteName}, its host record, and every recorded operation.`}
+            </DialogDescription>
+          </DialogHeader>
+          {deleteNotice && <p role="status">{deleteNotice}</p>}
+          {!cleanupCommand && !deleteFailure && (
+            <>
+              <Field
+                trackingId="hosts.field.delete-confirmation"
+                label={`Type ${deleteName} to confirm deletion`}
+                htmlFor="delete-host-name"
+              >
+                <Input
+                  id="delete-host-name"
+                  trackingId="hosts.input.delete-confirmation"
+                  value={deleteConfirmation}
+                  onChange={(event) =>
+                    setDeleteConfirmation(event.target.value)
+                  }
+                />
+              </Field>
+              <DialogFooter>
+                <Button
+                  trackingId="hosts.button.delete"
+                  type="button"
+                  variant="destructive"
+                  onClick={() => void deleteHost()}
+                  disabled={busy || deleteConfirmation !== deleteName}
+                >
+                  Delete host
+                </Button>
+              </DialogFooter>
+            </>
+          )}
+          {deleteFailure?.forceEligible && !cleanupCommand && (
+            <section role="alert" aria-label="Deletion failed">
+              <p>Deletion failed: {deleteFailure.reason}</p>
+              <p>
+                The host was not removed. If it cannot be reached, force
+                deletion removes Clawrium&apos;s records and shows the machine
+                cleanup command.
+              </p>
+              <Button
+                trackingId="hosts.button.force-delete"
+                type="button"
+                variant="destructive"
+                onClick={() => void deleteHost(true)}
+                disabled={busy}
+              >
+                Force delete host
+              </Button>
+            </section>
+          )}
+          {cleanupCommand && (
+            <>
+              <Terminal
+                trackingId="hosts.terminal.cleanup"
+                chrome
+                title="Machine cleanup"
+                lines={[{ text: cleanupCommand, prompt: true }]}
+                data-testid="host-cleanup-command"
+              />
+              <Button
+                trackingId="hosts.button.copy-cleanup-command"
+                type="button"
+                onClick={() => void copyCleanupCommand()}
+              >
+                Copy cleanup command
+              </Button>
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={!!pendingIdentity}
+        onOpenChange={(open) => {
+          if (!open) {
+            setPendingIdentity(null);
+            setIdentityName("");
+          }
+        }}
+      >
+        <DialogContent trackingId="hosts.dialog.identity" className={styles.dialog}>
+          <DialogHeader>
+            <DialogTitle>Confirm machine identity</DialogTitle>
+            <DialogDescription>
               Changing the address found a different machine. Type the current
               host name to confirm this is the intended machine.
-            </p>
-            <p>Proposed address: {pendingIdentity.candidate.address || "unknown"}</p>
-            <p>Candidate machine identity: {pendingIdentity.candidate.machine_identity || "unknown"}</p>
-            <p>Candidate platform: {pendingIdentity.candidate.platform || "unknown"}</p>
-            <label htmlFor="identity-name">Current host name</label>
+            </DialogDescription>
+          </DialogHeader>
+          <p>
+            Proposed address: {pendingIdentity?.candidate.address || "unknown"}
+          </p>
+          <p>
+            Candidate machine identity:{" "}
+            {pendingIdentity?.candidate.machine_identity || "unknown"}
+          </p>
+          <p>
+            Candidate platform:{" "}
+            {pendingIdentity?.candidate.platform || "unknown"}
+          </p>
+          <Field
+            trackingId="hosts.field.identity-name"
+            label="Current host name"
+            htmlFor="identity-name"
+          >
             <Input
               id="identity-name"
               trackingId="hosts.input.identity-name"
               value={identityName}
               onChange={(event) => setIdentityName(event.target.value)}
             />
-            <Button trackingId="hosts.button.confirm-identity" type="button" onClick={confirmIdentity} disabled={busy}>
+          </Field>
+          {identityNotice && <p role="alert">{identityNotice}</p>}
+          <DialogFooter>
+            <Button
+              trackingId="hosts.button.confirm-identity"
+              type="button"
+              onClick={confirmIdentity}
+              disabled={busy}
+            >
               Confirm intended machine
             </Button>
             <Button
               trackingId="hosts.button.cancel-identity"
               type="button"
+              variant="outline"
               onClick={() => {
                 setPendingIdentity(null);
                 setIdentityName("");
+                setIdentityNotice("");
               }}
               disabled={busy}
             >
               Cancel update
             </Button>
-          </section>
-        )}
-        <h2>Host logs</h2>
-        <ul aria-live="polite">
-          {logs.map((operation) => (
-            <li key={operation.id} data-operation-id={operation.id}>
-              <code>{operation.id}</code>{" "}
-              <strong>
-                {operation.type} {operation.status}
-              </strong>{" "}
-              <time>{operation.started_at || "waiting"}</time>{" "}
-              {operation.duration_ms ?? 0}ms
-              <ul>
-                {(operation.lines || []).map((line, index) => (
-                  <li key={index}>{line}</li>
-                ))}
-              </ul>
-            </li>
-          ))}
-        </ul>
-      </Card>
-      <Card trackingId="hosts.card.enrolled">
-        <h2>Enrolled hosts</h2>
-        <ul>
-          {hosts.map((host) => (
-            <li key={hostName(host)}>
-              <Button
-                trackingId="hosts.button.select"
-                type="button"
-                variant="ghost"
-                onClick={() => selectHost(hostName(host))}
-              >
-                {hostName(host)}
-              </Button>{" "}
-              {host.address || "pending address"} —{" "}
-              {host.readiness || "unknown"}, last observed {observedText(host)}
-            </li>
-          ))}
-        </ul>
-      </Card>
-    </PlaceholderPage>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </PreviewShell>
   );
 }

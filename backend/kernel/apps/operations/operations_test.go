@@ -20,6 +20,86 @@ type runner struct {
 	err   error
 }
 
+func TestHostHTTPProjectsSafeAccountAndManagedKeyFingerprint(t *testing.T) {
+	s := NewWithRunner(1, runner{})
+	h := &Host{
+		ID: "projection-host", Name: "projection-host", Kind: "host", Address: "fixture.example:2222",
+		Platform: "ubuntu/x86_64", User: "clawrium", IdentityPath: "/private/controller/key",
+		KnownHostsPath: "/private/controller/known_hosts", Labels: map[string]string{}, statusMu: newStatusGate(),
+	}
+	h.setIdentityProjection("ssh-ed25519 AQID clawrium-host-projection-host")
+	s.hosts[h.ID] = h
+
+	for _, path := range []string{"/api/hosts", "/api/hosts/projection-host"} {
+		w := httptest.NewRecorder()
+		s.Handler(w, httptest.NewRequest(http.MethodGet, path, nil))
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s status=%d body=%s", path, w.Code, w.Body.String())
+		}
+		body := w.Body.String()
+		if !strings.Contains(body, `"account":"clawrium"`) || !strings.Contains(body, `"ssh_key_fingerprint":"SHA256:A5BYxvLAy0ksUzsKTRTvd8wPeKvMztUofYShogEc+4E"`) {
+			t.Fatalf("%s omitted safe identity projection: %s", path, body)
+		}
+		for _, forbidden := range []string{"/private/controller", "AQID", "identity_path", "known_hosts_path"} {
+			if strings.Contains(body, forbidden) {
+				t.Fatalf("%s exposed %q: %s", path, forbidden, body)
+			}
+		}
+	}
+}
+
+func TestManagedKeyFingerprintRejectsAbsentForeignAndMalformedKeys(t *testing.T) {
+	for _, publicKey := range []string{
+		"",
+		"ssh-ed25519 AQID clawrium-host-other-host",
+		"ssh-ed25519 not-base64 clawrium-host-projection-host",
+	} {
+		if got := managedKeyFingerprint(publicKey, "projection-host"); got != "" {
+			t.Fatalf("fingerprint(%q)=%q, want absent", publicKey, got)
+		}
+	}
+}
+
+func TestIdentityProjectionCachesAndRefreshesManagedFingerprint(t *testing.T) {
+	dir := t.TempDir()
+	identityPath := filepath.Join(dir, "managed")
+	h := &Host{ID: "projection-host", User: "clawrium", IdentityPath: identityPath}
+	if err := os.WriteFile(identityPath+".pub", []byte("ssh-ed25519 AQID clawrium-host-projection-host\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	h.setIdentityProjectionFromPath()
+	if h.Account != "clawrium" || h.SSHKeyFingerprint != "SHA256:A5BYxvLAy0ksUzsKTRTvd8wPeKvMztUofYShogEc+4E" {
+		t.Fatalf("new managed projection = %#v", h)
+	}
+	if err := os.WriteFile(identityPath+".pub", []byte("ssh-ed25519 BAUG clawrium-host-projection-host\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	h.setIdentityProjectionFromPath() // mirrors the rotation activation path.
+	if h.SSHKeyFingerprint != "SHA256:eHx5jjmlvBkQNVuubQzYejay4Q/QICqD47trAF2oNHI" {
+		t.Fatalf("rotated fingerprint = %q", h.SSHKeyFingerprint)
+	}
+	if err := os.Remove(identityPath + ".pub"); err != nil {
+		t.Fatal(err)
+	}
+	s := NewWithRunner(1, runner{})
+	h.Kind, h.Name, h.Labels, h.statusMu = "host", h.ID, map[string]string{}, newStatusGate()
+	s.hosts[h.ID] = h
+	w := httptest.NewRecorder()
+	s.Handler(w, httptest.NewRequest(http.MethodGet, "/api/hosts/projection-host", nil))
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "SHA256:eHx5jjmlvBkQNVuubQzYejay4Q/QICqD47trAF2oNHI") {
+		t.Fatalf("passive read did not preserve cached rotated projection: %d %s", w.Code, w.Body.String())
+	}
+
+	if err := os.WriteFile(identityPath+".pub", []byte("ssh-ed25519 AQID unrelated-owner\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	foreign := &Host{ID: "projection-host", User: "imported", IdentityPath: identityPath}
+	foreign.setIdentityProjectionFromPath()
+	if foreign.Account != "imported" || foreign.SSHKeyFingerprint != "" {
+		t.Fatalf("foreign imported identity projection = %#v", foreign)
+	}
+}
+
 func TestUpdateMetadataKeepsStableHostAndHistory(t *testing.T) {
 	s := NewWithRunner(1, runner{})
 	if err := s.Enroll("stable-host", "ubuntu/x86_64"); err != nil {
@@ -30,14 +110,26 @@ func TestUpdateMetadataKeepsStableHostAndHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitTerminal(t, s, "stable-host", o.ID)
+	s.mu.RLock()
+	original := s.hosts["stable-host"].Operations[0]
+	s.mu.RUnlock()
 	name := "renamed-host"
 	labels := map[string]string{"site": "west"}
 	h, err := s.Update("stable-host", UpdateInput{Name: &name, Labels: &labels})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if h.ID != "stable-host" || h.Name != name || h.Labels["site"] != "west" || len(h.Operations) != 1 {
+	if h.ID != "stable-host" || h.Name != name || h.Labels["site"] != "west" || len(h.Operations) != 2 || h.Operations[1].Type != Update || h.Operations[1].Status != "succeeded" {
 		t.Fatalf("update lost stable host state: %#v", h)
+	}
+	s.mu.RLock()
+	preserved := s.hosts["stable-host"].Operations[0] == original
+	s.mu.RUnlock()
+	if !preserved {
+		t.Fatal("metadata update replaced an existing operation pointer")
+	}
+	if replay, err := s.Find("renamed-host", h.Operations[1].ID); err != nil || replay.Type != Update || replay.Status != "succeeded" {
+		t.Fatalf("terminal update replay=%#v err=%v", replay, err)
 	}
 	byName, err := s.Host(name)
 	if err != nil || byName.ID != "stable-host" {
@@ -109,6 +201,21 @@ type statusRunner struct {
 	started     chan struct{}
 }
 
+type blockingStatusRunner struct {
+	started chan struct{}
+	release chan struct{}
+	err     error
+}
+
+func (r blockingStatusRunner) Check(_ context.Context, _ Host) (*Observation, error) {
+	close(r.started)
+	<-r.release
+	if r.err != nil {
+		return nil, r.err
+	}
+	return observedStatus(1, 1, 1), nil
+}
+
 type canceledStatusRunner struct{ started chan struct{} }
 
 func (r canceledStatusRunner) Check(ctx context.Context, _ Host) (*Observation, error) {
@@ -134,6 +241,15 @@ func TestCheckStoresLastKnownSnapshotAndPassiveReadsDoNotRefresh(t *testing.T) {
 	ready, err := s.Check(context.Background(), "status-host")
 	if err != nil || ready.Actual != "ready" || ready.LastObservedAt == nil || ready.LastKnown == nil {
 		t.Fatalf("ready=%#v err=%v", ready, err)
+	}
+	logs, err := s.Logs("status-host")
+	if err != nil || len(logs) != 1 || logs[0].Type != Check || logs[0].Status != "succeeded" || logs[0].StartedAt.IsZero() || logs[0].FinishedAt == nil || logs[0].DurationMS < 0 {
+		t.Fatalf("check action history=%#v err=%v", logs, err)
+	}
+	for _, line := range logs[0].Lines {
+		if strings.Contains(line, "1024") || strings.Contains(line, "4096") {
+			t.Fatalf("check history exposed observation detail: %q", line)
+		}
 	}
 	checked := *ready.LastCheckedAt
 	before := *ready.LastObservedAt
@@ -193,6 +309,72 @@ func TestCheckSerializesWithSameHostOperation(t *testing.T) {
 	}
 }
 
+func TestCheckTerminalSchedulesQueuedWorkflow(t *testing.T) {
+	for name, checkErr := range map[string]error{"succeeds": nil, "fails": errors.New("fixture check failed")} {
+		t.Run(name, func(t *testing.T) {
+			workflow := &firstRunnerBarrier{started: make(chan struct{}), release: make(chan struct{})}
+			s := NewWithRunner(1, workflow)
+			if err := s.Enroll("queued-after-check", "ubuntu/x86_64"); err != nil {
+				t.Fatal(err)
+			}
+			status := blockingStatusRunner{started: make(chan struct{}), release: make(chan struct{}), err: checkErr}
+			s.checker = status
+			checkDone := make(chan error, 1)
+			go func() { _, err := s.Check(context.Background(), "queued-after-check"); checkDone <- err }()
+			select {
+			case <-status.started:
+			case <-time.After(time.Second):
+				t.Fatal("check did not begin")
+			}
+			queued, err := s.StartType("queued-after-check", Reinitialize)
+			if err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case <-workflow.started:
+				t.Fatal("queued workflow started before check terminal state")
+			default:
+			}
+			close(status.release)
+			if err := <-checkDone; (checkErr == nil) != (err == nil) {
+				t.Fatalf("check result=%v, want fixture error=%v", err, checkErr)
+			}
+			select {
+			case <-workflow.started:
+			case <-time.After(time.Second):
+				t.Fatal("queued workflow was not scheduled after check terminal state")
+			}
+			close(workflow.release)
+			waitTerminal(t, s, "queued-after-check", queued.ID)
+		})
+	}
+}
+
+func TestInterruptedCheckCannotPublishLateSuccess(t *testing.T) {
+	s := NewWithRunner(1, runner{})
+	if err := s.Enroll("interrupted-check", "ubuntu/x86_64"); err != nil {
+		t.Fatal(err)
+	}
+	status := blockingStatusRunner{started: make(chan struct{}), release: make(chan struct{})}
+	s.checker = status
+	done := make(chan error, 1)
+	go func() { _, err := s.Check(context.Background(), "interrupted-check"); done <- err }()
+	select {
+	case <-status.started:
+	case <-time.After(time.Second):
+		t.Fatal("check did not begin")
+	}
+	s.InterruptRunning()
+	close(status.release)
+	if err := <-done; err == nil || !strings.Contains(err.Error(), "interrupted") {
+		t.Fatalf("late check result=%v", err)
+	}
+	logs, err := s.Logs("interrupted-check")
+	if err != nil || len(logs) != 1 || logs[0].Status != "interrupted" || strings.Contains(strings.Join(logs[0].Lines, "\n"), "check succeeded") {
+		t.Fatalf("late check overwrote interrupted action: %#v err=%v", logs, err)
+	}
+}
+
 func TestCheckCancellationWhileQueuedDoesNotObserveOrPublish(t *testing.T) {
 	s := NewWithRunner(1, runner{})
 	if err := s.Enroll("queued-status", "ubuntu/x86_64"); err != nil {
@@ -241,6 +423,58 @@ func TestCheckCancellationWhileObservingDoesNotPublishFailure(t *testing.T) {
 	got := mustHost(t, s, "observing-status")
 	if got.LastCheckedAt != nil || got.LastObservedAt != nil || got.Observation != nil || got.Actual != "ready" {
 		t.Fatalf("canceled observation mutated projection: %#v", got)
+	}
+	logs, err := s.Logs("observing-status")
+	if err != nil || len(logs) != 1 || logs[0].Type != Check || logs[0].Status != "interrupted" || logs[0].FinishedAt == nil {
+		t.Fatalf("canceled check history=%#v err=%v", logs, err)
+	}
+}
+
+func TestUpdateFailureIsTerminalAndDoesNotExposeLabels(t *testing.T) {
+	s := NewWithRunner(1, runner{})
+	if err := s.Enroll("update-history", "ubuntu/x86_64"); err != nil {
+		t.Fatal(err)
+	}
+	labels := map[string]string{"private-site": "secret-value"}
+	// An empty value is rejected, but neither supplied value may enter history.
+	labels["private-site"] = ""
+	if _, err := s.Update("update-history", UpdateInput{Labels: &labels}); err == nil {
+		t.Fatal("invalid labels accepted")
+	}
+	logs, err := s.Logs("update-history")
+	if err != nil || len(logs) != 1 || logs[0].Type != EditLabels || logs[0].Status != "failed" || logs[0].FinishedAt == nil {
+		t.Fatalf("failed update history=%#v err=%v", logs, err)
+	}
+	for _, line := range logs[0].Lines {
+		if strings.Contains(line, "private-site") || strings.Contains(line, "secret-value") {
+			t.Fatalf("update line exposed operator data: %q", line)
+		}
+	}
+}
+
+func TestSynchronousTerminalTransactionFailureLeavesRecoverableRunningHistory(t *testing.T) {
+	s := NewWithRunner(1, runner{})
+	if err := s.Enroll("transaction-history", "ubuntu/x86_64"); err != nil {
+		t.Fatal(err)
+	}
+	h := s.hosts["transaction-history"]
+	action := &Operation{ID: "op-transaction", Type: Check, Status: "running", StartedAt: time.Now().UTC(), Lines: []string{"host check started"}}
+	h.Operations = append(h.Operations, action)
+	terminal := stagedSynchronousTerminal(action, "succeeded")
+	if err := commitSynchronousTerminal(action, terminal, func() error { return errors.New("fixture transaction rejected") }); err == nil {
+		t.Fatal("terminal transaction unexpectedly succeeded")
+	}
+	if action.Status != "running" || action.FinishedAt != nil || len(action.Lines) != 1 || action.Lines[0] != "host check started" {
+		t.Fatalf("failed transaction published terminal history: %#v", action)
+	}
+	// A restart can now make the durable running record truthful rather than
+	// preserving a false success that was never committed.
+	s.InterruptRunning()
+	if action.Status != "interrupted" || action.FinishedAt == nil || !strings.Contains(strings.Join(action.Lines, "\n"), "workflow interrupted by kernel restart") {
+		t.Fatalf("startup interruption did not recover pending history: %#v", action)
+	}
+	if s.running != 0 {
+		t.Fatalf("synchronous recovery changed workflow counter to %d", s.running)
 	}
 }
 
