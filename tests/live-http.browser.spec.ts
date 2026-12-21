@@ -284,3 +284,38 @@ test("a signed-in browser @host-initialize retries an initialized host without c
   const after = await page.evaluate(async () => (await (await fetch("/api/hosts/browser-1121-host", { credentials: "same-origin" })).json()).host);
   expect(after).toMatchObject({ id: before.id, address: before.address, platform: before.platform, labels: before.labels, desired_state: "ready", actual_state: "ready" });
 });
+
+test("a signed-in browser @host-initialize refuses a changed machine identity", async ({ page }) => {
+  const password = process.env.CLAWRIUM_HOSTOPS_PASSWORD; const project = process.env.CLAWRIUM_HOSTOPS_PROJECT;
+  test.skip(!password || !project, "requires isolated host-initialize fixture");
+  const fixture = (args: string[]) => execFileSync("./scripts/host-enrollment-fixture.sh", args, { env: { ...process.env, CLAWRIUM_HOSTOPS_PROJECT: project! }, encoding: "utf8" });
+  await page.goto(`${base}/sign-in`); await page.getByLabel("Password").fill(password!); await page.getByRole("button", { name: "Sign in" }).click();
+  await page.getByLabel("Host name").fill("browser-1121-identity"); await page.getByLabel("Address").fill("ssh-identity:2222"); await page.getByLabel("SSH user").fill("clawrium");
+  await page.getByRole("button", { name: "Request setup block" }).click();
+  const setup = await page.getByTestId("host-setup-block").textContent();
+  const compose = ["compose", "-p", project!, "-f", "build/docker-compose.yml", "-f", "build/docker-compose.test.yml", "-f", "build/docker-compose.host-operations.yml", "--env-file", "/dev/null"];
+  execFileSync("docker", [...compose, "exec", "-T", "ssh-identity", "sh", "-s"], { input: setup!, encoding: "utf8" });
+  await page.getByRole("button", { name: "Validate host" }).click(); await expect(page.getByRole("status")).toHaveText("Host verified. Initialize when you are ready to register it.");
+  fixture(["set-machine-id", "ssh-identity", "fixture-machine-two"]);
+  await page.getByRole("button", { name: "Initialize host" }).click();
+  await expect(page.getByRole("status")).toHaveText("machine identity changed at this address; refusing to operate");
+  await expect(page.getByText("Enrolled hosts").locator("..")).not.toContainText("browser-1121-identity");
+});
+
+test("a signed-in browser @host-initialize recovers a real preparation failure", async ({ page }) => {
+  const password = process.env.CLAWRIUM_HOSTOPS_PASSWORD; const project = process.env.CLAWRIUM_HOSTOPS_PROJECT;
+  test.skip(!password || !project, "requires isolated host-initialize fixture");
+  const fixture = (args: string[]) => execFileSync("./scripts/host-enrollment-fixture.sh", args, { env: { ...process.env, CLAWRIUM_HOSTOPS_PROJECT: project! }, encoding: "utf8" });
+  const compose = ["compose", "-p", project!, "-f", "build/docker-compose.yml", "-f", "build/docker-compose.test.yml", "-f", "build/docker-compose.host-operations.yml", "--env-file", "/dev/null"];
+  await page.goto(`${base}/sign-in`); await page.getByLabel("Password").fill(password!); await page.getByRole("button", { name: "Sign in" }).click();
+  await page.getByLabel("Host name").fill("browser-1121-failing"); await page.getByLabel("Address").fill("ssh-failing:2222"); await page.getByLabel("SSH user").fill("clawrium");
+  await page.getByRole("button", { name: "Request setup block" }).click();
+  const setup = await page.getByTestId("host-setup-block").textContent();
+  execFileSync("docker", [...compose, "exec", "-T", "ssh-failing", "sh", "-s"], { input: setup!, encoding: "utf8" });
+  await page.getByRole("button", { name: "Validate host" }).click(); fixture(["block-prepare", "ssh-failing", "clawrium"]);
+  await page.getByRole("button", { name: "Initialize host" }).click();
+  await expect(page.getByText("initialize failed", { exact: true })).toBeVisible({ timeout: 20_000 });
+  fixture(["clear-prepare-block", "ssh-failing", "clawrium"]);
+  await page.getByRole("button", { name: "Retry initialization" }).click();
+  await expect(page.getByText("ready", { exact: true }).first()).toBeVisible({ timeout: 20_000 });
+});
