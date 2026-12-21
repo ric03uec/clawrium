@@ -331,3 +331,16 @@ test("a signed-in browser @host-initialize reads a GUI-created host consistently
   expect(http).toMatchObject({ name: "browser-1121-host", address: "ssh-target:2222", platform: "ubuntu/x86_64", desired_state: "ready", actual_state: "ready", labels: { surface: "browser", issue: "1121" } });
   expect(cli).toContain("Name: browser-1121-host"); expect(cli).toContain("Address: ssh-target:2222"); expect(cli).toContain("Platform: ubuntu/x86_64"); expect(cli).toContain("Labels: issue=1121, surface=browser");
 });
+
+test("a signed-in browser @host-initialize renders an HTTP-created host", async ({ page }) => {
+  const password = process.env.CLAWRIUM_HOSTOPS_PASSWORD; const project = process.env.CLAWRIUM_HOSTOPS_PROJECT;
+  test.skip(!password || !project, "requires isolated host-initialize fixture");
+  await page.goto(`${base}/sign-in`); await page.getByLabel("Password").fill(password!); await page.getByRole("button", { name: "Sign in" }).click();
+  const setup = await page.evaluate(async () => await (await fetch("/api/hosts/setup", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "http-1121-host", address: "ssh-target:2222", user: "clawrium", labels: { origin: "http" } }) })).json());
+  const compose = ["compose", "-p", project!, "-f", "build/docker-compose.yml", "-f", "build/docker-compose.test.yml", "-f", "build/docker-compose.host-operations.yml", "--env-file", "/dev/null"];
+  execFileSync("docker", [...compose, "exec", "-T", "ssh-target", "sh", "-s"], { input: setup.setup, encoding: "utf8" });
+  await page.evaluate(async (s) => { await fetch("/api/hosts/http-1121-host/validate", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enrollment_id: s.enrollment_id }) }); await fetch("/api/hosts/http-1121-host/initialize", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enrollment_id: s.enrollment_id }) }); }, setup);
+  await expect.poll(async () => page.evaluate(async () => (await (await fetch("/api/hosts/http-1121-host", { credentials: "same-origin" })).json()).host.actual_state), { timeout: 20_000 }).toBe("ready");
+  await page.getByRole("button", { name: "http-1121-host", exact: true }).click();
+  await expect(page.getByText("ssh-target:2222", { exact: true })).toBeVisible();
+});
