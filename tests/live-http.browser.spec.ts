@@ -32,7 +32,7 @@ test("a signed-in browser @host-status explicitly checks a host and shares its o
   await expect.poll(async () => page.evaluate(async (host) => (await (await fetch(`/api/hosts/${encodeURIComponent(host)}`, { credentials: "same-origin" })).json()).host.actual_state, name), { timeout: 20_000 }).toBe("ready");
   const checkedHTTP = await page.evaluate(async (host) => (await (await fetch(`/api/hosts/${encodeURIComponent(host)}/check`, { method: "POST", credentials: "same-origin" })).json()).host, name);
   await page.getByRole("button", { name, exact: true }).click();
-  await expect(page.getByText(checkedHTTP.last_observed_at, { exact: false })).toBeVisible();
+  await expect(page.getByText(checkedHTTP.last_observed_at, { exact: true })).toBeVisible();
   await expect(page.getByText(/CPU: \d+ logical cores/)).toBeVisible();
   await expect(page.getByText(/Memory: \d+ bytes/)).toBeVisible();
   await expect(page.getByText(/Disk .* bytes free/)).toBeVisible();
