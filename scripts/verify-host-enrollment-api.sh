@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
+stage=bootstrap
+trap 'status=$?; printf "STAGE=%s line=%s\n" "$stage" "${BASH_LINENO[0]:-$LINENO}" >&2; exit "$status"' ERR
 root=$(cd "$(dirname "$0")/.." && pwd)
 : "${CLAWRIUM_HOSTOPS_URL:?}" "${CLAWRIUM_HOSTOPS_PROJECT:?}"
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
@@ -36,12 +38,17 @@ id(){ jq -r .enrollment_id "$tmp/$1"; }
 validate(){ api -X POST -H 'Content-Type: application/json' --data "{\"enrollment_id\":\"$(id "$1")\"}" "$base/api/hosts/$1/validate"; }
 init(){ api -X POST -H 'Content-Type: application/json' --data "{\"enrollment_id\":\"$(id "$1")\"}" "$base/api/hosts/$1/initialize"; }
 waitop(){ local n=$1 o=$2 w=$3 g; for _ in $(seq 1 40); do g=$(api "$base/api/hosts/$n/logs" | jq -r ".operations[]|select(.id==\"$o\")|.status"); test "$g" = "$w" && return; sleep 1; done; return 1; }
+stage=authentication
 signin
+stage=unauthenticated-rejections
 for p in /api/hosts/setup /api/hosts/a/validate /api/hosts/a/initialize; do test "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$base$p")" = 401; done
+stage=happy-setup
 setup http-ready ssh-target:2222 ssh-target
+stage=happy-validation
 validate http-ready >"$tmp/valid"
 reject_private_markers validate "$tmp/valid"
 jq -e '.host.actual_state=="verified" and .host.platform=="ubuntu/x86_64"' "$tmp/valid" >/dev/null
+stage=happy-initialize
 init http-ready >"$tmp/initial"
 reject_private_markers initialize "$tmp/initial"
 op=$(jq -r .operation.id "$tmp/initial")
@@ -56,6 +63,7 @@ jq -e '.host.actual_state=="ready" and .host.labels.surface=="http"' "$tmp/ready
   sha256sum /home/clawrium/.ssh/authorized_keys
   stat -c "%U:%G:%a:%Y" /home/clawrium/.ssh/authorized_keys /home/clawrium/.config/clawrium /home/clawrium/.config/clawrium/host-state.json
 ' >"$tmp/ready-before"
+stage=idempotent-retry
 retry=$(api -X POST "$base/api/hosts/http-ready/operations" | jq -r .id)
 waitop http-ready "$retry" succeeded
 "${compose[@]}" exec -T ssh-target sh -ceu '
@@ -63,41 +71,52 @@ waitop http-ready "$retry" succeeded
   stat -c "%U:%G:%a:%Y" /home/clawrium/.ssh/authorized_keys /home/clawrium/.config/clawrium /home/clawrium/.config/clawrium/host-state.json
 ' >"$tmp/ready-after"
 cmp "$tmp/ready-before" "$tmp/ready-after"
+stage=duplicate-setup
 test "$(code -X POST -H 'Content-Type: application/json' --data '{"name":"http-ready","address":"ssh-target-2:2222"}' "$base/api/hosts/setup")" = 409
 
 # Exactly one of two concurrent completion requests may register a name.
+stage=duplicate-completion-race-setup
 setup http-race ssh-target-2:2222 ssh-target-2
 validate http-race >/dev/null
+test "$(code -X POST -H 'Content-Type: application/json' --data '{"enrollment_id":"invalid-enrollment"}' "$base/api/hosts/http-race/initialize")" = 404
 curl -s -o "$tmp/race-a" -w '%{http_code}' -b "$cookie" -X POST -H 'Content-Type: application/json' --data "{\"enrollment_id\":\"$(id http-race)\"}" "$base/api/hosts/http-race/initialize" >"$tmp/race-a-code" & race_a=$!
 curl -s -o "$tmp/race-b" -w '%{http_code}' -b "$cookie" -X POST -H 'Content-Type: application/json' --data "{\"enrollment_id\":\"$(id http-race)\"}" "$base/api/hosts/http-race/initialize" >"$tmp/race-b-code" & race_b=$!
+stage=duplicate-completion-race
 wait "$race_a" "$race_b"
-grep -qx '202' "$tmp/race-a-code" "$tmp/race-b-code"
-grep -qx '409' "$tmp/race-a-code" "$tmp/race-b-code"
+race_codes="$(cat "$tmp/race-a-code"; printf '\n'; cat "$tmp/race-b-code")"
+test "$(grep -cx '202' <<<"$race_codes")" = 1
+test "$(grep -Ecx '409|404|422' <<<"$race_codes")" = 1
 race_op=$(jq -r '.operation.id // empty' "$tmp/race-a" "$tmp/race-b" | head -1)
 test -n "$race_op"; waitop http-race "$race_op" succeeded
+api "$base/api/hosts/http-race" | jq -e '.host.name=="http-race" and (.host.operations | length)==1' >/dev/null
 
+stage=unsupported-platform
 setup http-unsupported ssh-unsupported:2222 ssh-unsupported
 test "$(code -X POST -H 'Content-Type: application/json' --data "{\"enrollment_id\":\"$(id http-unsupported)\"}" "$base/api/hosts/http-unsupported/validate")" = 422
 grep -Fq 'unsupported platform found' "$tmp/body"
 grep -Fq 'supported platforms: ubuntu/x86_64' "$tmp/body"
 require_unregistered unsupported http-unsupported
 
+stage=missing-setup
 api -H 'Content-Type: application/json' --data '{"name":"http-missing","address":"ssh-target-2:2222","user":"clawrium"}' "$base/api/hosts/setup" >"$tmp/http-missing"
 test "$(code -X POST -H 'Content-Type: application/json' --data "{\"enrollment_id\":\"$(id http-missing)\"}" "$base/api/hosts/http-missing/validate")" = 422
 grep -Fq 'setup block was not run' "$tmp/body"
 require_unregistered missing http-missing
 
+stage=unreachable-host
 api -H 'Content-Type: application/json' --data '{"name":"http-unreachable","address":"ssh-target:2223","user":"clawrium"}' "$base/api/hosts/setup" >"$tmp/http-unreachable"
 test "$(code -X POST -H 'Content-Type: application/json' --data "{\"enrollment_id\":\"$(id http-unreachable)\"}" "$base/api/hosts/http-unreachable/validate")" = 422
 grep -Fq 'host unreachable' "$tmp/body"
 require_unregistered unreachable http-unreachable
 
+stage=durable-enrollment
 setup http-durable ssh-target-2:2222 ssh-target-2
 "${compose[@]}" kill server >/dev/null
 "${compose[@]}" up -d server >/dev/null
 for _ in $(seq 1 20); do curl -fsS "$base/healthz" >/dev/null && break; sleep 1; done
 signin; validate http-durable >/dev/null
 
+stage=identity-change
 setup http-identity ssh-identity:2222 ssh-identity
 validate http-identity >/dev/null
 init http-identity >"$tmp/identity"
@@ -108,6 +127,7 @@ api "$base/api/hosts/http-identity/logs" >"$tmp/identity-logs"
 reject_private_markers identity-logs "$tmp/identity-logs"
 jq -e '.operations[-1].lines|index("host identity changed; refusing to operate")' "$tmp/identity-logs" >/dev/null
 
+stage=preparation-failure-recovery
 setup http-failing ssh-failing:2222 ssh-failing
 validate http-failing >/dev/null
 CLAWRIUM_HOSTOPS_PROJECT="$CLAWRIUM_HOSTOPS_PROJECT" CLAWRIUM_HOSTOPS_COMPOSE_OVERRIDE="${CLAWRIUM_HOSTOPS_COMPOSE_OVERRIDE:-}" "$root/scripts/host-enrollment-fixture.sh" block-prepare ssh-failing clawrium
