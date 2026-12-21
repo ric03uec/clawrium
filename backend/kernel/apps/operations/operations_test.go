@@ -97,6 +97,46 @@ func TestCheckSerializesWithSameHostOperation(t *testing.T) {
 	}
 }
 
+func TestInitializePublishesObservedReadinessBeforeStatusCheckAndFailureDoesNotLie(t *testing.T) {
+	s := NewWithRunner(1, runner{})
+	if err := s.Enroll("initialize-observation", "ubuntu/x86_64"); err != nil {
+		t.Fatal(err)
+	}
+	o, err := s.Start("initialize-observation")
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitTerminal(t, s, "initialize-observation", o.ID)
+	h := mustHost(t, s, "initialize-observation")
+	if h.Actual != "ready" || h.Readiness != "ready" || h.Observation == nil || !h.Observation.Reachable || h.Observation.ManagedState != "present" || h.LastObservedAt == nil || h.LastCheckedAt != nil {
+		t.Fatalf("initialize projection=%#v", h)
+	}
+	observed := *h.LastObservedAt
+	s.runner = runner{err: fmt.Errorf("fixture failure")}
+	fail, err := s.Start("initialize-observation")
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitTerminal(t, s, "initialize-observation", fail.ID)
+	h = mustHost(t, s, "initialize-observation")
+	if h.Actual != "failed" || h.Readiness != "unknown" || h.Observation != nil || h.LastKnown == nil || !h.LastKnown.Reachable || !h.LastObservedAt.Equal(observed) {
+		t.Fatalf("failed initialize projection=%#v", h)
+	}
+}
+
+func waitTerminal(t *testing.T, s *Service, host, id string) {
+	t.Helper()
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		o, err := s.Find(host, id)
+		if err == nil && (o.Status == "succeeded" || o.Status == "failed") {
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatalf("operation %s did not become terminal", id)
+}
+
 func (r runner) Run(_ context.Context, _ Host, out func(string)) (map[string]string, error) {
 	out("runner output")
 	time.Sleep(r.delay)

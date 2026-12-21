@@ -422,11 +422,45 @@ func NewPersistent(limit int, runner Runner, db *pgxpool.Pool) (*Service, error)
 			logs.Close()
 		}
 		r.Close()
+		if recoverTerminalObservation(h) {
+			observation, _ := json.Marshal(h.Observation)
+			lastKnown, _ := json.Marshal(h.LastKnown)
+			if err := s.persist(`UPDATE hosts SET actual_state=$2,readiness=$3,observation=$4,last_known_observation=$5,last_observed_at=$6 WHERE id=$1`, h.ID, h.Actual, h.Readiness, observation, lastKnown, h.LastObservedAt); err != nil {
+				return nil, err
+			}
+		}
 	}
 	// Recovery has loaded every host and its ordered operations. Schedule only
 	// now, so persisted waiting work can resume without a new client request.
 	go s.scheduler()
 	return s, nil
+}
+
+// recoverTerminalObservation upgrades v6 rows using only durable terminal
+// operation evidence. A host with no successful terminal record stays unknown.
+func recoverTerminalObservation(h *Host) bool {
+	if h.Observation != nil || h.LastKnown != nil || h.Readiness != "unknown" {
+		return false
+	}
+	changed := false
+	for _, o := range h.Operations {
+		if o.Status != "succeeded" || o.FinishedAt == nil || o.ActualState["health"] != "observed" || o.ActualState["platform"] != "ubuntu/x86_64" {
+			continue
+		}
+		observed := &Observation{Reachable: true, Platform: PlatformObservation{OS: "ubuntu", Architecture: "x86_64"}, ManagedState: "present"}
+		h.LastKnown, h.LastObservedAt = observed, o.FinishedAt
+		changed = true
+	}
+	if !changed {
+		return false
+	}
+	latest := h.Operations[len(h.Operations)-1]
+	if latest.Status == "succeeded" && latest.ActualState["health"] == "observed" {
+		h.Actual, h.Readiness, h.Observation = "ready", "ready", cloneObservation(h.LastKnown)
+	} else {
+		h.Actual, h.Readiness, h.Observation = "failed", "unknown", nil
+	}
+	return true
 }
 func (s *Service) persist(sql string, args ...any) error {
 	if s.db != nil {
@@ -436,7 +470,7 @@ func (s *Service) persist(sql string, args ...any) error {
 	}
 	return nil
 }
-func (s *Service) persistTerminal(o *Operation, now time.Time, state []byte, lines []string) error {
+func (s *Service) persistTerminal(o *Operation, now time.Time, state []byte, lines []string, h *Host) error {
 	if s.db == nil {
 		return nil
 	}
@@ -446,6 +480,11 @@ func (s *Service) persistTerminal(o *Operation, now time.Time, state []byte, lin
 	}
 	defer tx.Rollback(context.Background())
 	if _, err = tx.Exec(context.Background(), `UPDATE host_operations SET status=$2,finished_at=$3,duration_ms=$4,actual_state=$5 WHERE id=$1`, o.ID, o.Status, now, o.DurationMS, state); err != nil {
+		return err
+	}
+	observation, _ := json.Marshal(h.Observation)
+	lastKnown, _ := json.Marshal(h.LastKnown)
+	if _, err = tx.Exec(context.Background(), `UPDATE hosts SET actual_state=$2,readiness=$3,observation=$4,last_known_observation=$5,last_observed_at=$6 WHERE id=$1`, h.Actual, h.Readiness, observation, lastKnown, h.LastObservedAt, h.ID); err != nil {
 		return err
 	}
 	for _, line := range lines {
@@ -820,25 +859,34 @@ func (s *Service) run(host Host, o *Operation) {
 		return
 	}
 	now := time.Now().UTC()
-	if err != nil {
-		o.Status = "failed"
-		for _, h := range s.hosts {
-			for _, candidate := range h.Operations {
-				if candidate == o {
-					h.Actual = "failed"
-				}
+	var owner *Host
+	for _, h := range s.hosts {
+		for _, candidate := range h.Operations {
+			if candidate == o {
+				owner = h
+				break
 			}
 		}
+		if owner != nil {
+			break
+		}
+	}
+	if owner == nil {
+		return
+	}
+	staged := cloneHost(owner)
+	if err != nil {
+		o.Status = "failed"
+		// A failed workflow is not an observation proving the old readiness.
+		staged.Actual, staged.Readiness, staged.Observation = "failed", "unknown", nil
 		o.Lines = append(o.Lines, "workflow initialize failed")
 	} else {
 		o.Status = "succeeded"
-		for _, h := range s.hosts {
-			for _, candidate := range h.Operations {
-				if candidate == o {
-					h.Actual = "ready"
-				}
-			}
-		}
+		// Initialization's fixed playbook observed the supported platform and
+		// successfully wrote the managed state, but it did not measure capacity.
+		observed := &Observation{Reachable: true, Platform: PlatformObservation{OS: "ubuntu", Architecture: "x86_64"}, ManagedState: "present"}
+		staged.Actual, staged.Readiness = "ready", "ready"
+		staged.Observation, staged.LastKnown, staged.LastObservedAt = observed, cloneObservation(observed), &now
 		o.ActualState = result
 		o.Lines = append(o.Lines, "host initialized", "workflow initialize succeeded")
 	}
@@ -849,9 +897,12 @@ func (s *Service) run(host Host, o *Operation) {
 	if o.Status == "succeeded" {
 		terminal = []string{"host initialized", "workflow initialize succeeded"}
 	}
-	if e := s.persistTerminal(o, now, state, terminal); e != nil {
+	if e := s.persistTerminal(o, now, state, terminal, staged); e != nil {
 		o.Status = "failed"
 		o.Lines = append(o.Lines, "terminal persistence failed")
+	} else {
+		owner.Actual, owner.Readiness = staged.Actual, staged.Readiness
+		owner.Observation, owner.LastKnown, owner.LastObservedAt = staged.Observation, staged.LastKnown, staged.LastObservedAt
 	}
 	s.running--
 	s.signal()
