@@ -25,13 +25,48 @@ hostops_remove_fixture_image() {
 }
 
 hostops_write_image_override() {
-  local tmp=$1 ssh_image=$2 name=$3 file service
+  local tmp=$1 ssh_image=$2 name=$3 prefix=${4:-} edge_third=${5:-} database_third=${6:-} file service
   file="$tmp/$name.compose.yml"
   {
     printf 'services:\n'
     for service in ssh-target ssh-target-2 ssh-unsupported ssh-failing ssh-identity; do
       printf '  %s:\n    image: %s\n    pull_policy: never\n' "$service" "$ssh_image"
     done
+    if test -n "$prefix"; then
+      printf 'networks:\n'
+      printf '  edge:\n    ipam:\n      config:\n        - subnet: %s.%s.0/24\n' "$prefix" "$edge_third"
+      printf '  database:\n    ipam:\n      config:\n        - subnet: %s.%s.0/24\n' "$prefix" "$database_third"
+    fi
   } >"$file"
   printf '%s\n' "$file"
+}
+
+hostops_validate_network_prefix() {
+  local prefix=$1 inventory=$2 variable=$3; shift 3
+  ip -o route show table all 2>/dev/null | awk '$1 != "default" { print $1 }' >"$inventory"
+  docker network ls -q | xargs -r docker network inspect -f '{{range .IPAM.Config}}{{.Subnet}}{{"\n"}}{{end}}' >>"$inventory"
+  python3 - "$prefix" "$inventory" "$variable" "$@" <<'PY'
+import ipaddress
+import sys
+
+prefix, inventory, variable, *thirds = sys.argv[1:]
+parts = prefix.split(".")
+try:
+    first, second = (int(part) for part in parts)
+except ValueError:
+    first = second = -1
+if len(parts) != 2 or not all(0 <= part <= 255 for part in (first, second)) or not (
+    first == 10 or (first == 172 and 16 <= second <= 31) or (first == 192 and second == 168)
+):
+    raise SystemExit(f"{variable} must be a private two-octet prefix such as 10.250 or 172.30")
+candidates = [ipaddress.ip_network(f"{prefix}.{third}.0/24") for third in thirds]
+for raw in open(inventory, encoding="utf-8"):
+    try:
+        existing = ipaddress.ip_network(raw.strip(), strict=False)
+    except ValueError:
+        continue
+    for candidate in candidates:
+        if candidate.overlaps(existing):
+            raise SystemExit(f"{variable} overlaps existing route or Docker network: {candidate} and {existing}")
+PY
 }
