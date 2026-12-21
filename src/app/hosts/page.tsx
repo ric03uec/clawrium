@@ -135,7 +135,9 @@ export default function HostsPage() {
   const [selected, setSelected] = useState<Host | null>(null);
   const [logs, setLogs] = useState<Operation[]>([]);
   const [hosts, setHosts] = useState<Host[]>([]);
-  const [notice, setNotice] = useState("");
+  const [addNotice, setAddNotice] = useState("");
+  const [detailNotice, setDetailNotice] = useState("");
+  const [deleteNotice, setDeleteNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [updateName, setUpdateName] = useState("");
   const [updateAddress, setUpdateAddress] = useState("");
@@ -152,10 +154,15 @@ export default function HostsPage() {
   const [addOpen, setAddOpen] = useState(false);
   const [detailOpen, setDetailOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
-  const [selectedOperation, setSelectedOperation] = useState<Operation | null>(null);
+  const [selectedOperationId, setSelectedOperationId] = useState<string | null>(null);
   const selectedHost = useRef("");
   const logsVersion = useRef(0);
   const deleteRequest = useRef(0);
+  const setNotice = useCallback((message: string) => {
+    if (deleteOpen) setDeleteNotice(message);
+    else if (addOpen) setAddNotice(message);
+    else setDetailNotice(message);
+  }, [addOpen, deleteOpen]);
   const refreshHosts = useCallback(async (signal?: AbortSignal) => {
     const response = await fetch("/api/hosts", {
       credentials: "same-origin",
@@ -220,12 +227,12 @@ export default function HostsPage() {
     setSetup(null);
     setSelected(null);
     setLogs([]);
-    setNotice("");
+    setDetailNotice("");
     setBusy(false);
     setDeleteConfirmation("");
     setDeleteFailure(null);
     setCleanupCommand("");
-    setSelectedOperation(null);
+    setSelectedOperationId(null);
     setDetailOpen(true);
   }, []);
   useEffect(() => {
@@ -351,7 +358,9 @@ export default function HostsPage() {
         ]);
       }
       setSetup(null);
-      setNotice("Initialize operation started; following host readiness.");
+      setAddOpen(false);
+      setDetailOpen(true);
+      setDetailNotice("Initialize operation started; following host readiness.");
       await Promise.all([refreshHosts(), refreshHost(name), refreshLogs(name)]);
     } catch {
       setNotice("Could not start initialization.");
@@ -625,6 +634,15 @@ export default function HostsPage() {
       setNotice("Could not copy the cleanup command.");
     }
   }
+  async function copySetupBlock() {
+    if (!setup) return;
+    try {
+      await navigator.clipboard.writeText(setup.setup);
+      setAddNotice("Setup block copied.");
+    } catch {
+      setAddNotice("Could not copy the setup block.");
+    }
+  }
   const operationLines = (operation?: Operation | null) =>
     (operation?.lines || ["No log lines were recorded for this operation."]).map(
       (text) => ({
@@ -633,6 +651,9 @@ export default function HostsPage() {
         err: operation?.status === "failed",
       }),
     );
+  const selectedOperation = selectedOperationId
+    ? logs.find((operation) => operation.id === selectedOperationId) || null
+    : null;
   const hostColumns = useMemo<ColumnDef<Host, unknown>[]>(
     () => [
       { accessorFn: hostName, id: "name", header: "Name", cell: ({ row }) => <Button trackingId="hosts.button.select" type="button" variant="ghost" onClick={() => selectHost(hostName(row.original))}>{hostName(row.original)}</Button> },
@@ -649,13 +670,20 @@ export default function HostsPage() {
         eyebrow="Operations"
         title="Hosts"
         description="Manage host connectivity, initialization, and recorded operations."
-        actions={
-          <Button trackingId="hosts.button.add" type="button" onClick={() => { setNotice(""); setSetup(null); setAddOpen(true); }}>
-            Add host
-          </Button>
-        }
+        actions={<Button trackingId="hosts.button.add" type="button" onClick={() => { setAddNotice(""); setSetup(null); setAddOpen(true); }}>Add host</Button>}
       />
-      <Card trackingId="hosts.card.list"><DataTable trackingId="hosts.table.list" title="Hosts" columns={hostColumns} data={hosts} itemLabel={{ one: "host", other: "hosts" }} emptyMessage="No hosts enrolled yet." searchPlaceholder="Search hosts" onRowClick={(host) => selectHost(hostName(host))} headerActions={<Button trackingId="hosts.button.add-list" type="button" onClick={() => { setNotice(""); setSetup(null); setAddOpen(true); }}>Add host</Button>} /></Card>
+      <Card trackingId="hosts.card.list">
+        <DataTable
+          trackingId="hosts.table.list"
+          title="Hosts"
+          columns={hostColumns}
+          data={hosts}
+          searchable={false}
+          itemLabel={{ one: "host", other: "hosts" }}
+          emptyMessage="No hosts enrolled yet."
+          onRowClick={(host) => selectHost(hostName(host))}
+        />
+      </Card>
 
       <Dialog open={addOpen} onOpenChange={setAddOpen}>
         <DialogContent trackingId="hosts.dialog.add" className="max-w-2xl max-h-[90vh] overflow-y-auto">
@@ -670,7 +698,18 @@ export default function HostsPage() {
         {setup && (
           <section aria-label="Host setup">
             <h3>Run this setup block on {name}</h3>
-            <Terminal trackingId="hosts.terminal.setup" title="Host setup" chrome lines={[{ text: setup.setup, prompt: true }]} data-testid="host-setup-block" />
+            <Terminal
+              trackingId="hosts.terminal.setup"
+              lines={[{ text: setup.setup }]}
+              data-testid="host-setup-block"
+            />
+            <Button
+              trackingId="hosts.button.copy-setup"
+              type="button"
+              onClick={() => void copySetupBlock()}
+            >
+              Copy setup block
+            </Button>
             {setup.expires_at && (
               <p>
                 Expires: <time>{setup.expires_at}</time>
@@ -694,7 +733,7 @@ export default function HostsPage() {
             </Button>
           </section>
         )}
-        {notice && <p role="status">{notice}</p>}
+        {addNotice && <p role="status">{addNotice}</p>}
         </DialogContent>
       </Dialog>
 
@@ -733,8 +772,8 @@ export default function HostsPage() {
             </Button>
             <Button trackingId="hosts.button.delete-open" type="button" variant="destructive" onClick={() => { setDeleteConfirmation(""); setDeleteFailure(null); setCleanupCommand(""); setDeleteOpen(true); }}>Delete host</Button></section>
             <section aria-label="SSH identity"><h3>SSH identity</h3><p>Clawrium verifies this host with its recorded machine identity and managed SSH key.</p><dl><dt>Machine identity</dt><dd>{displayedHost.machine_identity || "not recorded"}</dd><dt>SSH key fingerprint</dt><dd>{displayedHost.ssh_key_fingerprint || "not recorded"}</dd></dl></section>
-            <section aria-label="Host logs"><h3>Host logs</h3>{logs.length ? <ul aria-live="polite">{logs.map((operation) => <li key={operation.id} data-operation-id={operation.id}><Button trackingId="hosts.button.operation-log" type="button" variant="ghost" onClick={() => setSelectedOperation(operation)}>{operation.type} · {operation.started_at || "waiting"} · {operation.duration_ms ?? 0}ms</Button> <StatusChip trackingId="hosts.status.operation" status={operation.status} /></li>)}</ul> : <p>No operations recorded.</p>}</section>
-            {notice && <p role="status">{notice}</p>}
+            <section aria-label="Host logs"><h3>Host logs</h3>{logs.length ? <ul aria-live="polite">{logs.map((operation) => <li key={operation.id} data-operation-id={operation.id}><Button trackingId="hosts.button.operation-log" type="button" variant="ghost" onClick={() => setSelectedOperationId(operation.id)}>{operation.type} · {operation.started_at || "waiting"} · {operation.duration_ms ?? 0}ms</Button> <StatusChip trackingId="hosts.status.operation" status={operation.status} /></li>)}</ul> : <p>No operations recorded.</p>}</section>
+            {detailNotice && <p role="status">{detailNotice}</p>}
           </>
         ) : null}
         <DialogFooter><Button
@@ -748,9 +787,9 @@ export default function HostsPage() {
         </DialogContent>
       </Dialog>
 
-      <Dialog open={!!selectedOperation} onOpenChange={(open) => !open && setSelectedOperation(null)}><DialogContent trackingId="hosts.dialog.operation-log"><DialogHeader><DialogTitle>{selectedOperation?.type} operation log</DialogTitle><DialogDescription>{selectedOperation?.id}</DialogDescription></DialogHeader><Terminal trackingId="hosts.terminal.operation-log" chrome title="Operation output" lines={operationLines(selectedOperation)} /></DialogContent></Dialog>
+      <Dialog open={!!selectedOperationId} onOpenChange={(open) => !open && setSelectedOperationId(null)}><DialogContent trackingId="hosts.dialog.operation-log"><DialogHeader><DialogTitle>{selectedOperation?.type} operation log</DialogTitle><DialogDescription>{selectedOperation?.id}</DialogDescription></DialogHeader><Terminal trackingId="hosts.terminal.operation-log" chrome title="Operation output" lines={operationLines(selectedOperation)} /></DialogContent></Dialog>
 
-      <Dialog open={deleteOpen} onOpenChange={setDeleteOpen}><DialogContent trackingId="hosts.dialog.delete"><DialogHeader><DialogTitle>{cleanupCommand ? "Clean up the unreachable machine" : deleteFailure ? "Delete failed, nothing was removed" : `Delete ${deleteName}`}</DialogTitle><DialogDescription>{cleanupCommand ? "Run this command on the unreachable machine to remove Clawrium access." : deleteFailure ? deleteFailure.reason : `This removes ${deleteName}, its host record, and every recorded operation.`}</DialogDescription></DialogHeader>
+      <Dialog open={deleteOpen} onOpenChange={setDeleteOpen}><DialogContent trackingId="hosts.dialog.delete"><DialogHeader><DialogTitle>{cleanupCommand ? "Clean up the unreachable machine" : deleteFailure ? "Delete failed, nothing was removed" : `Delete ${deleteName}`}</DialogTitle><DialogDescription>{cleanupCommand ? "Run this command on the unreachable machine to remove Clawrium access." : deleteFailure ? deleteFailure.reason : `This removes ${deleteName}, its host record, and every recorded operation.`}</DialogDescription></DialogHeader>{deleteNotice && <p role="status">{deleteNotice}</p>}
         {!cleanupCommand && !deleteFailure && <><Field trackingId="hosts.field.delete-confirmation" label={`Type ${deleteName} to confirm deletion`} htmlFor="delete-host-name"><Input id="delete-host-name" trackingId="hosts.input.delete-confirmation" value={deleteConfirmation} onChange={(event) => setDeleteConfirmation(event.target.value)} /></Field><DialogFooter><Button trackingId="hosts.button.delete" type="button" variant="destructive" onClick={() => void deleteHost()} disabled={busy || deleteConfirmation !== deleteName}>Delete host</Button></DialogFooter></>}
         {deleteFailure?.forceEligible && !cleanupCommand && <section role="alert" aria-label="Deletion failed"><p>Deletion failed: {deleteFailure.reason}</p><p>The host was not removed. If it cannot be reached, force deletion removes Clawrium&apos;s records and shows the machine cleanup command.</p><Button trackingId="hosts.button.force-delete" type="button" variant="destructive" onClick={() => void deleteHost(true)} disabled={busy}>Force delete host</Button></section>}
         {cleanupCommand && <><Terminal trackingId="hosts.terminal.cleanup" chrome title="Machine cleanup" lines={[{ text: cleanupCommand, prompt: true }]} data-testid="host-cleanup-command" /><Button trackingId="hosts.button.copy-cleanup-command" type="button" onClick={() => void copyCleanupCommand()}>Copy cleanup command</Button></>}
