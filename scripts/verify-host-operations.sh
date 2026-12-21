@@ -35,6 +35,8 @@ if assert_probe_absent probe-positive "$tmp/probe-positive"; then
 fi
 if test -n "${CLAWRIUM_VERIFIER_IMAGE:-}"; then build_flag=(); else build_flag=(--build); fi
 dc up -d "${build_flag[@]}" --wait
+CLAWRIUM_HOSTOPS_PROJECT="$project" CLAWRIUM_HOSTOPS_COMPOSE_OVERRIDE="${CLAWRIUM_HOSTOPS_COMPOSE_OVERRIDE:-}" "$root/scripts/host-enrollment-fixture.sh" set-machine-id ssh-target fixture-target-one
+CLAWRIUM_HOSTOPS_PROJECT="$project" CLAWRIUM_HOSTOPS_COMPOSE_OVERRIDE="${CLAWRIUM_HOSTOPS_COMPOSE_OVERRIDE:-}" "$root/scripts/host-enrollment-fixture.sh" set-machine-id ssh-target-2 fixture-target-two
 for _ in $(seq 1 20); do
   if dc exec -T server sh -c 'ssh-keyscan -p 2222 ssh-target; ssh-keyscan -p 2222 ssh-target-2' >"$tmp/known_hosts" 2>/dev/null && test -s "$tmp/known_hosts"; then break; fi
   sleep 1

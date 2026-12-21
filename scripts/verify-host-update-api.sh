@@ -1,26 +1,29 @@
 #!/usr/bin/env bash
 # Disposable signed-in HTTP acceptance for #1123 metadata and reinitialize.
 set -euo pipefail
+stage=bootstrap
+trap 'rc=$?; printf "STAGE=%s line=%s\n" "$stage" "${BASH_LINENO[0]:-$LINENO}" >&2; exit "$rc"' ERR
 base=${CLAWRIUM_HOSTOPS_URL:?}; cookie=${CLAWRIUM_HOSTOPS_COOKIE:?}; tmp=${CLAWRIUM_HOSTOPS_TMP:?}; project=${CLAWRIUM_HOSTOPS_PROJECT:?}; root=$(cd "$(dirname "$0")/.." && pwd)
 auth=(-b "$cookie" -H 'Content-Type: application/json')
-echo 'SCENARIO=update-unauthenticated'
+stage=update-unauthenticated; echo 'SCENARIO=update-unauthenticated'
 test "$(curl -s -o /dev/null -w '%{http_code}' -X PATCH -d '{"name":"nope"}' "$base/api/hosts/http-ready")" = 401
 test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -d '{}' "$base/api/hosts/http-ready/reinitialize")" = 401
-echo 'SCENARIO=rename-labels-history'
+stage=rename-labels-history; echo 'SCENARIO=rename-labels-history'
 curl -fsS "${auth[@]}" -X PATCH -d '{"name":"updated-target","labels":{"site":"west"}}' "$base/api/hosts/http-ready" >"$tmp/update.json"
 jq -e '.host.id=="http-ready" and .host.name=="updated-target" and .host.labels.site=="west"' "$tmp/update.json" >/dev/null
 curl -fsS "${auth[@]}" -X PATCH -d '{"labels":{}}' "$base/api/hosts/updated-target" | jq -e '.host.labels=={}' >/dev/null
-echo 'SCENARIO=alias-move-no-prompt'
+stage=alias-move-no-prompt; echo 'SCENARIO=alias-move-no-prompt'
 alias_code=$(curl -sS "${auth[@]}" -X PATCH -d '{"address":"ssh-target-alias:2222"}' "$base/api/hosts/updated-target" -o "$tmp/alias.json" -w '%{http_code}')
 test "$alias_code" = 200 || { jq . "$tmp/alias.json" >&2; exit 1; }
 jq -e '.host.address=="ssh-target-alias:2222"' "$tmp/alias.json" >/dev/null
-echo 'SCENARIO=foreign-identity-rejected-confirmed'
+stage=foreign-identity-rejected-confirmed; echo 'SCENARIO=foreign-identity-rejected-confirmed'
 curl -sS "${auth[@]}" -X PATCH -d '{"address":"ssh-target-2:2222"}' "$base/api/hosts/updated-target" -o "$tmp/rejected.json" -w '%{http_code}' >"$tmp/rejected-code"
 test "$(cat "$tmp/rejected-code")" = 409
+printf 'STAGE=%s status=%s\n' "$stage" "$(cat "$tmp/rejected-code")"
 token=$(jq -r .confirmationToken "$tmp/rejected.json"); test -n "$token" -a "$token" != null
 curl -fsS -b "$cookie" "$base/api/hosts/updated-target" | jq -e '.host.address=="ssh-target-alias:2222"' >/dev/null
-test "$(curl -sS "${auth[@]}" -X PATCH -d "{\"address\":\"ssh-target-2:2222\",\"confirmIdentity\":\"wrong\",\"confirmationToken\":\"$token\"}" -o "$tmp/wrong-name.json" -w '%{http_code}' "$base/api/hosts/updated-target")" = 409
-test "$(curl -sS "${auth[@]}" -X PATCH -d '{"address":"ssh-target-2:2222","confirmIdentity":"updated-target","confirmationToken":"wrong"}' -o "$tmp/wrong-token.json" -w '%{http_code}' "$base/api/hosts/updated-target")" = 409
+wrong_name=$(curl -sS "${auth[@]}" -X PATCH -d "{\"address\":\"ssh-target-2:2222\",\"confirmIdentity\":\"wrong\",\"confirmationToken\":\"$token\"}" -o "$tmp/wrong-name.json" -w '%{http_code}' "$base/api/hosts/updated-target"); printf 'STAGE=%s status=%s\n' "$stage" "$wrong_name"; test "$wrong_name" = 409
+wrong_token=$(curl -sS "${auth[@]}" -X PATCH -d '{"address":"ssh-target-2:2222","confirmIdentity":"updated-target","confirmationToken":"wrong"}' -o "$tmp/wrong-token.json" -w '%{http_code}' "$base/api/hosts/updated-target"); printf 'STAGE=%s status=%s\n' "$stage" "$wrong_token"; test "$wrong_token" = 409
 curl -fsS -b "$cookie" "$base/api/hosts/updated-target" | jq -e '.host.address=="ssh-target-alias:2222"' >/dev/null
 curl -fsS "${auth[@]}" -X PATCH -d "{\"address\":\"ssh-target-2:2222\",\"confirmIdentity\":\"updated-target\",\"confirmationToken\":\"$token\"}" "$base/api/hosts/updated-target" | jq -e '.host.address=="ssh-target-2:2222"' >/dev/null
 echo 'SCENARIO=reinitialize-history'
