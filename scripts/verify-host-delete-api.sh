@@ -1,7 +1,9 @@
 # Sourced in a subshell by verify-host-operations.sh. All operator actions use
 # the signed-in HTTP API. Compose controls only the disposable SSH target and
 # tests whether the original credentials still work after deletion.
-set -euo pipefail
+set -Eeuo pipefail
+stage=setup
+trap 'echo "HTTP delete fixture failed at $stage, line $LINENO" >&2' ERR
 umask 077
 [[ $project == clawrium-ops1120-* ]]
 host=delete-api-host
@@ -10,8 +12,6 @@ work=$(mktemp -d "$tmp/delete-api.XXXXXX")
 server_tmp=$(dc exec -T server mktemp -d /tmp/clawrium-delete-api.XXXXXX)
 [[ $server_tmp == /tmp/clawrium-delete-api.* ]]
 trap 'dc exec -T server rm -rf -- "$server_tmp" >/dev/null 2>&1 || true' EXIT
-stage=setup
-trap 'echo "HTTP delete fixture failed at $stage, line $LINENO" >&2' ERR
 
 api() { curl --max-time 90 -fsS -b "$cookie" "$@"; }
 status() { curl --max-time 90 -sS -o "$work/response.json" -w '%{http_code}' "$@"; }
@@ -57,7 +57,11 @@ enroll() {
   api -H 'Content-Type: application/json' -d "$payload" "$base/api/hosts/$host/validate" >/dev/null
   initial=$(api -H 'Content-Type: application/json' -d "$payload" "$base/api/hosts/$host/initialize" | jq -er .operation.id)
   api "$base/api/hosts/$host/logs/$initial/follow" >/dev/null
-  api "$base/api/hosts/$host/logs" | jq -e --arg id "$initial" 'any(.operations[]; .id==$id and .status=="succeeded")' >/dev/null
+  api "$base/api/hosts/$host/logs" >"$work/initialize-history"
+  if ! jq -e --arg id "$initial" 'any(.operations[]; .id==$id and .status=="succeeded")' "$work/initialize-history" >/dev/null; then
+    jq -r --arg id "$initial" '.operations[] | select(.id==$id) | .status, .lines[]' "$work/initialize-history" >&2
+    return 1
+  fi
   dc exec -T server sh -ceu 'install -m 600 "${CLAWRIUM_HOST_KEY_DIR:-/var/lib/clawrium/hosts}/$1" "$2"' sh "$enrollment" "$server_tmp/$key_copy"
   key_login "$key_copy"
   dc exec -T ssh-target test -f "/home/$account/.config/clawrium/host-state.json"
