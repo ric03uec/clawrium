@@ -5,6 +5,8 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +16,43 @@ type deleteRunner struct {
 	started chan struct{}
 	release <-chan struct{}
 	err     error
+}
+
+func TestPurgeHostRemovesOriginalRotatedAndMovedControllerArtifacts(t *testing.T) {
+	dir := t.TempDir()
+	s := NewWithRunner(1, runner{})
+	s.keyDir = dir
+	host := &Host{ID: "moved-host", IdentityPath: filepath.Join(dir, "moved-host", "managed-current"), KnownHostsPath: filepath.Join(dir, "moved-host-known_hosts")}
+	if err := os.Mkdir(filepath.Join(dir, host.ID), 0700); err != nil {
+		t.Fatal(err)
+	}
+	write := func(path, value string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(value), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The original enrollment identity survives a partial rotation; its public
+	// comment proves ownership even though it is no longer Host.IdentityPath.
+	write(filepath.Join(dir, "enr-original.pub"), "ssh-ed25519 ORIGINAL clawrium-host-moved-host\n")
+	write(filepath.Join(dir, "enr-original"), "private")
+	write(filepath.Join(dir, "enr-original.known_hosts"), "fixture ssh-ed25519 PIN\n")
+	write(host.IdentityPath, "private")
+	write(host.IdentityPath+".pub", "ssh-ed25519 CURRENT clawrium-host-moved-host\n")
+	write(host.KnownHostsPath, "fixture ssh-ed25519 MOVED\n")
+	external := filepath.Join(dir, "external-key")
+	write(external, "foreign")
+	if err := s.purgeHostLocked(host); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{filepath.Join(dir, "enr-original"), filepath.Join(dir, "enr-original.pub"), filepath.Join(dir, "enr-original.known_hosts"), filepath.Join(dir, host.ID), host.KnownHostsPath} {
+		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("controller artifact remains %s: %v", path, err)
+		}
+	}
+	if _, err := os.Stat(external); err != nil {
+		t.Fatalf("foreign artifact was removed: %v", err)
+	}
 }
 
 func (r deleteRunner) Delete(_ context.Context, _ Host, _ []string, _ func(string)) error {

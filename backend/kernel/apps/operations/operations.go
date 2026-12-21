@@ -1276,30 +1276,53 @@ func (s *Service) purgeHostLocked(h *Host) error {
 		root = "/var/lib/clawrium/hosts"
 	}
 	root = filepath.Clean(root)
-	removeOwned := func(path string) error {
+	ownedPath := func(path string) (string, bool) {
 		if path == "" {
-			return nil
+			return "", false
 		}
 		clean := filepath.Clean(path)
 		rel, err := filepath.Rel(root, clean)
 		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
-			return nil
+			return "", false
 		}
-		return os.Remove(clean)
+		return clean, true
 	}
-	if err := removeOwned(h.IdentityPath); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("remove controller credential: %w", err)
+	artifacts := map[string]struct{}{}
+	add := func(path string) {
+		if owned, ok := ownedPath(path); ok {
+			artifacts[owned] = struct{}{}
+		}
 	}
-	if err := removeOwned(h.IdentityPath + ".pub"); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("remove controller credential: %w", err)
+	add(h.IdentityPath)
+	add(h.IdentityPath + ".pub")
+	add(h.KnownHostsPath)
+	add(filepath.Join(root, h.ID))
+	// Setup credentials predate the durable host row.  They may still exist
+	// after a rotation or address move, so use their generated public-key
+	// comment as durable provenance rather than guessing from the SSH user.
+	entries, readErr := os.ReadDir(root)
+	if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
+		return fmt.Errorf("read controller credential inventory: %w", readErr)
 	}
-	if err := removeOwned(h.KnownHostsPath); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("remove controller host pin: %w", err)
+	for _, entry := range entries {
+		if entry.IsDir() || entry.Type()&os.ModeSymlink != 0 || !strings.HasSuffix(entry.Name(), ".pub") {
+			continue
+		}
+		pub := filepath.Join(root, entry.Name())
+		raw, err := os.ReadFile(pub)
+		if err != nil {
+			return fmt.Errorf("read controller credential inventory: %w", err)
+		}
+		if _, err := managedPublicKey(string(raw), "clawrium-host-"+h.ID); err == nil {
+			base := strings.TrimSuffix(pub, ".pub")
+			add(base)
+			add(pub)
+			add(base + ".known_hosts")
+		}
 	}
-	rotationDir := filepath.Join(root, h.ID)
-	if err := os.RemoveAll(rotationDir); err != nil {
-		return fmt.Errorf("remove controller rotation artifacts: %w", err)
-	}
+	// Commit the durable purge before local artifact removal. If the database
+	// transaction fails, every credential and pin remains available for a
+	// retry; no successful remote cleanup is turned into an unusable record.
 	if s.db != nil {
 		tx, err := s.db.Begin(context.Background())
 		if err != nil {
@@ -1314,6 +1337,11 @@ func (s *Service) purgeHostLocked(h *Host) error {
 		}
 		if err = tx.Commit(context.Background()); err != nil {
 			return err
+		}
+	}
+	for path := range artifacts {
+		if err := os.RemoveAll(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("remove controller artifact: %w", err)
 		}
 	}
 	delete(s.pendingMoves, h.ID)
