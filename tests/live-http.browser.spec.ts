@@ -32,6 +32,17 @@ async function setupBlock(page: import("@playwright/test").Page) {
     .replace(/^\$\s?/, "");
 }
 
+function humanBytes(bytes: number) {
+  const units = ["B", "KiB", "MiB", "GiB", "TiB"];
+  let value = bytes;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit++;
+  }
+  return `${value >= 10 || unit === 0 ? Math.round(value) : value.toFixed(1)} ${units[unit]}`;
+}
+
 test.skip(!base, "requires the isolated GUI integration server");
 
 test("a signed-in browser @host-status explicitly checks a host and shares its observation with HTTP and clawctl", async ({ page }) => {
@@ -60,12 +71,15 @@ test("a signed-in browser @host-status explicitly checks a host and shares its o
   expect(enrollment).toEqual([200, 202]);
   await expect.poll(async () => page.evaluate(async (host) => (await (await fetch(`/api/hosts/${encodeURIComponent(host)}`, { credentials: "same-origin" })).json()).host.actual_state, name), { timeout: 20_000 }).toBe("ready");
   const checkedHTTP = await page.evaluate(async (host) => (await (await fetch(`/api/hosts/${encodeURIComponent(host)}/check`, { method: "POST", credentials: "same-origin" })).json()).host, name);
-  await page.getByRole("button", { name, exact: true }).click();
-  await expect(page.getByText(checkedHTTP.last_observed_at, { exact: true })).toBeVisible();
-  await expect(page.getByText(/CPU: \d+ logical cores/)).toBeVisible();
-  await expect(page.getByText(/Memory: \d+ bytes/)).toBeVisible();
-  await expect(page.getByText(/Disk .* bytes free/)).toBeVisible();
+  await page.reload();
+  await openHostDetail(page, name);
   const http = await page.evaluate(async (host) => (await (await fetch(`/api/hosts/${encodeURIComponent(host)}`, { credentials: "same-origin" })).json()).host, name);
+  const machine = page.getByLabel("Machine");
+  const connectivity = page.getByLabel("Connectivity");
+  await expect(connectivity.locator("time[datetime]").last()).toHaveAttribute("datetime", http.last_observed_at);
+  await expect(machine.getByText(`${checkedHTTP.observation.cpu.logical_cores} logical cores`, { exact: true })).toBeVisible();
+  await expect(machine.getByText(humanBytes(checkedHTTP.observation.memory.total_bytes), { exact: true })).toBeVisible();
+  await expect(machine.getByText(`${humanBytes(checkedHTTP.observation.disk.free_bytes)} free of ${humanBytes(checkedHTTP.observation.disk.total_bytes)} (${checkedHTTP.observation.disk.path})`, { exact: true })).toBeVisible();
   const cli = JSON.parse(execFileSync(clawctl!, ["host", "describe", name, "--json"], { env, encoding: "utf8" })).host;
   const list = JSON.parse(execFileSync(clawctl!, ["host", "list", "--json"], { env, encoding: "utf8" })).hosts.find((host: { name: string }) => host.name === name);
   expect(checkedHTTP).toMatchObject({ readiness: "ready", observation: { reachable: true, managed_state: "present" } });
@@ -467,20 +481,28 @@ test("a signed-in browser @host-initialize adds, verifies, initializes, and obse
   const setup = await setupBlock(page);
   expect(setup).toBeTruthy();
   expect(setup).not.toMatch(/BEGIN (?:OPENSSH |RSA )?PRIVATE KEY/);
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: base! });
+  await page.getByRole("button", { name: "Copy setup block", exact: true }).click();
+  await expect(page.getByRole("status")).toHaveText("Setup block copied.");
   execFileSync("docker", [...compose, "exec", "-T", "ssh-target", "sh", "-s"], { input: setup!, encoding: "utf8" });
   await page.getByRole("button", { name: "Validate host" }).click();
   await expect(page.getByRole("status")).toHaveText("Host verified. Initialize when you are ready to register it.");
-  await expect(page.getByText("verified", { exact: true })).toBeVisible();
+  const initialized = page.waitForResponse((response) => response.request().method() === "POST" && response.url().endsWith("/initialize") && response.status() === 202);
   await page.getByRole("button", { name: "Initialize host", exact: true }).click();
-  await expect(page.getByRole("status")).toHaveText("Initialize operation started; following host readiness.");
+  const initializedBody = await (await initialized).json() as { operation?: { id?: string } };
+  const initializeID = initializedBody.operation?.id;
+  expect(initializeID).toEqual(expect.any(String));
+  await expect(page.getByRole("dialog", { name: "browser-1121-host" }).getByRole("status")).toHaveText("Initialize operation started; following host readiness.");
   await expect.poll(async () => page.evaluate(async () => (await (await fetch("/api/hosts/browser-1121-host", { credentials: "same-origin" })).json()).host.actual_state), { timeout: 20_000 }).toBe("ready");
   await page.keyboard.press("Escape");
   await page.screenshot({ path: "docs/evidence/1125-hosts-list.png", fullPage: true });
   await openHostDetail(page, "browser-1121-host");
   await page.screenshot({ path: "docs/evidence/1125-hosts-detail.png", fullPage: true });
-  await expect(page.getByText("ready / ready", { exact: true })).toBeVisible();
-  await expect(page.locator("[data-operation-id]").first()).toContainText("initialize");
-  await page.locator("[data-operation-id]").first().getByRole("button").click();
+  const state = page.getByLabel("Connectivity");
+  await expect(state.locator(".ds-kv-item").filter({ hasText: "Desired state" })).toContainText("ready");
+  await expect(state.locator(".ds-kv-item").filter({ hasText: "Actual state" })).toContainText("ready");
+  await expect(page.locator(`[data-operation-id="${initializeID}"]`)).toContainText("initialize");
+  await page.locator(`[data-operation-id="${initializeID}"]`).getByRole("button").click();
   await expect(page.getByRole("dialog").last()).toBeVisible();
   await page.screenshot({ path: "docs/evidence/1125-hosts-terminal.png", fullPage: true });
   await page.keyboard.press("Escape");
@@ -489,7 +511,7 @@ test("a signed-in browser @host-initialize adds, verifies, initializes, and obse
   await page.goto(`${base}/settings`);
   await page.goto(`${base}/hosts`);
   await page.getByRole("button", { name: "browser-1121-host", exact: true }).click();
-  await expect(page.getByRole("button", { name: "browser-1121-host", exact: true })).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "browser-1121-host" })).toBeVisible();
   await expect(page.getByText("ready", { exact: true }).first()).toBeVisible();
 });
 
@@ -541,7 +563,7 @@ test("a signed-in browser @host-initialize rejects a setup block that was not ru
   await expect(page.getByTestId("host-setup-block")).toBeVisible();
   await page.getByRole("button", { name: "Validate host" }).click();
   await expect(page.getByRole("status")).toHaveText("host unreachable or setup block was not run");
-  await expect(page.getByRole("table", { name: "Hosts" })).not.toContainText("browser-1121-skipped-setup");
+  await expect(page.getByLabel("Hosts")).not.toContainText("browser-1121-skipped-setup");
 });
 
 test("a signed-in browser @host-initialize rejects an unsupported platform with the observed platform", async ({ page }) => {
@@ -561,7 +583,7 @@ test("a signed-in browser @host-initialize rejects an unsupported platform with 
   execFileSync("docker", [...compose, "exec", "-T", "ssh-unsupported", "sh", "-s"], { input: setup!, encoding: "utf8" });
   await page.getByRole("button", { name: "Validate host" }).click();
   await expect(page.getByRole("status")).toHaveText("unsupported platform found ubuntu/aarch64; supported platforms: ubuntu/x86_64");
-  await expect(page.getByRole("table", { name: "Hosts" })).not.toContainText("browser-1121-unsupported");
+  await expect(page.getByLabel("Hosts")).not.toContainText("browser-1121-unsupported");
 });
 
 test("a signed-in browser @host-initialize rejects a duplicate host name", async ({ page }) => {
@@ -569,7 +591,7 @@ test("a signed-in browser @host-initialize rejects a duplicate host name", async
   test.skip(!password, "requires isolated host-initialize fixture");
   await page.goto(`${base}/sign-in`); await page.getByLabel("Password").fill(password!);
   const signedIn = page.waitForResponse((response) => response.request().method() === "POST" && response.url().endsWith("/api/auth/sign-in") && response.status() === 200);
-  await page.getByRole("button", { name: "Sign in" }).click(); await signedIn; await expect(page).toHaveURL(/\/hosts$/); await expect(page.getByRole("table", { name: "Hosts" })).toBeVisible();
+  await page.getByRole("button", { name: "Sign in" }).click(); await signedIn; await expect(page).toHaveURL(/\/hosts$/); await expect(page.getByLabel("Hosts")).toBeVisible();
   await openAddHost(page);
   await page.getByLabel("Host name").fill("browser-1121-host");
   await page.getByLabel("Address", { exact: true }).fill("ssh-target:2222");
@@ -607,7 +629,7 @@ test("a signed-in browser @host-initialize refuses a changed machine identity", 
   fixture(["set-machine-id", "ssh-identity", "fixture-machine-two"]);
   await page.getByRole("button", { name: "Initialize host", exact: true }).click();
   await expect(page.getByRole("status")).toHaveText("machine identity changed at this address; refusing to operate");
-  await expect(page.getByRole("table", { name: "Hosts" })).not.toContainText("browser-1121-identity");
+  await expect(page.getByLabel("Hosts")).not.toContainText("browser-1121-identity");
 });
 
 test("a signed-in browser @host-initialize recovers a real preparation failure", async ({ page }) => {
@@ -634,7 +656,7 @@ test("a signed-in browser @host-initialize reads a GUI-created host consistently
   test.skip(!password || !clawctl || !config || !base, "requires isolated host-initialize fixture and built clawctl");
   await page.goto(`${base}/sign-in`); await page.getByLabel("Password").fill(password!); await page.getByRole("button", { name: "Sign in" }).click();
   await page.getByRole("button", { name: "browser-1121-host", exact: true }).click();
-  await expect(page.getByText("ssh-target:2222", { exact: true })).toBeVisible();
+  await expect(page.getByLabel("Connectivity").getByText("ssh-target:2222", { exact: true })).toBeVisible();
   const http = await page.evaluate(async () => (await (await fetch("/api/hosts/browser-1121-host", { credentials: "same-origin" })).json()).host);
   const env = { ...process.env, CLAWRIUM_CONFIG_DIR: config! };
   execFileSync(clawctl!, ["server", "set", base!], { env, encoding: "utf8" });
@@ -664,7 +686,7 @@ test("a signed-in browser @host-initialize renders an HTTP-created host", async 
   const described = execFileSync(clawctl!, ["host", "describe", "http-1121-host"], { env: { ...process.env, CLAWRIUM_CONFIG_DIR: config! }, encoding: "utf8" });
   expect(described).toContain("Address: ssh-target:2222"); expect(described).toContain("Platform: ubuntu/x86_64"); expect(described).toContain("Actual state: ready"); expect(described).toContain("Labels: origin=http");
   await page.getByRole("button", { name: "http-1121-host", exact: true }).click();
-  await expect(page.getByText("ssh-target:2222", { exact: true })).toBeVisible();
+  await expect(page.getByLabel("Connectivity").getByText("ssh-target:2222", { exact: true })).toBeVisible();
 });
 
 test("a signed-in browser @host-initialize renders a clawctl-created host", async ({ page }) => {
@@ -681,7 +703,7 @@ test("a signed-in browser @host-initialize renders a clawctl-created host", asyn
   const described = execFileSync(clawctl!, ["host", "describe", "cli-1121-host"], { env, encoding: "utf8" });
   expect(described).toContain("Address: ssh-target-2:2222"); expect(described).toContain("Platform: ubuntu/x86_64"); expect(described).toContain("Actual state: ready");
   await page.goto(`${base}/sign-in`); await page.getByLabel("Password").fill(password!); await page.getByRole("button", { name: "Sign in" }).click(); await expect(page).toHaveURL(/\/hosts$/);
-  await page.getByRole("button", { name: "cli-1121-host", exact: true }).click(); await expect(page.getByText("ssh-target-2:2222", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "cli-1121-host", exact: true }).click(); await expect(page.getByLabel("Connectivity").getByText("ssh-target-2:2222", { exact: true })).toBeVisible();
   const http = await page.evaluate(async () => (await (await fetch("/api/hosts/cli-1121-host", { credentials: "same-origin" })).json()).host);
   expect(http).toMatchObject({ name: "cli-1121-host", address: "ssh-target-2:2222", platform: "ubuntu/x86_64", desired_state: "ready", actual_state: "ready", labels: { origin: "cli" } });
 });
