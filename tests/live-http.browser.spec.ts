@@ -193,7 +193,7 @@ test("a signed-in browser @host-delete removes reachable and unreachable hosts",
   await page.getByRole("button", { name: "Delete host", exact: true }).click();
   const normalDeleteDialog = page.getByRole("dialog", { name: `Delete ${normal}` });
   await expect(normalDeleteDialog).toBeVisible();
-  await page.screenshot({ path: "docs/evidence/1125-hosts-delete.png", fullPage: true });
+  await page.screenshot({ path: test.info().outputPath("1125-hosts-delete.png"), fullPage: true });
   // A GUI cancellation is local only: mismatched confirmation cannot enable a
   // DELETE and the durable host remains visible to both clients.
   await page.getByLabel(`Type ${normal} to confirm deletion`).fill("wrong-name");
@@ -472,7 +472,7 @@ test("a signed-in browser @host-initialize adds, verifies, initializes, and obse
   await page.getByLabel("Password").fill(password!);
   await page.getByRole("button", { name: "Sign in" }).click();
   await openAddHost(page);
-  await page.screenshot({ path: "docs/evidence/1125-hosts-add.png", fullPage: true });
+  await page.screenshot({ path: test.info().outputPath("1125-hosts-add.png"), fullPage: true });
   await page.getByLabel("Host name").fill(""); await page.getByLabel("Host name").fill("browser-1121-host");
   await page.getByLabel("Address", { exact: true }).fill(""); await page.getByLabel("Address", { exact: true }).fill("ssh-target:2222");
   await page.getByLabel("SSH user").fill("clawrium");
@@ -495,16 +495,16 @@ test("a signed-in browser @host-initialize adds, verifies, initializes, and obse
   await expect(page.getByRole("dialog", { name: "browser-1121-host" }).getByRole("status")).toHaveText("Initialize operation started; following host readiness.");
   await expect.poll(async () => page.evaluate(async () => (await (await fetch("/api/hosts/browser-1121-host", { credentials: "same-origin" })).json()).host.actual_state), { timeout: 20_000 }).toBe("ready");
   await page.keyboard.press("Escape");
-  await page.screenshot({ path: "docs/evidence/1125-hosts-list.png", fullPage: true });
+  await page.screenshot({ path: test.info().outputPath("1125-hosts-list.png"), fullPage: true });
   await openHostDetail(page, "browser-1121-host");
-  await page.screenshot({ path: "docs/evidence/1125-hosts-detail.png", fullPage: true });
+  await page.screenshot({ path: test.info().outputPath("1125-hosts-detail.png"), fullPage: true });
   const state = page.getByLabel("Connectivity");
   await expect(state.locator(".ds-kv-item").filter({ hasText: "Desired state" })).toContainText("ready");
   await expect(state.locator(".ds-kv-item").filter({ hasText: "Actual state" })).toContainText("ready");
   await expect(page.locator(`[data-operation-id="${initializeID}"]`)).toContainText("initialize");
   await page.locator(`[data-operation-id="${initializeID}"]`).getByRole("button").click();
   await expect(page.getByRole("dialog").last()).toBeVisible();
-  await page.screenshot({ path: "docs/evidence/1125-hosts-terminal.png", fullPage: true });
+  await page.screenshot({ path: test.info().outputPath("1125-hosts-terminal.png"), fullPage: true });
   await page.keyboard.press("Escape");
   const apiHost = await page.evaluate(async () => (await (await fetch("/api/hosts/browser-1121-host", { credentials: "same-origin" })).json()).host);
   expect(apiHost).toMatchObject({ name: "browser-1121-host", kind: "host", address: "ssh-target:2222", labels: { surface: "browser", issue: "1121" }, desired_state: "ready", actual_state: "ready" });
