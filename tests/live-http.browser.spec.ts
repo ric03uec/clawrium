@@ -364,7 +364,17 @@ test("a signed-in browser renders host queue, recovery, and failure history", as
   test.skip(!password || !project, "requires isolated host-operation fixture");
   const secondContext = await browser.newContext();
   const second = await secondContext.newPage();
-  const signIn = async (view: typeof page, host: string) => { await view.goto(`${base}/sign-in`); await view.getByLabel("Password").fill(password!); await view.getByRole("button", { name: "Sign in" }).click(); await view.getByRole("button", { name: host, exact: true }).click(); };
+  const signIn = async (view: typeof page, host: string) => {
+    await view.goto(`${base}/sign-in`);
+    await view.getByLabel("Password").fill(password!);
+    const posted = view.waitForResponse((response) => response.request().method() === "POST" && response.url().endsWith("/api/auth/sign-in") && response.status() === 200);
+    await view.getByRole("button", { name: "Sign in" }).click();
+    await posted;
+    await expect(view).toHaveURL(/\/hosts$/);
+    await expect(view.getByText("Enrolled hosts")).toBeVisible();
+    await expect(view.getByRole("button", { name: host, exact: true })).toBeVisible();
+    await view.getByRole("button", { name: host, exact: true }).click();
+  };
   const startPainted = async (view: typeof page, host: string) => {
     if (await view.getByRole("button", { name: host, exact: true }).count()) await view.getByRole("button", { name: host, exact: true }).click();
     const posted = view.waitForResponse((response) => response.request().method() === "POST" && response.url().endsWith(`/api/hosts/${host}/operations`) && response.status() === 202);
@@ -503,11 +513,14 @@ test("a signed-in browser @host-initialize rejects an unsupported platform with 
 test("a signed-in browser @host-initialize rejects a duplicate host name", async ({ page }) => {
   const password = process.env.CLAWRIUM_HOSTOPS_PASSWORD;
   test.skip(!password, "requires isolated host-initialize fixture");
-  await page.goto(`${base}/sign-in`); await page.getByLabel("Password").fill(password!); await page.getByRole("button", { name: "Sign in" }).click();
+  await page.goto(`${base}/sign-in`); await page.getByLabel("Password").fill(password!);
+  const signedIn = page.waitForResponse((response) => response.request().method() === "POST" && response.url().endsWith("/api/auth/sign-in") && response.status() === 200);
+  await page.getByRole("button", { name: "Sign in" }).click(); await signedIn; await expect(page).toHaveURL(/\/hosts$/); await expect(page.getByText("Enrolled hosts")).toBeVisible();
   await page.getByLabel("Host name").fill("browser-1121-host");
   await page.getByLabel("Address", { exact: true }).fill("ssh-target:2222");
   await page.getByLabel("SSH user").fill("clawrium");
-  await page.getByRole("button", { name: "Request setup block" }).click();
+  const duplicate = page.waitForResponse((response) => response.request().method() === "POST" && response.url().endsWith("/api/hosts/setup") && response.status() === 409);
+  await page.getByRole("button", { name: "Request setup block" }).click(); await duplicate;
   await expect(page.getByRole("status")).toHaveText("host name already exists");
 });
 
