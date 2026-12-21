@@ -110,10 +110,10 @@ test("a signed-in browser @host-delete removes reachable and unreachable hosts",
   const env = { ...process.env, CLAWRIUM_CONFIG_DIR: config! };
   const compose = composeArgs(project!);
   const enrollInGUI = async (host: string, service: string) => {
-    await page.getByLabel("Host name").fill(host);
+    await page.getByLabel("Host name", { exact: true }).fill(host);
     await page.getByLabel("Address", { exact: true }).fill(`${service}:2222`);
     await page.getByLabel("SSH user").fill("clawrium");
-    await page.getByLabel("Labels (JSON object)").fill('{"origin":"browser-delete"}');
+    await page.getByLabel("Labels (JSON object)", { exact: true }).fill('{"origin":"browser-delete"}');
     await page.getByRole("button", { name: "Request setup block" }).click();
     const setup = await page.getByTestId("host-setup-block").textContent();
     execFileSync("docker", [...compose, "exec", "-T", service, "sh", "-s"], { input: setup!, encoding: "utf8" });
