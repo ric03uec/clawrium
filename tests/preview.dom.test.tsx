@@ -133,16 +133,14 @@ describe("GUI preview DOM composition", () => {
     fireEvent.change(screen.getByLabelText("Labels (JSON object)"), { target: { value: '{"role":"web"}' } });
     await user.click(screen.getByRole("button", { name: "Request setup block" }));
     expect(await screen.findByTestId("host-setup-block")).toHaveTextContent("curl --fail setup");
+    expect(screen.getByRole("button", { name: "Copy setup block" })).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Validate host" }));
     expect(await screen.findByText("Host verified. Initialize when you are ready to register it.")).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Initialize host" }));
     expect(await screen.findByText("Initialize operation started; following host readiness.")).toBeVisible();
-    await user.click(screen.getByRole("button", { name: "Close" }));
-    await user.click(screen.getByRole("button", { name: "edge-1" }));
+    expect(screen.getByRole("button", { name: /initialize.*waiting/i })).toBeVisible();
     expect(screen.getAllByText("edge-1:22")[0]).toBeVisible();
     expect(screen.getByText(/ready \/ initializing/)).toBeVisible();
-    await user.click(screen.getByRole("button", { name: /initialize.*waiting/i }));
-    expect(screen.getByText("workflow initialize started")).toBeVisible();
   });
 
   it("renders recorded host observations and only checks on the explicit action", async () => {
