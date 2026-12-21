@@ -3,6 +3,7 @@ set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 compose_file="$root/build/docker-compose.yml"
+verify_compose_file="$root/build/docker-compose.verify.yml"
 run_id=${CLAWRIUM_VERIFY_RUN_ID:-$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')}
 case "$run_id" in
   *[!a-zA-Z0-9-]*|'') echo 'CLAWRIUM_VERIFY_RUN_ID must be alphanumeric or hyphenated' >&2; exit 2 ;;
@@ -30,6 +31,10 @@ project_owned=0
 lease_acquired=0
 integration_started=0
 lease_token=
+schema1_image=
+schema3_image=
+schema1_owned=0
+schema3_owned=0
 
 project_resources_exist() {
   local result
@@ -72,7 +77,7 @@ cleanup() {
       echo "failed to remove integration container ${integration_container}" >&2
       cleanup_status=1
     fi
-    if ! docker compose -p "$project" -f "$compose_file" --env-file /dev/null down -v --remove-orphans; then
+    if ! docker compose -p "$project" "${compose_files[@]}" --env-file /dev/null down -v --remove-orphans; then
       cleanup_status=1
     fi
   elif (( lease_acquired )); then
@@ -109,6 +114,12 @@ cleanup() {
   fi
   if (( lease_acquired )); then
     rm -f "$ownership_sentinel" && rmdir "$ownership_lease" || cleanup_status=1
+  fi
+  if (( schema1_owned )); then
+    if image_has_lease "$schema1_image"; then docker image rm "$schema1_image" >/dev/null || cleanup_status=1; else cleanup_status=1; fi
+  fi
+  if (( schema3_owned )); then
+    if image_has_lease "$schema3_image"; then docker image rm "$schema3_image" >/dev/null || cleanup_status=1; else cleanup_status=1; fi
   fi
   if (( primary_status != 0 )); then return "$primary_status"; fi
   return "$cleanup_status"
@@ -167,10 +178,34 @@ verify_port=${CLAWRIUM_VERIFY_PORT:-18098}
 case "$verify_port" in *[!0-9]*|'') echo 'CLAWRIUM_VERIFY_PORT must be numeric' >&2; exit 2;; esac
 export CLAWRIUM_PORT="$verify_port"
 base_url="http://127.0.0.1:${verify_port}"
-compose=(docker compose -p "$project" -f "$compose_file" --env-file /dev/null)
+compose_files=(-f "$compose_file" -f "$verify_compose_file")
+compose=(docker compose -p "$project" "${compose_files[@]}" --env-file /dev/null)
 expected_version="26.12.2"
 expected_ansible="ansible [core 2.14.18]"
 expected_ansible_playbook="ansible-playbook [core 2.14.18]"
+
+image_has_lease() { test "$(docker image inspect -f '{{index .Config.Labels "com.clawrium.verify.lease"}}' "$1" 2>/dev/null)" = "$lease_token"; }
+build_schema_image() {
+  local image=$1 schema=$2
+  if docker image inspect "$image" >/dev/null 2>&1; then
+    echo "refusing pre-existing verifier image $image" >&2
+    return 1
+  fi
+  if ! docker build --label "com.clawrium.verify.lease=$lease_token" --build-arg KERNEL_SCHEMA_VERSION="$schema" --build-arg CLAWRIUM_VERSION="$expected_version" -t "$image" "$root"; then
+    image_has_lease "$image" && { test "$schema" = 1 && schema1_owned=1 || schema3_owned=1; }
+    return 1
+  fi
+  image_has_lease "$image" || { echo "verifier image lease label missing for $image" >&2; return 1; }
+  if test "$schema" = 1; then schema1_owned=1; else schema3_owned=1; fi
+}
+
+# Build each immutable schema image exactly once. The acceptance then switches
+# only the tagged image, preserving upgrade/downgrade coverage without making
+# Compose rebuild the identical schema-v1 image a second time.
+schema1_image="clawrium1118-${lease_token}-schema1"
+schema3_image="clawrium1118-${lease_token}-schema3"
+build_schema_image "$schema1_image" 1
+build_schema_image "$schema3_image" 3
 
 assert_healthy_response() {
   test "$(jq -r .status "$health_file")" = healthy
@@ -211,13 +246,15 @@ wait_for_unhealthy_db() {
   return 1
 }
 
-KERNEL_SCHEMA_VERSION=1 "${compose[@]}" up --build -d
+export CLAWRIUM_SERVER_IMAGE="$schema1_image"
+"${compose[@]}" up -d
 wait_for_healthy
 test "$(docker exec "${project}-db-1" psql -U clawrium -d clawrium -Atc 'SELECT max(version) FROM schema_migrations')" = 1
 echo 'PASS: distinct schema-v1 image bootstrapped schema 1'
 docker exec "${project}-db-1" psql -U clawrium -d clawrium -c "INSERT INTO kernel_metadata(key, value) VALUES ('upgrade_probe', 'preserve-me')"
 before_upgrade=$(docker exec "${project}-db-1" psql -U clawrium -d clawrium -Atc "SELECT value FROM kernel_metadata WHERE key='installation_id'")
-KERNEL_SCHEMA_VERSION=3 "${compose[@]}" up --build -d --force-recreate server
+export CLAWRIUM_SERVER_IMAGE="$schema3_image"
+"${compose[@]}" up -d --force-recreate server
 wait_for_healthy
 test "$(docker exec "${project}-db-1" psql -U clawrium -d clawrium -Atc 'SELECT max(version) FROM schema_migrations')" = 3
 test "$before_upgrade" = "$(docker exec "${project}-db-1" psql -U clawrium -d clawrium -Atc "SELECT value FROM kernel_metadata WHERE key='installation_id'")"
@@ -225,7 +262,8 @@ test "$(docker exec "${project}-db-1" psql -U clawrium -d clawrium -Atc "SELECT 
 test "$(docker exec "${project}-db-1" psql -U clawrium -d clawrium -Atc "SELECT to_regclass('kernel_metadata_kind_idx')")" = kernel_metadata_kind_idx
 test "$(docker exec "${project}-db-1" psql -U clawrium -d clawrium -Atc "SELECT username FROM admin_account")" = admin
 echo 'PASS: distinct schema-v3 image upgraded existing data from schema 1 and bootstrapped immutable admin'
-KERNEL_SCHEMA_VERSION=1 "${compose[@]}" up --build -d --force-recreate server
+export CLAWRIUM_SERVER_IMAGE="$schema1_image"
+"${compose[@]}" up -d --force-recreate server
 for attempt in $(seq 1 10); do
   test -z "$("${compose[@]}" ps --status running -q server)" && break
   sleep 1
@@ -233,7 +271,8 @@ done
 test -z "$("${compose[@]}" ps --status running -q server)"
 "${compose[@]}" logs server | grep -q 'database schema 2 is newer than server schema 1'
 echo 'PASS: schema-v1 image refused newer schema-v3 database'
-KERNEL_SCHEMA_VERSION=3 "${compose[@]}" up --build -d --force-recreate server
+export CLAWRIUM_SERVER_IMAGE="$schema3_image"
+"${compose[@]}" up -d --force-recreate server
 wait_for_healthy
 if docker port "${project}-db-1" 5432 >/dev/null 2>&1; then
   echo 'database port was unexpectedly published' >&2
@@ -316,21 +355,22 @@ sleep 3
 after=$(docker exec "${project}-db-1" psql -U clawrium -d clawrium -Atc "SELECT value FROM kernel_metadata WHERE key='installation_id'")
 test "$before" = "$after"
 echo 'PASS: server restart retained database data'
-key_before_down=$(docker run --rm -v "${project}_clawrium-key:/key" --entrypoint /bin/sh "${project}-server" -c 'sha256sum /key/encryption.key')
+key_before_down=$(docker run --rm -v "${project}_clawrium-key:/key" --entrypoint /bin/sh "$schema3_image" -c 'sha256sum /key/encryption.key')
 "${compose[@]}" down
-test -z "$(docker compose -p "$project" -f "$compose_file" --env-file /dev/null ps -q)"
-KERNEL_SCHEMA_VERSION=3 "${compose[@]}" up -d
+test -z "$(docker compose -p "$project" "${compose_files[@]}" --env-file /dev/null ps -q)"
+export CLAWRIUM_SERVER_IMAGE="$schema3_image"
+"${compose[@]}" up -d
 wait_for_healthy
 test "$(docker exec "${project}-db-1" psql -U clawrium -d clawrium -Atc "SELECT value || ':' || kind FROM kernel_metadata WHERE key='upgrade_probe'")" = 'preserve-me:system'
-test "$key_before_down" = "$(docker run --rm -v "${project}_clawrium-key:/key" --entrypoint /bin/sh "${project}-server" -c 'sha256sum /key/encryption.key')"
+test "$key_before_down" = "$(docker run --rm -v "${project}_clawrium-key:/key" --entrypoint /bin/sh "$schema3_image" -c 'sha256sum /key/encryption.key')"
 echo 'PASS: ordinary compose down/up retained seeded database data and initialized key'
-key_before_unreadable=$(docker run --rm -v "${project}_clawrium-key:/key" --entrypoint /bin/sh "${project}-server" -c 'sha256sum /key/encryption.key')
-if docker run --rm --user 65534:65534 -e CLAWRIUM_KEY_PATH=/key/encryption.key -v "${project}_clawrium-key:/key" --entrypoint /usr/local/bin/clawrium-server "${project}-server" >"$unreadable_log" 2>&1; then
+key_before_unreadable=$(docker run --rm -v "${project}_clawrium-key:/key" --entrypoint /bin/sh "$schema3_image" -c 'sha256sum /key/encryption.key')
+if docker run --rm --user 65534:65534 -e CLAWRIUM_KEY_PATH=/key/encryption.key -v "${project}_clawrium-key:/key" --entrypoint /usr/local/bin/clawrium-server "$schema3_image" >"$unreadable_log" 2>&1; then
   echo 'unprivileged process unexpectedly read initialized key' >&2
   exit 1
 fi
 grep -q 'encryption key is unreadable' "$unreadable_log"
-test "$key_before_unreadable" = "$(docker run --rm -v "${project}_clawrium-key:/key" --entrypoint /bin/sh "${project}-server" -c 'sha256sum /key/encryption.key')"
+test "$key_before_unreadable" = "$(docker run --rm -v "${project}_clawrium-key:/key" --entrypoint /bin/sh "$schema3_image" -c 'sha256sum /key/encryption.key')"
 echo 'PASS: unreadable regular initialized key refused without modification'
 "${compose[@]}" stop db
 wait_for_unhealthy_db
@@ -338,7 +378,7 @@ wait_for_unhealthy_db
 wait_for_healthy
 echo 'PASS: database outage reported unhealthy and recovered'
 "${compose[@]}" stop server
-docker run --rm -v "${project}_clawrium-key:/key" --entrypoint /bin/sh "${project}-server" -c 'rm /key/encryption.key'
+docker run --rm -v "${project}_clawrium-key:/key" --entrypoint /bin/sh "$schema3_image" -c 'rm /key/encryption.key'
 if "${compose[@]}" start server; then
   sleep 2
   if "${compose[@]}" ps --status running -q server | grep -q .; then
@@ -348,19 +388,19 @@ if "${compose[@]}" start server; then
 fi
 "${compose[@]}" logs server | grep -q 'encryption key is missing after initialization'
 echo 'PASS: missing initialized key refused'
-docker run --rm -v "${project}_clawrium-key:/key" --entrypoint /bin/sh "${project}-server" -c 'mkdir /key/encryption.key'
+docker run --rm -v "${project}_clawrium-key:/key" --entrypoint /bin/sh "$schema3_image" -c 'mkdir /key/encryption.key'
 "${compose[@]}" start server
 sleep 2
 test -z "$("${compose[@]}" ps --status running -q server)"
 "${compose[@]}" logs server | grep -q 'encryption key must be a regular file'
 echo 'PASS: non-regular initialized key refused'
-docker run --rm -v "${project}_clawrium-key:/key" --entrypoint /bin/sh "${project}-server" -c 'rmdir /key/encryption.key; head -c 31 /dev/zero > /key/encryption.key; chmod 600 /key/encryption.key'
+docker run --rm -v "${project}_clawrium-key:/key" --entrypoint /bin/sh "$schema3_image" -c 'rmdir /key/encryption.key; head -c 31 /dev/zero > /key/encryption.key; chmod 600 /key/encryption.key'
 "${compose[@]}" start server
 sleep 2
 test -z "$("${compose[@]}" ps --status running -q server)"
 "${compose[@]}" logs server | grep -q 'encryption key is invalid (expected 32 bytes)'
-test "$(docker run --rm -v "${project}_clawrium-key:/key" --entrypoint /bin/sh "${project}-server" -c 'wc -c < /key/encryption.key')" = 31
+test "$(docker run --rm -v "${project}_clawrium-key:/key" --entrypoint /bin/sh "$schema3_image" -c 'wc -c < /key/encryption.key')" = 31
 echo 'PASS: malformed initialized key refused without replacement'
 "${compose[@]}" down
-test -z "$(docker compose -p "$project" -f "$compose_file" --env-file /dev/null ps -q)"
+test -z "$(docker compose -p "$project" "${compose_files[@]}" --env-file /dev/null ps -q)"
 echo "compose acceptance checks passed"

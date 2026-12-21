@@ -1,0 +1,5 @@
+# Test-only override: production Compose keeps its ordinary build/image naming.
+services:
+  server:
+    image: ${CLAWRIUM_SERVER_IMAGE:?CLAWRIUM_SERVER_IMAGE is required by the verifier}
+    build: !reset null
