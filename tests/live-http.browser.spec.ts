@@ -319,3 +319,15 @@ test("a signed-in browser @host-initialize recovers a real preparation failure",
   await page.getByRole("button", { name: "Retry initialization" }).click();
   await expect(page.getByText("ready", { exact: true }).first()).toBeVisible({ timeout: 20_000 });
 });
+
+test("a signed-in browser @host-initialize reads a GUI-created host consistently through HTTP and clawctl", async ({ page }) => {
+  const password = process.env.CLAWRIUM_HOSTOPS_PASSWORD; const clawctl = process.env.CLAWRIUM_HOSTOPS_CLAWCTL; const config = process.env.CLAWRIUM_HOSTOPS_CONFIG_DIR;
+  test.skip(!password || !clawctl || !config, "requires isolated host-initialize fixture and built clawctl");
+  await page.goto(`${base}/sign-in`); await page.getByLabel("Password").fill(password!); await page.getByRole("button", { name: "Sign in" }).click();
+  await page.getByRole("button", { name: "browser-1121-host", exact: true }).click();
+  await expect(page.getByText("ssh-target:2222", { exact: true })).toBeVisible();
+  const http = await page.evaluate(async () => (await (await fetch("/api/hosts/browser-1121-host", { credentials: "same-origin" })).json()).host);
+  const cli = execFileSync(clawctl!, ["host", "get"], { env: { ...process.env, CLAWRIUM_CONFIG_DIR: config! }, encoding: "utf8" });
+  expect(http).toMatchObject({ name: "browser-1121-host", address: "ssh-target:2222", platform: "ubuntu/x86_64", desired_state: "ready", actual_state: "ready", labels: { surface: "browser", issue: "1121" } });
+  expect(cli).toContain("browser-1121-host"); expect(cli).toContain("ssh-target:2222"); expect(cli).toContain("ubuntu/x86_64");
+});
