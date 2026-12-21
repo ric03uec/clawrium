@@ -41,7 +41,7 @@ if test "${1:-}" = cli; then
 fi
 if test "${1:-}" = browser; then
   go build -o "$tmp/clawctl" ./backend/client/cmd/clawctl
-  CLAWRIUM_LIVE_BASE_URL="$base" CLAWRIUM_HOSTOPS_PASSWORD='isolated-operations-password' CLAWRIUM_HOSTOPS_CLAWCTL="$tmp/clawctl" CLAWRIUM_HOSTOPS_CONFIG_DIR="$tmp/clawctl-config" npx playwright test tests/live-http.browser.spec.ts --grep 'follows host history'
+  CLAWRIUM_LIVE_BASE_URL="$base" CLAWRIUM_HOSTOPS_PASSWORD='isolated-operations-password' CLAWRIUM_HOSTOPS_CLAWCTL="$tmp/clawctl" CLAWRIUM_HOSTOPS_CONFIG_DIR="$tmp/clawctl-config" CLAWRIUM_HOSTOPS_PROJECT="$project" npx playwright test tests/live-http.browser.spec.ts --grep 'follows host history'
   exit $?
 fi
 curl -fsS -b "$cookie" -X POST "$base/api/hosts/ssh-target/operations" >"$tmp/op1" & p1=$!
@@ -64,6 +64,11 @@ test "$(curl --max-time 3 -s -o /dev/null -w '%{http_code}' -X POST -H 'Cookie: 
 curl -fsS -b "$cookie" "$base/api/hosts/ssh-target/logs" >"$tmp/first-history.json"
 jq -e '.operations[] | select(.id != null) | .actual_state // {}' "$tmp/first-history.json" >/dev/null
 assert_probe_absent http-running-history "$tmp/first-history.json"
+# Close one literal live SSE follower before terminal state, then prove the
+# same operation remains durable and completes through a later follower.
+curl -fsSN -b "$cookie" "$base/api/hosts/ssh-target/logs/$op/follow" >"$tmp/live-follow.sse" & live_follow=$!
+for _ in $(seq 1 20); do grep -q 'workflow initialize started' "$tmp/live-follow.sse" && kill -0 "$live_follow" 2>/dev/null && break; sleep 1; done
+grep -q 'workflow initialize started' "$tmp/live-follow.sse"; kill "$live_follow"; wait "$live_follow" || true
 curl -fsSN -b "$cookie" "$base/api/hosts/ssh-target/logs/$op/follow" >"$tmp/follow.sse"
 assert_probe_absent sse-success "$tmp/follow.sse"
 grep -q 'complete' "$tmp/follow.sse"

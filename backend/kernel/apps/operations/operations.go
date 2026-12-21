@@ -432,7 +432,7 @@ func (s *Service) run(host Host, o *Operation) {
 }
 func clone(o *Operation) *Operation {
 	x := *o
-	x.Lines = append([]string(nil), o.Lines...)
+	x.Lines = append([]string{}, o.Lines...)
 	if o.ActualState != nil {
 		x.ActualState = maps.Clone(o.ActualState)
 	}

@@ -50,6 +50,22 @@ func TestParallelHostsSerializeOneHostAndKeepSafeLogs(t *testing.T) {
 		t.Fatal("no shipped playbook")
 	}
 }
+
+func TestWaitingOperationProjectsEmptyLines(t *testing.T) {
+	s := NewWithRunner(1, runner{delay: time.Second})
+	for _, id := range []string{"a", "b"} {
+		if err := s.Enroll(id, "ubuntu/x86_64"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, _ = s.Start("a")
+	waiting, _ := s.Start("b")
+	time.Sleep(20 * time.Millisecond)
+	got, err := s.Find("b", waiting.ID)
+	if err != nil || got.Status != "waiting" || got.Lines == nil || len(got.Lines) != 0 {
+		t.Fatalf("waiting projection=%#v err=%v", got, err)
+	}
+}
 func TestInterrupted(t *testing.T) {
 	s := NewWithRunner(1, runner{delay: time.Second})
 	_ = s.Enroll("a", "ubuntu/x86_64")

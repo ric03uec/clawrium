@@ -7,7 +7,7 @@ import { PageHeader } from "@/design-system/page-header";
 import { Button } from "@/design-system/button";
 import { Input } from "@/design-system/input";
 
-type Operation = { id: string; type: string; status: string; started_at: string; duration_ms: number; lines: string[] };
+type Operation = { id: string; type: string; status: string; started_at: string; duration_ms: number; lines?: string[] };
 type HostSummary = { id: string; platform: string };
 
 function sameHosts(left: HostSummary[], right: HostSummary[]) {
@@ -57,9 +57,9 @@ export default function HostsPage() {
       />
       <Card trackingId="hosts.card.operations">
         <form onSubmit={enroll}><label htmlFor="host-name">Test host name</label><Input id="host-name" trackingId="hosts.input.name" value={host} onChange={(e) => { selectedHost.current = e.target.value; setHost(e.target.value); setLogs([]); }} required /><Button trackingId="hosts.button.enroll" type="submit">Enroll test host</Button></form>
-        <Button trackingId="hosts.button.initialize" onClick={initialize} disabled={!host}>Initialize</Button>
+        <Button trackingId="hosts.button.initialize" type="button" onClick={initialize} disabled={!host}>Initialize</Button>
         {notice && <p role="status">{notice}</p>}
-        <h2>Host logs</h2><ul aria-live="polite">{logs.map((o) => <li key={o.id} data-operation-id={o.id}><code>{o.id}</code> <strong>{o.type} {o.status}</strong> <time>{o.started_at || "waiting"}</time> {o.duration_ms}ms<ul>{o.lines.map((line, index) => <li key={index}>{line}</li>)}</ul></li>)}</ul>
+        <h2>Host logs</h2><ul aria-live="polite">{logs.map((o) => <li key={o.id} data-operation-id={o.id}><code>{o.id}</code> <strong>{o.type} {o.status}</strong> <time>{o.started_at || "waiting"}</time> {o.duration_ms}ms<ul>{(o.lines ?? []).map((line, index) => <li key={index}>{line}</li>)}</ul></li>)}</ul>
         <h2>Enrolled hosts</h2><ul>{hosts.map((entry) => <li key={entry.id}>{entry.id} {entry.platform}</li>)}</ul>
       </Card>
     </PlaceholderPage>
