@@ -329,5 +329,5 @@ test("a signed-in browser @host-initialize reads a GUI-created host consistently
   const http = await page.evaluate(async () => (await (await fetch("/api/hosts/browser-1121-host", { credentials: "same-origin" })).json()).host);
   const cli = execFileSync(clawctl!, ["host", "describe", "browser-1121-host"], { env: { ...process.env, CLAWRIUM_CONFIG_DIR: config! }, encoding: "utf8" });
   expect(http).toMatchObject({ name: "browser-1121-host", address: "ssh-target:2222", platform: "ubuntu/x86_64", desired_state: "ready", actual_state: "ready", labels: { surface: "browser", issue: "1121" } });
-  expect(cli).toContain("browser-1121-host"); expect(cli).toContain("ssh-target:2222"); expect(cli).toContain("ubuntu/x86_64");
+  expect(cli).toContain("Name: browser-1121-host"); expect(cli).toContain("Address: ssh-target:2222"); expect(cli).toContain("Platform: ubuntu/x86_64"); expect(cli).toContain("Labels: issue=1121, surface=browser");
 });
