@@ -19,11 +19,12 @@ import (
 	"github.com/ric03uec/clawrium/backend/kernel/apps/access"
 	"github.com/ric03uec/clawrium/backend/kernel/apps/gui"
 	"github.com/ric03uec/clawrium/backend/kernel/apps/health"
+	"github.com/ric03uec/clawrium/backend/kernel/apps/operations"
 	kernelcrypto "github.com/ric03uec/clawrium/backend/kernel/system/crypto"
 	"github.com/ric03uec/clawrium/backend/system/version"
 )
 
-var schemaVersion = "3" // Set at image build time; a server never accepts a newer database schema.
+var schemaVersion = "5" // Set at image build time; a server never accepts a newer database schema.
 
 var errNewerSchema = errors.New("database schema is newer than this server")
 
@@ -61,6 +62,14 @@ func env(key, fallback string) string {
 	}
 	return fallback
 }
+func positiveEnv(key string, fallback int) (int, error) {
+	value := env(key, strconv.Itoa(fallback))
+	n, err := strconv.Atoi(value)
+	if err != nil || n < 1 {
+		return 0, fmt.Errorf("%s must be a positive integer", key)
+	}
+	return n, nil
+}
 
 func secureCookiesFromEnv() (bool, error) {
 	value, present := os.LookupEnv("CLAWRIUM_SECURE_COOKIES")
@@ -84,7 +93,7 @@ func commandVersion(name string) string {
 
 func targetSchema() (int, error) {
 	target, err := strconv.Atoi(schemaVersion)
-	if err != nil || target < 1 || target > 3 {
+	if err != nil || target < 1 || target > 5 {
 		return 0, fmt.Errorf("invalid server schema version %q", schemaVersion)
 	}
 	return target, nil
@@ -135,6 +144,8 @@ func migrate(ctx context.Context, conn *pgx.Conn) error {
 		"CREATE EXTENSION IF NOT EXISTS vector; CREATE TABLE IF NOT EXISTS kernel_metadata (key text PRIMARY KEY, value text NOT NULL, updated_at timestamptz NOT NULL DEFAULT now()); INSERT INTO kernel_metadata(key, value) VALUES ('installation_id', md5(random()::text || clock_timestamp()::text)) ON CONFLICT (key) DO NOTHING",
 		"ALTER TABLE kernel_metadata ADD COLUMN IF NOT EXISTS kind text NOT NULL DEFAULT 'system'; CREATE INDEX IF NOT EXISTS kernel_metadata_kind_idx ON kernel_metadata(kind); CREATE TABLE IF NOT EXISTS kernel_events (id bigserial PRIMARY KEY, kind text NOT NULL, created_at timestamptz NOT NULL DEFAULT now())",
 		access.Migration(),
+		operations.Migration(),
+		operations.ConnectionMigration(),
 	}
 	for version := 1; version <= target; version++ {
 		if version <= current {
@@ -233,6 +244,10 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	operationLimit, err := positiveEnv("CLAWRIUM_OPERATION_LIMIT", 2)
+	if err != nil {
+		log.Fatal(err)
+	}
 	if err := kernelcrypto.EnsureKey(env("CLAWRIUM_KEY_PATH", "/var/lib/clawrium/key/encryption.key")); err != nil {
 		log.Fatal(err)
 	}
@@ -269,6 +284,28 @@ func main() {
 		}
 	}()
 	mux := http.NewServeMux()
+	// Host work remains in the kernel boundary.  The authenticated client and
+	// browser only request the fixed workflow; neither receives a shell.
+	var hostOperations *operations.Service
+	if accessService != nil {
+		persisted, persistErr := operations.NewPersistent(operationLimit, operations.PlaybookRunner{}, accessService.DB)
+		if persistErr != nil {
+			log.Printf("operations persistence unavailable: %v", persistErr)
+		} else {
+			hostOperations = persisted
+		}
+	}
+	hostsHandler := func(w http.ResponseWriter, r *http.Request) {
+		if hostOperations == nil {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"error":"operations temporarily unavailable"}`))
+			return
+		}
+		hostOperations.Handler(w, r)
+	}
+	mux.HandleFunc("/api/hosts", hostsHandler)
+	mux.HandleFunc("/api/hosts/", hostsHandler)
 	mux.Handle("/", gui.Handler())
 	mux.Handle("/healthz", health.Handler(func() health.Snapshot {
 		k.mu.RLock()

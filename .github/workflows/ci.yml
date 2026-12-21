@@ -26,11 +26,15 @@ jobs:
         with:
           go-version: '1.26.0'
           check-latest: true
-      - name: Install UI dependencies and Chromium for the browser tier
+      - name: Install UI dependencies and select Chromium for the browser tier
         if: matrix.tier == 'ui'
         run: |
           npm ci
-          npx playwright install --with-deps chromium
+          if test -x /usr/bin/google-chrome; then
+            echo 'PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH=/usr/bin/google-chrome' >> "$GITHUB_ENV"
+          else
+            npx playwright install --with-deps chromium
+          fi
       - name: Run ${{ matrix.tier }} tier (180 second budget per step)
         run: make test-${{ matrix.tier }}
     strategy:

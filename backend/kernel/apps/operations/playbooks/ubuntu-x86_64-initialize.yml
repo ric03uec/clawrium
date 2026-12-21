@@ -1,0 +1,16 @@
+---
+# This is intentionally the only operation shipped in this milestone.  It is
+# idempotent and has no operator-provided command or arguments.
+- name: initialize enrolled Ubuntu x86_64 host
+  hosts: all
+  gather_facts: true
+  tasks:
+    - name: verify the enrolled Ubuntu x86_64 platform remotely
+      ansible.builtin.assert:
+        that:
+          - ansible_distribution == 'Ubuntu'
+          - ansible_architecture == 'x86_64'
+        fail_msg: "enrolled host is not Ubuntu x86_64"
+    - name: observe remote kernel identity
+      ansible.builtin.command: uname -sr
+      changed_when: false

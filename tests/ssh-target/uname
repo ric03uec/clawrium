@@ -1,0 +1,10 @@
+#!/bin/sh
+# Disposable fixture only: make the fixed remote observation long enough to
+# exercise following and emit an opaque raw probe that production must drain.
+if test "$#" -eq 1 && test "$1" = -sr; then
+  if test -n "${CLAWRIUM_TEST_RAW_PROBE:-}"; then
+    printf '%s\n' "$CLAWRIUM_TEST_RAW_PROBE" >&2
+  fi
+  sleep "${CLAWRIUM_TEST_OPERATION_DELAY:-3}"
+fi
+exec /usr/bin/uname "$@"

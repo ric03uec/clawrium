@@ -2,6 +2,7 @@
 package clawctl
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/tls"
@@ -54,6 +55,9 @@ Commands:
   sign-out               revoke this local session
   status                 show server, versions, session, and database state
   password change [--password-stdin]  change the admin password
+  host enroll <name> ubuntu/x86_64  enroll an explicit test host
+  host initialize <name>             run the fixed initialize workflow and follow it
+  host logs <name>                   read that host's operation log
   hosts|providers|agents unavailable in this release
   version
 
@@ -322,6 +326,131 @@ func Run() {
 	}
 	if s.Token == "" {
 		fail("not signed in; run 'clawctl sign-in' after selecting a server")
+	}
+	if len(args) == 4 && args[0] == "host" && args[1] == "enroll" && args[3] == "ubuntu/x86_64" {
+		r := mustReach(c, http.MethodPost, "/api/hosts/enroll", map[string]string{"id": args[2], "platform": args[3]}, true)
+		if r.StatusCode != http.StatusCreated {
+			fail("host enrollment failed: %s", message(r))
+		}
+		r.Body.Close()
+		fmt.Println("host enrolled:", args[2])
+		return
+	}
+	if len(args) == 3 && args[0] == "host" && args[1] == "logs" {
+		r := mustReach(c, http.MethodGet, "/api/hosts/"+args[2]+"/logs", nil, true)
+		if r.StatusCode != http.StatusOK {
+			fail("host logs failed: %s", message(r))
+		}
+		var v struct {
+			ID         string `json:"id"`
+			Operations []struct {
+				ID         string    `json:"id"`
+				Type       string    `json:"type"`
+				Status     string    `json:"status"`
+				StartedAt  time.Time `json:"started_at"`
+				DurationMS int64     `json:"duration_ms"`
+				Lines      []string  `json:"lines"`
+			} `json:"operations"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&v); err != nil {
+			r.Body.Close()
+			fail("read host logs: %v", err)
+		}
+		r.Body.Close()
+		for _, o := range v.Operations {
+			fmt.Printf("%s %s %s %s %dms\n", o.ID, o.Type, o.Status, o.StartedAt.Format(time.RFC3339), o.DurationMS)
+			for _, line := range o.Lines {
+				fmt.Println(line)
+			}
+		}
+		return
+	}
+	if len(args) == 2 && args[0] == "host" && args[1] == "get" {
+		r := mustReach(c, http.MethodGet, "/api/hosts", nil, true)
+		if r.StatusCode != http.StatusOK {
+			fail("host get failed: %s", message(r))
+		}
+		var v struct {
+			Hosts []struct {
+				ID       string `json:"id"`
+				Platform string `json:"platform"`
+			} `json:"hosts"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&v); err != nil {
+			r.Body.Close()
+			fail("read hosts: %v", err)
+		}
+		r.Body.Close()
+		for _, h := range v.Hosts {
+			fmt.Printf("%s %s\n", h.ID, h.Platform)
+		}
+		return
+	}
+	if len(args) == 3 && args[0] == "host" && args[1] == "initialize" {
+		r := mustReach(c, http.MethodPost, "/api/hosts/"+args[2]+"/operations", nil, true)
+		if r.StatusCode != http.StatusAccepted {
+			fail("initialize failed: %s", message(r))
+		}
+		var o struct {
+			ID string `json:"id"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&o); err != nil {
+			r.Body.Close()
+			fail("read initialize response: %v", err)
+		}
+		r.Body.Close()
+		follow := *c.http
+		follow.Timeout = 0
+		req, err := http.NewRequest(http.MethodGet, c.base+"/api/hosts/"+args[2]+"/logs/"+o.ID+"/follow", nil)
+		if err == nil {
+			req.Header.Set("Cookie", "clawrium_session="+c.token)
+		}
+		stream, err := follow.Do(req)
+		if err != nil {
+			fail("follow initialize: %v", err)
+		}
+		if stream.StatusCode != http.StatusOK {
+			fail("follow initialize: %s", message(stream))
+		}
+		defer stream.Body.Close()
+		scanner := bufio.NewScanner(stream.Body)
+		scanner.Buffer(make([]byte, 1024), 65536)
+		complete := false
+		succeeded := false
+		event := "message"
+		for scanner.Scan() {
+			line := scanner.Text()
+			if strings.HasPrefix(line, "event: ") {
+				event = strings.TrimPrefix(line, "event: ")
+				continue
+			}
+			if strings.HasPrefix(line, "data: ") {
+				payload := strings.TrimPrefix(line, "data: ")
+				if event == "complete" {
+					var v struct {
+						Status string `json:"status"`
+					}
+					_ = json.Unmarshal([]byte(payload), &v)
+					complete = true
+					succeeded = v.Status == "succeeded"
+				} else {
+					var v struct {
+						Line string `json:"line"`
+					}
+					if json.Unmarshal([]byte(payload), &v) == nil {
+						fmt.Println(v.Line)
+					}
+				}
+				event = "message"
+			}
+		}
+		if err := scanner.Err(); err != nil {
+			fail("follow initialize: %v", err)
+		}
+		if !complete || !succeeded {
+			fail("initialize did not succeed")
+		}
+		return
 	}
 	if args[0] == "sign-out" && len(args) == 1 {
 		r := mustReach(c, http.MethodPost, "/api/auth/logout", nil, true)

@@ -48,11 +48,10 @@ test-unit:
 	./scripts/run-test-tier.sh unit go test ./backend/kernel/...
 
 test-api:
-	./scripts/run-test-tier.sh api ./scripts/test-verify-https-ownership.sh
-	./scripts/run-test-tier.sh api ./scripts/test-https-entrypoint.sh
-	./scripts/run-test-tier.sh api ./scripts/verify-https.sh
+	./scripts/test-api-parallel.sh
 
 test-cli:
+	./scripts/run-test-tier.sh cli ./scripts/verify-host-operations.sh cli
 	./scripts/run-test-tier.sh cli go vet ./backend/client/...
 	./scripts/run-test-tier.sh cli go test ./backend/client/...
 	./scripts/run-test-tier.sh cli go build ./backend/kernel/cmd/clawrium-server
@@ -61,12 +60,7 @@ test-cli:
 
 test-ui:
 	./scripts/run-test-tier.sh ui $(NPM_CI)
-	./scripts/run-test-tier.sh ui npm run lint
-	./scripts/run-test-tier.sh ui npm run test
-	./scripts/run-test-tier.sh ui npm run build
-	./scripts/run-test-tier.sh ui ./scripts/test-docker-context.sh
-	./scripts/run-test-tier.sh ui ./scripts/test-verify-gui-integration.sh
-	./scripts/run-test-tier.sh ui ./scripts/test-browser-export.sh
+	./scripts/test-ui-parallel.sh
 
 # Checks that protect tag publication but are not a pull-request product tier.
 test-release:

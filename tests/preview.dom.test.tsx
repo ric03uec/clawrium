@@ -88,7 +88,8 @@ describe("GUI preview DOM composition", () => {
       "aria-current",
       "page",
     );
-    expect(screen.getAllByText(/Host management is not available yet/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/Explicitly enrolled Ubuntu x86_64 test hosts only/).length).toBeGreaterThan(0);
+    expect(screen.getByRole("button", { name: "Enroll test host" })).toBeVisible();
     expect(
       document.querySelector('[data-i7n-name="preview.sidebar.settings"]'),
     ).toBeTruthy();
