@@ -1,8 +1,7 @@
 # Clawrium agent guidance
 
-This file records durable judgment calls from milestone v26.12.1. Keep it
-short: implementation contracts, schemas, and required commands belong in the
-code, tests, and task-specific documentation instead.
+Keep this file focused on judgment calls. Implementation contracts, schemas,
+and required commands belong in code, tests, or task-specific documentation.
 
 ## Evidence-aware delivery
 
@@ -36,12 +35,11 @@ code, tests, and task-specific documentation instead.
    This is the architectural lesson from [#1095 / PR #1105](https://github.com/ric03uec/clawrium/pull/1105)
    and [#1097 / PR #1108](https://github.com/ric03uec/clawrium/pull/1108).
 
-5. **Review painted integration, not just component structure.** When changing
-   application composition around the design system, inspect the rendered
-   routes for scope, layout, and viewport effects; do not claim DOM or
-   integrity results prove appearance. The targeted
-   [#1101 visual acceptance comment](https://github.com/ric03uec/clawrium/issues/1101#issuecomment-7873379162)
-   records the grid and inset corrections.
+5. **Compare rendered screens with the approved design.** Check populated
+   screens at desktop and narrow widths, including dialogs. Give the
+   maintainer the reference and matching captures when the issue calls for
+   visual review. [#1101 visual acceptance](https://github.com/ric03uec/clawrium/issues/1101#issuecomment-7873379162),
+   [#1137 desktop and mobile comparison](https://github.com/ric03uec/clawrium/pull/1137).
 
 6. **Name the trust boundary of every release or deployment claim.** When
    reporting portability, TLS, or release validation, separately label native
@@ -58,3 +56,22 @@ code, tests, and task-specific documentation instead.
    reinforced by the [#1096 owner-runtime record](https://github.com/ric03uec/clawrium/issues/1096#issuecomment-7860493319),
    [#1098 isolated-check record](https://github.com/ric03uec/clawrium/issues/1098#issuecomment-7874548903),
    and [#1100 local-only record](https://github.com/ric03uec/clawrium/issues/1100#issuecomment-7878635170).
+
+8. **Follow the same operation across clients.** When HTTP, `clawctl`,
+   and the browser can all start a workflow, capture the operation ID where
+   it starts. Match that ID while running and after completion in each
+   client. Row order and similar log text can identify the wrong operation.
+   [#1120 cross-client rerun](https://github.com/ric03uec/clawrium/issues/1120#issuecomment-7899906362).
+
+9. **Plan for an interrupted remote change.** Before rotating credentials,
+   moving a host, or removing access, identify what can survive a failure
+   on the server and on the host. Interrupt the workflow at that point,
+   retry it, and verify the result independently, including access that
+   should still work. [#1123 rotation recovery](https://github.com/ric03uec/clawrium/issues/1123#issuecomment-7904857518),
+   [#1124 deletion and restart](https://github.com/ric03uec/clawrium/issues/1124#issuecomment-7907077685).
+
+10. **Wait for the state a concurrent test depends on.** Observe the target
+    operation or readiness signal before triggering the next failure or
+    asserting queue order. Give parallel runs separate mutable fixtures and
+    output paths. [#1120 hosted fixture race](https://github.com/ric03uec/clawrium/issues/1120#issuecomment-7900962355),
+    [#1132 scheduler test correction](https://github.com/ric03uec/clawrium/pull/1132).
