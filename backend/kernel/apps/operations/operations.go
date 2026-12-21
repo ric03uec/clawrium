@@ -451,6 +451,15 @@ func (s *Service) Logs(host string) ([]*Operation, error) {
 	}
 	return a, nil
 }
+func (s *Service) Hosts() []map[string]string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]map[string]string, 0, len(s.hosts))
+	for _, h := range s.hosts {
+		out = append(out, map[string]string{"id": h.ID, "platform": h.Platform})
+	}
+	return out
+}
 func (s *Service) Find(host, id string) (*Operation, error) {
 	a, e := s.Logs(host)
 	if e != nil {
@@ -492,6 +501,10 @@ func write(w http.ResponseWriter, status int, v any) {
 }
 func (s *Service) Handler(w http.ResponseWriter, r *http.Request) {
 	p := strings.Split(strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/hosts/"), "/"), "/")
+	if len(p) == 1 && p[0] == "" && r.Method == "GET" {
+		write(w, 200, map[string]any{"hosts": s.Hosts()})
+		return
+	}
 	if len(p) == 1 && p[0] == "enroll" && r.Method == "POST" {
 		var in struct {
 			ID       string `json:"id"`

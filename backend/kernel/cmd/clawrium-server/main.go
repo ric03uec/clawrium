@@ -304,6 +304,13 @@ func main() {
 		}
 		hostOperations.Handler(w, r)
 	})
+	mux.HandleFunc("/api/hosts", func(w http.ResponseWriter, r *http.Request) {
+		if hostOperations == nil {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		hostOperations.Handler(w, r)
+	})
 	mux.Handle("/", gui.Handler())
 	mux.Handle("/healthz", health.Handler(func() health.Snapshot {
 		k.mu.RLock()
