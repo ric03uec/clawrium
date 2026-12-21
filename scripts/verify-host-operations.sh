@@ -25,6 +25,10 @@ if test "${1:-}" = cli; then
   CLAWRIUM_HOSTOPS_URL="$base" CLAWRIUM_HOSTOPS_PASSWORD='isolated-operations-password' "$root/scripts/verify-host-operations-cli.sh"
   exit $?
 fi
+if test "${1:-}" = browser; then
+  PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH=/usr/bin/google-chrome CLAWRIUM_LIVE_BASE_URL="$base" CLAWRIUM_HOSTOPS_PASSWORD='isolated-operations-password' npx playwright test tests/live-http.browser.spec.ts --grep 'follows host history'
+  exit $?
+fi
 curl -fsS -b "$cookie" -X POST "$base/api/hosts/ssh-target/operations" >"$tmp/op1" & p1=$!
 curl -fsS -b "$cookie" -X POST "$base/api/hosts/ssh-target-2/operations" >"$tmp/op2" & p2=$!
 wait "$p1" "$p2"; op=$(jq -r .id "$tmp/op1"); op2=$(jq -r .id "$tmp/op2")

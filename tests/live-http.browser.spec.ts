@@ -36,3 +36,20 @@ test("the real browser renders the approved shell across routes and persists its
   await expect(page.locator('[data-nav="collapsed"]')).toBeVisible();
   await expect(page.getByRole("button", { name: "Expand sidebar" })).toBeVisible();
 });
+
+test("a signed-in browser follows host history across navigation", async ({ page }) => {
+  const password = process.env.CLAWRIUM_HOSTOPS_PASSWORD;
+  test.skip(!password, "requires isolated host-operation fixture");
+  await page.goto(`${base}/sign-in`);
+  await page.getByLabel("Password").fill(password!);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.getByLabel("Test host name").fill("ssh-target");
+  await page.getByRole("button", { name: "Enroll test host" }).click();
+  await page.getByRole("button", { name: "Initialize" }).click();
+  await expect(page.getByText("initialize running", { exact: true })).toBeVisible();
+  await page.goto(`${base}/settings`);
+  await page.goto(`${base}/hosts`);
+  await page.getByLabel("Test host name").fill("ssh-target");
+  await expect(page.getByText("workflow initialize started")).toBeVisible();
+  await expect(page.getByText("succeeded")).toBeVisible({ timeout: 15000 });
+});
