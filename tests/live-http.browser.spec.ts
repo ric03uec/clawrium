@@ -260,3 +260,27 @@ test("a signed-in browser @host-initialize rejects an unsupported platform with 
   await expect(page.getByRole("status")).toHaveText("unsupported platform found ubuntu/aarch64; supported platforms: ubuntu/x86_64");
   await expect(page.getByText("Enrolled hosts").locator("..")).not.toContainText("browser-1121-unsupported");
 });
+
+test("a signed-in browser @host-initialize rejects a duplicate host name", async ({ page }) => {
+  const password = process.env.CLAWRIUM_HOSTOPS_PASSWORD;
+  test.skip(!password, "requires isolated host-initialize fixture");
+  await page.goto(`${base}/sign-in`); await page.getByLabel("Password").fill(password!); await page.getByRole("button", { name: "Sign in" }).click();
+  await page.getByLabel("Host name").fill("browser-1121-host");
+  await page.getByLabel("Address").fill("ssh-target:2222");
+  await page.getByLabel("SSH user").fill("clawrium");
+  await page.getByRole("button", { name: "Request setup block" }).click();
+  await expect(page.getByRole("status")).toHaveText("host name already exists");
+});
+
+test("a signed-in browser @host-initialize retries an initialized host without changing its identity", async ({ page }) => {
+  const password = process.env.CLAWRIUM_HOSTOPS_PASSWORD;
+  test.skip(!password, "requires isolated host-initialize fixture");
+  await page.goto(`${base}/sign-in`); await page.getByLabel("Password").fill(password!); await page.getByRole("button", { name: "Sign in" }).click();
+  await page.getByRole("button", { name: "browser-1121-host", exact: true }).click();
+  const before = await page.evaluate(async () => (await (await fetch("/api/hosts/browser-1121-host", { credentials: "same-origin" })).json()).host);
+  await page.getByRole("button", { name: "Retry initialization" }).click();
+  await expect(page.getByRole("status")).toHaveText("Retry operation started; following host readiness.");
+  await expect.poll(async () => page.evaluate(async () => (await (await fetch("/api/hosts/browser-1121-host", { credentials: "same-origin" })).json()).host.actual_state), { timeout: 20_000 }).toBe("ready");
+  const after = await page.evaluate(async () => (await (await fetch("/api/hosts/browser-1121-host", { credentials: "same-origin" })).json()).host);
+  expect(after).toMatchObject({ id: before.id, address: before.address, platform: before.platform, labels: before.labels, desired_state: "ready", actual_state: "ready" });
+});
