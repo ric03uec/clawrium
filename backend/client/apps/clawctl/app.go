@@ -2,6 +2,7 @@
 package clawctl
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/tls"
@@ -346,6 +347,7 @@ func Run() {
 				Status     string    `json:"status"`
 				StartedAt  time.Time `json:"started_at"`
 				DurationMS int64     `json:"duration_ms"`
+				Lines      []string  `json:"lines"`
 			} `json:"operations"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&v); err != nil {
@@ -355,6 +357,9 @@ func Run() {
 		r.Body.Close()
 		for _, o := range v.Operations {
 			fmt.Printf("%s %s %s %dms\n", o.Type, o.Status, o.StartedAt.Format(time.RFC3339), o.DurationMS)
+			for _, line := range o.Lines {
+				fmt.Println(line)
+			}
 		}
 		return
 	}
@@ -378,16 +383,34 @@ func Run() {
 		if stream.StatusCode != http.StatusOK {
 			fail("follow initialize: %s", message(stream))
 		}
-		b, err := io.ReadAll(stream.Body)
-		stream.Body.Close()
-		if err != nil {
+		defer stream.Body.Close()
+		scanner := bufio.NewScanner(stream.Body)
+		scanner.Buffer(make([]byte, 1024), 8192)
+		complete := false
+		succeeded := false
+		for scanner.Scan() {
+			line := scanner.Text()
+			if strings.HasPrefix(line, "data: ") {
+				payload := strings.TrimPrefix(line, "data: ")
+				fmt.Println(payload)
+				if strings.Contains(payload, `"status":"succeeded"`) {
+					succeeded = true
+				}
+				if strings.Contains(payload, `"status":"failed"`) || strings.Contains(payload, `"status":"interrupted"`) {
+					succeeded = false
+				}
+			}
+			if line == "event: complete" {
+				complete = true
+			}
+		}
+		if err := scanner.Err(); err != nil {
 			fail("follow initialize: %v", err)
 		}
-		fmt.Print(string(b))
-		if strings.Contains(string(b), `"status":"succeeded"`) {
-			return
+		if !complete || !succeeded {
+			fail("initialize did not succeed")
 		}
-		fail("initialize did not succeed")
+		return
 	}
 	if args[0] == "sign-out" && len(args) == 1 {
 		r := mustReach(c, http.MethodPost, "/api/auth/logout", nil, true)

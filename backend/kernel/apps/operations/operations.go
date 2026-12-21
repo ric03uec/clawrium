@@ -42,7 +42,7 @@ type Operation struct {
 	StartedAt  time.Time  `json:"started_at"`
 	FinishedAt *time.Time `json:"finished_at,omitempty"`
 	DurationMS int64      `json:"duration_ms"`
-	Lines      []string   `json:"-"`
+	Lines      []string   `json:"lines"`
 }
 type Host struct {
 	ID             string       `json:"id"`
