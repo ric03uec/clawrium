@@ -91,9 +91,21 @@ func commandVersion(name string) string {
 	return strings.TrimSpace(strings.SplitN(string(out), "\n", 2)[0])
 }
 
+var migrations = []string{
+	"CREATE EXTENSION IF NOT EXISTS vector; CREATE TABLE IF NOT EXISTS kernel_metadata (key text PRIMARY KEY, value text NOT NULL, updated_at timestamptz NOT NULL DEFAULT now()); INSERT INTO kernel_metadata(key, value) VALUES ('installation_id', md5(random()::text || clock_timestamp()::text)) ON CONFLICT (key) DO NOTHING",
+	"ALTER TABLE kernel_metadata ADD COLUMN IF NOT EXISTS kind text NOT NULL DEFAULT 'system'; CREATE INDEX IF NOT EXISTS kernel_metadata_kind_idx ON kernel_metadata(kind); CREATE TABLE IF NOT EXISTS kernel_events (id bigserial PRIMARY KEY, kind text NOT NULL, created_at timestamptz NOT NULL DEFAULT now())",
+	access.Migration(),
+	operations.Migration(),
+	operations.ConnectionMigration(),
+	operations.EnrollmentMigration(),
+	operations.StatusMigration(),
+	operations.UpdateMigration(),
+	operations.DeleteMigration(),
+}
+
 func targetSchema() (int, error) {
 	target, err := strconv.Atoi(schemaVersion)
-	if err != nil || target < 1 || target > 8 {
+	if err != nil || target < 1 || target > len(migrations) {
 		return 0, fmt.Errorf("invalid server schema version %q", schemaVersion)
 	}
 	return target, nil
@@ -139,17 +151,6 @@ func migrate(ctx context.Context, conn *pgx.Conn) error {
 	current, err := validateMigrationHistory(versions, target)
 	if err != nil {
 		return err
-	}
-	migrations := []string{
-		"CREATE EXTENSION IF NOT EXISTS vector; CREATE TABLE IF NOT EXISTS kernel_metadata (key text PRIMARY KEY, value text NOT NULL, updated_at timestamptz NOT NULL DEFAULT now()); INSERT INTO kernel_metadata(key, value) VALUES ('installation_id', md5(random()::text || clock_timestamp()::text)) ON CONFLICT (key) DO NOTHING",
-		"ALTER TABLE kernel_metadata ADD COLUMN IF NOT EXISTS kind text NOT NULL DEFAULT 'system'; CREATE INDEX IF NOT EXISTS kernel_metadata_kind_idx ON kernel_metadata(kind); CREATE TABLE IF NOT EXISTS kernel_events (id bigserial PRIMARY KEY, kind text NOT NULL, created_at timestamptz NOT NULL DEFAULT now())",
-		access.Migration(),
-		operations.Migration(),
-		operations.ConnectionMigration(),
-		operations.EnrollmentMigration(),
-		operations.StatusMigration(),
-		operations.UpdateMigration(),
-		operations.DeleteMigration(),
 	}
 	for version := 1; version <= target; version++ {
 		if version <= current {
