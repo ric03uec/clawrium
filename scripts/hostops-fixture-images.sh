@@ -12,7 +12,10 @@ hostops_build_fixture_images() {
   test -n "$schema"
   GOOS=linux CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.schemaVersion=$schema" -o "$runtime_context/clawrium-server" ./backend/kernel/cmd/clawrium-server & server=$!
   GOOS=linux CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o "$runtime_context/clawrium-admin" ./backend/kernel/cmd/clawrium-admin & admin=$!
-  wait "$server" && wait "$admin" || return 1
+  local server_status admin_status
+  if wait "$server"; then server_status=0; else server_status=$?; fi
+  if wait "$admin"; then admin_status=0; else admin_status=$?; fi
+  test "$server_status" -eq 0 && test "$admin_status" -eq 0 || return 1
   docker build -q --label "com.clawrium.owner=$verifier_owner" -t "$image" "$runtime_context" >/dev/null
   docker build -q --label "com.clawrium.owner=$ssh_owner" -t "$ssh_image" "${CLAWRIUM_TEST_SSH_FIXTURE_CONTEXT:-$root/tests/ssh-target}" >/dev/null
 }
