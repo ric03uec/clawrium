@@ -44,6 +44,9 @@ stage=unauthenticated-rejections
 for p in /api/hosts/setup /api/hosts/a/validate /api/hosts/a/initialize /api/hosts/a/check; do test "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$base$p")" = 401; done
 stage=happy-setup
 setup http-ready ssh-target:2222 ssh-target
+# #1123 reassignment acceptance moves this generated credential to the second
+# disposable machine after explicit identity confirmation.
+jq -r .setup "$tmp/http-ready" | "${compose[@]}" exec -T ssh-target-2 sh -s
 stage=happy-validation
 validate http-ready >"$tmp/valid"
 reject_private_markers validate "$tmp/valid"
