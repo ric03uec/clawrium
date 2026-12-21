@@ -5,11 +5,12 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 id="ops1120-$(od -An -N6 -tx1 /dev/urandom | tr -d ' ')"
 tmp=$(mktemp -d); project="clawrium-${id}"; port=18121; ssh_port=18221
-cleanup(){ docker compose -p "$project" -f "$root/build/docker-compose.yml" -f "$root/build/docker-compose.test.yml" --env-file /dev/null down -v --remove-orphans >/dev/null 2>&1 || true; rm -rf "$tmp"; }; trap cleanup EXIT
+cleanup(){ test "${CLAWRIUM_KEEP_HOSTOPS:-0}" = 1 || docker compose -p "$project" -f "$root/build/docker-compose.yml" -f "$root/build/docker-compose.test.yml" --env-file /dev/null down -v --remove-orphans >/dev/null 2>&1 || true; test "${CLAWRIUM_KEEP_HOSTOPS:-0}" = 1 || rm -rf "$tmp"; }; trap cleanup EXIT
 ssh-keygen -q -t ed25519 -N '' -f "$tmp/id_ed25519"
 export CLAWRIUM_TEST_SSH_AUTHORIZED_KEY CLAWRIUM_TEST_SSH_KEY_PATH CLAWRIUM_TEST_SSH_KNOWN_HOSTS
 CLAWRIUM_TEST_SSH_AUTHORIZED_KEY=$(<"$tmp/id_ed25519.pub"); CLAWRIUM_TEST_SSH_KEY_PATH="$tmp/id_ed25519"; CLAWRIUM_TEST_SSH_KNOWN_HOSTS="$tmp/known_hosts"; : >"$tmp/known_hosts"
-CLAWRIUM_PORT="$port" CLAWRIUM_TEST_SSH_PORT="$ssh_port" CLAWRIUM_ADMIN_PASSWORD='isolated-operations-password' docker compose -p "$project" -f "$root/build/docker-compose.yml" -f "$root/build/docker-compose.test.yml" -f "$root/build/docker-compose.host-operations.yml" --env-file /dev/null up -d --build --wait
+export CLAWRIUM_PORT="$port" CLAWRIUM_TEST_SSH_PORT="$ssh_port" CLAWRIUM_ADMIN_PASSWORD='isolated-operations-password'
+docker compose -p "$project" -f "$root/build/docker-compose.yml" -f "$root/build/docker-compose.test.yml" -f "$root/build/docker-compose.host-operations.yml" --env-file /dev/null up -d --build --wait
 for _ in $(seq 1 20); do
   if docker compose -p "$project" -f "$root/build/docker-compose.yml" -f "$root/build/docker-compose.test.yml" -f "$root/build/docker-compose.host-operations.yml" --env-file /dev/null exec -T server sh -c 'ssh-keyscan -p 2222 ssh-target; ssh-keyscan -p 2222 ssh-target-2' >"$tmp/known_hosts" 2>/dev/null && test -s "$tmp/known_hosts"; then break; fi
   sleep 1
