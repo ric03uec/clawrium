@@ -28,20 +28,53 @@ wait_stage() {
   return "$status"
 }
 
-# The default Docker pool can be fully assigned on a developer machine even
-# when this verifier owns none of those networks.  Give each concurrent group
-# two distinct private subnets instead of inspecting or altering that runtime.
+# Docker-managed networking is the default.  A developer whose Docker pool is
+# already exhausted may opt in to one explicit private /16 prefix; that prefix
+# is rejected before Compose starts if it overlaps a host route or Docker IPAM.
+network_prefix=${CLAWRIUM_CLI_NETWORK_PREFIX:-}
+validate_network_prefix() {
+  local prefix=$1 inventory="$tmp/network-inventory"
+  ip -o route show table all 2>/dev/null | awk '$1 != "default" { print $1 }' >"$inventory"
+  docker network ls -q | xargs -r docker network inspect -f '{{range .IPAM.Config}}{{.Subnet}}{{"\n"}}{{end}}' >>"$inventory"
+  python3 - "$prefix" "$inventory" <<'PY'
+import ipaddress
+import sys
+
+prefix, inventory = sys.argv[1:]
+parts = prefix.split(".")
+try:
+    first, second = (int(part) for part in parts)
+except ValueError:
+    first = second = -1
+if len(parts) != 2 or not all(0 <= part <= 255 for part in (first, second)) or not (
+    first == 10 or (first == 172 and 16 <= second <= 31) or (first == 192 and second == 168)
+):
+    raise SystemExit("CLAWRIUM_CLI_NETWORK_PREFIX must be a private two-octet prefix such as 10.250 or 172.30")
+candidates = [ipaddress.ip_network(f"{prefix}.{third}.0/24") for third in (10, 11, 20, 21, 30, 31)]
+for raw in open(inventory, encoding="utf-8"):
+    try:
+        existing = ipaddress.ip_network(raw.strip(), strict=False)
+    except ValueError:
+        continue
+    for candidate in candidates:
+        if candidate.overlaps(existing):
+            raise SystemExit(f"CLAWRIUM_CLI_NETWORK_PREFIX overlaps existing route or Docker network: {candidate} and {existing}")
+PY
+}
+
 write_group_override() {
-  local name=$1 second_octet=$2 edge_third=$3 database_third=$4 service file
+  local name=$1 edge_third=$2 database_third=$3 service file
   file="$tmp/$name.compose.yml"
   {
     printf 'services:\n'
     for service in ssh-target ssh-target-2 ssh-unsupported ssh-failing ssh-identity; do
       printf '  %s:\n    image: %s\n    pull_policy: never\n' "$service" "$ssh_image"
     done
-    printf 'networks:\n'
-    printf '  edge:\n    ipam:\n      config:\n        - subnet: 10.%s.%s.0/24\n' "$second_octet" "$edge_third"
-    printf '  database:\n    ipam:\n      config:\n        - subnet: 10.%s.%s.0/24\n' "$second_octet" "$database_third"
+    if test -n "$network_prefix"; then
+      printf 'networks:\n'
+      printf '  edge:\n    ipam:\n      config:\n        - subnet: %s.%s.0/24\n' "$network_prefix" "$edge_third"
+      printf '  database:\n    ipam:\n      config:\n        - subnet: %s.%s.0/24\n' "$network_prefix" "$database_third"
+    fi
   } >"$file"
   printf '%s\n' "$file"
 }
@@ -58,10 +91,10 @@ run_fixture() {
 
 status=0
 if HOSTOPS_VERIFIER_OWNER=cli-verifier HOSTOPS_SSH_OWNER=cli-fixture hostops_build_fixture_images "$root" "$tmp" "$image" "$ssh_image"; then
-  network_octet=$(( ($(od -An -N2 -tu2 /dev/urandom) % 128) + 64 ))
-  operations_override=$(write_group_override operations "$network_octet" 10 11)
-  update_override=$(write_group_override update "$network_octet" 20 21)
-  enrollment_override=$(write_group_override enrollment "$network_octet" 30 31)
+  if test -n "$network_prefix"; then validate_network_prefix "$network_prefix"; fi
+  operations_override=$(write_group_override operations 10 11)
+  update_override=$(write_group_override update 20 21)
+  enrollment_override=$(write_group_override enrollment 30 31)
   run_fixture cli-operations "$operations_override" & operations=$!
   run_fixture cli-update "$update_override" & update=$!
   if ! wait_stage 'CLI operations fixture' "$operations"; then status=1; fi
