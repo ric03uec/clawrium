@@ -172,19 +172,21 @@ list_browser_selection() {
   npx playwright test tests/live-http.browser.spec.ts --list --grep "$1" "${@:2}" | sed -n 's/^  .*› /› /p' | LC_ALL=C sort
 }
 verify_browser_selection_union() {
-  local all initialize update other union all_count union_count
+  local all initialize update other raw_union all_count union_count
   all=$(list_browser_selection "$browser_selection")
   initialize=$(list_browser_selection "$browser_selection" --grep "$browser_initialize_selection")
   update=$(list_browser_selection "$browser_selection" --grep "$browser_update_selection")
-  other=$(list_browser_selection "$browser_selection" --grep-invert "$browser_other_exclusion")
-  union=$(printf '%s\n%s\n%s\n' "$initialize" "$update" "$other" | sed '/^$/d' | LC_ALL=C sort -u)
+  # Filter the canonical list, rather than asking Playwright for every test
+  # outside these tags (which would add unrelated browser acceptance cases).
+  other=$(printf '%s\n' "$all" | grep -Ev "$browser_other_exclusion" || true)
+  raw_union=$(printf '%s\n%s\n%s\n' "$initialize" "$update" "$other" | sed '/^$/d' | LC_ALL=C sort)
   all_count=$(printf '%s\n' "$all" | sed '/^$/d' | wc -l | tr -d ' ')
-  union_count=$(printf '%s\n' "$union" | sed '/^$/d' | wc -l | tr -d ' ')
+  union_count=$(printf '%s\n' "$raw_union" | sed '/^$/d' | wc -l | tr -d ' ')
   test "$all_count" -gt 0
   test -n "$initialize"
   test -n "$update"
   test -n "$other"
-  test "$all" = "$union"
+  test "$all" = "$raw_union"
   test "$all_count" = "$union_count"
   printf 'PASS: browser selection union (%s cases; 15 today)\n' "$all_count"
 }

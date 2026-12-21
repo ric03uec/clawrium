@@ -6,10 +6,13 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 : "${CLAWRIUM_HOSTOPS_URL:?}" "${CLAWRIUM_HOSTOPS_PROJECT:?}"
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 base=$CLAWRIUM_HOSTOPS_URL; cookie=$tmp/cookie
-compose=(docker compose -p "$CLAWRIUM_HOSTOPS_PROJECT" -f "$root/build/docker-compose.yml" -f "$root/build/docker-compose.test.yml" -f "$root/build/docker-compose.host-operations.yml" --env-file /dev/null)
+compose_files=(-f "$root/build/docker-compose.yml" -f "$root/build/docker-compose.test.yml" -f "$root/build/docker-compose.host-operations.yml")
+if test -n "${CLAWRIUM_VERIFIER_IMAGE:-}"; then compose_files+=(-f "$root/build/docker-compose.verifier.yml"); fi
 if test -n "${CLAWRIUM_HOSTOPS_COMPOSE_OVERRIDE:-}"; then
-  compose=(docker compose -p "$CLAWRIUM_HOSTOPS_PROJECT" -f "$root/build/docker-compose.yml" -f "$root/build/docker-compose.test.yml" -f "$root/build/docker-compose.host-operations.yml" -f "$CLAWRIUM_HOSTOPS_COMPOSE_OVERRIDE" --env-file /dev/null)
+  test -f "$CLAWRIUM_HOSTOPS_COMPOSE_OVERRIDE"
+  compose_files+=(-f "$CLAWRIUM_HOSTOPS_COMPOSE_OVERRIDE")
 fi
+compose=(docker compose -p "$CLAWRIUM_HOSTOPS_PROJECT" "${compose_files[@]}" --env-file /dev/null)
 signin(){ curl -fsS -c "$cookie" -H 'Content-Type: application/json' --data '{"username":"admin","password":"isolated-operations-password"}' "$base/api/auth/sign-in" >/dev/null; }
 api(){ curl -fsS -b "$cookie" "$@"; }
 code(){ curl -s -o "$tmp/body" -w '%{http_code}' -b "$cookie" "$@"; }

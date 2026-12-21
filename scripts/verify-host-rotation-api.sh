@@ -6,7 +6,10 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 : "${CLAWRIUM_TEST_SSH_KEY_PATH:?}"; : "${CLAWRIUM_TEST_SSH_PORT:?}"
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 base=$CLAWRIUM_HOSTOPS_URL; cookie=$tmp/cookie
-dc() { local override=(); test -z "${CLAWRIUM_HOSTOPS_COMPOSE_OVERRIDE:-}" || override=(-f "$CLAWRIUM_HOSTOPS_COMPOSE_OVERRIDE"); docker compose -p "$CLAWRIUM_HOSTOPS_PROJECT" -f "$root/build/docker-compose.yml" -f "$root/build/docker-compose.test.yml" -f "$root/build/docker-compose.host-operations.yml" "${override[@]}" --env-file /dev/null "$@"; }
+compose_files=(-f "$root/build/docker-compose.yml" -f "$root/build/docker-compose.test.yml" -f "$root/build/docker-compose.host-operations.yml")
+if test -n "${CLAWRIUM_VERIFIER_IMAGE:-}"; then compose_files+=(-f "$root/build/docker-compose.verifier.yml"); fi
+if test -n "${CLAWRIUM_HOSTOPS_COMPOSE_OVERRIDE:-}"; then test -f "$CLAWRIUM_HOSTOPS_COMPOSE_OVERRIDE"; compose_files+=(-f "$CLAWRIUM_HOSTOPS_COMPOSE_OVERRIDE"); fi
+dc() { docker compose -p "$CLAWRIUM_HOSTOPS_PROJECT" "${compose_files[@]}" --env-file /dev/null "$@"; }
 api() { curl -fsS -b "$cookie" "$@"; }
 ssh_opts=(-o IdentitiesOnly=yes -o IdentityAgent=none -o PreferredAuthentications=publickey -o PasswordAuthentication=no -o KbdInteractiveAuthentication=no -o ControlMaster=no -o ControlPath=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$tmp/known_hosts" -p "$CLAWRIUM_TEST_SSH_PORT")
 host=rotation-http
