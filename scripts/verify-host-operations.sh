@@ -52,6 +52,7 @@ if test "${1:-}" != cli && test "${1:-}" != browser; then
 fi
 if test "${1:-}" = cli; then
   CLAWRIUM_HOSTOPS_URL="$base" CLAWRIUM_HOSTOPS_PASSWORD='isolated-operations-password' CLAWRIUM_HOSTOPS_PROJECT="$project" "$root/scripts/verify-host-operations-cli.sh"
+  CLAWRIUM_HOSTOPS_URL="$base" CLAWRIUM_HOSTOPS_PASSWORD='isolated-operations-password' CLAWRIUM_HOSTOPS_PROJECT="$project" "$root/scripts/verify-host-update-cli.sh"
   CLAWRIUM_HOSTOPS_URL="$base" CLAWRIUM_HOSTOPS_PASSWORD='isolated-operations-password' CLAWRIUM_HOSTOPS_PROJECT="$project" "$root/scripts/verify-host-enrollment-cli.sh"
   exit $?
 fi
