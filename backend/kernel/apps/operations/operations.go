@@ -396,6 +396,13 @@ type moveCandidate struct {
 	HostKeys                                  []byte
 }
 
+// purgeCommittedError means the durable row is already gone. Callers must
+// remove the in-memory projection even if a later best-effort local artifact
+// cleanup reported an error, otherwise a stale host can be operated on.
+type purgeCommittedError struct{ err error }
+
+func (e *purgeCommittedError) Error() string { return e.err.Error() }
+
 func New(limit int) *Service {
 	if limit < 1 {
 		limit = 2
@@ -1135,20 +1142,22 @@ func (s *Service) run(host Host, o *Operation) {
 	}
 	s.mu.RLock()
 	runner, keyRotator, deleter := s.runners[o.Type], s.keyRotator, s.deleter
+	forceDelete := o.ActualState["force"] == "true"
 	if o.Type == Initialize {
 		runner = s.runner
 	}
 	s.mu.RUnlock()
 	var result map[string]string
 	var err error
+	var cleanupCommand string
 	if o.Type == Delete {
 		// Collect at execution, after all earlier queued work for this host has
 		// settled. A rotation ahead of delete may have changed the active key.
 		keys, keyErr := ManagedPublicKeys(host, s.keyDir)
 		if keyErr != nil {
 			err = keyErr
-		} else if o.ActualState["force"] == "true" {
-			o.ActualState["cleanup_command"] = ForceCleanupCommand(host, keys)
+		} else if forceDelete {
+			cleanupCommand = ForceCleanupCommand(host, keys)
 		} else if deleter == nil {
 			err = fmt.Errorf("host deletion is unavailable")
 		} else {
@@ -1201,6 +1210,12 @@ func (s *Service) run(host Host, o *Operation) {
 		return
 	}
 	staged := cloneHost(owner)
+	if cleanupCommand != "" {
+		if o.ActualState == nil {
+			o.ActualState = map[string]string{}
+		}
+		o.ActualState["cleanup_command"] = cleanupCommand
+	}
 	// Workflows may return a safe structured partial result with an error (most
 	// notably key rotation after new-key verification). Project it immediately
 	// so live readers agree with durable terminal history.
@@ -1246,9 +1261,15 @@ func (s *Service) run(host Host, o *Operation) {
 	}
 	if o.Type == Delete && o.Status == "succeeded" {
 		if e := s.purgeHostLocked(owner); e != nil {
-			o.Status = "failed"
-			o.Lines = append(o.Lines, "controller cleanup failed; host was retained")
-			_ = s.persistTerminal(o, now, state, []string{"controller cleanup failed; host was retained"}, staged)
+			var committed *purgeCommittedError
+			if errors.As(e, &committed) {
+				// The SQL cascade has committed; never keep a stale live host.
+				delete(s.hosts, owner.ID)
+			} else {
+				o.Status = "failed"
+				o.Lines = append(o.Lines, "controller cleanup failed; host was retained")
+				_ = s.persistTerminal(o, now, state, []string{"controller cleanup failed; host was retained"}, staged)
+			}
 		} else {
 			delete(s.hosts, owner.ID)
 		}
@@ -1282,7 +1303,7 @@ func (s *Service) purgeHostLocked(h *Host) error {
 		}
 		clean := filepath.Clean(path)
 		rel, err := filepath.Rel(root, clean)
-		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
+		if err != nil || rel == "." || rel == "" || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
 			return "", false
 		}
 		return clean, true
@@ -1293,10 +1314,28 @@ func (s *Service) purgeHostLocked(h *Host) error {
 			artifacts[owned] = struct{}{}
 		}
 	}
-	add(h.IdentityPath)
-	add(h.IdentityPath + ".pub")
-	add(h.KnownHostsPath)
-	add(filepath.Join(root, h.ID))
+	addManagedIdentity := func(path string) {
+		owned, ok := ownedPath(path)
+		if !ok {
+			return
+		}
+		raw, err := os.ReadFile(owned + ".pub")
+		if err != nil {
+			return
+		}
+		if _, err := managedPublicKey(string(raw), "clawrium-host-"+h.ID); err == nil {
+			add(owned)
+			add(owned + ".pub")
+			add(owned + ".known_hosts")
+		}
+	}
+	addManagedIdentity(h.IdentityPath)
+	if filepath.Base(h.KnownHostsPath) == h.ID+"-known_hosts" {
+		add(h.KnownHostsPath)
+	}
+	if h.ID != "." && h.ID != ".." && safeTarget.MatchString(h.ID) {
+		add(filepath.Join(root, h.ID))
+	}
 	// Setup credentials predate the durable host row.  They may still exist
 	// after a rotation or address move, so use their generated public-key
 	// comment as durable provenance rather than guessing from the SSH user.
@@ -1341,7 +1380,7 @@ func (s *Service) purgeHostLocked(h *Host) error {
 	}
 	for path := range artifacts {
 		if err := os.RemoveAll(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("remove controller artifact: %w", err)
+			return &purgeCommittedError{err: fmt.Errorf("remove controller artifact: %w", err)}
 		}
 	}
 	delete(s.pendingMoves, h.ID)

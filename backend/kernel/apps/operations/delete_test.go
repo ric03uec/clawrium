@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -151,10 +152,13 @@ func TestForcedDeleteRequiresExactQueryAndReturnsCleanupCommand(t *testing.T) {
 func TestDeleteCleanupContractsPreserveUnrelatedAccess(t *testing.T) {
 	key := "ssh-ed25519 PUBLIC clawrium-host-fixture"
 	command := ForceCleanupCommand(Host{User: "clawrium"}, []string{key})
-	for _, want := range []string{"sudo -u \"$user\"", "test -s \"$keys\"", "awk", "host-state.json"} {
+	for _, want := range []string{"sh -ceu <<'CLAWRIUM_CLEANUP'", "sudo -u \"$user\"", "test -s \"$keys\"", "awk", "host-state.json", "CLAWRIUM_CLEANUP\n"} {
 		if !strings.Contains(command, want) {
 			t.Fatalf("force cleanup lacks %q: %s", want, command)
 		}
+	}
+	if !strings.HasSuffix(command, "CLAWRIUM_CLEANUP\n") {
+		t.Fatal("force cleanup can escape its child shell")
 	}
 	if strings.Contains(command, "NR==FNR { drop[$0]=1; next } !($0 in drop)") && !strings.Contains(command, "test -s \"$keys\"") {
 		t.Fatal("empty managed key list could discard unrelated authorized keys")
@@ -162,5 +166,15 @@ func TestDeleteCleanupContractsPreserveUnrelatedAccess(t *testing.T) {
 	stateAt, keysAt := strings.Index(ubuntuDelete, "remove Clawrium host state only"), strings.Index(ubuntuDelete, "remove all Clawrium managed SSH keys as final action")
 	if stateAt < 0 || keysAt < 0 || stateAt > keysAt || !strings.Contains(ubuntuDelete, "os.replace") {
 		t.Fatal("delete playbook does not remove state before one atomic final key cleanup")
+	}
+}
+
+func TestForceCleanupFailureDoesNotExitPastingShell(t *testing.T) {
+	// A nonexistent account makes the generated child script fail before any
+	// host file is considered. The parent shell must still reach its next word.
+	command := ForceCleanupCommand(Host{User: "clawrium-no-such-fixture"}, nil)
+	out, err := exec.Command("sh", "-c", command+"printf parent-survived").CombinedOutput()
+	if err != nil || !strings.Contains(string(out), "parent-survived") {
+		t.Fatalf("paste shell did not survive cleanup failure: %v %q", err, out)
 	}
 }

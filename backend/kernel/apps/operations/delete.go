@@ -136,6 +136,9 @@ func verifyDeleteIdentity(ctx context.Context, host Host) *DeleteFailure {
 // and is suitable for an operator to run locally after a forced delete.
 func ForceCleanupCommand(host Host, keys []string) string {
 	var b strings.Builder
+	// Keep all failure exits in a child shell. Operators can paste this into an
+	// interactive session without a cleanup error terminating their shell.
+	b.WriteString("sh -ceu <<'CLAWRIUM_CLEANUP'\n")
 	b.WriteString("user=" + shellQuote(host.User) + "\n")
 	b.WriteString("home=$(getent passwd \"$user\" | cut -d: -f6)\n")
 	b.WriteString("test -n \"$home\" || { echo 'user not found' >&2; exit 1; }\n")
@@ -146,6 +149,6 @@ func ForceCleanupCommand(host Host, keys []string) string {
 		b.WriteString(key)
 		b.WriteByte('\n')
 	}
-	b.WriteString("CLAWRIUM_KEYS\nauth=\"$home/.ssh/authorized_keys\"\nif test -f \"$auth\" && test -s \"$keys\"; then as_user sh -ceu 'auth=$1; keys=$2; tmp=$(mktemp \"${auth}.clawrium.XXXXXX\"); trap \"rm -f \\\"$tmp\\\"\" EXIT; awk \"NR==FNR { drop[\\$0]=1; next } !(\\$0 in drop)\" \"$keys\" \"$auth\" >\"$tmp\"; chmod --reference=\"$auth\" \"$tmp\"; mv \"$tmp\" \"$auth\"' sh \"$auth\" \"$keys\"; fi\nas_user rm -f \"$home/.config/clawrium/host-state.json\"\nas_user rmdir \"$home/.config/clawrium\" 2>/dev/null || true\n")
+	b.WriteString("CLAWRIUM_KEYS\nauth=\"$home/.ssh/authorized_keys\"\nif test -f \"$auth\" && test -s \"$keys\"; then as_user sh -ceu 'auth=$1; keys=$2; tmp=$(mktemp \"${auth}.clawrium.XXXXXX\"); trap \"rm -f \\\"$tmp\\\"\" EXIT; awk \"NR==FNR { drop[\\$0]=1; next } !(\\$0 in drop)\" \"$keys\" \"$auth\" >\"$tmp\"; chmod --reference=\"$auth\" \"$tmp\"; mv \"$tmp\" \"$auth\"' sh \"$auth\" \"$keys\"; fi\nas_user rm -f \"$home/.config/clawrium/host-state.json\"\nCLAWRIUM_CLEANUP\n")
 	return b.String()
 }
