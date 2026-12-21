@@ -77,6 +77,10 @@ type DeleteFailure = {
 function hostName(host?: Host | null) {
   return host?.name || host?.id || "";
 }
+function labelText(labels?: Record<string, string>) {
+  const entries = Object.entries(labels || {}).sort(([left], [right]) => left.localeCompare(right));
+  return entries.length ? entries.map(([key, value]) => `${key}=${value}`).join(", ") : "none";
+}
 function sameHosts(left: Host[], right: Host[]) {
   return JSON.stringify(left) === JSON.stringify(right);
 }
@@ -112,6 +116,14 @@ function diskText(observation?: Observation) {
   if (!disk) return "unknown";
   return `${formatBytes(disk.free_bytes)} free of ${formatBytes(disk.total_bytes)}${disk.path ? ` (${disk.path})` : ""}`;
 }
+function observationFacts(observation?: Observation) {
+  if (!observation) return "No observation recorded.";
+  return [
+    observation.reachable === undefined ? "" : observation.reachable ? "reachable" : "unreachable",
+    observation.managed_state ? `managed state: ${observation.managed_state}` : "",
+    observation.platform ? `${observation.platform.os || "unknown"}/${observation.platform.architecture || "unknown"}` : "",
+  ].filter(Boolean).join(" · ") || "No observation recorded.";
+}
 function observationReason(observation?: Observation) {
   return (
     observation?.reason ||
@@ -119,6 +131,13 @@ function observationReason(observation?: Observation) {
       ? `managed state is ${observation.managed_state}`
       : "")
   );
+}
+function chipStatus(status?: string) {
+  if (status === "ready" || status === "succeeded") return "online";
+  if (status === "running" || status === "waiting" || status === "initializing") return "checking";
+  if (status === "failed") return "error";
+  if (status === "unreachable") return "offline";
+  return status || "unknown";
 }
 
 export default function HostsPage() {
@@ -133,6 +152,8 @@ export default function HostsPage() {
   const [addNotice, setAddNotice] = useState("");
   const [detailNotice, setDetailNotice] = useState("");
   const [deleteNotice, setDeleteNotice] = useState("");
+  const [inventoryNotice, setInventoryNotice] = useState("");
+  const [identityNotice, setIdentityNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [updateName, setUpdateName] = useState("");
   const [updateAddress, setUpdateAddress] = useState("");
@@ -150,6 +171,7 @@ export default function HostsPage() {
   const [detailOpen, setDetailOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [selectedOperationId, setSelectedOperationId] = useState<string | null>(null);
+  const [actionOperationId, setActionOperationId] = useState<string | null>(null);
   const selectedHost = useRef("");
   const logsVersion = useRef(0);
   const deleteRequest = useRef(0);
@@ -385,6 +407,7 @@ export default function HostsPage() {
       const body = await response.json();
       const operation = body.operation || body;
       if (operation.id) {
+        setActionOperationId(operation.id);
         logsVersion.current++;
         setLogs((current) => [
           operation,
@@ -510,7 +533,7 @@ export default function HostsPage() {
     if (!pendingIdentity) return;
     const host = hostName(displayedHost) || name;
     if (identityName !== host) {
-      setNotice(`Type ${host} exactly to confirm the intended machine.`);
+      setIdentityNotice(`Type ${host} exactly to confirm the intended machine.`);
       return;
     }
     await updateHost({
@@ -540,6 +563,7 @@ export default function HostsPage() {
       }
       const operation = await response.json();
       if (operation.id) {
+        setActionOperationId(operation.id);
         logsVersion.current++;
         setLogs((current) => [
           operation,
@@ -618,11 +642,13 @@ export default function HostsPage() {
       setDeleteConfirmation("");
       setDeleteFailure(null);
       setCleanupCommand(body.cleanupCommand || "");
-      setNotice(
-        body.cleanupCommand
-          ? `${body.name} was removed from Clawrium. Run the cleanup command on the unreachable machine.`
-          : `${body.name} was deleted.`,
-      );
+      if (body.cleanupCommand) {
+        setDeleteNotice(`${body.name} was removed from Clawrium. Run the cleanup command on the unreachable machine.`);
+      } else {
+        setDeleteOpen(false);
+        setDetailOpen(false);
+        setInventoryNotice(`${body.name} was deleted.`);
+      }
       await refreshHosts();
     } catch {
       if (request === deleteRequest.current) setNotice("Could not delete the host.");
@@ -658,11 +684,14 @@ export default function HostsPage() {
   const selectedOperation = selectedOperationId
     ? logs.find((operation) => operation.id === selectedOperationId) || null
     : null;
+  const actionFailure = actionOperationId
+    ? logs.find((operation) => operation.id === actionOperationId && operation.status === "failed")
+    : null;
   const hostColumns = useMemo<ColumnDef<Host, unknown>[]>(
     () => [
       { accessorFn: hostName, id: "name", header: "Name", cell: ({ row }) => <Button trackingId="hosts.button.select" type="button" variant="ghost" onClick={() => selectHost(hostName(row.original))}>{hostName(row.original)}</Button> },
       { accessorKey: "address", header: "Address", cell: ({ row }) => row.original.address || "pending address" },
-      { accessorKey: "readiness", header: "Readiness", cell: ({ row }) => <StatusChip trackingId="hosts.status.readiness" status={row.original.readiness || row.original.actual_state || "unknown"} /> },
+      { accessorKey: "readiness", header: "Readiness", cell: ({ row }) => <StatusChip trackingId="hosts.status.readiness" status={chipStatus(row.original.readiness || row.original.actual_state)} label={row.original.readiness || row.original.actual_state || "unknown"} /> },
       { accessorKey: "last_observed_at", header: "Last observation", cell: ({ row }) => observedText(row.original) },
     ],
     [selectHost],
@@ -686,6 +715,7 @@ export default function HostsPage() {
           emptyMessage="No hosts enrolled yet."
           onRowClick={(host) => selectHost(hostName(host))}
       />
+      {inventoryNotice && <p role="status">{inventoryNotice}</p>}
 
       <Dialog open={addOpen} onOpenChange={setAddOpen}>
         <DialogContent trackingId="hosts.dialog.add" className="sm:max-w-2xl max-h-[90vh] overflow-y-auto">
@@ -744,7 +774,7 @@ export default function HostsPage() {
         {displayedHost ? (
           <>
             <DialogHeader><DialogTitle>{hostName(displayedHost)}</DialogTitle><DialogDescription>{displayedHost.address || "Pending verification"} · {displayedHost.account || "SSH account pending"}</DialogDescription></DialogHeader>
-            <StatusChip trackingId="hosts.status.detail" status={displayedHost.readiness || displayedHost.actual_state || "unknown"} label={`${displayedHost.desired_state || "pending"} / ${displayedHost.actual_state || "pending"}`} />
+            <StatusChip trackingId="hosts.status.detail" status={chipStatus(displayedHost.readiness)} label={displayedHost.readiness || "unknown"} />
             <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
               <section aria-label="Machine" className="space-y-3">
                 <h3>Machine</h3>
@@ -761,15 +791,22 @@ export default function HostsPage() {
                 <KeyValueList trackingId="hosts.key-value.connectivity">
                   <KeyValueItem label="Address">{displayedHost.address || "pending verification"}</KeyValueItem>
                   <KeyValueItem label="Account">{displayedHost.account || "pending verification"}</KeyValueItem>
-                  <KeyValueItem label="Last status check">{formatTimestamp(displayedHost.last_checked_at)}</KeyValueItem>
-                  <KeyValueItem label="Last observation">{observedText(displayedHost)}</KeyValueItem>
+                  <KeyValueItem label="Labels">{labelText(displayedHost.labels)}</KeyValueItem>
+                  <KeyValueItem label="Desired state">{displayedHost.desired_state || "pending"}</KeyValueItem>
+                  <KeyValueItem label="Actual state">{displayedHost.actual_state || "pending"}</KeyValueItem>
+                  <KeyValueItem label="Current managed state">{displayedHost.observation?.managed_state || "unknown"}</KeyValueItem>
+                  <KeyValueItem label="Last status check">{displayedHost.last_checked_at ? <time dateTime={displayedHost.last_checked_at}>{formatTimestamp(displayedHost.last_checked_at)}</time> : "never"}</KeyValueItem>
+                  <KeyValueItem label="Last observation">{displayedHost.last_observed_at ? <time dateTime={displayedHost.last_observed_at}>{observedText(displayedHost)}</time> : "never"}</KeyValueItem>
                   <KeyValueItem label="Status reason">{observationReason(displayedHost.observation) || "No failure reported."}</KeyValueItem>
+                  {displayedHost.observation?.reachable === false && displayedHost.last_known_observation && <KeyValueItem label="Last known state">{observationFacts(displayedHost.last_known_observation)}</KeyValueItem>}
                 </KeyValueList>
               </section>
             </div>
             <Button
               trackingId="hosts.button.check"
               type="button"
+              variant="outline"
+              size="sm"
               onClick={check}
               disabled={busy}
             >
@@ -779,6 +816,8 @@ export default function HostsPage() {
             <Button
               trackingId="hosts.button.reinitialize"
               type="button"
+              variant="outline"
+              size="sm"
               onClick={() => hostOperation("reinitialize")}
               disabled={busy}
             >
@@ -787,14 +826,21 @@ export default function HostsPage() {
             <Button
               trackingId="hosts.button.rotate-key"
               type="button"
+              variant="outline"
+              size="sm"
               onClick={() => hostOperation("rotate-key")}
               disabled={busy}
             >
               Rotate SSH key
             </Button>
+            {actionFailure && (
+              <p role="alert">
+                {actionFailure.type} failed: {(actionFailure.lines || []).at(-1) || "See the operation log for details."}
+              </p>
+            )}
             <Button trackingId="hosts.button.delete-open" type="button" variant="destructive" onClick={() => { setDeleteConfirmation(""); setDeleteFailure(null); setCleanupCommand(""); setDeleteOpen(true); }}>Delete host</Button></section>
             <section aria-label="SSH identity"><h3>SSH identity</h3><p>Clawrium verifies this host with its recorded machine identity and managed SSH key.</p><dl><dt>Machine identity</dt><dd>{displayedHost.machine_identity || "not recorded"}</dd><dt>SSH key fingerprint</dt><dd>{displayedHost.ssh_key_fingerprint || "not recorded"}</dd></dl></section>
-            <section aria-label="Host logs"><h3>Host logs</h3>{logs.length ? <ul aria-live="polite">{logs.map((operation) => <li key={operation.id} data-operation-id={operation.id}><Button trackingId="hosts.button.operation-log" type="button" variant="ghost" onClick={() => setSelectedOperationId(operation.id)}>{operation.type} · {operation.started_at || "waiting"} · {operation.duration_ms ?? 0}ms</Button> <StatusChip trackingId="hosts.status.operation" status={operation.status} /></li>)}</ul> : <p>No operations recorded.</p>}</section>
+            <section aria-label="Host logs"><h3>Host logs</h3>{logs.length ? <ul aria-live="polite">{logs.map((operation) => <li key={operation.id} data-operation-id={operation.id}><Button trackingId="hosts.button.operation-log" type="button" variant="ghost" onClick={() => setSelectedOperationId(operation.id)}>{operation.type} · {operation.started_at || "waiting"} · {operation.duration_ms ?? 0}ms</Button> <StatusChip trackingId="hosts.status.operation" status={chipStatus(operation.status)} label={operation.status} /></li>)}</ul> : <p>No operations recorded.</p>}</section>
             {detailNotice && <p role="status">{detailNotice}</p>}
           </>
         ) : null}
@@ -818,7 +864,7 @@ export default function HostsPage() {
       </DialogContent></Dialog>
 
       <Dialog open={!!pendingIdentity} onOpenChange={(open) => { if (!open) { setPendingIdentity(null); setIdentityName(""); } }}>
-        <DialogContent trackingId="hosts.dialog.identity"><DialogHeader><DialogTitle>Confirm machine identity</DialogTitle><DialogDescription>Changing the address found a different machine. Type the current host name to confirm this is the intended machine.</DialogDescription></DialogHeader><p>Proposed address: {pendingIdentity?.candidate.address || "unknown"}</p><p>Candidate machine identity: {pendingIdentity?.candidate.machine_identity || "unknown"}</p><p>Candidate platform: {pendingIdentity?.candidate.platform || "unknown"}</p><Field trackingId="hosts.field.identity-name" label="Current host name" htmlFor="identity-name"><Input id="identity-name" trackingId="hosts.input.identity-name" value={identityName} onChange={(event) => setIdentityName(event.target.value)} /></Field><DialogFooter><Button trackingId="hosts.button.confirm-identity" type="button" onClick={confirmIdentity} disabled={busy}>Confirm intended machine</Button><Button trackingId="hosts.button.cancel-identity" type="button" variant="outline" onClick={() => { setPendingIdentity(null); setIdentityName(""); }} disabled={busy}>Cancel update</Button></DialogFooter></DialogContent>
+        <DialogContent trackingId="hosts.dialog.identity"><DialogHeader><DialogTitle>Confirm machine identity</DialogTitle><DialogDescription>Changing the address found a different machine. Type the current host name to confirm this is the intended machine.</DialogDescription></DialogHeader><p>Proposed address: {pendingIdentity?.candidate.address || "unknown"}</p><p>Candidate machine identity: {pendingIdentity?.candidate.machine_identity || "unknown"}</p><p>Candidate platform: {pendingIdentity?.candidate.platform || "unknown"}</p><Field trackingId="hosts.field.identity-name" label="Current host name" htmlFor="identity-name"><Input id="identity-name" trackingId="hosts.input.identity-name" value={identityName} onChange={(event) => setIdentityName(event.target.value)} /></Field>{identityNotice && <p role="alert">{identityNotice}</p>}<DialogFooter><Button trackingId="hosts.button.confirm-identity" type="button" onClick={confirmIdentity} disabled={busy}>Confirm intended machine</Button><Button trackingId="hosts.button.cancel-identity" type="button" variant="outline" onClick={() => { setPendingIdentity(null); setIdentityName(""); setIdentityNotice(""); }} disabled={busy}>Cancel update</Button></DialogFooter></DialogContent>
       </Dialog>
     </PreviewShell>
   );
