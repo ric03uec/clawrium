@@ -161,14 +161,15 @@ run_export_assertions() {
   return "$status"
 }
 browser_selection='follows host history|host queue|@host-initialize|@host-status|@host-update|updates, repairs, and safely rotates'
+browser_initialize_selection='@host-status|@host-initialize'
 list_browser_selection() {
   npx playwright test tests/live-http.browser.spec.ts --list --grep "$1" "${@:2}" | sed -n 's/^  .*› /› /p' | LC_ALL=C sort
 }
 verify_browser_selection_union() {
   local all initialize other union all_count union_count
   all=$(list_browser_selection "$browser_selection")
-  initialize=$(list_browser_selection "$browser_selection" --grep '@host-initialize')
-  other=$(list_browser_selection "$browser_selection" --grep-invert '@host-initialize')
+  initialize=$(list_browser_selection "$browser_selection" --grep "$browser_initialize_selection")
+  other=$(list_browser_selection "$browser_selection" --grep-invert "$browser_initialize_selection")
   union=$(printf '%s\n%s\n' "$initialize" "$other" | sed '/^$/d' | LC_ALL=C sort -u)
   all_count=$(printf '%s\n' "$all" | sed '/^$/d' | wc -l | tr -d ' ')
   union_count=$(printf '%s\n' "$union" | sed '/^$/d' | wc -l | tr -d ' ')
@@ -183,9 +184,9 @@ run_fixture() {
   local image=$1 group=$2
   local -a group_env
   if test "$group" = initialize; then
-    group_env=("CLAWRIUM_HOSTOPS_BROWSER_GREP=@host-initialize")
+    group_env=("CLAWRIUM_HOSTOPS_BROWSER_GREP=$browser_initialize_selection")
   else
-    group_env=("CLAWRIUM_HOSTOPS_BROWSER_GREP=$browser_selection" "CLAWRIUM_HOSTOPS_BROWSER_GREP_INVERT=@host-initialize")
+    group_env=("CLAWRIUM_HOSTOPS_BROWSER_GREP=$browser_selection" "CLAWRIUM_HOSTOPS_BROWSER_GREP_INVERT=$browser_initialize_selection")
   fi
   env "${fixture_env[@]}" "${group_env[@]}" "CLAWRIUM_VERIFIER_IMAGE=$image" "CLAWRIUM_HOSTOPS_COMPOSE_OVERRIDE=$ssh_compose_override" "$root/scripts/run-test-tier.sh" ui "$root/scripts/verify-host-operations.sh" browser
 }
