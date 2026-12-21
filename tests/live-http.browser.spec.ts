@@ -151,17 +151,15 @@ test("a signed-in browser follows host history across navigation", async ({ brow
   test.skip(!password, "requires isolated host-operation fixture");
   test.skip(!clawctl || !config || !project, "requires built clawctl fixture");
   const operationBodies: string[] = [];
-  const operationBodyErrors: string[] = [];
-  const operationBodyReads: Promise<void>[] = [];
-  page.on("response", async (response) => {
-    if (response.url().includes("/api/hosts/") && response.request().method() === "GET") {
-      operationBodyReads.push(response.text().then((body) => { operationBodies.push(body); }).catch((error) => { operationBodyErrors.push(String(error)); }));
-    }
+  // Capture authenticated host JSON before it reaches page lifecycle. Reading
+  // a Response after a later navigation can lose the underlying resource.
+  await page.route("**/api/hosts/**", async (route) => {
+    if (route.request().method() !== "GET") return route.continue();
+    const upstream = await route.fetch();
+    const body = await upstream.body();
+    operationBodies.push(body.toString("utf8"));
+    await route.fulfill({ response: upstream, body });
   });
-  const flushOperationBodies = async () => {
-    await Promise.all(operationBodyReads.splice(0));
-    expect(operationBodyErrors).toEqual([]);
-  };
   await page.goto(`${base}/sign-in`);
   await page.getByLabel("Password").fill(password!);
   await page.getByRole("button", { name: "Sign in" }).click();
@@ -206,7 +204,6 @@ test("a signed-in browser follows host history across navigation", async ({ brow
     await secondContext.close();
   }
   fixture(["release-operation", "ssh-target"]);
-  await flushOperationBodies();
   await page.goto(`${base}/settings`);
   await page.goto(`${base}/hosts`);
   await page.getByRole("button", { name: "ssh-target", exact: true }).click();
@@ -234,7 +231,6 @@ test("a signed-in browser follows host history across navigation", async ({ brow
   await expect(uiRow.getByText("initialize succeeded", { exact: true })).toBeVisible({ timeout: 15000 });
   await assertRecord(uiID, "succeeded");
   if (probe) {
-    await flushOperationBodies();
     expect(operationBodies.length).toBeGreaterThan(0);
     expect(operationBodies.join("\n")).not.toContain(probe);
     await expect(page.locator("body")).not.toContainText(probe);
@@ -337,10 +333,28 @@ test("a signed-in browser @host-initialize rejects a setup block that was not ru
   await page.goto(`${base}/sign-in`);
   await page.getByLabel("Password").fill(password!);
   await page.getByRole("button", { name: "Sign in" }).click();
-  await page.getByLabel("Host name").fill("browser-1121-skipped-setup");
-  await page.getByLabel("Address", { exact: true }).fill("ssh-target-2:2222");
-  await page.getByLabel("SSH user").fill("clawrium");
+  await expect(page).toHaveURL(/\/hosts$/);
+  const hostName = page.getByLabel("Host name");
+  const address = page.getByLabel("Address", { exact: true });
+  const sshUser = page.getByLabel("SSH user");
+  await expect(hostName).toBeVisible();
+  await hostName.fill("browser-1121-skipped-setup");
+  await address.fill("ssh-target-2:2222");
+  await sshUser.fill("clawrium");
+  // Confirm hydration has retained the edited values before sending setup.
+  await expect(hostName).toHaveValue("browser-1121-skipped-setup");
+  await expect(address).toHaveValue("ssh-target-2:2222");
+  await expect(sshUser).toHaveValue("clawrium");
+  const setupPosted = page.waitForResponse((response) =>
+    response.request().method() === "POST" &&
+    response.url().endsWith("/api/hosts/setup"),
+  );
   await page.getByRole("button", { name: "Request setup block" }).click();
+  const setupResponse = await setupPosted;
+  expect(setupResponse.status()).toBe(201);
+  const setup = await setupResponse.json() as { enrollment_id?: string; setup?: string };
+  expect(setup.enrollment_id).toEqual(expect.any(String));
+  expect(setup.setup).toEqual(expect.any(String));
   await expect(page.getByTestId("host-setup-block")).toBeVisible();
   await page.getByRole("button", { name: "Validate host" }).click();
   await expect(page.getByRole("status")).toHaveText("host unreachable or setup block was not run");
