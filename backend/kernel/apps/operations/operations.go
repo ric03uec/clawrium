@@ -494,7 +494,7 @@ func (s *Service) persistTerminal(o *Operation, now time.Time, state []byte, lin
 	}
 	observation, _ := json.Marshal(h.Observation)
 	lastKnown, _ := json.Marshal(h.LastKnown)
-	if _, err = tx.Exec(context.Background(), `UPDATE hosts SET actual_state=$2,readiness=$3,observation=$4,last_known_observation=$5,last_observed_at=$6 WHERE id=$1`, h.Actual, h.Readiness, observation, lastKnown, h.LastObservedAt, h.ID); err != nil {
+	if _, err = tx.Exec(context.Background(), `UPDATE hosts SET actual_state=$2,readiness=$3,observation=$4,last_known_observation=$5,last_observed_at=$6 WHERE id=$1`, h.ID, h.Actual, h.Readiness, observation, lastKnown, h.LastObservedAt); err != nil {
 		return err
 	}
 	for _, line := range lines {
