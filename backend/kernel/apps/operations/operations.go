@@ -793,7 +793,7 @@ func (s *Service) Handler(w http.ResponseWriter, r *http.Request) {
 			write(w, status, map[string]string{"error": err.Error()})
 			return
 		}
-		write(w, 201, map[string]string{"enrollment_id": id, "setup": block, "expires_at": time.Now().UTC().Add(15 * time.Minute).Format(time.RFC3339)})
+		write(w, 201, map[string]string{"enrollment_id": id, "setup": block})
 		return
 	}
 	if len(p) == 1 && p[0] == "enroll" && r.Method == "POST" {
