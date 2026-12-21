@@ -1,7 +1,7 @@
 services:
   server:
     environment:
-      CLAWRIUM_HOST_CONNECTIONS: '{"ssh-target":{"user":"clawtest","identity_path":"/run/clawrium-test/id_ed25519","known_hosts_path":"/run/clawrium-test/known_hosts","port":2222}}'
+      CLAWRIUM_HOST_CONNECTIONS: '{"ssh-target":{"user":"clawtest","identity_path":"/run/clawrium-test/id_ed25519","known_hosts_path":"/run/clawrium-test/known_hosts","port":2222},"ssh-target-2":{"user":"clawtest","identity_path":"/run/clawrium-test/id_ed25519","known_hosts_path":"/run/clawrium-test/known_hosts","port":2222}}'
     volumes:
       - ${CLAWRIUM_TEST_SSH_KEY_PATH:?set by the host-operation harness}:/run/clawrium-test/id_ed25519:ro
       - ${CLAWRIUM_TEST_SSH_KNOWN_HOSTS:?set by the host-operation harness}:/run/clawrium-test/known_hosts:ro

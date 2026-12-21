@@ -8,3 +8,9 @@ services:
     ports:
       - "127.0.0.1:${CLAWRIUM_TEST_SSH_PORT:-2222}:2222"
     networks: [edge]
+  ssh-target-2:
+    build:
+      context: ../tests/ssh-target
+    environment:
+      CLAWRIUM_TEST_SSH_AUTHORIZED_KEY: ${CLAWRIUM_TEST_SSH_AUTHORIZED_KEY:?set by the test harness}
+    networks: [edge]
