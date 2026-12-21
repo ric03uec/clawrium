@@ -1,9 +1,62 @@
 import { expect, test } from "@playwright/test";
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 
 const base = process.env.CLAWRIUM_LIVE_BASE_URL;
 
 test.skip(!base, "requires the isolated GUI integration server");
+
+test("a signed-in browser @host-status explicitly checks a host and shares its observation with HTTP and clawctl", async ({ page }) => {
+  test.setTimeout(60_000);
+  const password = process.env.CLAWRIUM_HOSTOPS_PASSWORD;
+  const clawctl = process.env.CLAWRIUM_HOSTOPS_CLAWCTL;
+  const config = process.env.CLAWRIUM_HOSTOPS_CONFIG_DIR;
+  const project = process.env.CLAWRIUM_HOSTOPS_PROJECT;
+  test.skip(!password || !clawctl || !config || !project, "requires the isolated host-status fixture and built clawctl");
+  const env = { ...process.env, CLAWRIUM_CONFIG_DIR: config! };
+  const name = "browser-1122-status";
+  const compose = ["compose", "-p", project!, "-f", "build/docker-compose.yml", "-f", "build/docker-compose.test.yml", "-f", "build/docker-compose.host-operations.yml", ...(process.env.CLAWRIUM_VERIFIER_IMAGE ? ["-f", "build/docker-compose.verifier.yml"] : []), "--env-file", "/dev/null"];
+  await page.goto(`${base}/sign-in`);
+  await page.getByLabel("Password").fill(password!);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  execFileSync(clawctl!, ["server", "set", base!], { env, encoding: "utf8" });
+  execFileSync(clawctl!, ["sign-in", "--password-stdin"], { env, input: password!, encoding: "utf8" });
+  const setup = await page.evaluate(async (host) => await (await fetch("/api/hosts/setup", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: host, address: "ssh-target:2222", user: "clawrium", labels: { origin: "browser-status" } }) })).json(), name);
+  execFileSync("docker", [...compose, "exec", "-T", "ssh-target", "sh", "-s"], { input: setup.setup, encoding: "utf8" });
+  const enrollment = await page.evaluate(async ({ host, id }) => {
+    const validate = await fetch(`/api/hosts/${encodeURIComponent(host)}/validate`, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enrollment_id: id }) });
+    const initialize = await fetch(`/api/hosts/${encodeURIComponent(host)}/initialize`, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enrollment_id: id }) });
+    return [validate.status, initialize.status];
+  }, { host: name, id: setup.enrollment_id });
+  expect(enrollment).toEqual([200, 202]);
+  await expect.poll(async () => page.evaluate(async (host) => (await (await fetch(`/api/hosts/${encodeURIComponent(host)}`, { credentials: "same-origin" })).json()).host.actual_state, name), { timeout: 20_000 }).toBe("ready");
+  const checked = await page.evaluate(async (host) => (await (await fetch(`/api/hosts/${encodeURIComponent(host)}/check`, { method: "POST", credentials: "same-origin" })).json()).host, name);
+  await page.getByRole("button", { name, exact: true }).click();
+  await expect(page.getByText(checked.last_observed_at, { exact: false })).toBeVisible();
+  await expect(page.getByText(/CPU: \d+ logical cores/)).toBeVisible();
+  await expect(page.getByText(/Memory: \d+ bytes/)).toBeVisible();
+  await expect(page.getByText(/Disk .* bytes free/)).toBeVisible();
+  const http = await page.evaluate(async (host) => (await (await fetch(`/api/hosts/${encodeURIComponent(host)}`, { credentials: "same-origin" })).json()).host, name);
+  const cli = JSON.parse(execFileSync(clawctl!, ["host", "describe", name, "--json"], { env, encoding: "utf8" })).host;
+  const list = JSON.parse(execFileSync(clawctl!, ["host", "list", "--json"], { env, encoding: "utf8" })).hosts.find((host: { name: string }) => host.name === name);
+  expect(checked).toMatchObject({ readiness: "ready", observation: { reachable: true, managed_state: "present" } });
+  expect(cli.last_observed_at).toBe(checked.last_observed_at);
+  expect(list.last_observed_at).toBe(checked.last_observed_at);
+  const beforeRead = http.last_observed_at;
+  await page.evaluate(async (host) => { await fetch("/api/hosts"); await fetch(`/api/hosts/${encodeURIComponent(host)}`); }, name);
+  const afterRead = JSON.parse(execFileSync(clawctl!, ["host", "describe", name, "--json"], { env, encoding: "utf8" })).host;
+  expect(afterRead.last_observed_at).toBe(beforeRead);
+  try {
+    execFileSync("docker", [...compose, "stop", "ssh-target"], { stdio: "ignore" });
+    await page.getByRole("button", { name: "Check host" }).click();
+    await expect(page.getByRole("status")).toContainText("host unreachable");
+    await expect(page.getByText("Last known state")).toBeVisible();
+    const failed = spawnSync(clawctl!, ["host", "check", name], { env, encoding: "utf8" });
+    expect(failed.status).not.toBe(0);
+    expect(failed.output.join("")).toContain("host unreachable");
+  } finally {
+    execFileSync("docker", [...compose, "up", "-d", "--wait", "ssh-target"], { stdio: "ignore" });
+  }
+});
 
 test("the real browser receives the exported sign-in surface", async ({ page }) => {
   await page.goto(`${base}/sign-in`);

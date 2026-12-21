@@ -42,6 +42,17 @@ grep -q 'running' "$tmp/second-live-logs"
 kill "$follower"; wait "$follower" || true
 for _ in $(seq 1 20); do "$tmp/clawctl" host logs ssh-target >"$tmp/logs"; grep -q 'succeeded' "$tmp/logs" && break; sleep 1; done
 grep -q 'succeeded' "$tmp/logs"; grep -q 'workflow initialize' "$tmp/logs"
+# Status is deliberately a separate, literal client action. Its later reads
+# must project the same observation instead of sampling the machine again.
+"$tmp/clawctl" host check ssh-target >"$tmp/status-ready.out"
+grep -q 'Readiness: ready' "$tmp/status-ready.out"; grep -q 'cpu=' "$tmp/status-ready.out"; grep -q 'memory=' "$tmp/status-ready.out"; grep -q 'disk ' "$tmp/status-ready.out"
+"$tmp/clawctl" host describe ssh-target --json >"$tmp/status-describe.json"
+"$tmp/clawctl" host list --json >"$tmp/status-list.json"
+observed=$(jq -r '.host.last_observed_at' "$tmp/status-describe.json")
+test "$observed" != null
+test "$(jq -r '.hosts[] | select(.name == "ssh-target") | .last_observed_at' "$tmp/status-list.json")" = "$observed"
+"$tmp/clawctl" host describe ssh-target --json >"$tmp/status-read-again.json"
+test "$(jq -r '.host.last_observed_at' "$tmp/status-read-again.json")" = "$observed"
 test -n "${CLAWRIUM_HOSTOPS_PROJECT:-}" || { echo 'CLAWRIUM_HOSTOPS_PROJECT required' >&2; exit 2; }
 compose=(docker compose -p "$CLAWRIUM_HOSTOPS_PROJECT" -f "$root/build/docker-compose.yml" -f "$root/build/docker-compose.test.yml" -f "$root/build/docker-compose.host-operations.yml" --env-file /dev/null)
 # The literal client starts two independent hosts and a same-host successor.
@@ -76,6 +87,10 @@ if "$tmp/clawctl" host initialize ssh-target-2 >"$tmp/failure.out" 2>"$tmp/failu
 fi
 "$tmp/clawctl" host logs ssh-target-2 >"$tmp/failure.logs"
 grep -q 'failed' "$tmp/failure.logs"; grep -q 'workflow initialize failed' "$tmp/failure.logs"
+if "$tmp/clawctl" host check ssh-target-2 >"$tmp/status-unreachable.out" 2>"$tmp/status-unreachable.err"; then
+  echo 'unreachable host check unexpectedly succeeded' >&2; exit 1
+fi
+grep -q 'host unreachable' "$tmp/status-unreachable.out" "$tmp/status-unreachable.err"
 "${compose[@]}" up -d --wait ssh-target-2 >/dev/null
 # At an explicit global limit of one, different hosts are visible as running
 # and waiting through clawctl.  Restart interrupts exactly the running work;
