@@ -55,16 +55,20 @@ wait_stage() {
   fi
 }
 build_native_verifier() {
-  local schema goarch
+  local schema goarch status=0
   schema=$(sed -n 's/^var schemaVersion = "\([0-9]*\)".*/\1/p' "$root/backend/kernel/cmd/clawrium-server/main.go")
   test -n "$schema"
   goarch=${CLAWRIUM_VERIFIER_GOARCH:-$(go env GOARCH)}
+  # This final server build follows the fresh export handoff so its embedded
+  # web assets cannot come from the warm-up path.
   GOOS=linux GOARCH="$goarch" CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.schemaVersion=$schema" -o "$runtime_context/clawrium-server" ./backend/kernel/cmd/clawrium-server & server_build=$!
-  GOOS=linux GOARCH="$goarch" CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o "$runtime_context/clawrium-admin" ./backend/kernel/cmd/clawrium-admin & admin_build=$!
-  local status=0
   if ! wait_stage 'native verifier server build' "$server_build"; then status=1; fi
-  if ! wait_stage 'native verifier admin build' "$admin_build"; then status=1; fi
   return "$status"
+}
+build_native_admin_warm() {
+  local goarch=${CLAWRIUM_VERIFIER_GOARCH:-$(go env GOARCH)}
+  mkdir -p "$runtime_context"
+  GOOS=linux GOARCH="$goarch" CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o "$runtime_context/clawrium-admin" ./backend/kernel/cmd/clawrium-admin
 }
 build_verifier_image() {
   local image="clawrium-ui-verifier-$(od -An -N6 -tx1 /dev/urandom | tr -d ' ')"
@@ -236,18 +240,38 @@ prepare_frontend() {
 (
   status=0
   frontend_checks=
+  native_admin_warm=
+  selection_validation=
   reap_frontend_checks() {
     if test -n "$frontend_checks"; then
       if ! wait_stage 'frontend checks' "$frontend_checks"; then status=1; fi
       frontend_checks=
     fi
   }
+  reap_native_admin_warm() {
+    if test -n "$native_admin_warm"; then
+      if ! wait_stage 'native verifier admin warm build' "$native_admin_warm"; then status=1; fi
+      native_admin_warm=
+    fi
+  }
+  reap_selection_validation() {
+    if test -n "$selection_validation"; then
+      if ! wait_stage 'browser selection union' "$selection_validation"; then status=1; fi
+      selection_validation=
+    fi
+  }
+  # Keep this child inside the pipeline which owns the runtime context and can
+  # reap it on every early-exit path; build_native_verifier is a background
+  # grandchild and cannot reliably wait for an outer-shell child.
+  build_native_admin_warm & native_admin_warm=$!
   if prepare_frontend; then
     publish_deps_status ready
+    verify_browser_selection_union & selection_validation=$!
   else
     frontend_status=$?
     publish_deps_status failed
     record_failure 'frontend dependencies' "$frontend_status"
+    reap_native_admin_warm
     exit "$frontend_status"
   fi
 
@@ -282,6 +306,8 @@ prepare_frontend() {
     printf 'SKIP: native verifier builds (frontend export unavailable)\n' >&2
     status=1
   fi
+  reap_native_admin_warm
+  reap_selection_validation
   if ! wait_background_status 'shared SSH fixture image build' "$ssh_fixture_status" "$ssh_fixture_build"; then status=1; fi
   if ! wait_background_status 'Postgres image pull' "$postgres_status" "$postgres_pull"; then status=1; fi
   if test -f "$ssh_image_file"; then
@@ -305,11 +331,6 @@ prepare_frontend() {
     exit "$image_failure"
   fi
 
-  if ! verify_browser_selection_union; then
-    record_failure 'browser selection union' 1
-    reap_frontend_checks
-    exit 1
-  fi
   # The initialize-tagged cases retain source order in one owned fixture; the
   # complement runs in a second isolated Compose project and browser output.
   run_fixture "$image" initialize & fixture_initialize=$!
