@@ -21,10 +21,18 @@ curl -fsS -c "$cookie" -H 'Content-Type: application/json' --data '{"username":"
 test "$(curl -s -o /dev/null -w '%{http_code}' "$base/api/hosts/ssh-target/logs")" = 401
 curl -fsS -b "$cookie" -H 'Content-Type: application/json' --data '{"id":"ssh-target","platform":"ubuntu/x86_64"}' "$base/api/hosts/enroll" >/dev/null
 curl -fsS -b "$cookie" -H 'Content-Type: application/json' --data '{"id":"ssh-target-2","platform":"ubuntu/x86_64"}' "$base/api/hosts/enroll" >/dev/null
-op=$(curl -fsS -b "$cookie" -X POST "$base/api/hosts/ssh-target/operations" | jq -r .id)
-op2=$(curl -fsS -b "$cookie" -X POST "$base/api/hosts/ssh-target-2/operations" | jq -r .id)
-test -n "$op"; curl -fsSN -b "$cookie" "$base/api/hosts/ssh-target/logs/$op/follow" | grep -q 'complete'
-test -n "$op2"; curl -fsSN -b "$cookie" "$base/api/hosts/ssh-target-2/logs/$op2/follow" | grep -q 'complete'
+curl -fsS -b "$cookie" -X POST "$base/api/hosts/ssh-target/operations" >"$tmp/op1" & p1=$!
+curl -fsS -b "$cookie" -X POST "$base/api/hosts/ssh-target-2/operations" >"$tmp/op2" & p2=$!
+wait "$p1" "$p2"; op=$(jq -r .id "$tmp/op1"); op2=$(jq -r .id "$tmp/op2")
+queued=$(curl -fsS -b "$cookie" -X POST "$base/api/hosts/ssh-target/operations" | jq -r .id)
+for _ in $(seq 1 20); do
+  a=$(curl -fsS -b "$cookie" "$base/api/hosts/ssh-target/logs" | jq -r ".operations[] | select(.id==\"$op\").status"); b=$(curl -fsS -b "$cookie" "$base/api/hosts/ssh-target-2/logs" | jq -r ".operations[] | select(.id==\"$op2\").status"); q=$(curl -fsS -b "$cookie" "$base/api/hosts/ssh-target/logs" | jq -r ".operations[] | select(.id==\"$queued\").status"); test "$a" = running && test "$b" = running && test "$q" = waiting && break; sleep 1
+done
+test "$a" = running; test "$b" = running; test "$q" = waiting
+curl -fsSN -b "$cookie" "$base/api/hosts/ssh-target/logs/$op/follow" | grep -q 'complete'
+curl -fsSN -b "$cookie" "$base/api/hosts/ssh-target-2/logs/$op2/follow" | grep -q 'complete'
+curl -fsSN -b "$cookie" "$base/api/hosts/ssh-target/logs/$queued/follow" | grep -q 'complete'
+test "$(curl -fsS -b "$cookie" "$base/api/hosts/ssh-target/logs" | jq -r ".operations[] | select(.id==\"$queued\").status")" = succeeded
 test "$(curl -fsS -b "$cookie" "$base/api/hosts/ssh-target/logs" | jq -r '.operations[0].status')" = succeeded
 test "$(curl -fsS -b "$cookie" "$base/api/hosts/ssh-target-2/logs" | jq -r '.operations[0].status')" = succeeded
 running=$(curl -fsS -b "$cookie" -X POST "$base/api/hosts/ssh-target/operations" | jq -r .id)
