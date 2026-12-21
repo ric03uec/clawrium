@@ -42,9 +42,12 @@ type Operation struct {
 	Lines      []string   `json:"-"`
 }
 type Host struct {
-	ID         string       `json:"id"`
-	Platform   string       `json:"platform"`
-	Operations []*Operation `json:"operations"`
+	ID             string       `json:"id"`
+	Platform       string       `json:"platform"`
+	User           string       `json:"-"`
+	IdentityPath   string       `json:"-"`
+	KnownHostsPath string       `json:"-"`
+	Operations     []*Operation `json:"operations"`
 }
 
 // Runner is the only execution seam. Production uses PlaybookRunner; tests
@@ -75,15 +78,12 @@ func (r PlaybookRunner) Run(ctx context.Context, host Host, output func(string))
 	}
 	// The inventory argument is data, never a shell fragment. The caller cannot
 	// select a command, playbook, extra vars, or Ansible option.
-	args := []string{"-i", host.ID + ",", "-u", "clawtest"}
-	if key := os.Getenv("CLAWRIUM_TEST_SSH_KEY_PATH"); key != "" {
-		args = append(args, "--private-key", key)
+	if host.User == "" || host.IdentityPath == "" || host.KnownHostsPath == "" {
+		return nil, fmt.Errorf("host connection is not enrolled")
 	}
+	args := []string{"-i", host.ID + ",", "-u", host.User, "--private-key", host.IdentityPath, "--ssh-common-args=-o UserKnownHostsFile=" + host.KnownHostsPath + " -o StrictHostKeyChecking=yes"}
 	args = append(args, playbook)
 	cmd := exec.CommandContext(ctx, binary, args...)
-	if os.Getenv("CLAWRIUM_TEST_SSH_KEY_PATH") != "" {
-		cmd.Env = append(os.Environ(), "ANSIBLE_HOST_KEY_CHECKING=False")
-	}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return nil, err
@@ -233,6 +233,19 @@ func (s *Service) Enroll(id, platform string) error {
 		return fmt.Errorf("persist host: %w", err)
 	}
 	s.hosts[id] = &Host{ID: id, Platform: platform}
+	return nil
+}
+func (s *Service) ConfigureConnection(id, user, key, known string) error {
+	if user == "" || !strings.HasPrefix(key, "/") || !strings.HasPrefix(known, "/") {
+		return fmt.Errorf("invalid connection")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	h := s.hosts[id]
+	if h == nil {
+		return fmt.Errorf("host not enrolled")
+	}
+	h.User, h.IdentityPath, h.KnownHostsPath = user, key, known
 	return nil
 }
 func (s *Service) Start(host string) (*Operation, error) {
@@ -401,10 +414,13 @@ func (s *Service) Handler(w http.ResponseWriter, r *http.Request) {
 	p := strings.Split(strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/hosts/"), "/"), "/")
 	if len(p) == 1 && p[0] == "enroll" && r.Method == "POST" {
 		var in struct {
-			ID       string `json:"id"`
-			Platform string `json:"platform"`
+			ID             string `json:"id"`
+			Platform       string `json:"platform"`
+			User           string `json:"user"`
+			IdentityPath   string `json:"identity_path"`
+			KnownHostsPath string `json:"known_hosts_path"`
 		}
-		if json.NewDecoder(r.Body).Decode(&in) != nil || s.Enroll(in.ID, in.Platform) != nil {
+		if json.NewDecoder(r.Body).Decode(&in) != nil || s.Enroll(in.ID, in.Platform) != nil || s.ConfigureConnection(in.ID, in.User, in.IdentityPath, in.KnownHostsPath) != nil {
 			write(w, 400, map[string]string{"error": "invalid enrollment"})
 			return
 		}
