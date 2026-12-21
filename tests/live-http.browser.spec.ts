@@ -201,6 +201,7 @@ test("a signed-in browser @host-initialize adds, verifies, initializes, and obse
   await expect(page.getByText("actual state")).toBeVisible();
   await expect(page.locator("[data-operation-id]").first()).toContainText("initialize");
   await expect(page.getByText("ready", { exact: true })).toBeVisible({ timeout: 20_000 });
+  await expect.poll(async () => page.evaluate(async () => (await (await fetch("/api/hosts/browser-1121-host", { credentials: "same-origin" })).json()).host.actual_state), { timeout: 20_000 }).toBe("ready");
   const apiHost = await page.evaluate(async () => (await (await fetch("/api/hosts/browser-1121-host", { credentials: "same-origin" })).json()).host);
   expect(apiHost).toMatchObject({ name: "browser-1121-host", kind: "host", address: "ssh-target:2222", labels: { surface: "browser", issue: "1121" }, desired_state: "ready", actual_state: "ready" });
   await page.goto(`${base}/settings`);
