@@ -13,11 +13,19 @@ test("the real browser receives the exported sign-in surface", async ({ page }) 
 });
 
 test("the real browser renders the approved shell across routes and persists its collapse choice", async ({ page }) => {
-  await page.route("**/api/auth/session", (route) =>
-    route.fulfill({ status: 200, contentType: "application/json", body: "{}" }),
-  );
+  const shellPassword = process.env.CLAWRIUM_LIVE_SHELL_PASSWORD;
+  if (shellPassword) {
+    await page.goto(`${base}/sign-in`);
+    await page.getByLabel("Password").fill(shellPassword);
+    await page.getByRole("button", { name: "Sign in" }).click();
+    await expect(page).toHaveURL(/\/hosts$/);
+  } else {
+    await page.route("**/api/auth/session", (route) =>
+      route.fulfill({ status: 200, contentType: "application/json", body: "{}" }),
+    );
+  }
   for (const route of ["/hosts", "/agents", "/providers", "/integrations", "/settings", "/catalogue"]) {
-    await page.goto(`${base}${route}`);
+    await page.goto(`${base}${route}`, { waitUntil: "domcontentloaded" });
     await expect(page.locator('[data-nav-style="plain"]')).toBeVisible();
     await expect(page.locator('img[src="/clawrium-logo.png"]')).toBeVisible();
     await expect(page.getByText("Agent fleet manager")).toBeVisible();
@@ -38,7 +46,7 @@ test("the real browser renders the approved shell across routes and persists its
   await expect(page.getByRole("button", { name: "Expand sidebar" })).toBeVisible();
 });
 
-test("a signed-in browser follows host history across navigation", async ({ page }) => {
+test("a signed-in browser follows host history across navigation", async ({ browser, page }) => {
   test.setTimeout(60_000);
   const password = process.env.CLAWRIUM_HOSTOPS_PASSWORD;
   const probe = process.env.CLAWRIUM_TEST_RAW_PROBE;
@@ -79,6 +87,22 @@ test("a signed-in browser follows host history across navigation", async ({ page
   const apiRow = page.locator(`[data-operation-id="${apiID}"]`);
   await expect(apiRow.getByText("initialize running", { exact: true })).toBeVisible();
   await assertRecord(apiID, "running");
+  const secondContext = await browser.newContext();
+  try {
+    const secondPage = await secondContext.newPage();
+    await secondPage.goto(`${base}/sign-in`);
+    await secondPage.getByLabel("Password").fill(password!);
+    await secondPage.getByRole("button", { name: "Sign in" }).click();
+    await expect(secondPage).toHaveURL(/\/hosts$/);
+    const health = await secondPage.evaluate(async () => (await (await fetch("/healthz")).json()).status);
+    expect(health).toBe("healthy");
+    await expect(secondPage.getByText("ssh-target ubuntu/x86_64", { exact: true })).toBeVisible();
+    await expect(secondPage.getByText("ssh-target-2 ubuntu/x86_64", { exact: true })).toBeVisible();
+    await secondPage.getByLabel("Test host name").fill("ssh-target");
+    await expect(secondPage.locator(`[data-operation-id="${apiID}"]`).getByText("initialize running", { exact: true })).toBeVisible();
+  } finally {
+    await secondContext.close();
+  }
   await page.goto(`${base}/settings`);
   await page.goto(`${base}/hosts`);
   await page.getByLabel("Test host name").fill("ssh-target");

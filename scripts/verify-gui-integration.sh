@@ -140,7 +140,7 @@ echo 'PASS: Go-served sign-in/export assets, auth boundary, JSON API boundary, n
 
 # This is a painted browser check against the same isolated server, rather
 # than a DOM-only approximation of the operator surface.
-CLAWRIUM_LIVE_BASE_URL="$base" npm run test:browser
+CLAWRIUM_LIVE_BASE_URL="$base" CLAWRIUM_LIVE_SHELL_PASSWORD="$admin_password" npm run test:browser
 echo 'PASS: Playwright Chromium rendered sign-in and protected-route redirect'
 
 cookie="$tmp/cookie"

@@ -27,7 +27,19 @@ fi
 printf '%s' "${CLAWRIUM_HOSTOPS_PASSWORD:?}" | "$tmp/clawctl" sign-in --password-stdin >/dev/null
 "$tmp/clawctl" host initialize ssh-target >"$tmp/follow.out" 2>"$tmp/follow.err" & follower=$!
 for _ in $(seq 1 20); do test -s "$tmp/follow.out" && grep -q 'workflow initialize' "$tmp/follow.out" && kill -0 "$follower" 2>/dev/null && break; sleep 1; done
-test -s "$tmp/follow.out"; grep -q 'workflow initialize' "$tmp/follow.out"; kill -0 "$follower"; kill "$follower"; wait "$follower" || true
+test -s "$tmp/follow.out"; grep -q 'workflow initialize' "$tmp/follow.out"; kill -0 "$follower"
+# A separate stored session must be able to sign in and observe health, its
+# own signed-in status, the enrolled host collection, and the same live work.
+second_config="$tmp/second-config"
+CLAWRIUM_CONFIG_DIR="$second_config" "$tmp/clawctl" server set "$CLAWRIUM_HOSTOPS_URL" >/dev/null
+printf '%s' "${CLAWRIUM_HOSTOPS_PASSWORD:?}" | CLAWRIUM_CONFIG_DIR="$second_config" "$tmp/clawctl" sign-in --password-stdin >/dev/null
+CLAWRIUM_CONFIG_DIR="$second_config" "$tmp/clawctl" status >"$tmp/second-status"
+grep -q 'Server:' "$tmp/second-status"; grep -q 'Session: signed in' "$tmp/second-status"
+CLAWRIUM_CONFIG_DIR="$second_config" "$tmp/clawctl" host get >"$tmp/second-hosts"
+grep -q '^ssh-target ubuntu/x86_64$' "$tmp/second-hosts"; grep -q '^ssh-target-2 ubuntu/x86_64$' "$tmp/second-hosts"
+CLAWRIUM_CONFIG_DIR="$second_config" "$tmp/clawctl" host logs ssh-target >"$tmp/second-live-logs"
+grep -q 'running' "$tmp/second-live-logs"
+kill "$follower"; wait "$follower" || true
 for _ in $(seq 1 20); do "$tmp/clawctl" host logs ssh-target >"$tmp/logs"; grep -q 'succeeded' "$tmp/logs" && break; sleep 1; done
 grep -q 'succeeded' "$tmp/logs"; grep -q 'workflow initialize' "$tmp/logs"
 test -n "${CLAWRIUM_HOSTOPS_PROJECT:-}" || { echo 'CLAWRIUM_HOSTOPS_PROJECT required' >&2; exit 2; }
