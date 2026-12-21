@@ -165,19 +165,23 @@ describe("GUI preview DOM composition", () => {
 
   it("keeps an open detail attached to the stable host id after an external rename", async () => {
     let renamed = false;
+    let removed = false;
     vi.stubGlobal("fetch", vi.fn(async (input) => {
       const url = String(input);
       const host = { id: "host-1", name: renamed ? "edge-renamed" : "edge-original", address: "edge.test:22", readiness: "ready" };
-      if (url.endsWith("/api/hosts")) return new Response(JSON.stringify({ hosts: [host] }));
-      if (url.endsWith("/host-1")) return new Response(JSON.stringify({ host }));
+      if (url.endsWith("/api/hosts")) return new Response(JSON.stringify({ hosts: removed ? [] : [host] }));
+      if (url.endsWith("/host-1")) return removed ? new Response(null, {status: 404}) : new Response(JSON.stringify({ host }));
       if (url.endsWith("/logs")) return new Response(JSON.stringify({ operations: [] }));
-      return new Response(JSON.stringify({ host }));
+      if (url.includes("/api/hosts/")) return new Response(null, {status: 404});
+      return new Response(JSON.stringify({}));
     }));
     const user = userEvent.setup();
     render(<HostsPage />);
     await user.click(await screen.findByRole("button", { name: "edge-original" }));
     renamed = true;
     await waitFor(() => expect(screen.getByRole("dialog", { name: "edge-renamed" })).toBeVisible(), { timeout: 1500 });
+    removed = true;
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument(), {timeout: 1800});
   });
 
   it("names a host before deletion and only uses force after an unreachable failure", async () => {

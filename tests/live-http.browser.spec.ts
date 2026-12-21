@@ -187,8 +187,10 @@ test("a signed-in browser @host-delete removes reachable and unreachable hosts",
   expect(JSON.parse(execFileSync(clawctl!, ["host", "describe", normal, "--json"], { env, encoding: "utf8" })).host.name).toBe(normal);
   snapshotManagedKey(normalSetup.enrollment_id, "browser-1124-retired-key");
   expect(managedKeySSH("browser-1124-retired-key", "ssh-target").status).toBe(0);
-  await page.getByLabel(`Type ${normal} to confirm deletion`).fill(normal);
-  await page.getByLabel(`Type ${normal} to confirm deletion`).fill(normal);
+  await page.keyboard.press("Escape");
+  await expect(normalDeleteDialog).toBeHidden();
+  await page.getByRole("button", { name: "Delete host", exact: true }).click();
+  await normalDeleteDialog.getByLabel(`Type ${normal} to confirm deletion`).fill(normal);
   const normalDelete = page.waitForResponse((response) => response.request().method() === "DELETE" && response.url().endsWith(`/api/hosts/${normal}`));
   await normalDeleteDialog.getByRole("button", { name: "Delete host", exact: true }).click();
   const normalResponse = await normalDelete;
@@ -206,13 +208,13 @@ test("a signed-in browser @host-delete removes reachable and unreachable hosts",
     return { status: response.status, body: await response.json() };
   }, normal);
   expect(httpDeleted).toMatchObject({ status: 200, body: { deleted: true, name: normal } });
-  await page.reload();
+  await expect(page.getByRole("dialog", { name: normal, exact: true })).toBeHidden();
   await expectRemovedEverywhere(normal);
 
   const cliDeleted = "browser-1124-cli";
   await enrollInGUI(cliDeleted, "ssh-target");
   expect(execFileSync(clawctl!, ["host", "delete", cliDeleted, "--confirm-name", cliDeleted], { env, encoding: "utf8" })).toContain(`Deleted host: ${cliDeleted}`);
-  await page.reload();
+  await expect(page.getByRole("dialog", { name: cliDeleted, exact: true })).toBeHidden();
   await expectRemovedEverywhere(cliDeleted);
 
   const forced = "browser-1124-forced";
@@ -233,12 +235,15 @@ test("a signed-in browser @host-delete removes reachable and unreachable hosts",
     expect(forcedResponse.status()).toBe(200);
     const forcedBody = await forcedResponse.json();
     expect(forcedBody).toMatchObject({ deleted: true, name: forced, cleanupCommand: expect.any(String) });
-    await expect(page.getByTestId("host-cleanup-command")).toHaveText(forcedBody.cleanupCommand);
-    await expect(page.getByRole("button", { name: "Copy cleanup command" })).toBeVisible();
+    await expect(page.getByTestId("host-cleanup-command").locator(".ds-terminal-entry")).toContainText(forcedBody.cleanupCommand);
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: base });
+    await page.getByRole("button", { name: "Copy cleanup command" }).click();
+    const copied = await page.evaluate(() => navigator.clipboard.readText());
+    expect(copied === forcedBody.cleanupCommand).toBe(true);
     await expectRemovedEverywhere(forced);
     execFileSync("docker", [...compose, "up", "-d", "--wait", "ssh-target-2"], { stdio: "ignore" });
     expect(managedKeySSH("browser-1124-forced-key", "ssh-target-2").status).toBe(0);
-    execFileSync("docker", [...compose, "exec", "-T", "ssh-target-2", "sh", "-s"], { input: forcedBody.cleanupCommand, encoding: "utf8" });
+    execFileSync("docker", [...compose, "exec", "-T", "ssh-target-2", "sh", "-s"], { input: copied, encoding: "utf8" });
     execFileSync("docker", [...compose, "exec", "-T", "ssh-target-2", "test", "!", "-e", "/home/clawrium/.config/clawrium/host-state.json"]);
     const forcedRevoked = managedKeySSH("browser-1124-forced-key", "ssh-target-2");
     expect(forcedRevoked.status).not.toBe(0);
@@ -745,10 +750,13 @@ test("@host-update a signed-in browser updates, repairs, and safely rotates a ho
     (await (await fetch("/api/hosts/browser-1123-host/logs", { credentials: "same-origin" })).json()).operations,
   ) as Array<{ id: string; type: string; status: string; lines?: string[] }>;
   const metadataLog = metadataRecord.find((operation) => !beforeMetadata.some((before) => before.id === operation.id))!;
+  expect(metadataLog.type).toBe("update");
   expect(metadataLog.lines?.length).toBeGreaterThan(0);
   await page.locator(`[data-operation-id="${metadataLog.id}"]`).getByRole("button").click();
-  await expect(page.getByRole("dialog", { name: new RegExp(`${metadataLog.type} operation log`, "i") })).toContainText(metadataLog.lines![0]);
-  await page.keyboard.press("Escape");
+  const metadataLogDialog = page.getByRole("dialog", { name: metadataLog.type + " operation log" });
+  await expect(metadataLogDialog).toContainText(metadataLog.lines![0]);
+  await metadataLogDialog.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "browser-1123-host", exact: true })).toBeVisible();
   await page.reload();
   await openHostDetail(page, "browser-1123-host");
   await expect(page.locator(`[data-operation-id="${metadataLog.id}"]`)).toContainText(metadataLog.status);
@@ -766,19 +774,26 @@ test("@host-update a signed-in browser updates, repairs, and safely rotates a ho
     (await (await fetch("/api/hosts/browser-1123-host/logs", { credentials: "same-origin" })).json()).operations,
   ) as Array<{ id: string; type: string; status: string; lines?: string[] }>;
   const checkLog = checkLogs.find((operation) => !beforeCheck.includes(operation.id))!;
+  expect(checkLog.type).toBe("check");
   expect(checkLog.lines?.length).toBeGreaterThan(0);
   await page.locator(`[data-operation-id="${checkLog.id}"]`).getByRole("button").click();
-  await expect(page.getByRole("dialog", { name: new RegExp(`${checkLog.type} operation log`, "i") })).toContainText(checkLog.lines![0]);
-  await page.keyboard.press("Escape");
+  const checkLogDialog = page.getByRole("dialog", { name: checkLog.type + " operation log" });
+  await expect(checkLogDialog).toContainText(checkLog.lines![0]);
+  await checkLogDialog.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "browser-1123-host", exact: true })).toBeVisible();
 
+  const paintedLabels = () => page.evaluate(() => ({
+    path: location.pathname,
+    dialogs: Array.from(document.querySelectorAll('[role="dialog"] h2'), h => h.textContent),
+    labels: Array.from(document.querySelectorAll("dt")).find(d => d.textContent === "Labels")?.nextElementSibling?.textContent,
+  }));
   // HTTP and clawctl changes are immediately painted by the same signed-in page.
   const http = await page.evaluate(async () => (await (await fetch("/api/hosts/browser-1123-host", { method: "PATCH", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ labels: { origin: "http", issue: "1123" } }) })).json()).host);
   expect(http.labels).toEqual({ origin: "http", issue: "1123" });
-  await page.reload(); await page.getByRole("button", { name: "browser-1123-host", exact: true }).click();
-  await expect(page.getByText("issue=1123, origin=http", { exact: true })).toBeVisible();
+  await expect.poll(paintedLabels).toMatchObject({ path: "/hosts", dialogs: ["browser-1123-host"], labels: "issue=1123, origin=http" });
   execFileSync(clawctl!, ["host", "edit", "browser-1123-host", "--label", "origin=cli"], { env, encoding: "utf8" });
-  await page.reload(); await page.getByRole("button", { name: "browser-1123-host", exact: true }).click();
-  await expect(page.getByText("issue=1123, origin=cli", { exact: true })).toBeVisible();
+  expect((await read("browser-1123-host")).labels).toEqual({ origin: "cli", issue: "1123" });
+  await expect.poll(paintedLabels).toMatchObject({ path: "/hosts", dialogs: ["browser-1123-host"], labels: "issue=1123, origin=cli" });
 
   // A different pinned identity requires a typed name; cancelling and rejecting leave the durable host alone.
   await page.getByLabel("New address (optional)").fill("ssh-target-2:2222");
@@ -791,7 +806,7 @@ test("@host-update a signed-in browser updates, repairs, and safely rotates a ho
   await page.getByRole("button", { name: "Save host changes" }).click();
   await page.getByLabel("Current host name").fill("wrong-name");
   await page.getByRole("button", { name: "Confirm intended machine" }).click();
-  await expect(page.getByRole("status")).toContainText("Type browser-1123-host exactly");
+  await expect(page.getByRole("dialog", { name: "Confirm machine identity" }).getByRole("alert")).toContainText("Type browser-1123-host exactly");
   expect(await read("browser-1123-host")).toMatchObject({ address: before.address, labels: before.labels });
   await page.getByLabel("Current host name").fill("browser-1123-host");
   await page.getByRole("button", { name: "Confirm intended machine" }).click();
@@ -826,7 +841,12 @@ test("@host-update a signed-in browser updates, repairs, and safely rotates a ho
     fixture(["release-retire-barrier"]);
     const partial = await waitOperation("browser-1123-host", partialID, "failed");
     expect(partial).toMatchObject({ actual_state: { new_key: "works", rotation: "incomplete" } });
-    await expect(page.getByText("new managed key works; prior managed key retirement is incomplete", { exact: true })).toBeVisible();
+    const partialRow = page.locator(`[data-operation-id="${partialID}"]`);
+    await expect(partialRow).toContainText("failed");
+    await partialRow.getByRole("button").click();
+    const partialLog = page.getByRole("dialog", { name: "rotate-key operation log" });
+    await expect(partialLog).toContainText(partialID);
+    await expect(partialLog).toContainText("new managed key works; prior managed key retirement is incomplete");
     const visible = await page.locator("body").innerText();
     expect(visible).not.toMatch(/\/var\/lib\/clawrium|BEGIN OPENSSH PRIVATE KEY|ssh-ed25519 AAAA/);
   } finally {

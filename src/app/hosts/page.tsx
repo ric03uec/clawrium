@@ -209,6 +209,8 @@ export default function HostsPage() {
     null,
   );
   const selectedHost = useRef("");
+  const selectedId = useRef("");
+  const deletingHost = useRef(false);
   const logsVersion = useRef(0);
   const deleteRequest = useRef(0);
   const setNotice = useCallback(
@@ -235,15 +237,38 @@ export default function HostsPage() {
   const refreshHost = useCallback(
     async (host: string, signal?: AbortSignal) => {
       if (!host) return;
-      const response = await fetch(`/api/hosts/${encodeURIComponent(host)}`, {
+      const reference = selectedId.current || host;
+      const response = await fetch(`/api/hosts/${encodeURIComponent(reference)}`, {
         credentials: "same-origin",
         cache: "no-store",
         signal,
       });
-      if (signal?.aborted || selectedHost.current !== host || !response.ok)
+      if (signal?.aborted || selectedHost.current !== host) return;
+      if (response.status === 404 && selectedId.current && !deletingHost.current) {
+        selectedId.current = "";
+        selectedHost.current = "";
+        deleteRequest.current++;
+        logsVersion.current++;
+        setSelected(null);
+        setLogs([]);
+        setSelectedOperationId(null);
+        setPendingIdentity(null);
+        setDeleteOpen(false);
+        setDetailOpen(false);
+        setName("");
         return;
-      const record = (await response.json()).host;
+      }
+      if (!response.ok) return;
+      const record: Host = (await response.json()).host;
       if (!signal?.aborted && selectedHost.current === host && record) {
+        selectedId.current = record.id || reference;
+        if (hostName(record) !== host) {
+          selectedHost.current = hostName(record);
+          setName(hostName(record));
+          setDeleteConfirmation("");
+          setDeleteFailure(null);
+          setPendingIdentity(null);
+        }
         setSelected(record);
         if (record.operations) setLogs(record.operations);
       }
@@ -270,14 +295,17 @@ export default function HostsPage() {
     },
     [],
   );
-  const selectHost = useCallback((host: string) => {
+  const selectHost = useCallback((record: Host) => {
+    const host = hostName(record);
     if (selectedHost.current === host) {
       setName(host);
       setDetailOpen(true);
       return;
     }
     deleteRequest.current++;
+    deletingHost.current = false;
     selectedHost.current = host;
+    selectedId.current = record.id || host;
     logsVersion.current++;
     setName(host);
     setSetup(null);
@@ -649,6 +677,7 @@ export default function HostsPage() {
       return;
     }
     const request = ++deleteRequest.current;
+    deletingHost.current = true;
     setBusy(true);
     setNotice("");
     if (!force) setDeleteFailure(null);
@@ -685,6 +714,7 @@ export default function HostsPage() {
         return;
       }
       selectedHost.current = "";
+      selectedId.current = "";
       logsVersion.current++;
       setSelected(null);
       setLogs([]);
@@ -706,7 +736,10 @@ export default function HostsPage() {
       if (request === deleteRequest.current)
         setNotice("Could not delete the host.");
     } finally {
-      if (request === deleteRequest.current) setBusy(false);
+      if (request === deleteRequest.current) {
+        deletingHost.current = false;
+        setBusy(false);
+      }
     }
   }
   async function copyCleanupCommand() {
@@ -754,7 +787,7 @@ export default function HostsPage() {
             trackingId="hosts.button.select"
             type="button"
             variant="ghost"
-            onClick={() => selectHost(hostName(row.original))}
+            onClick={() => selectHost(row.original)}
           >
             {hostName(row.original)}
           </Button>
@@ -800,6 +833,17 @@ export default function HostsPage() {
             trackingId="hosts.button.add"
             type="button"
             onClick={() => {
+              selectedHost.current = "";
+              selectedId.current = "";
+              logsVersion.current++;
+              deleteRequest.current++;
+              setSelected(null);
+              setLogs([]);
+              setName("");
+              setAddress("");
+              setUser("clawrium");
+              setLabels("{}");
+              setInventoryNotice("");
               setAddNotice("");
               setSetup(null);
               setAddOpen(true);
@@ -817,7 +861,7 @@ export default function HostsPage() {
         searchable={false}
         itemLabel={{ one: "host", other: "hosts" }}
         emptyMessage="No hosts enrolled yet."
-        onRowClick={(host) => selectHost(hostName(host))}
+        onRowClick={selectHost}
       />
       {inventoryNotice && <p role="status">{inventoryNotice}</p>}
 
@@ -938,7 +982,7 @@ export default function HostsPage() {
         </DialogContent>
       </Dialog>
 
-      <Dialog open={detailOpen && !!displayedHost} onOpenChange={setDetailOpen}>
+      <Dialog open={detailOpen && !!displayedHost && !selectedOperationId && !pendingIdentity && !deleteOpen} onOpenChange={setDetailOpen}>
         <DialogContent
           trackingId="hosts.dialog.detail"
           className={`${styles.dialog} sm:max-w-4xl max-h-[90vh] overflow-y-auto`}
