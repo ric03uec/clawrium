@@ -1,5 +1,7 @@
 "use client";
 
+import styles from "./hosts.module.css";
+
 import {
   FormEvent,
   useCallback,
@@ -822,7 +824,7 @@ export default function HostsPage() {
       <Dialog open={addOpen} onOpenChange={setAddOpen}>
         <DialogContent
           trackingId="hosts.dialog.add"
-          className="sm:max-w-2xl max-h-[90vh] overflow-y-auto"
+          className={`${styles.dialog} sm:max-w-2xl max-h-[90vh] overflow-y-auto`}
         >
           <DialogHeader>
             <DialogTitle>Add host</DialogTitle>
@@ -939,7 +941,7 @@ export default function HostsPage() {
       <Dialog open={detailOpen && !!displayedHost} onOpenChange={setDetailOpen}>
         <DialogContent
           trackingId="hosts.dialog.detail"
-          className="sm:max-w-4xl max-h-[90vh] overflow-y-auto"
+          className={`${styles.dialog} sm:max-w-4xl max-h-[90vh] overflow-y-auto`}
         >
           {displayedHost ? (
             <>
@@ -1206,7 +1208,7 @@ export default function HostsPage() {
         open={!!selectedOperationId}
         onOpenChange={(open) => !open && setSelectedOperationId(null)}
       >
-        <DialogContent trackingId="hosts.dialog.operation-log">
+        <DialogContent trackingId="hosts.dialog.operation-log" className={styles.dialog}>
           <DialogHeader>
             <DialogTitle>{selectedOperation?.type} operation log</DialogTitle>
             <DialogDescription>{selectedOperation?.id}</DialogDescription>
@@ -1221,7 +1223,7 @@ export default function HostsPage() {
       </Dialog>
 
       <Dialog open={deleteOpen} onOpenChange={setDeleteOpen}>
-        <DialogContent trackingId="hosts.dialog.delete">
+        <DialogContent trackingId="hosts.dialog.delete" className={styles.dialog}>
           <DialogHeader>
             <DialogTitle>
               {cleanupCommand
@@ -1317,7 +1319,7 @@ export default function HostsPage() {
           }
         }}
       >
-        <DialogContent trackingId="hosts.dialog.identity">
+        <DialogContent trackingId="hosts.dialog.identity" className={styles.dialog}>
           <DialogHeader>
             <DialogTitle>Confirm machine identity</DialogTitle>
             <DialogDescription>
