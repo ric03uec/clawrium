@@ -227,6 +227,9 @@ func NewPersistent(limit int, runner Runner, db *pgxpool.Pool) (*Service, error)
 		}
 		r.Close()
 	}
+	// Recovery has loaded every host and its ordered operations. Schedule only
+	// now, so persisted waiting work can resume without a new client request.
+	go s.scheduler()
 	return s, nil
 }
 func (s *Service) persist(sql string, args ...any) error {
