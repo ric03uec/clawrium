@@ -201,6 +201,21 @@ type statusRunner struct {
 	started     chan struct{}
 }
 
+type blockingStatusRunner struct {
+	started chan struct{}
+	release chan struct{}
+	err     error
+}
+
+func (r blockingStatusRunner) Check(_ context.Context, _ Host) (*Observation, error) {
+	close(r.started)
+	<-r.release
+	if r.err != nil {
+		return nil, r.err
+	}
+	return observedStatus(1, 1, 1), nil
+}
+
 type canceledStatusRunner struct{ started chan struct{} }
 
 func (r canceledStatusRunner) Check(ctx context.Context, _ Host) (*Observation, error) {
@@ -294,6 +309,72 @@ func TestCheckSerializesWithSameHostOperation(t *testing.T) {
 	}
 }
 
+func TestCheckTerminalSchedulesQueuedWorkflow(t *testing.T) {
+	for name, checkErr := range map[string]error{"succeeds": nil, "fails": errors.New("fixture check failed")} {
+		t.Run(name, func(t *testing.T) {
+			workflow := &firstRunnerBarrier{started: make(chan struct{}), release: make(chan struct{})}
+			s := NewWithRunner(1, workflow)
+			if err := s.Enroll("queued-after-check", "ubuntu/x86_64"); err != nil {
+				t.Fatal(err)
+			}
+			status := blockingStatusRunner{started: make(chan struct{}), release: make(chan struct{}), err: checkErr}
+			s.checker = status
+			checkDone := make(chan error, 1)
+			go func() { _, err := s.Check(context.Background(), "queued-after-check"); checkDone <- err }()
+			select {
+			case <-status.started:
+			case <-time.After(time.Second):
+				t.Fatal("check did not begin")
+			}
+			queued, err := s.StartType("queued-after-check", Reinitialize)
+			if err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case <-workflow.started:
+				t.Fatal("queued workflow started before check terminal state")
+			default:
+			}
+			close(status.release)
+			if err := <-checkDone; (checkErr == nil) != (err == nil) {
+				t.Fatalf("check result=%v, want fixture error=%v", err, checkErr)
+			}
+			select {
+			case <-workflow.started:
+			case <-time.After(time.Second):
+				t.Fatal("queued workflow was not scheduled after check terminal state")
+			}
+			close(workflow.release)
+			waitTerminal(t, s, "queued-after-check", queued.ID)
+		})
+	}
+}
+
+func TestInterruptedCheckCannotPublishLateSuccess(t *testing.T) {
+	s := NewWithRunner(1, runner{})
+	if err := s.Enroll("interrupted-check", "ubuntu/x86_64"); err != nil {
+		t.Fatal(err)
+	}
+	status := blockingStatusRunner{started: make(chan struct{}), release: make(chan struct{})}
+	s.checker = status
+	done := make(chan error, 1)
+	go func() { _, err := s.Check(context.Background(), "interrupted-check"); done <- err }()
+	select {
+	case <-status.started:
+	case <-time.After(time.Second):
+		t.Fatal("check did not begin")
+	}
+	s.InterruptRunning()
+	close(status.release)
+	if err := <-done; err == nil || !strings.Contains(err.Error(), "interrupted") {
+		t.Fatalf("late check result=%v", err)
+	}
+	logs, err := s.Logs("interrupted-check")
+	if err != nil || len(logs) != 1 || logs[0].Status != "interrupted" || strings.Contains(strings.Join(logs[0].Lines, "\n"), "check succeeded") {
+		t.Fatalf("late check overwrote interrupted action: %#v err=%v", logs, err)
+	}
+}
+
 func TestCheckCancellationWhileQueuedDoesNotObserveOrPublish(t *testing.T) {
 	s := NewWithRunner(1, runner{})
 	if err := s.Enroll("queued-status", "ubuntu/x86_64"); err != nil {
@@ -379,7 +460,6 @@ func TestSynchronousTerminalTransactionFailureLeavesRecoverableRunningHistory(t 
 	h := s.hosts["transaction-history"]
 	action := &Operation{ID: "op-transaction", Type: Check, Status: "running", StartedAt: time.Now().UTC(), Lines: []string{"host check started"}}
 	h.Operations = append(h.Operations, action)
-	s.running = 1
 	terminal := stagedSynchronousTerminal(action, "succeeded")
 	if err := commitSynchronousTerminal(action, terminal, func() error { return errors.New("fixture transaction rejected") }); err == nil {
 		t.Fatal("terminal transaction unexpectedly succeeded")
@@ -392,6 +472,9 @@ func TestSynchronousTerminalTransactionFailureLeavesRecoverableRunningHistory(t 
 	s.InterruptRunning()
 	if action.Status != "interrupted" || action.FinishedAt == nil || !strings.Contains(strings.Join(action.Lines, "\n"), "workflow interrupted by kernel restart") {
 		t.Fatalf("startup interruption did not recover pending history: %#v", action)
+	}
+	if s.running != 0 {
+		t.Fatalf("synchronous recovery changed workflow counter to %d", s.running)
 	}
 }
 

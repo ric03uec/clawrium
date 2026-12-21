@@ -758,6 +758,7 @@ func (s *Service) failSynchronousAction(id string, o *Operation, status string) 
 		return err
 	}
 	s.signal()
+	go s.scheduler()
 	return nil
 }
 func (s *Service) persistTerminal(o *Operation, now time.Time, state []byte, lines []string, h *Host) error {
@@ -1767,6 +1768,7 @@ func (s *Service) Update(reference string, in UpdateInput) (result *Host, retErr
 	h.Name, h.Address, h.Port, h.KnownHostsPath, h.Labels, h.MachineIdentity, h.Platform = staged.Name, staged.Address, staged.Port, staged.KnownHostsPath, staged.Labels, staged.MachineIdentity, staged.Platform
 	delete(s.pendingMoves, h.ID)
 	s.signal()
+	go s.scheduler()
 	return cloneHost(h), nil
 }
 
@@ -1849,6 +1851,7 @@ func (s *Service) Check(ctx context.Context, id string) (*Host, error) {
 			return nil, errors.Join(err, fmt.Errorf("persist status action: %w", terminalErr))
 		}
 		s.signal()
+		go s.scheduler()
 		return nil, err
 	}
 	h = s.hosts[input.ID]
@@ -1860,7 +1863,11 @@ func (s *Service) Check(ctx context.Context, id string) (*Host, error) {
 			return nil, fmt.Errorf("host not found; persist status action: %w", err)
 		}
 		s.signal()
+		go s.scheduler()
 		return nil, fmt.Errorf("host not found")
+	}
+	if action.Status != "running" {
+		return nil, fmt.Errorf("status action was interrupted")
 	}
 	staged := cloneHost(h)
 	staged.LastCheckedAt = &now
@@ -1893,6 +1900,7 @@ func (s *Service) Check(ctx context.Context, id string) (*Host, error) {
 	h.LastCheckedAt, h.LastObservedAt = staged.LastCheckedAt, staged.LastObservedAt
 	h.Observation, h.LastKnown = staged.Observation, staged.LastKnown
 	s.signal()
+	go s.scheduler()
 	return cloneHost(h), nil
 }
 func (s *Service) Find(host, id string) (*Operation, error) {
@@ -1923,9 +1931,20 @@ func (s *Service) InterruptRunning() {
 				o.Lines = append(o.Lines, "workflow interrupted by kernel restart")
 				s.persist(`UPDATE host_operations SET status='interrupted',finished_at=$2,duration_ms=$3 WHERE id=$1`, o.ID, now, o.DurationMS)
 				s.persist(`INSERT INTO host_operation_logs(operation_id,line) VALUES($1,$2)`, o.ID, "workflow interrupted by kernel restart")
-				s.running--
+				if !isSynchronousAction(o.Type) && s.running > 0 {
+					s.running--
+				}
 			}
 		}
+	}
+}
+
+func isSynchronousAction(operationType string) bool {
+	switch operationType {
+	case Check, Rename, EditLabels, ChangeAddress, Update:
+		return true
+	default:
+		return false
 	}
 }
 func write(w http.ResponseWriter, status int, v any) {
