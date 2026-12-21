@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { execFileSync, spawn } from "node:child_process";
 
 const base = process.env.CLAWRIUM_LIVE_BASE_URL;
 
@@ -38,9 +39,13 @@ test("the real browser renders the approved shell across routes and persists its
 });
 
 test("a signed-in browser follows host history across navigation", async ({ page }) => {
+  test.setTimeout(60_000);
   const password = process.env.CLAWRIUM_HOSTOPS_PASSWORD;
   const probe = process.env.CLAWRIUM_TEST_RAW_PROBE;
+  const clawctl = process.env.CLAWRIUM_HOSTOPS_CLAWCTL;
+  const config = process.env.CLAWRIUM_HOSTOPS_CONFIG_DIR;
   test.skip(!password, "requires isolated host-operation fixture");
+  test.skip(!clawctl || !config, "requires built clawctl fixture");
   const operationBodies: string[] = [];
   const operationBodyReads: Promise<void>[] = [];
   page.on("response", async (response) => {
@@ -53,13 +58,33 @@ test("a signed-in browser follows host history across navigation", async ({ page
   await page.getByRole("button", { name: "Sign in" }).click();
   await page.getByLabel("Test host name").fill("ssh-target");
   await page.getByRole("button", { name: "Enroll test host" }).click();
-  await page.getByRole("button", { name: "Initialize" }).click();
-  await expect(page.getByText("initialize running", { exact: true })).toBeVisible();
+  const cli = (args: string[], input?: string) => execFileSync(clawctl!, args, { env: { ...process.env, CLAWRIUM_CONFIG_DIR: config! }, input, encoding: "utf8" });
+  cli(["server", "set", base!]); cli(["sign-in", "--password-stdin"], password!);
+  const apiID = await page.evaluate(async () => (await (await fetch("/api/hosts/ssh-target/operations", { method: "POST", credentials: "same-origin" })).json()).id);
+  const apiRow = page.locator(`[data-operation-id="${apiID}"]`);
+  await expect(apiRow.getByText("initialize running", { exact: true })).toBeVisible();
+  expect(cli(["host", "logs", "ssh-target"])).toContain(apiID);
+  await expect(apiRow.getByText("initialize succeeded", { exact: true })).toBeVisible({ timeout: 15000 });
   await page.goto(`${base}/settings`);
   await page.goto(`${base}/hosts`);
   await page.getByLabel("Test host name").fill("ssh-target");
-  await expect(page.getByText("workflow initialize started")).toBeVisible();
-  await expect(page.getByText("initialize succeeded", { exact: true })).toBeVisible({ timeout: 15000 });
+  await expect(page.locator(`[data-operation-id="${apiID}"]`)).toBeVisible();
+  const beforeCLI = await page.locator("[data-operation-id]").evaluateAll((rows) => rows.map((row) => row.getAttribute("data-operation-id")));
+  const child = spawn(clawctl!, ["host", "initialize", "ssh-target"], { env: { ...process.env, CLAWRIUM_CONFIG_DIR: config! } });
+  await expect(page.locator("[data-operation-id]")).toHaveCount(beforeCLI.length + 1, { timeout: 15000 });
+  const cliID = await page.locator("[data-operation-id]").evaluateAll((rows, known) => rows.map((row) => row.getAttribute("data-operation-id")).find((id) => !known.includes(id))!, beforeCLI);
+  const cliRow = page.locator(`[data-operation-id="${cliID}"]`);
+  await expect(cliRow.getByText("initialize running", { exact: true })).toBeVisible();
+  await new Promise<void>((resolve, reject) => child.on("exit", (code) => code === 0 ? resolve() : reject(new Error(`clawctl exited ${code}`))));
+  await expect(cliRow.getByText("initialize succeeded", { exact: true })).toBeVisible();
+  const beforeUI = await page.locator("[data-operation-id]").evaluateAll((rows) => rows.map((row) => row.getAttribute("data-operation-id")));
+  await page.getByRole("button", { name: "Initialize" }).click();
+  await expect(page.locator("[data-operation-id]")).toHaveCount(beforeUI.length + 1, { timeout: 15000 });
+  const uiID = await page.locator("[data-operation-id]").evaluateAll((rows, known) => rows.map((row) => row.getAttribute("data-operation-id")).find((id) => !known.includes(id))!, beforeUI);
+  const uiRow = page.locator(`[data-operation-id="${uiID}"]`);
+  await expect(uiRow.getByText("initialize running", { exact: true })).toBeVisible();
+  await expect(uiRow.getByText("initialize succeeded", { exact: true })).toBeVisible({ timeout: 15000 });
+  expect(cli(["host", "logs", "ssh-target"])).toContain(uiID);
   if (probe) {
     await Promise.all(operationBodyReads);
     expect(operationBodies.length).toBeGreaterThan(0);

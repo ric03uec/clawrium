@@ -342,7 +342,9 @@ func Run() {
 			fail("host logs failed: %s", message(r))
 		}
 		var v struct {
+			ID         string    `json:"id"`
 			Operations []struct {
+				ID         string    `json:"id"`
 				Type       string    `json:"type"`
 				Status     string    `json:"status"`
 				StartedAt  time.Time `json:"started_at"`
@@ -356,7 +358,7 @@ func Run() {
 		}
 		r.Body.Close()
 		for _, o := range v.Operations {
-			fmt.Printf("%s %s %s %dms\n", o.Type, o.Status, o.StartedAt.Format(time.RFC3339), o.DurationMS)
+			fmt.Printf("%s %s %s %s %dms\n", o.ID, o.Type, o.Status, o.StartedAt.Format(time.RFC3339), o.DurationMS)
 			for _, line := range o.Lines {
 				fmt.Println(line)
 			}
