@@ -72,11 +72,25 @@ func TestDeleteFailureRetainsHostAndReturnsSafeReason(t *testing.T) {
 	deleteFixture(s, "delete-unreachable")
 	w := httptest.NewRecorder()
 	s.Handler(w, httptest.NewRequest(http.MethodDelete, "/api/hosts/delete-unreachable", nil))
-	if w.Code < 400 || !strings.Contains(w.Body.String(), "host deletion failed") || strings.Contains(w.Body.String(), "/foreign") {
+	if w.Code < 400 || !strings.Contains(w.Body.String(), "host deletion failed") || strings.Contains(w.Body.String(), "/foreign") || strings.Contains(w.Body.String(), "forceEligible") {
 		t.Fatalf("failure response = %d %s", w.Code, w.Body.String())
 	}
 	if _, err := s.Host("delete-unreachable"); err != nil {
 		t.Fatalf("failed delete erased host: %v", err)
+	}
+}
+
+func TestOnlyVerifiedTransportFailureOffersForce(t *testing.T) {
+	s := NewWithRunner(1, runner{})
+	s.SetDeleteRunner(deleteRunner{err: &DeleteFailure{Reason: "host unreachable before cleanup", ForceEligible: true}})
+	deleteFixture(s, "delete-transport")
+	w := httptest.NewRecorder()
+	s.Handler(w, httptest.NewRequest(http.MethodDelete, "/api/hosts/delete-transport", nil))
+	if w.Code < 400 || !strings.Contains(w.Body.String(), `"forceEligible":true`) {
+		t.Fatalf("transport failure response = %d %s", w.Code, w.Body.String())
+	}
+	if _, err := s.Host("delete-transport"); err != nil {
+		t.Fatalf("transport refusal erased host: %v", err)
 	}
 }
 

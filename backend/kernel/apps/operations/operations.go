@@ -1043,7 +1043,7 @@ func (s *Service) DeleteHost(reference string, force bool) (string, error) {
 	defer s.mu.Unlock()
 	delete(s.waiters, o.ID)
 	if o.Status != "succeeded" {
-		return "", fmt.Errorf("host deletion failed: %s", terminalReason(o))
+		return "", &DeleteFailure{Reason: "host deletion failed: " + terminalReason(o), ForceEligible: o.ActualState["force_eligible"] == "true"}
 	}
 	if force {
 		return o.ActualState["cleanup_command"], nil
@@ -1052,6 +1052,9 @@ func (s *Service) DeleteHost(reference string, force bool) (string, error) {
 }
 
 func terminalReason(o *Operation) string {
+	if reason := o.ActualState["failure_reason"]; reason != "" {
+		return reason
+	}
 	for i := len(o.Lines) - 1; i >= 0; i-- {
 		if strings.Contains(o.Lines[i], "failed") || strings.Contains(o.Lines[i], "retained") {
 			return o.Lines[i]
@@ -1203,6 +1206,18 @@ func (s *Service) run(host Host, o *Operation) {
 	// so live readers agree with durable terminal history.
 	if result != nil {
 		o.ActualState = maps.Clone(result)
+	}
+	if o.Type == Delete && err != nil {
+		var failure *DeleteFailure
+		if errors.As(err, &failure) {
+			if o.ActualState == nil {
+				o.ActualState = map[string]string{}
+			}
+			o.ActualState["failure_reason"] = failure.Reason
+			if failure.ForceEligible {
+				o.ActualState["force_eligible"] = "true"
+			}
+		}
 	}
 	if err != nil {
 		o.Status = "failed"
@@ -1696,7 +1711,12 @@ func (s *Service) Handler(w http.ResponseWriter, r *http.Request) {
 			if err.Error() == "host not found" {
 				status = http.StatusNotFound
 			}
-			write(w, status, map[string]string{"error": err.Error()})
+			response := map[string]any{"error": err.Error()}
+			var failure *DeleteFailure
+			if errors.As(err, &failure) && failure.ForceEligible {
+				response["forceEligible"] = true
+			}
+			write(w, status, response)
 			return
 		}
 		response := map[string]any{"deleted": true, "name": host.Name}

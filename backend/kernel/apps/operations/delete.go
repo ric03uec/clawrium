@@ -24,6 +24,17 @@ type HostDeleteRunner interface {
 	Delete(context.Context, Host, []string, func(string)) error
 }
 
+// DeleteFailure is deliberately a small public error vocabulary.  Only a
+// verified transport failure can offer force: authentication, pinning, input,
+// and cleanup failures must retain the host without suggesting destruction of
+// controller state.
+type DeleteFailure struct {
+	Reason        string
+	ForceEligible bool
+}
+
+func (e *DeleteFailure) Error() string { return e.Reason }
+
 type SSHHostDeleteRunner struct{ Binary string }
 
 func (r SSHHostDeleteRunner) Delete(ctx context.Context, host Host, keys []string, output func(string)) error {
@@ -40,9 +51,9 @@ func (r SSHHostDeleteRunner) Delete(ctx context.Context, host Host, keys []strin
 	// Refuse to clean an address that has been reassigned.  In particular, a
 	// forced-looking network error must never turn into remote cleanup of a
 	// different machine.
-	if err := (SSHKeyRotationRunner{}).assertPinnedIdentity(ctx, host, host.IdentityPath); err != nil {
+	if failure := verifyDeleteIdentity(ctx, host); failure != nil {
 		output("pinned host identity could not be verified; host was retained")
-		return fmt.Errorf("host identity changed or could not be verified")
+		return failure
 	}
 	dir, err := os.MkdirTemp("", "clawrium-delete-host-")
 	if err != nil {
@@ -92,6 +103,28 @@ func (r SSHHostDeleteRunner) Delete(ctx context.Context, host Host, keys []strin
 		return fmt.Errorf("host unreachable or cleanup playbook failed")
 	}
 	output("remote managed access and state removed")
+	return nil
+}
+
+func verifyDeleteIdentity(ctx context.Context, host Host) *DeleteFailure {
+	target := host.Address
+	if parsed, _, err := net.SplitHostPort(target); err == nil {
+		target = parsed
+	}
+	out, err := exec.CommandContext(ctx, "ssh", "-i", host.IdentityPath, "-o", "IdentitiesOnly=yes", "-o", "IdentityAgent=none", "-o", "PreferredAuthentications=publickey", "-o", "PasswordAuthentication=no", "-o", "KbdInteractiveAuthentication=no", "-o", "ControlMaster=no", "-o", "ControlPath=none", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "UserKnownHostsFile="+host.KnownHostsPath, "-p", fmt.Sprint(host.Port), host.User+"@"+target, "cat /etc/machine-id").CombinedOutput()
+	if err != nil {
+		message := string(out)
+		if strings.Contains(message, "Permission denied") {
+			return &DeleteFailure{Reason: "host access could not be verified"}
+		}
+		if strings.Contains(message, "REMOTE HOST IDENTIFICATION HAS CHANGED") || strings.Contains(message, "Host key verification failed") || strings.Contains(message, "host key") {
+			return &DeleteFailure{Reason: "host identity changed or could not be verified"}
+		}
+		return &DeleteFailure{Reason: "host unreachable before cleanup", ForceEligible: true}
+	}
+	if strings.TrimSpace(string(out)) != host.MachineIdentity {
+		return &DeleteFailure{Reason: "host identity changed or could not be verified"}
+	}
 	return nil
 }
 
