@@ -140,7 +140,8 @@ describe("GUI preview DOM composition", () => {
     expect(await screen.findByText("Initialize operation started; following host readiness.")).toBeVisible();
     expect(screen.getByRole("button", { name: /initialize.*waiting/i })).toBeVisible();
     expect(screen.getAllByText("edge-1:22")[0]).toBeVisible();
-    expect(screen.getByText(/ready \/ initializing/)).toBeVisible();
+    expect(screen.getByText("ready")).toBeVisible();
+    expect(screen.getAllByText("initializing")[0]).toBeVisible();
   });
 
   it("renders recorded host observations and only checks on the explicit action", async () => {
