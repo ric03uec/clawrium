@@ -51,6 +51,11 @@ type HostUpdate = {
   confirmationToken?: string;
 };
 type IdentityCandidate = { address?: string; machine_identity?: string; platform?: string };
+type DeleteFailure = {
+  host: string;
+  reason: string;
+  forceEligible: boolean;
+};
 
 function hostName(host?: Host | null) {
   return host?.name || host?.id || "";
@@ -131,10 +136,11 @@ export default function HostsPage() {
   } | null>(null);
   const [identityName, setIdentityName] = useState("");
   const [deleteConfirmation, setDeleteConfirmation] = useState("");
-  const [deleteFailure, setDeleteFailure] = useState("");
+  const [deleteFailure, setDeleteFailure] = useState<DeleteFailure | null>(null);
   const [cleanupCommand, setCleanupCommand] = useState("");
   const selectedHost = useRef("");
   const logsVersion = useRef(0);
+  const deleteRequest = useRef(0);
   const refreshHosts = useCallback(async (signal?: AbortSignal) => {
     const response = await fetch("/api/hosts", {
       credentials: "same-origin",
@@ -191,6 +197,7 @@ export default function HostsPage() {
       setName(host);
       return;
     }
+    deleteRequest.current++;
     selectedHost.current = host;
     logsVersion.current++;
     setName(host);
@@ -198,6 +205,10 @@ export default function HostsPage() {
     setSelected(null);
     setLogs([]);
     setNotice("");
+    setBusy(false);
+    setDeleteConfirmation("");
+    setDeleteFailure(null);
+    setCleanupCommand("");
   }, []);
   useEffect(() => {
     const controller = new AbortController();
@@ -518,28 +529,54 @@ export default function HostsPage() {
     selected || hosts.find((host) => hostName(host) === name);
   const deleteName = hostName(displayedHost) || name;
   async function deleteHost(force = false) {
-    if (!deleteName || (!force && deleteConfirmation !== deleteName)) {
-      setNotice(`Type ${deleteName} exactly to confirm deletion.`);
+    const target = deleteName;
+    const failure = deleteFailure;
+    if (!target || deleteConfirmation !== target) {
+      setNotice(`Type ${target} exactly to confirm deletion.`);
       return;
     }
+    if (
+      force &&
+      (!failure ||
+        failure.host !== target ||
+        !failure.forceEligible)
+    ) {
+      setNotice("Forced deletion is available only after an unreachable deletion failure.");
+      return;
+    }
+    const request = ++deleteRequest.current;
     setBusy(true);
     setNotice("");
-    if (!force) setDeleteFailure("");
+    if (!force) setDeleteFailure(null);
     try {
       const query = force ? "?force=true" : "";
       const response = await fetch(
-        `/api/hosts/${encodeURIComponent(deleteName)}${query}`,
+        `/api/hosts/${encodeURIComponent(target)}${query}`,
         { method: "DELETE", credentials: "same-origin" },
       );
       const body = await response.json().catch(() => ({}));
+      if (request !== deleteRequest.current) return;
       if (!response.ok) {
         const reason = body.error || body.message || `Request failed (${response.status}).`;
         setNotice(reason);
-        if (!force) setDeleteFailure(reason);
+        if (!force)
+          setDeleteFailure({
+            host: target,
+            reason,
+            forceEligible: body.forceEligible === true,
+          });
         return;
       }
-      if (!body.deleted) {
+      if (!body.deleted || body.name !== target) {
         setNotice("Host deletion did not complete.");
+        return;
+      }
+      if (force && typeof body.cleanupCommand !== "string") {
+        setNotice("Forced deletion did not return a cleanup command.");
+        return;
+      }
+      if (force && !body.cleanupCommand.trim()) {
+        setNotice("Forced deletion returned an empty cleanup command.");
         return;
       }
       selectedHost.current = "";
@@ -548,18 +585,18 @@ export default function HostsPage() {
       setLogs([]);
       setName("");
       setDeleteConfirmation("");
-      setDeleteFailure("");
+      setDeleteFailure(null);
       setCleanupCommand(body.cleanupCommand || "");
       setNotice(
         body.cleanupCommand
-          ? `${body.name || deleteName} was removed from Clawrium. Run the cleanup command on the unreachable machine.`
-          : `${body.name || deleteName} was deleted.`,
+          ? `${body.name} was removed from Clawrium. Run the cleanup command on the unreachable machine.`
+          : `${body.name} was deleted.`,
       );
       await refreshHosts();
     } catch {
-      setNotice("Could not delete the host.");
+      if (request === deleteRequest.current) setNotice("Could not delete the host.");
     } finally {
-      setBusy(false);
+      if (request === deleteRequest.current) setBusy(false);
     }
   }
   async function copyCleanupCommand() {
@@ -771,9 +808,10 @@ export default function HostsPage() {
               >
                 Delete host
               </Button>
-              {deleteFailure && (
+              {deleteFailure?.host === hostName(displayedHost) &&
+                deleteFailure.forceEligible && (
                 <section role="alert" aria-label="Deletion failed">
-                  <p>Deletion failed: {deleteFailure}</p>
+                  <p>Deletion failed: {deleteFailure.reason}</p>
                   <p>
                     The host was not removed. If it cannot be reached, you can
                     remove Clawrium&apos;s records and clean the machine manually.
