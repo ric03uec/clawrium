@@ -355,22 +355,22 @@ sleep 3
 after=$(docker exec "${project}-db-1" psql -U clawrium -d clawrium -Atc "SELECT value FROM kernel_metadata WHERE key='installation_id'")
 test "$before" = "$after"
 echo 'PASS: server restart retained database data'
-key_before_down=$(docker run --rm -v "${project}_clawrium-key:/key" --entrypoint /bin/sh "$schema3_image" -c 'sha256sum /key/encryption.key')
+key_before_down=$(docker run --rm -v "${project}_clawrium-key:/var/lib/clawrium" --entrypoint /bin/sh "$schema3_image" -c 'sha256sum /var/lib/clawrium/key/encryption.key')
 "${compose[@]}" down
 test -z "$(docker compose -p "$project" "${compose_files[@]}" --env-file /dev/null ps -q)"
 export CLAWRIUM_SERVER_IMAGE="$schema3_image"
 "${compose[@]}" up -d
 wait_for_healthy
 test "$(docker exec "${project}-db-1" psql -U clawrium -d clawrium -Atc "SELECT value || ':' || kind FROM kernel_metadata WHERE key='upgrade_probe'")" = 'preserve-me:system'
-test "$key_before_down" = "$(docker run --rm -v "${project}_clawrium-key:/key" --entrypoint /bin/sh "$schema3_image" -c 'sha256sum /key/encryption.key')"
+test "$key_before_down" = "$(docker run --rm -v "${project}_clawrium-key:/var/lib/clawrium" --entrypoint /bin/sh "$schema3_image" -c 'sha256sum /var/lib/clawrium/key/encryption.key')"
 echo 'PASS: ordinary compose down/up retained seeded database data and initialized key'
-key_before_unreadable=$(docker run --rm -v "${project}_clawrium-key:/key" --entrypoint /bin/sh "$schema3_image" -c 'sha256sum /key/encryption.key')
-if docker run --rm --user 65534:65534 -e CLAWRIUM_KEY_PATH=/key/encryption.key -v "${project}_clawrium-key:/key" --entrypoint /usr/local/bin/clawrium-server "$schema3_image" >"$unreadable_log" 2>&1; then
+key_before_unreadable=$(docker run --rm -v "${project}_clawrium-key:/var/lib/clawrium" --entrypoint /bin/sh "$schema3_image" -c 'sha256sum /var/lib/clawrium/key/encryption.key')
+if docker run --rm --user 65534:65534 -e CLAWRIUM_KEY_PATH=/var/lib/clawrium/key/encryption.key -v "${project}_clawrium-key:/var/lib/clawrium" --entrypoint /usr/local/bin/clawrium-server "$schema3_image" >"$unreadable_log" 2>&1; then
   echo 'unprivileged process unexpectedly read initialized key' >&2
   exit 1
 fi
 grep -q 'encryption key is unreadable' "$unreadable_log"
-test "$key_before_unreadable" = "$(docker run --rm -v "${project}_clawrium-key:/key" --entrypoint /bin/sh "$schema3_image" -c 'sha256sum /key/encryption.key')"
+test "$key_before_unreadable" = "$(docker run --rm -v "${project}_clawrium-key:/var/lib/clawrium" --entrypoint /bin/sh "$schema3_image" -c 'sha256sum /var/lib/clawrium/key/encryption.key')"
 echo 'PASS: unreadable regular initialized key refused without modification'
 "${compose[@]}" stop db
 wait_for_unhealthy_db
@@ -378,7 +378,7 @@ wait_for_unhealthy_db
 wait_for_healthy
 echo 'PASS: database outage reported unhealthy and recovered'
 "${compose[@]}" stop server
-docker run --rm -v "${project}_clawrium-key:/key" --entrypoint /bin/sh "$schema3_image" -c 'rm /key/encryption.key'
+docker run --rm -v "${project}_clawrium-key:/var/lib/clawrium" --entrypoint /bin/sh "$schema3_image" -c 'rm /var/lib/clawrium/key/encryption.key'
 if "${compose[@]}" start server; then
   sleep 2
   if "${compose[@]}" ps --status running -q server | grep -q .; then
@@ -388,18 +388,18 @@ if "${compose[@]}" start server; then
 fi
 "${compose[@]}" logs server | grep -q 'encryption key is missing after initialization'
 echo 'PASS: missing initialized key refused'
-docker run --rm -v "${project}_clawrium-key:/key" --entrypoint /bin/sh "$schema3_image" -c 'mkdir /key/encryption.key'
+docker run --rm -v "${project}_clawrium-key:/var/lib/clawrium" --entrypoint /bin/sh "$schema3_image" -c 'mkdir /var/lib/clawrium/key/encryption.key'
 "${compose[@]}" start server
 sleep 2
 test -z "$("${compose[@]}" ps --status running -q server)"
 "${compose[@]}" logs server | grep -q 'encryption key must be a regular file'
 echo 'PASS: non-regular initialized key refused'
-docker run --rm -v "${project}_clawrium-key:/key" --entrypoint /bin/sh "$schema3_image" -c 'rmdir /key/encryption.key; head -c 31 /dev/zero > /key/encryption.key; chmod 600 /key/encryption.key'
+docker run --rm -v "${project}_clawrium-key:/var/lib/clawrium" --entrypoint /bin/sh "$schema3_image" -c 'rmdir /var/lib/clawrium/key/encryption.key; head -c 31 /dev/zero > /var/lib/clawrium/key/encryption.key; chmod 600 /var/lib/clawrium/key/encryption.key'
 "${compose[@]}" start server
 sleep 2
 test -z "$("${compose[@]}" ps --status running -q server)"
 "${compose[@]}" logs server | grep -q 'encryption key is invalid (expected 32 bytes)'
-test "$(docker run --rm -v "${project}_clawrium-key:/key" --entrypoint /bin/sh "$schema3_image" -c 'wc -c < /key/encryption.key')" = 31
+test "$(docker run --rm -v "${project}_clawrium-key:/var/lib/clawrium" --entrypoint /bin/sh "$schema3_image" -c 'wc -c < /var/lib/clawrium/key/encryption.key')" = 31
 echo 'PASS: malformed initialized key refused without replacement'
 "${compose[@]}" down
 test -z "$(docker compose -p "$project" "${compose_files[@]}" --env-file /dev/null ps -q)"
