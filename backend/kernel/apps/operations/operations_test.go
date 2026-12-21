@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,6 +17,55 @@ import (
 type runner struct {
 	delay time.Duration
 	err   error
+}
+
+func TestUpdateMetadataKeepsStableHostAndHistory(t *testing.T) {
+	s := NewWithRunner(1, runner{})
+	if err := s.Enroll("stable-host", "ubuntu/x86_64"); err != nil {
+		t.Fatal(err)
+	}
+	o, err := s.Start("stable-host")
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitTerminal(t, s, "stable-host", o.ID)
+	name := "renamed-host"
+	labels := map[string]string{"site": "west"}
+	h, err := s.Update("stable-host", UpdateInput{Name: &name, Labels: &labels})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h.ID != "stable-host" || h.Name != name || h.Labels["site"] != "west" || len(h.Operations) != 1 {
+		t.Fatalf("update lost stable host state: %#v", h)
+	}
+	byName, err := s.Host(name)
+	if err != nil || byName.ID != "stable-host" {
+		t.Fatalf("renamed lookup=%#v err=%v", byName, err)
+	}
+	if _, err := s.Find(name, o.ID); err != nil {
+		t.Fatalf("renamed history lookup: %v", err)
+	}
+}
+
+func TestReinitializeRouteQueuesTypedOperation(t *testing.T) {
+	s := NewWithRunner(1, runner{})
+	if err := s.Enroll("reinit-host", "ubuntu/x86_64"); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/api/hosts/reinit-host/reinitialize", strings.NewReader(`{}`))
+	w := httptest.NewRecorder()
+	s.Handler(w, req)
+	if w.Code != http.StatusAccepted {
+		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
+	}
+	var got Operation
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Type != Reinitialize {
+		t.Fatalf("type=%q", got.Type)
+	}
+	waitTerminal(t, s, "reinit-host", got.ID)
 }
 
 type statusRunner struct {

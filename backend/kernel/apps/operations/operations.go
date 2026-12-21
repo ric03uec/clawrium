@@ -8,6 +8,7 @@ import (
 	_ "embed"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -32,7 +33,11 @@ var ubuntuInitialize string
 //go:embed playbooks/ubuntu-x86_64-status.yml
 var ubuntuStatus string
 
-const Initialize = "initialize"
+const (
+	Initialize   = "initialize"
+	Reinitialize = "reinitialize"
+	RotateKey    = "rotate-key"
+)
 
 func Migration() string {
 	return `CREATE TABLE IF NOT EXISTS hosts (id text PRIMARY KEY, platform text NOT NULL CHECK(platform='ubuntu/x86_64'), created_at timestamptz NOT NULL DEFAULT now()); CREATE TABLE IF NOT EXISTS host_operations (id text PRIMARY KEY, host_id text NOT NULL REFERENCES hosts(id) ON DELETE CASCADE, operation_type text NOT NULL CHECK(operation_type='initialize'), status text NOT NULL CHECK(status IN ('waiting','running','succeeded','failed','interrupted')), started_at timestamptz, finished_at timestamptz, duration_ms bigint NOT NULL DEFAULT 0, actual_state jsonb NOT NULL DEFAULT '{}'::jsonb, sequence bigserial NOT NULL); CREATE TABLE IF NOT EXISTS host_operation_logs (operation_id text NOT NULL REFERENCES host_operations(id) ON DELETE CASCADE, sequence bigserial PRIMARY KEY, line text NOT NULL, created_at timestamptz NOT NULL DEFAULT now()); CREATE INDEX IF NOT EXISTS host_operations_host_sequence ON host_operations(host_id, sequence);`
@@ -45,6 +50,12 @@ func EnrollmentMigration() string {
 }
 func StatusMigration() string {
 	return `ALTER TABLE hosts ADD COLUMN IF NOT EXISTS readiness text NOT NULL DEFAULT 'unknown'; ALTER TABLE hosts ADD COLUMN IF NOT EXISTS observation jsonb NOT NULL DEFAULT '{}'::jsonb; ALTER TABLE hosts ADD COLUMN IF NOT EXISTS last_known_observation jsonb NOT NULL DEFAULT '{}'::jsonb; ALTER TABLE hosts ADD COLUMN IF NOT EXISTS last_checked_at timestamptz; ALTER TABLE hosts ADD COLUMN IF NOT EXISTS last_observed_at timestamptz;`
+}
+
+// UpdateMigration deliberately changes only metadata and the operation type
+// constraint. Host IDs remain the foreign-key target for all historic rows.
+func UpdateMigration() string {
+	return `ALTER TABLE hosts ADD COLUMN IF NOT EXISTS name text; UPDATE hosts SET name=id WHERE name IS NULL OR name=''; ALTER TABLE hosts ALTER COLUMN name SET NOT NULL; CREATE UNIQUE INDEX IF NOT EXISTS hosts_name_unique ON hosts(name); ALTER TABLE host_operations DROP CONSTRAINT IF EXISTS host_operations_operation_type_check; ALTER TABLE host_operations ADD CONSTRAINT host_operations_operation_type_check CHECK(operation_type IN ('initialize','reinitialize','rotate-key'));`
 }
 
 type Operation struct {
@@ -313,10 +324,17 @@ type Service struct {
 	limit, running, next int
 	wake                 chan struct{}
 	runner               Runner
+	runners              map[string]Runner
 	checker              StatusRunner
 	verify               func(*enrollment, string, string, string) (string, string, error)
 	db                   *pgxpool.Pool
 	keyDir               string
+	pendingMoves         map[string]moveCandidate
+}
+
+type moveCandidate struct {
+	Address, Platform, MachineIdentity, Token string
+	HostKeys                                  []byte
 }
 
 func New(limit int) *Service {
@@ -329,7 +347,17 @@ func NewWithRunner(limit int, runner Runner) *Service {
 	if limit < 1 {
 		limit = 2
 	}
-	return &Service{hosts: map[string]*Host{}, enrollments: map[string]*enrollment{}, limit: limit, wake: make(chan struct{}, 1), runner: runner, checker: StatusPlaybookRunner{}, verify: verifyEnrollment, keyDir: os.Getenv("CLAWRIUM_HOST_KEY_DIR")}
+	return &Service{hosts: map[string]*Host{}, enrollments: map[string]*enrollment{}, limit: limit, wake: make(chan struct{}, 1), runner: runner, runners: map[string]Runner{Initialize: runner, Reinitialize: runner}, checker: StatusPlaybookRunner{}, verify: verifyEnrollment, keyDir: os.Getenv("CLAWRIUM_HOST_KEY_DIR"), pendingMoves: map[string]moveCandidate{}}
+}
+
+// SetRunner is the narrow workflow registration seam used by a separately
+// owned operation implementation. It cannot bypass queueing or persistence.
+func (s *Service) SetRunner(operationType string, runner Runner) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if runner != nil {
+		s.runners[operationType] = runner
+	}
 }
 func NewPersistent(limit int, runner Runner, db *pgxpool.Pool) (*Service, error) {
 	s := NewWithRunner(limit, runner)
@@ -337,7 +365,7 @@ func NewPersistent(limit int, runner Runner, db *pgxpool.Pool) (*Service, error)
 	if s.keyDir == "" {
 		s.keyDir = "/var/lib/clawrium/hosts"
 	}
-	rows, err := db.Query(context.Background(), `SELECT id, platform,COALESCE(ssh_user,''),COALESCE(ssh_identity_path,''),COALESCE(ssh_known_hosts_path,''),COALESCE(ssh_port,0),COALESCE(address,''),labels,actual_state,machine_identity,readiness,observation,last_known_observation,last_checked_at,last_observed_at FROM hosts`)
+	rows, err := db.Query(context.Background(), `SELECT id,COALESCE(name,id), platform,COALESCE(ssh_user,''),COALESCE(ssh_identity_path,''),COALESCE(ssh_known_hosts_path,''),COALESCE(ssh_port,0),COALESCE(address,''),labels,actual_state,machine_identity,readiness,observation,last_known_observation,last_checked_at,last_observed_at FROM hosts`)
 	if err != nil {
 		return nil, err
 	}
@@ -345,7 +373,7 @@ func NewPersistent(limit int, runner Runner, db *pgxpool.Pool) (*Service, error)
 	for rows.Next() {
 		h := &Host{}
 		var labels, observation, lastKnown []byte
-		if err := rows.Scan(&h.ID, &h.Platform, &h.User, &h.IdentityPath, &h.KnownHostsPath, &h.Port, &h.Address, &labels, &h.Actual, &h.MachineIdentity, &h.Readiness, &observation, &lastKnown, &h.LastCheckedAt, &h.LastObservedAt); err != nil {
+		if err := rows.Scan(&h.ID, &h.Name, &h.Platform, &h.User, &h.IdentityPath, &h.KnownHostsPath, &h.Port, &h.Address, &labels, &h.Actual, &h.MachineIdentity, &h.Readiness, &observation, &lastKnown, &h.LastCheckedAt, &h.LastObservedAt); err != nil {
 			return nil, err
 		}
 		_ = json.Unmarshal(labels, &h.Labels)
@@ -357,7 +385,7 @@ func NewPersistent(limit int, runner Runner, db *pgxpool.Pool) (*Service, error)
 		if h.LastKnown, decodeErr = decodeObservation(lastKnown); decodeErr != nil {
 			return nil, fmt.Errorf("decode persisted last known observation: %w", decodeErr)
 		}
-		h.Name, h.Kind, h.DesiredState = h.ID, "host", "ready"
+		h.Kind, h.DesiredState = "host", "ready"
 		s.hosts[h.ID] = h
 	}
 	if err := rows.Err(); err != nil {
@@ -693,7 +721,7 @@ func (s *Service) InitializeEnrollment(id string) (*Host, *Operation, error) {
 			return nil, nil, err
 		}
 		defer tx.Rollback(context.Background())
-		if _, err = tx.Exec(context.Background(), `INSERT INTO hosts(id,platform,ssh_user,ssh_identity_path,ssh_known_hosts_path,ssh_port,address,labels,actual_state,machine_identity) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, h.ID, h.Platform, h.User, h.IdentityPath, h.KnownHostsPath, h.Port, h.Address, labels, h.Actual, h.MachineIdentity); err == nil {
+		if _, err = tx.Exec(context.Background(), `INSERT INTO hosts(id,name,platform,ssh_user,ssh_identity_path,ssh_known_hosts_path,ssh_port,address,labels,actual_state,machine_identity) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`, h.ID, h.Name, h.Platform, h.User, h.IdentityPath, h.KnownHostsPath, h.Port, h.Address, labels, h.Actual, h.MachineIdentity); err == nil {
 			_, err = tx.Exec(context.Background(), `INSERT INTO host_operations(id,host_id,operation_type,status) VALUES($1,$2,$3,$4)`, o.ID, h.ID, o.Type, o.Status)
 		}
 		if err == nil {
@@ -782,18 +810,25 @@ func (s *Service) Enroll(id, platform string) error {
 	if _, ok := s.hosts[id]; ok {
 		return fmt.Errorf("host already enrolled")
 	}
-	if err := s.persist(`INSERT INTO hosts(id,platform,ssh_user,ssh_identity_path,ssh_known_hosts_path,ssh_port) VALUES($1,$2,$3,$4,$5,$6)`, id, platform, c.User, c.IdentityPath, c.KnownHostsPath, c.Port); err != nil {
+	if err := s.persist(`INSERT INTO hosts(id,name,platform,ssh_user,ssh_identity_path,ssh_known_hosts_path,ssh_port) VALUES($1,$2,$3,$4,$5,$6,$7)`, id, id, platform, c.User, c.IdentityPath, c.KnownHostsPath, c.Port); err != nil {
 		return fmt.Errorf("persist host: %w", err)
 	}
 	s.hosts[id] = &Host{ID: id, Name: id, Kind: "host", DesiredState: "ready", Actual: "ready", Readiness: "unknown", Labels: map[string]string{}, Platform: platform, Address: id, User: c.User, IdentityPath: c.IdentityPath, KnownHostsPath: c.KnownHostsPath, Port: c.Port, statusMu: &sync.Mutex{}}
 	return nil
 }
 func (s *Service) Start(host string) (*Operation, error) {
+	return s.StartType(host, Initialize)
+}
+func (s *Service) StartType(host, operationType string) (*Operation, error) {
 	s.mu.Lock()
-	h := s.hosts[host]
+	h := s.resolveLocked(host)
 	if h == nil {
 		s.mu.Unlock()
 		return nil, fmt.Errorf("host not found")
+	}
+	if _, ok := s.runners[operationType]; !ok {
+		s.mu.Unlock()
+		return nil, fmt.Errorf("unsupported host operation")
 	}
 	s.next++
 	b := make([]byte, 12)
@@ -801,9 +836,9 @@ func (s *Service) Start(host string) (*Operation, error) {
 		s.mu.Unlock()
 		return nil, err
 	}
-	o := &Operation{ID: fmt.Sprintf("op-%s", hex.EncodeToString(b)), Type: Initialize, Status: "waiting"}
+	o := &Operation{ID: fmt.Sprintf("op-%s", hex.EncodeToString(b)), Type: operationType, Status: "waiting"}
 	h.Operations = append(h.Operations, o)
-	if err := s.persist(`INSERT INTO host_operations(id,host_id,operation_type,status) VALUES($1,$2,$3,$4)`, o.ID, host, o.Type, o.Status); err != nil {
+	if err := s.persist(`INSERT INTO host_operations(id,host_id,operation_type,status) VALUES($1,$2,$3,$4)`, o.ID, h.ID, o.Type, o.Status); err != nil {
 		h.Operations = h.Operations[:len(h.Operations)-1]
 		s.mu.Unlock()
 		return nil, fmt.Errorf("persist operation: %w", err)
@@ -847,7 +882,7 @@ func (s *Service) scheduler() {
 		}
 		pick.Status = "running"
 		pick.StartedAt = time.Now().UTC()
-		pick.Lines = []string{"workflow initialize started", "connecting to enrolled host", "running shipped ubuntu/x86_64 initialize playbook"}
+		pick.Lines = []string{"workflow " + pick.Type + " started", "connecting to enrolled host", "running shipped ubuntu/x86_64 " + pick.Type + " playbook"}
 		s.persist(`UPDATE host_operations SET status='running',started_at=$2 WHERE id=$1`, pick.ID, pick.StartedAt)
 		for _, line := range pick.Lines {
 			s.persist(`INSERT INTO host_operation_logs(operation_id,line) VALUES($1,$2)`, pick.ID, line)
@@ -873,7 +908,16 @@ func (s *Service) run(host Host, o *Operation) {
 		host.statusMu.Lock()
 		defer host.statusMu.Unlock()
 	}
-	result, err := s.runner.Run(context.Background(), host, func(line string) {
+	s.mu.RLock()
+	runner := s.runners[o.Type]
+	if o.Type == Initialize {
+		runner = s.runner // preserves the existing deterministic test seam.
+	}
+	s.mu.RUnlock()
+	if runner == nil {
+		runner = s.runner
+	}
+	result, err := runner.Run(context.Background(), host, func(line string) {
 		line = safeProgress(line)
 		s.mu.Lock()
 		o.Lines = append(o.Lines, line)
@@ -906,7 +950,7 @@ func (s *Service) run(host Host, o *Operation) {
 		o.Status = "failed"
 		// A failed workflow is not an observation proving the old readiness.
 		staged.Actual, staged.Readiness, staged.Observation = "failed", "unknown", nil
-		o.Lines = append(o.Lines, "workflow initialize failed")
+		o.Lines = append(o.Lines, "workflow "+o.Type+" failed")
 	} else {
 		o.Status = "succeeded"
 		// Initialization's fixed playbook observed the supported platform and
@@ -915,14 +959,14 @@ func (s *Service) run(host Host, o *Operation) {
 		staged.Actual, staged.Readiness = "ready", "ready"
 		staged.Observation, staged.LastKnown, staged.LastObservedAt = observed, cloneObservation(observed), &now
 		o.ActualState = result
-		o.Lines = append(o.Lines, "host initialized", "workflow initialize succeeded")
+		o.Lines = append(o.Lines, "host "+o.Type+" succeeded", "workflow "+o.Type+" succeeded")
 	}
 	o.FinishedAt = &now
 	o.DurationMS = now.Sub(o.StartedAt).Milliseconds()
 	state, _ := json.Marshal(result)
-	terminal := []string{"workflow initialize failed"}
+	terminal := []string{"workflow " + o.Type + " failed"}
 	if o.Status == "succeeded" {
-		terminal = []string{"host initialized", "workflow initialize succeeded"}
+		terminal = []string{"host " + o.Type + " succeeded", "workflow " + o.Type + " succeeded"}
 	}
 	if e := s.persistTerminal(o, now, state, terminal, staged); e != nil {
 		o.Status = "failed"
@@ -946,7 +990,7 @@ func clone(o *Operation) *Operation {
 func (s *Service) Logs(host string) ([]*Operation, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	h := s.hosts[host]
+	h := s.resolveLocked(host)
 	if h == nil {
 		return nil, fmt.Errorf("host not found")
 	}
@@ -974,7 +1018,7 @@ func (s *Service) Hosts() []*Host {
 func (s *Service) Host(id string) (*Host, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	h := s.hosts[id]
+	h := s.resolveLocked(id)
 	if h == nil {
 		return nil, fmt.Errorf("host not found")
 	}
@@ -988,11 +1032,180 @@ func (s *Service) Host(id string) (*Host, error) {
 	return &x, nil
 }
 
+func (s *Service) resolveLocked(reference string) *Host {
+	if h := s.hosts[reference]; h != nil {
+		return h
+	}
+	for _, h := range s.hosts {
+		if h.Name == reference {
+			return h
+		}
+	}
+	return nil
+}
+
+// UpdateInput is intentionally a partial document. A nil Labels preserves the
+// existing labels; an empty object explicitly clears them.
+type UpdateInput struct {
+	Name              *string            `json:"name,omitempty"`
+	Address           *string            `json:"address,omitempty"`
+	Labels            *map[string]string `json:"labels,omitempty"`
+	ConfirmIdentity   string             `json:"confirmIdentity,omitempty"`
+	ConfirmationToken string             `json:"confirmationToken,omitempty"`
+}
+
+type IdentityConfirmationRequired struct {
+	Candidate         map[string]string `json:"candidate"`
+	ConfirmationToken string            `json:"confirmationToken"`
+}
+
+func (e *IdentityConfirmationRequired) Error() string {
+	return "address resolves to a different machine; explicit identity confirmation is required"
+}
+
+func validLabels(labels map[string]string) bool {
+	for k, v := range labels {
+		if strings.TrimSpace(k) == "" || strings.TrimSpace(v) == "" {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *Service) observeAddress(h *Host, address string) (moveCandidate, error) {
+	target, port, err := endpoint(address)
+	if err != nil {
+		return moveCandidate{}, err
+	}
+	// Probe using a temporary known-hosts file. A candidate must never overwrite
+	// the pinned host key before the operator has confirmed the reassignment.
+	known, err := os.CreateTemp("", "clawrium-move-known-*")
+	if err != nil {
+		return moveCandidate{}, err
+	}
+	knownName := known.Name()
+	_ = known.Close()
+	defer os.Remove(knownName)
+	e := &enrollment{IdentityPath: h.IdentityPath, User: h.User}
+	platform, machine, err := s.verify(e, target, port, knownName)
+	if err != nil {
+		return moveCandidate{}, err
+	}
+	keys, err := os.ReadFile(knownName)
+	if err != nil {
+		return moveCandidate{}, err
+	}
+	b := make([]byte, 16)
+	if _, err := rand.Read(b); err != nil {
+		return moveCandidate{}, err
+	}
+	return moveCandidate{Address: address, Platform: platform, MachineIdentity: machine, Token: hex.EncodeToString(b), HostKeys: stableHostKeys(keys)}, nil
+}
+
+// Update validates all requested changes before modifying the durable host.
+// Its stable primary key remains unchanged, preserving operations and state.
+func (s *Service) Update(reference string, in UpdateInput) (*Host, error) {
+	s.mu.RLock()
+	current := s.resolveLocked(reference)
+	if current == nil {
+		s.mu.RUnlock()
+		return nil, fmt.Errorf("host not found")
+	}
+	snapshot := cloneHost(current)
+	s.mu.RUnlock()
+	if in.Name != nil && !safeTarget.MatchString(*in.Name) {
+		return nil, fmt.Errorf("invalid host name")
+	}
+	if in.Labels != nil && !validLabels(*in.Labels) {
+		return nil, fmt.Errorf("labels must have string keys and values")
+	}
+	var candidate moveCandidate
+	if in.Address != nil && *in.Address != snapshot.Address {
+		var err error
+		candidate, err = s.observeAddress(snapshot, *in.Address)
+		if err != nil {
+			return nil, err
+		}
+		pinned, pinErr := os.ReadFile(snapshot.KnownHostsPath)
+		if pinErr != nil {
+			return nil, fmt.Errorf("read pinned host identity: %w", pinErr)
+		}
+		if candidate.MachineIdentity != snapshot.MachineIdentity || string(stableHostKeys(pinned)) != string(candidate.HostKeys) {
+			s.mu.Lock()
+			pending, exists := s.pendingMoves[snapshot.ID]
+			if !exists || pending.Address != candidate.Address || pending.MachineIdentity != candidate.MachineIdentity || pending.Platform != candidate.Platform || string(pending.HostKeys) != string(candidate.HostKeys) {
+				s.pendingMoves[snapshot.ID] = candidate
+				pending = candidate
+			}
+			s.mu.Unlock()
+			if in.ConfirmIdentity != snapshot.Name || in.ConfirmationToken != pending.Token {
+				return nil, &IdentityConfirmationRequired{Candidate: map[string]string{"address": candidate.Address, "machine_identity": candidate.MachineIdentity, "platform": candidate.Platform, "host_name": snapshot.Name}, ConfirmationToken: pending.Token}
+			}
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	h := s.resolveLocked(reference)
+	if h == nil || h.ID != snapshot.ID {
+		return nil, fmt.Errorf("host changed during update")
+	}
+	if in.Name != nil && *in.Name != h.Name {
+		if other := s.resolveLocked(*in.Name); other != nil && other.ID != h.ID {
+			return nil, fmt.Errorf("host name already exists")
+		}
+	}
+	staged := cloneHost(h)
+	var oldPinned []byte
+	if in.Address != nil && *in.Address != h.Address {
+		pinned, pinErr := os.ReadFile(h.KnownHostsPath)
+		if pinErr != nil {
+			return nil, fmt.Errorf("read pinned host identity: %w", pinErr)
+		}
+		changedIdentity := candidate.MachineIdentity != h.MachineIdentity || string(stableHostKeys(pinned)) != string(candidate.HostKeys)
+		if changedIdentity {
+			pending, ok := s.pendingMoves[h.ID]
+			if !ok || pending.Token != in.ConfirmationToken || in.ConfirmIdentity != h.Name || pending.Address != candidate.Address || pending.MachineIdentity != candidate.MachineIdentity || pending.Platform != candidate.Platform || string(pending.HostKeys) != string(candidate.HostKeys) {
+				return nil, fmt.Errorf("identity confirmation is stale; retry the address update")
+			}
+		}
+		// Re-observation just above bound this exact candidate; update the pinned
+		// address only once validation and confirmation have succeeded.
+		oldPinned = pinned
+		staged.Address = *in.Address
+		if _, p, err := endpoint(*in.Address); err == nil {
+			staged.Port = mustPort(p)
+		}
+		if err := os.WriteFile(h.KnownHostsPath, candidate.HostKeys, 0600); err != nil {
+			return nil, fmt.Errorf("persist pinned host identity: %w", err)
+		}
+		if candidate.MachineIdentity != "" {
+			staged.MachineIdentity = candidate.MachineIdentity
+			staged.Platform = candidate.Platform
+		}
+	}
+	if in.Name != nil {
+		staged.Name = *in.Name
+	}
+	if in.Labels != nil {
+		staged.Labels = maps.Clone(*in.Labels)
+	}
+	labels, _ := json.Marshal(staged.Labels)
+	if err := s.persist(`UPDATE hosts SET name=$2,address=$3,ssh_port=$4,labels=$5,machine_identity=$6,platform=$7 WHERE id=$1`, staged.ID, staged.Name, staged.Address, staged.Port, labels, staged.MachineIdentity, staged.Platform); err != nil {
+		if oldPinned != nil {
+			_ = os.WriteFile(h.KnownHostsPath, oldPinned, 0600)
+		}
+		return nil, fmt.Errorf("persist host update: %w", err)
+	}
+	h.Name, h.Address, h.Port, h.Labels, h.MachineIdentity, h.Platform = staged.Name, staged.Address, staged.Port, staged.Labels, staged.MachineIdentity, staged.Platform
+	delete(s.pendingMoves, h.ID)
+	return cloneHost(h), nil
+}
+
 // Check is the sole status-refresh path. Reads intentionally only project the
 // stored result; they never reach a machine or advance either timestamp.
 func (s *Service) Check(ctx context.Context, id string) (*Host, error) {
 	s.mu.RLock()
-	h := s.hosts[id]
+	h := s.resolveLocked(id)
 	if h == nil {
 		s.mu.RUnlock()
 		return nil, fmt.Errorf("host not found")
@@ -1013,7 +1226,7 @@ func (s *Service) Check(ctx context.Context, id string) (*Host, error) {
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	h = s.hosts[id]
+	h = s.hosts[input.ID]
 	if h == nil {
 		return nil, fmt.Errorf("host not found")
 	}
@@ -1133,6 +1346,34 @@ func (s *Service) Handler(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	if len(p) == 1 && r.Method == http.MethodPatch {
+		var in UpdateInput
+		decoder := json.NewDecoder(r.Body)
+		decoder.DisallowUnknownFields()
+		if decoder.Decode(&in) != nil || decoder.Decode(&struct{}{}) != io.EOF {
+			write(w, 400, map[string]string{"error": "invalid host update"})
+			return
+		}
+		h, err := s.Update(host, in)
+		if err != nil {
+			var confirmation *IdentityConfirmationRequired
+			if errors.As(err, &confirmation) {
+				write(w, 409, map[string]any{"error": confirmation.Error(), "candidate": confirmation.Candidate, "confirmationToken": confirmation.ConfirmationToken})
+				return
+			}
+			status := 400
+			if err.Error() == "host not found" {
+				status = 404
+			}
+			if strings.Contains(err.Error(), "already exists") || strings.Contains(err.Error(), "stale") {
+				status = 409
+			}
+			write(w, status, map[string]string{"error": err.Error()})
+			return
+		}
+		write(w, 200, map[string]any{"host": h})
+		return
+	}
 	if len(p) < 2 {
 		write(w, 404, map[string]string{"error": "not found"})
 		return
@@ -1193,6 +1434,26 @@ func (s *Service) Handler(w http.ResponseWriter, r *http.Request) {
 		o, e := s.Start(host)
 		if e != nil {
 			write(w, 404, map[string]string{"error": e.Error()})
+			return
+		}
+		write(w, 202, o)
+		return
+	}
+	if len(p) == 2 && (p[1] == Reinitialize || p[1] == RotateKey) && r.Method == http.MethodPost {
+		var in struct{}
+		decoder := json.NewDecoder(r.Body)
+		decoder.DisallowUnknownFields()
+		if decoder.Decode(&in) != nil || decoder.Decode(&struct{}{}) != io.EOF {
+			write(w, 400, map[string]string{"error": "invalid operation request"})
+			return
+		}
+		o, e := s.StartType(host, p[1])
+		if e != nil {
+			status := 400
+			if e.Error() == "host not found" {
+				status = 404
+			}
+			write(w, status, map[string]string{"error": e.Error()})
 			return
 		}
 		write(w, 202, o)
