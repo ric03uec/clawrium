@@ -22,5 +22,6 @@
     - name: write idempotent Clawrium host state
       ansible.builtin.copy:
         dest: "{{ ansible_env.HOME }}/.config/clawrium/host-state.json"
-        content: '{"managed_by":"clawrium","state":"initialized"}\n'
+        content: |
+          {"managed_by":"clawrium","state":"initialized"}
         mode: "0600"
