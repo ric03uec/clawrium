@@ -208,7 +208,7 @@ test("a signed-in browser @host-initialize adds, verifies, initializes, and obse
   await page.goto(`${base}/hosts`);
   await page.getByRole("button", { name: "browser-1121-host", exact: true }).click();
   await expect(page.getByRole("button", { name: "browser-1121-host", exact: true })).toBeVisible();
-  await expect(page.getByText("ready", { exact: true })).toBeVisible();
+  await expect(page.getByText("ready", { exact: true }).first()).toBeVisible();
 });
 
 test("a signed-in browser @host-initialize shows enrollment rejection reasons", async ({ page }) => {
