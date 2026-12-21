@@ -1,0 +1,17 @@
+---
+# Retire exactly the previously managed public key.  lineinfile removes only
+# an exact matching line and therefore preserves unrelated authorized keys.
+- name: retire prior Clawrium SSH key on Ubuntu x86_64
+  hosts: all
+  gather_facts: true
+  tasks:
+    - name: verify the enrolled Ubuntu x86_64 platform remotely
+      ansible.builtin.assert:
+        that:
+          - ansible_distribution == 'Ubuntu'
+          - ansible_architecture == 'x86_64'
+    - name: remove only the prior managed key
+      ansible.builtin.lineinfile:
+        path: "{{ ansible_env.HOME }}/.ssh/authorized_keys"
+        line: "{{ clawrium_managed_public_key }}"
+        state: absent
