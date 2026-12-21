@@ -59,6 +59,12 @@ assert_snapshot_denied() {
   fi
   require_text old-key 'Permission denied' "$output"
 }
+assert_snapshot_works() {
+  local service=$1
+  "${compose[@]}" exec -T server sh -ceu '
+    ssh -i /tmp/delete-fixture-key -o IdentitiesOnly=yes -o IdentityAgent=none -o PreferredAuthentications=publickey -o PasswordAuthentication=no -o KbdInteractiveAuthentication=no -o ControlMaster=no -o ControlPath=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/run/clawrium-test/known_hosts -p 2222 clawrium@"$1" true
+  ' sh "$service" || fail old-key 'managed kernel key did not authenticate before cleanup'
+}
 assert_gone_everywhere() {
   local name=$1
   if cli host list | grep -Fq -- "$name"; then fail list 'deleted host remained in list'; fi
@@ -72,7 +78,17 @@ normal_enrollment=$enrollment_id
 must_fail declined 'host deletion declined' host delete normal-delete --confirm-name wrong-name
 require_text declined-state 'Name: normal-delete' "$(cli host describe normal-delete)"
 snapshot_key "$normal_enrollment"
-deleted=$(cli host delete normal-delete --confirm-name normal-delete)
+assert_snapshot_works ssh-target
+delete_out="$tmp/normal-delete.out"
+(cli host delete normal-delete --confirm-name normal-delete >"$delete_out" 2>&1; echo $? >"$tmp/normal-delete.status") & delete_pid=$!
+for _ in $(seq 1 30); do
+  if cli host logs normal-delete 2>/dev/null | grep -Fq 'workflow delete started'; then break; fi
+  sleep 0.2
+done
+cli host logs normal-delete | grep -Fq 'workflow delete started' || fail normal-delete 'CLI logs did not expose the running delete operation'
+wait "$delete_pid"
+test "$(<"$tmp/normal-delete.status")" = 0 || fail normal-delete "delete command failed: $(<"$delete_out")"
+deleted=$(<"$delete_out")
 require_text normal-delete 'Deleted host: normal-delete' "$deleted"
 assert_gone_everywhere normal-delete
 assert_snapshot_denied ssh-target
@@ -85,6 +101,9 @@ require_text name-reuse 'Name: normal-delete' "$(cli host describe normal-delete
 # controller state, returns a command, and leaves the target untouched until an
 # independent fixture administrator runs that exact returned command on it.
 create_ready forced-delete ssh-target-2
+forced_enrollment=$enrollment_id
+snapshot_key "$forced_enrollment"
+assert_snapshot_works ssh-target-2
 "${compose[@]}" stop ssh-target-2 >/dev/null
 must_fail unreachable 'unreachable' host delete forced-delete --confirm-name forced-delete
 require_text unreachable-preserved 'Name: forced-delete' "$(cli host describe forced-delete)"
@@ -95,6 +114,7 @@ test -n "$cleanup_command" || fail forced 'missing returned cleanup command'
 assert_gone_everywhere forced-delete
 "${compose[@]}" start ssh-target-2 >/dev/null
 printf '%s\n' "$cleanup_command" | "${compose[@]}" exec -T ssh-target-2 sh -s || fail force-cleanup 'returned cleanup command failed for independent fixture admin'
+assert_snapshot_denied ssh-target-2
 "${compose[@]}" exec -T ssh-target-2 test ! -e /home/clawrium/.config/clawrium/host-state.json || fail force-cleanup 'returned cleanup command left Clawrium access on the target'
 
 echo 'compiled clawctl host delete acceptance passed'
