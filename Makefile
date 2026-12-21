@@ -59,7 +59,6 @@ test-cli:
 	# app_test drives clawctl's sign-in/status/logout commands over httptest HTTP.
 
 test-ui:
-	./scripts/run-test-tier.sh ui $(NPM_CI)
 	./scripts/test-ui-parallel.sh
 
 # Checks that protect tag publication but are not a pull-request product tier.

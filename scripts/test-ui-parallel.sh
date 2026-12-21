@@ -1,8 +1,49 @@
 #!/usr/bin/env bash
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
-"$root/scripts/run-test-tier.sh" ui "$root/scripts/verify-host-operations.sh" browser & fixture=$!
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/clawrium-ui-parallel.XXXXXX")
+deps_status="$tmp/frontend-deps.status"
+cleanup() { rm -rf "$tmp"; }
+trap cleanup EXIT
+
+# The owned Compose build can run while frontend dependencies are restored.
+# The fixture waits for this marker only at its eventual Playwright boundary,
+# so npm's dependency work is no longer a serial prelude to image readiness.
+fixture_env=("CLAWRIUM_HOSTOPS_BROWSER_READY_FILE=$deps_status")
+browser_executable=${PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH:-}
+if test -z "$browser_executable" && test -x /usr/bin/google-chrome; then
+  browser_executable=/usr/bin/google-chrome
+fi
+if test -n "$browser_executable"; then
+  fixture_env+=("PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH=$browser_executable")
+fi
+env "${fixture_env[@]}" "$root/scripts/run-test-tier.sh" ui "$root/scripts/verify-host-operations.sh" browser & fixture=$!
+publish_deps_status() {
+  local value=$1 staged="$deps_status.$$.new"
+  printf '%s\n' "$value" >"$staged"
+  mv "$staged" "$deps_status"
+}
+prepare_frontend() {
+  local status
+  "$root/scripts/run-test-tier.sh" ui make frontend-deps || {
+    status=$?
+    return "$status"
+  }
+  if test -z "$browser_executable"; then
+    "$root/scripts/run-test-tier.sh" ui npx playwright install --with-deps chromium || {
+      status=$?
+      return "$status"
+    }
+  fi
+}
 (
+  if prepare_frontend; then
+    publish_deps_status ready
+  else
+    status=$?
+    publish_deps_status failed
+    exit "$status"
+  fi
   "$root/scripts/run-test-tier.sh" ui npm run lint
   "$root/scripts/run-test-tier.sh" ui npm run test
   "$root/scripts/run-test-tier.sh" ui npm run build

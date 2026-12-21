@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -52,19 +53,51 @@ func TestParallelHostsSerializeOneHostAndKeepSafeLogs(t *testing.T) {
 }
 
 func TestWaitingOperationProjectsEmptyLines(t *testing.T) {
-	s := NewWithRunner(1, runner{delay: time.Second})
+	r := &firstRunnerBarrier{started: make(chan struct{}), release: make(chan struct{})}
+	s := NewWithRunner(1, r)
 	for _, id := range []string{"a", "b"} {
 		if err := s.Enroll(id, "ubuntu/x86_64"); err != nil {
 			t.Fatal(err)
 		}
 	}
-	_, _ = s.Start("a")
-	waiting, _ := s.Start("b")
-	time.Sleep(20 * time.Millisecond)
+	if _, err := s.Start("a"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-r.started:
+	case <-time.After(time.Second):
+		t.Fatal("first runner did not start")
+	}
+	defer close(r.release)
+	waiting, err := s.Start("b")
+	if err != nil {
+		t.Fatal(err)
+	}
 	got, err := s.Find("b", waiting.ID)
 	if err != nil || got.Status != "waiting" || got.Lines == nil || len(got.Lines) != 0 {
 		t.Fatalf("waiting projection=%#v err=%v", got, err)
 	}
+}
+
+// firstRunnerBarrier holds exactly the first scheduled operation.  The test
+// can therefore enqueue a second host only after the scheduler has consumed
+// its single global slot, without relying on wall-clock scheduling.
+type firstRunnerBarrier struct {
+	started chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (r *firstRunnerBarrier) Run(_ context.Context, _ Host, _ func(string)) (map[string]string, error) {
+	first := false
+	r.once.Do(func() {
+		first = true
+		close(r.started)
+	})
+	if first {
+		<-r.release
+	}
+	return map[string]string{"initialized": "true"}, nil
 }
 func TestInterrupted(t *testing.T) {
 	s := NewWithRunner(1, runner{delay: time.Second})
