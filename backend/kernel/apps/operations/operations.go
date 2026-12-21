@@ -129,14 +129,18 @@ func (r PlaybookRunner) Run(ctx context.Context, host Host, output func(string))
 	if target == "" {
 		target = host.ID
 	}
+	sshTarget := target
+	if parsed, _, splitErr := net.SplitHostPort(target); splitErr == nil {
+		sshTarget = parsed
+	}
 	if host.MachineIdentity != "" {
-		identity, err := exec.CommandContext(ctx, "ssh", "-i", host.IdentityPath, "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "UserKnownHostsFile="+host.KnownHostsPath, "-p", fmt.Sprint(port), host.User+"@"+target, "cat /etc/machine-id").Output()
+		identity, err := exec.CommandContext(ctx, "ssh", "-i", host.IdentityPath, "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "UserKnownHostsFile="+host.KnownHostsPath, "-p", fmt.Sprint(port), host.User+"@"+sshTarget, "cat /etc/machine-id").Output()
 		if err != nil || strings.TrimSpace(string(identity)) != host.MachineIdentity {
 			output("host identity changed; refusing to operate")
 			return nil, fmt.Errorf("host identity changed or could not be verified")
 		}
 	}
-	args := []string{"-i", target + ",", "-u", host.User, "--private-key", host.IdentityPath, "--extra-vars", fmt.Sprintf("ansible_port=%d", port), "--ssh-common-args=-o UserKnownHostsFile=" + host.KnownHostsPath + " -o StrictHostKeyChecking=yes"}
+	args := []string{"-i", sshTarget + ",", "-u", host.User, "--private-key", host.IdentityPath, "--extra-vars", fmt.Sprintf("ansible_port=%d", port), "--ssh-common-args=-o UserKnownHostsFile=" + host.KnownHostsPath + " -o StrictHostKeyChecking=yes"}
 	args = append(args, playbook)
 	cmd := exec.CommandContext(ctx, binary, args...)
 	stdout, err := cmd.StdoutPipe()
