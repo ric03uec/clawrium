@@ -148,6 +148,13 @@ test("a signed-in browser @host-delete removes reachable and unreachable hosts",
 
   const normal = "browser-1124-normal";
   await enrollInGUI(normal, "ssh-target");
+  // A GUI cancellation is local only: mismatched confirmation cannot enable a
+  // DELETE and the durable host remains visible to both clients.
+  await page.getByLabel(`Type ${normal} to confirm deletion`).fill("wrong-name");
+  await expect(page.getByRole("button", { name: "Delete host", exact: true })).toBeDisabled();
+  expect(JSON.parse(execFileSync(clawctl!, ["host", "describe", normal, "--json"], { env, encoding: "utf8" })).host.name).toBe(normal);
+  execFileSync("docker", [...compose, "exec", "-T", "server", "sh", "-ceu", "key=$(find /var/lib/clawrium/hosts -type f ! -name '*.pub' | head -n1); test -n \"$key\"; cp \"$key\" /tmp/browser-1124-retired-key; chmod 600 /tmp/browser-1124-retired-key"]);
+  await page.getByLabel(`Type ${normal} to confirm deletion`).fill(normal);
   await page.getByLabel(`Type ${normal} to confirm deletion`).fill(normal);
   const normalDelete = page.waitForResponse((response) => response.request().method() === "DELETE" && response.url().endsWith(`/api/hosts/${normal}`));
   await page.getByRole("button", { name: "Delete host", exact: true }).click();
@@ -156,8 +163,22 @@ test("a signed-in browser @host-delete removes reachable and unreachable hosts",
   expect(await normalResponse.json()).toMatchObject({ deleted: true, name: normal });
   await expect(page.getByRole("status")).toHaveText(`${normal} was deleted.`);
   await expectRemovedEverywhere(normal);
+  expect(spawnSync("docker", [...compose, "exec", "-T", "server", "sh", "-ceu", "ssh -i /tmp/browser-1124-retired-key -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/run/clawrium-test/known_hosts -p 2222 clawrium@ssh-target true"], { encoding: "utf8" }).status).not.toBe(0);
   // The same name is accepted again from the literal browser setup flow.
   await enrollInGUI(normal, "ssh-target");
+  const httpDeleted = await page.evaluate(async (host) => {
+    const response = await fetch(`/api/hosts/${encodeURIComponent(host)}`, { method: "DELETE", credentials: "same-origin" });
+    return { status: response.status, body: await response.json() };
+  }, normal);
+  expect(httpDeleted).toMatchObject({ status: 200, body: { deleted: true, name: normal } });
+  await page.reload();
+  await expectRemovedEverywhere(normal);
+
+  const cliDeleted = "browser-1124-cli";
+  await enrollInGUI(cliDeleted, "ssh-target");
+  expect(execFileSync(clawctl!, ["host", "delete", cliDeleted, "--confirm-name", cliDeleted], { env, encoding: "utf8" })).toContain(`Deleted host: ${cliDeleted}`);
+  await page.reload();
+  await expectRemovedEverywhere(cliDeleted);
 
   const forced = "browser-1124-forced";
   await enrollInGUI(forced, "ssh-target-2");
