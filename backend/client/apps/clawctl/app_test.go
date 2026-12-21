@@ -204,7 +204,7 @@ func TestCLIHostEnrollmentWorkflow(t *testing.T) {
 	if out, code := run("host", "initialize", "host-a", enrollment); code != 0 || !strings.Contains(out, "workflow initialize started") {
 		t.Fatalf("initialize: %d %s", code, out)
 	}
-	if out, code := run("host", "list"); code != 0 || !strings.Contains(out, "host-a  readiness=unknown actual=ready last observed=never") {
+	if out, code := run("host", "list"); code != 0 || !strings.Contains(out, "host-a ubuntu/x86_64 ready ready") {
 		t.Fatalf("list: %d %s", code, out)
 	}
 	if out, code := run("host", "describe", "host-a"); code != 0 || !strings.Contains(out, "Address: fixture.test:2222") {
@@ -242,7 +242,7 @@ func TestCLIHostStatusUsesExplicitCheckAndPreservesReads(t *testing.T) {
 	t.Setenv("CLAWRIUM_CONFIG_DIR", configDir)
 	if err := config.Save(config.State{Server: server.URL, Token: "fixture-session"}); err != nil { t.Fatal(err) }
 	run := func(args ...string) (string, int) { cmd := exec.Command(bin, args...); cmd.Env = append(os.Environ(), "CLAWRIUM_CONFIG_DIR="+configDir); out, err := cmd.CombinedOutput(); if err == nil { return string(out), 0 }; return string(out), err.(*exec.ExitError).ExitCode() }
-	if out, code := run("host", "list"); code != 0 || !strings.Contains(out, "fixture.test:2222") || !strings.Contains(out, "last observed="+observed) { t.Fatalf("readable list: %d %s", code, out) }
+	if out, code := run("hosts"); code != 0 || !strings.Contains(out, "fixture.test:2222") || !strings.Contains(out, "last observed="+observed) { t.Fatalf("readable list: %d %s", code, out) }
 	if out, code := run("host", "list", "--json"); code != 0 || !json.Valid([]byte(out)) || !strings.Contains(out, `"logical_cores":4`) { t.Fatalf("json list: %d %s", code, out) }
 	if out, code := run("host", "describe", "status-host", "--json"); code != 0 || !json.Valid([]byte(out)) || !strings.Contains(out, `"last_observed_at":"`+observed) { t.Fatalf("json describe: %d %s", code, out) }
 	if checked != 0 { t.Fatalf("passive reads checked host %d times", checked) }

@@ -84,7 +84,7 @@ func hostName(h host) string {
 }
 
 func printHostSummary(h host) {
-	fmt.Printf("%s %s readiness=%s actual=%s last observed=%s\n", hostName(h), h.Address, valueOr(h.Readiness, "unknown"), valueOr(h.ActualState, "unknown"), observedText(h))
+	fmt.Printf("%s %s %s %s address=%s readiness=%s last observed=%s\n", hostName(h), h.Platform, h.DesiredState, h.ActualState, h.Address, valueOr(h.Readiness, "unknown"), observedText(h))
 }
 
 func printHost(h host) {
@@ -309,8 +309,8 @@ Commands:
                               complete enrollment (with an ID), or retry and follow it
   host follow <name> <operation-id> follow an operation log
   host logs <name>           read that host's operation log
-  host get                   list hosts (legacy format)
-  host list [--json]         list hosts with readiness and observation time
+  host get|list              list hosts (legacy format; --json is available on list)
+  hosts [--json]             list hosts with readiness and observation time
   host describe <name> [--json] show one host and its observation
   host check <name>          explicitly check a host now
   providers|agents unavailable in this release
