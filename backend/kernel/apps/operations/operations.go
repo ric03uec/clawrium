@@ -321,6 +321,8 @@ var safeProgressEvents = map[string]struct{}{
 	"new managed key works; prior managed key retired":                  {},
 	"retiring stale pending managed ssh key":                            {},
 	"stale pending managed key could not be retired":                    {},
+	"retiring durable predecessor managed ssh key":                      {},
+	"durable predecessor managed key could not be retired":              {},
 }
 
 // safeProgress is an allowlist, not a secret detector. Public history must

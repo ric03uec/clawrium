@@ -13,7 +13,8 @@ host=rotation-http
 wait_op() { local id=$1 want=${2:-succeeded} got; for _ in $(seq 1 40); do got=$(api "$base/api/hosts/$host/logs" | jq -r ".operations[] | select(.id==\"$id\") | .status"); test "$got" = "$want" && return; sleep 1; done; echo "rotation $id status=$got" >&2; return 1; }
 active_path() { dc exec -T db psql -U clawrium -d clawrium -Atqc "SELECT ssh_identity_path FROM hosts WHERE id='$host'"; }
 key_works() { local path=$1; dc exec -T -e KEY_PATH="$path" server sh -ceu 'ssh -i "$KEY_PATH" -o IdentitiesOnly=yes -o IdentityAgent=none -o PreferredAuthentications=publickey -o PasswordAuthentication=no -o KbdInteractiveAuthentication=no -o ControlMaster=no -o ControlPath=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/run/clawrium-test/known_hosts -p 2222 clawrium@ssh-target true'; }
-old_rejected() { ! key_works "$old_path" >"$tmp/old.out" 2>"$tmp/old.err" && grep -q 'Permission denied' "$tmp/old.err"; }
+key_rejected() { local path=$1; ! key_works "$path" >"$tmp/rejected.out" 2>"$tmp/rejected.err" && grep -q 'Permission denied' "$tmp/rejected.err"; }
+old_rejected() { key_rejected "$old_path"; }
 signin() { printf '{"username":"admin","password":"%s"}' "$CLAWRIUM_HOSTOPS_PASSWORD" | curl -fsS -c "$cookie" -H 'Content-Type: application/json' --data @- "$base/api/auth/sign-in" >/dev/null; }
 
 ssh-keyscan -p "$CLAWRIUM_TEST_SSH_PORT" 127.0.0.1 >"$tmp/known_hosts" 2>/dev/null
@@ -51,6 +52,7 @@ if grep -Eq '/var/lib/clawrium|BEGIN OPENSSH PRIVATE KEY|ssh-ed25519 AAAA' "$tmp
   exit 1
 fi
 key_works "$(active_path)"; ssh -i "$tmp/unrelated" "${ssh_opts[@]}" clawrium@127.0.0.1 true
+intermediate_path=$(active_path); test -n "$intermediate_path"
 
 # Restart, then a second successful rotation must retain the active key and clean stale managed credentials.
 dc kill server >/dev/null; dc up -d server >/dev/null
@@ -59,5 +61,5 @@ signin
 retry=$(api -X POST -H 'Content-Type: application/json' --data '{}' "$base/api/hosts/$host/rotate-key" | jq -r .id); wait_op "$retry"
 api "$base/api/hosts/$host/logs" >"$tmp/retry.json"
 jq -e ".operations[] | select(.id==\"$retry\" and .status==\"succeeded\") | .actual_state.new_key == \"works\" and .actual_state.old_key == \"retired\"" "$tmp/retry.json" >/dev/null
-old_rejected; key_works "$(active_path)"; ssh -i "$tmp/unrelated" "${ssh_opts[@]}" clawrium@127.0.0.1 true
+old_rejected; key_rejected "$intermediate_path"; key_works "$(active_path)"; ssh -i "$tmp/unrelated" "${ssh_opts[@]}" clawrium@127.0.0.1 true
 echo 'host rotation API acceptance passed'

@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	_ "embed"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -39,6 +40,11 @@ type KeyRotationRunner interface {
 type SSHKeyRotationRunner struct {
 	Binary string
 	KeyDir string
+}
+
+type rotationPredecessor struct {
+	IdentityPath string `json:"identity_path"`
+	PublicKey    string `json:"public_key"`
 }
 
 func (r SSHKeyRotationRunner) Rotate(ctx context.Context, host Host, operationID string, output func(string), activate func(string) error) (map[string]string, error) {
@@ -98,7 +104,12 @@ func (r SSHKeyRotationRunner) Rotate(ctx context.Context, host Host, operationID
 		return nil, fmt.Errorf("verify next managed key: %w", err)
 	}
 	output("new managed key verified")
+	predecessorPath := filepath.Join(dir, "predecessor-"+operationID+".json")
+	if err := writePredecessor(predecessorPath, host.IdentityPath, string(oldPublic)); err != nil {
+		return nil, err
+	}
 	if err := activate(nextPath); err != nil {
+		_ = os.Remove(predecessorPath)
 		output("new managed key verified but durable activation failed")
 		return nil, err
 	}
@@ -122,8 +133,19 @@ func (r SSHKeyRotationRunner) Rotate(ctx context.Context, host Host, operationID
 		output("prior managed key outcome could not be determined")
 		return map[string]string{"new_key": "works", "old_key": "unknown", "rotation": "incomplete"}, fmt.Errorf("could not determine prior managed key outcome")
 	}
+	if err := os.Remove(predecessorPath); err != nil {
+		return map[string]string{"new_key": "works", "old_key": "retired", "rotation": "incomplete"}, err
+	}
 	output("new managed key works; prior managed key retired")
 	return map[string]string{"new_key": "works", "old_key": "retired", "rotation": "complete"}, nil
+}
+
+func writePredecessor(path, identityPath, publicKey string) error {
+	raw, err := json.Marshal(rotationPredecessor{IdentityPath: identityPath, PublicKey: strings.TrimSpace(publicKey)})
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, raw, 0600)
 }
 
 func generateServerKey(path, host string) error {
@@ -141,6 +163,33 @@ func (r SSHKeyRotationRunner) retireStaleKeys(ctx context.Context, host Host, di
 	}
 	for _, entry := range entries {
 		name := entry.Name()
+		if !entry.IsDir() && strings.HasPrefix(name, "predecessor-") && strings.HasSuffix(name, ".json") {
+			path := filepath.Join(dir, name)
+			raw, readErr := os.ReadFile(path)
+			predecessor := rotationPredecessor{}
+			if readErr != nil || json.Unmarshal(raw, &predecessor) != nil || predecessor.IdentityPath == "" || predecessor.PublicKey == "" {
+				return fmt.Errorf("read durable rotation predecessor")
+			}
+			// The process may have died after recording but before activation.
+			// Current identity equal to the record means the prior key must stay.
+			if predecessor.IdentityPath == host.IdentityPath {
+				_ = os.Remove(path)
+				continue
+			}
+			output("retiring durable predecessor managed ssh key")
+			if err := r.retirePublicKey(ctx, host, host.IdentityPath, predecessor.PublicKey); err != nil {
+				output("durable predecessor managed key could not be retired")
+				return fmt.Errorf("retire durable predecessor key: %w", err)
+			}
+			works, denied, probeErr := r.probePinnedIdentity(ctx, host, predecessor.IdentityPath)
+			if probeErr != nil || works || !denied {
+				return fmt.Errorf("could not verify durable predecessor retirement")
+			}
+			if err := os.Remove(path); err != nil {
+				return err
+			}
+			continue
+		}
 		if entry.IsDir() || !strings.HasPrefix(name, "managed-") || strings.HasSuffix(name, ".pub") {
 			continue
 		}
