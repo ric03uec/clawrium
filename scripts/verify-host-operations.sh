@@ -21,6 +21,10 @@ curl -fsS -c "$cookie" -H 'Content-Type: application/json' --data '{"username":"
 test "$(curl -s -o /dev/null -w '%{http_code}' "$base/api/hosts/ssh-target/logs")" = 401
 curl -fsS -b "$cookie" -H 'Content-Type: application/json' --data '{"id":"ssh-target","platform":"ubuntu/x86_64"}' "$base/api/hosts/enroll" >/dev/null
 curl -fsS -b "$cookie" -H 'Content-Type: application/json' --data '{"id":"ssh-target-2","platform":"ubuntu/x86_64"}' "$base/api/hosts/enroll" >/dev/null
+if test "${1:-}" = cli; then
+  CLAWRIUM_HOSTOPS_URL="$base" CLAWRIUM_HOSTOPS_PASSWORD='isolated-operations-password' "$root/scripts/verify-host-operations-cli.sh"
+  exit $?
+fi
 curl -fsS -b "$cookie" -X POST "$base/api/hosts/ssh-target/operations" >"$tmp/op1" & p1=$!
 curl -fsS -b "$cookie" -X POST "$base/api/hosts/ssh-target-2/operations" >"$tmp/op2" & p2=$!
 wait "$p1" "$p2"; op=$(jq -r .id "$tmp/op1"); op2=$(jq -r .id "$tmp/op2")

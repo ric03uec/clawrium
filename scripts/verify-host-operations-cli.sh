@@ -11,7 +11,7 @@ export CLAWRIUM_CONFIG_DIR="$tmp/config"
 printf '%s' "${CLAWRIUM_HOSTOPS_PASSWORD:?}" | "$tmp/clawctl" sign-in --password-stdin >/dev/null
 "$tmp/clawctl" host initialize ssh-target >"$tmp/follow" 2>&1 & follower=$!
 for _ in $(seq 1 20); do test -s "$tmp/follow" && break; sleep 1; done
-test -s "$tmp/follow"; kill "$follower"; wait "$follower" || true
+test -s "$tmp/follow"; kill "$follower" 2>/dev/null || true; wait "$follower" || true
 sleep 5
 "$tmp/clawctl" host logs ssh-target >"$tmp/logs"
 grep -q 'succeeded' "$tmp/logs"; grep -q 'workflow initialize' "$tmp/logs"
