@@ -145,6 +145,13 @@ func configuredConnection(id string) (connection, error) {
 type Runner interface {
 	Run(context.Context, Host, func(string)) (map[string]string, error)
 }
+
+// KeyRotationRunner has an explicit activation seam: its workflow must prove
+// the newly generated key works before activate durably makes it authoritative,
+// and may retire the old key only after activate succeeds.
+type KeyRotationRunner interface {
+	Rotate(context.Context, Host, string, func(string), func(string) error) (map[string]string, error)
+}
 type PlaybookRunner struct{ Binary string }
 type StatusRunner interface {
 	Check(context.Context, Host) (*Observation, error)
@@ -325,6 +332,7 @@ type Service struct {
 	wake                 chan struct{}
 	runner               Runner
 	runners              map[string]Runner
+	keyRotator           KeyRotationRunner
 	checker              StatusRunner
 	verify               func(*enrollment, string, string, string) (string, string, error)
 	db                   *pgxpool.Pool
@@ -358,6 +366,11 @@ func (s *Service) SetRunner(operationType string, runner Runner) {
 	if runner != nil {
 		s.runners[operationType] = runner
 	}
+}
+func (s *Service) SetKeyRotationRunner(runner KeyRotationRunner) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.keyRotator = runner
 }
 func NewPersistent(limit int, runner Runner, db *pgxpool.Pool) (*Service, error) {
 	s := NewWithRunner(limit, runner)
@@ -659,7 +672,7 @@ func verifyEnrollment(e *enrollment, host, port, known string) (string, string, 
 		return "", "", fmt.Errorf("host unreachable or setup block was not run")
 	}
 	key = stableHostKeys(key)
-	if previous, readErr := os.ReadFile(known); readErr == nil && string(stableHostKeys(previous)) != string(key) {
+	if previous, readErr := os.ReadFile(known); readErr == nil && !sameHostKeys(previous, key) {
 		return "", "", fmt.Errorf("host identity changed at this address; refusing to operate")
 	}
 	if err := os.WriteFile(known, key, 0600); err != nil {
@@ -683,6 +696,23 @@ func stableHostKeys(raw []byte) []byte {
 	lines := strings.FieldsFunc(string(raw), func(r rune) bool { return r == '\n' || r == '\r' })
 	sort.Strings(lines)
 	return []byte(strings.Join(lines, "\n") + "\n")
+}
+
+// sameHostKeys compares SSH key material, not the host aliases that prefix a
+// known_hosts line. The full records remain pinned for SSH verification.
+func sameHostKeys(a, b []byte) bool {
+	normalize := func(raw []byte) string {
+		var values []string
+		for _, line := range strings.FieldsFunc(string(raw), func(r rune) bool { return r == '\n' || r == '\r' }) {
+			fields := strings.Fields(line)
+			if len(fields) >= 3 {
+				values = append(values, fields[len(fields)-2]+" "+fields[len(fields)-1])
+			}
+		}
+		sort.Strings(values)
+		return strings.Join(values, "\n")
+	}
+	return normalize(a) == normalize(b)
 }
 func mustPort(v string) int { var n int; fmt.Sscanf(v, "%d", &n); return n }
 func (s *Service) InitializeEnrollment(id string) (*Host, *Operation, error) {
@@ -826,7 +856,11 @@ func (s *Service) StartType(host, operationType string) (*Operation, error) {
 		s.mu.Unlock()
 		return nil, fmt.Errorf("host not found")
 	}
-	if _, ok := s.runners[operationType]; !ok {
+	_, supported := s.runners[operationType]
+	if operationType == RotateKey && s.keyRotator != nil {
+		supported = true
+	}
+	if !supported {
 		s.mu.Unlock()
 		return nil, fmt.Errorf("unsupported host operation")
 	}
@@ -908,22 +942,44 @@ func (s *Service) run(host Host, o *Operation) {
 		host.statusMu.Lock()
 		defer host.statusMu.Unlock()
 	}
-	s.mu.RLock()
-	runner := s.runners[o.Type]
-	if o.Type == Initialize {
-		runner = s.runner // preserves the existing deterministic test seam.
-	}
-	s.mu.RUnlock()
-	if runner == nil {
-		runner = s.runner
-	}
-	result, err := runner.Run(context.Background(), host, func(line string) {
+	output := func(line string) {
 		line = safeProgress(line)
 		s.mu.Lock()
 		o.Lines = append(o.Lines, line)
 		s.mu.Unlock()
 		s.persist(`INSERT INTO host_operation_logs(operation_id,line) VALUES($1,$2)`, o.ID, line)
-	})
+	}
+	s.mu.RLock()
+	runner, keyRotator := s.runners[o.Type], s.keyRotator
+	if o.Type == Initialize {
+		runner = s.runner
+	}
+	s.mu.RUnlock()
+	var result map[string]string
+	var err error
+	if o.Type == RotateKey && keyRotator != nil {
+		result, err = keyRotator.Rotate(context.Background(), host, o.ID, output, func(identityPath string) error {
+			if !strings.HasPrefix(identityPath, "/") {
+				return fmt.Errorf("invalid rotated key path")
+			}
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			live := s.hosts[host.ID]
+			if live == nil {
+				return fmt.Errorf("host not found")
+			}
+			if err := s.persist(`UPDATE hosts SET ssh_identity_path=$2 WHERE id=$1`, live.ID, identityPath); err != nil {
+				return fmt.Errorf("persist rotated key: %w", err)
+			}
+			live.IdentityPath = identityPath
+			return nil
+		})
+	} else {
+		if runner == nil {
+			runner = s.runner
+		}
+		result, err = runner.Run(context.Background(), host, output)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if o.Status != "running" {
@@ -1130,10 +1186,10 @@ func (s *Service) Update(reference string, in UpdateInput) (*Host, error) {
 		if pinErr != nil {
 			return nil, fmt.Errorf("read pinned host identity: %w", pinErr)
 		}
-		if candidate.MachineIdentity != snapshot.MachineIdentity || string(stableHostKeys(pinned)) != string(candidate.HostKeys) {
+		if candidate.MachineIdentity != snapshot.MachineIdentity || !sameHostKeys(pinned, candidate.HostKeys) {
 			s.mu.Lock()
 			pending, exists := s.pendingMoves[snapshot.ID]
-			if !exists || pending.Address != candidate.Address || pending.MachineIdentity != candidate.MachineIdentity || pending.Platform != candidate.Platform || string(pending.HostKeys) != string(candidate.HostKeys) {
+			if !exists || pending.Address != candidate.Address || pending.MachineIdentity != candidate.MachineIdentity || pending.Platform != candidate.Platform || !sameHostKeys(pending.HostKeys, candidate.HostKeys) {
 				s.pendingMoves[snapshot.ID] = candidate
 				pending = candidate
 			}
@@ -1161,10 +1217,10 @@ func (s *Service) Update(reference string, in UpdateInput) (*Host, error) {
 		if pinErr != nil {
 			return nil, fmt.Errorf("read pinned host identity: %w", pinErr)
 		}
-		changedIdentity := candidate.MachineIdentity != h.MachineIdentity || string(stableHostKeys(pinned)) != string(candidate.HostKeys)
+		changedIdentity := candidate.MachineIdentity != h.MachineIdentity || !sameHostKeys(pinned, candidate.HostKeys)
 		if changedIdentity {
 			pending, ok := s.pendingMoves[h.ID]
-			if !ok || pending.Token != in.ConfirmationToken || in.ConfirmIdentity != h.Name || pending.Address != candidate.Address || pending.MachineIdentity != candidate.MachineIdentity || pending.Platform != candidate.Platform || string(pending.HostKeys) != string(candidate.HostKeys) {
+			if !ok || pending.Token != in.ConfirmationToken || in.ConfirmIdentity != h.Name || pending.Address != candidate.Address || pending.MachineIdentity != candidate.MachineIdentity || pending.Platform != candidate.Platform || !sameHostKeys(pending.HostKeys, candidate.HostKeys) {
 				return nil, fmt.Errorf("identity confirmation is stale; retry the address update")
 			}
 		}
