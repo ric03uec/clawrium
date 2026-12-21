@@ -90,6 +90,12 @@ reject_private_markers initialize "$tmp/initial"
 op=$(jq -r .operation.id "$tmp/initial")
 waitop http-ready "$op" succeeded
 api "$base/api/hosts/http-ready" >"$tmp/ready-host"
+# Compare the public projection with OpenSSH's fingerprint of the enrolled key.
+enrollment_id=$(jq -er .enrollment_id "$tmp/http-ready")
+[[ $enrollment_id =~ ^enr-[0-9a-f]+$ ]]
+fingerprint=$("${compose[@]}" exec -T server ssh-keygen -E sha256 -lf "/var/lib/clawrium/hosts/$enrollment_id.pub" | awk '{print $2}')
+[[ $fingerprint == SHA256:* ]]
+jq -e --arg fingerprint "$fingerprint" '.host.account == "clawrium" and .host.ssh_key_fingerprint == $fingerprint' "$tmp/ready-host" >/dev/null
 reject_private_markers ready-host "$tmp/ready-host"
 jq -e '.host.actual_state=="ready" and .host.labels.surface=="http"' "$tmp/ready-host" >/dev/null
 "${compose[@]}" exec -T ssh-target sh -ceu '
@@ -189,6 +195,7 @@ validated=0
 for _ in $(seq 1 20); do if validate http-durable >/dev/null; then validated=1; break; fi; sleep 1; done
 test "$validated" = 1
 stage=status-recovery-survives-kernel-restart
+api "$base/api/hosts" | jq -e --arg fingerprint "$fingerprint" 'any(.hosts[]; .name=="http-ready" and .account=="clawrium" and .ssh_key_fingerprint==$fingerprint)' >/dev/null
 api "$base/api/hosts/http-ready" >"$tmp/status-recovered-after-restart"
 api "$base/api/hosts" >"$tmp/status-list-after-restart"
 jq -e --arg observed "$recovered_observed" --arg checked "$recovered_checked" '.host.actual_state=="ready" and .host.readiness=="ready" and .host.observation.reachable and .host.last_observed_at==$observed and .host.last_checked_at==$checked' "$tmp/status-recovered-after-restart" >/dev/null
