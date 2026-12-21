@@ -23,6 +23,7 @@ import {
   TableRow,
 } from "@/design-system/ui/table";
 import { AgentLogo } from "@/design-system/agent-logo";
+import { Avatar } from "@/design-system/avatar";
 import { AuthCard } from "@/design-system/auth-card";
 import { Badge } from "@/design-system/badge";
 import { Button } from "@/design-system/button";
@@ -31,6 +32,7 @@ import { Card } from "@/design-system/card";
 import { ChatMessage } from "@/design-system/chat-message";
 import { Chip } from "@/design-system/chip";
 import { ComparisonTable } from "@/design-system/comparison-table";
+import { ConfirmDialog } from "@/design-system/confirm-dialog";
 import { DataChart } from "@/design-system/data-chart";
 import { DataTable } from "@/design-system/data-table";
 import { EmailCapture } from "@/design-system/email-capture";
@@ -39,8 +41,10 @@ import { FeatureCard } from "@/design-system/feature-card";
 import { Field } from "@/design-system/field";
 import { HostCard } from "@/design-system/host-card";
 import { Input } from "@/design-system/input";
+import { KeyValueItem, KeyValueList } from "@/design-system/key-value-list";
 import { Logo } from "@/design-system/logo";
 import { PageHeader } from "@/design-system/page-header";
+import { SegmentedControl } from "@/design-system/segmented-control";
 import { StatBlock } from "@/design-system/stat-block";
 import { StatusChip } from "@/design-system/status-chip";
 import { StatusLegend } from "@/design-system/status-legend";
@@ -60,10 +64,12 @@ const columns: ColumnDef<(typeof rows)[number]>[] = [
 ];
 export default function Catalogue() {
   const [tab, setTab] = useState("components");
+  const [segment, setSegment] = useState("all");
+  const [confirmOpen, setConfirmOpen] = useState(false);
   return (
     <PreviewShell
       title="Design system catalogue"
-      subtitle="37 registered primitives"
+      subtitle="41 registered primitives"
     >
       <PageHeader
         trackingId="catalogue.page-header.root"
@@ -123,6 +129,7 @@ export default function Catalogue() {
         Design system
       </Eyebrow>
       <Logo trackingId="catalogue.logo.example" />
+      <Avatar name="Clawrium Admin" trackingId="catalogue.avatar.example" />
       <Button trackingId="catalogue.button.example">Button</Button>
       <Badge trackingId="catalogue.badge.example">Badge</Badge>
       <Card trackingId="catalogue.card.example">Card surface</Card>
@@ -137,6 +144,13 @@ export default function Catalogue() {
         Rendered message
       </ChatMessage>
       <Chip trackingId="catalogue.chip.example" state="ready" />
+      <SegmentedControl
+        trackingId="catalogue.segmented-control.example"
+        label="Filter preview agents"
+        value={segment}
+        onValueChange={setSegment}
+        options={[{ value: "all", label: "All", count: 2 }, { value: "ready", label: "Ready", count: 1 }]}
+      />
       <FeatureCard trackingId="catalogue.feature-card.example" title="Feature">
         A meaningful feature description.
       </FeatureCard>
@@ -214,6 +228,10 @@ export default function Catalogue() {
           placeholder="Example input"
         />
       </Field>
+      <KeyValueList trackingId="catalogue.key-value-list.example">
+        <KeyValueItem label="Environment">Preview</KeyValueItem>
+        <KeyValueItem label="Owner">Clawrium</KeyValueItem>
+      </KeyValueList>
       <Textarea
         trackingId="catalogue.textarea.notes"
         aria-label="Notes"
@@ -262,6 +280,21 @@ export default function Catalogue() {
           />
         </Field>
       </AuthCard>
+      <Button
+        trackingId="catalogue.button.confirm-trigger"
+        onClick={() => setConfirmOpen(true)}
+      >
+        Open confirmation
+      </Button>
+      <ConfirmDialog
+        open={confirmOpen}
+        onOpenChange={setConfirmOpen}
+        title="Catalogue confirmation"
+        description="Bundled confirmation primitive preview."
+        confirmLabel="Confirm"
+        onConfirm={() => setConfirmOpen(false)}
+        trackingId="catalogue.confirm-dialog.example"
+      />
     </PreviewShell>
   );
 }

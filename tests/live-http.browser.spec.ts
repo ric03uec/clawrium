@@ -10,3 +10,29 @@ test("the real browser receives the exported sign-in surface", async ({ page }) 
   await expect(page.getByLabel("Password")).toBeVisible();
 
 });
+
+test("the real browser renders the approved shell across routes and persists its collapse choice", async ({ page }) => {
+  await page.route("**/api/auth/session", (route) =>
+    route.fulfill({ status: 200, contentType: "application/json", body: "{}" }),
+  );
+  for (const route of ["/hosts", "/agents", "/providers", "/integrations", "/settings", "/catalogue"]) {
+    await page.goto(`${base}${route}`);
+    await expect(page.locator('[data-nav-style="plain"]')).toBeVisible();
+    await expect(page.locator('img[src="/clawrium-logo.png"]')).toBeVisible();
+    await expect(page.getByText("Agent fleet manager")).toBeVisible();
+    await expect(page.getByText("Configuration")).toBeVisible();
+    await expect(page.getByRole("link", { name: "GitHub" })).toHaveAttribute(
+      "href",
+      "https://github.com/ric03uec/clawrium",
+    );
+  }
+  await page.goto(`${base}/hosts`);
+  await page.screenshot({ path: "docs/evidence/1119-shell-expanded.png", fullPage: true });
+  await page.getByRole("button", { name: "Collapse sidebar" }).click();
+  await expect(page.locator('[data-nav="collapsed"]')).toBeVisible();
+  await page.screenshot({ path: "docs/evidence/1119-shell-collapsed.png", fullPage: true });
+  await page.getByRole("link", { name: "Agents" }).click();
+  await expect(page).toHaveURL(/\/agents$/);
+  await expect(page.locator('[data-nav="collapsed"]')).toBeVisible();
+  await expect(page.getByRole("button", { name: "Expand sidebar" })).toBeVisible();
+});

@@ -26,15 +26,20 @@ describe("GUI preview DOM composition", () => {
   it("renders every registry primitive with its upstream component id and opens the real dialog", async () => {
     const user = userEvent.setup();
     render(<Catalogue />);
-    await user.click(screen.getByRole("button", { name: "Open dialog" }));
-    expect(screen.getByRole("dialog")).toHaveAccessibleName("Catalogue dialog");
-    expect(screen.getByText("Dialog content")).toBeVisible();
     const renderedIds = new Set(
       [...document.querySelectorAll<HTMLElement>("[data-i7n-component]")].map(
         (element) => element.dataset.i7nComponent,
       ),
     );
-    expect(PRIMITIVE_IDS).toHaveLength(37);
+    await user.click(screen.getByRole("button", { name: "Open dialog" }));
+    expect(screen.getByRole("dialog", { name: "Catalogue dialog" })).toHaveAccessibleName("Catalogue dialog");
+    expect(screen.getByText("Dialog content")).toBeVisible();
+    for (const element of document.querySelectorAll<HTMLElement>("[data-i7n-component]")) renderedIds.add(element.dataset.i7nComponent);
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    await user.click(screen.getByRole("button", { name: "Open confirmation" }));
+    expect(screen.getByRole("dialog", { name: "Catalogue confirmation" })).toBeVisible();
+    for (const element of document.querySelectorAll<HTMLElement>("[data-i7n-component]")) renderedIds.add(element.dataset.i7nComponent);
+    expect(PRIMITIVE_IDS).toHaveLength(41);
     for (const id of PRIMITIVE_IDS) expect(renderedIds).toContain(id);
   });
 
@@ -60,7 +65,7 @@ describe("GUI preview DOM composition", () => {
     expect(within(table).getAllByRole("row")[1]).toHaveTextContent("Atlas");
   });
 
-  it("composes shell navigation, Settings footer, placeholders, and fixed-admin preview", () => {
+  it("composes the approved plain shell, footer, placeholders, and fixed-admin preview", () => {
     const { rerender } = render(<HostsPage />);
     for (const [name, href] of [
       ["Hosts", "/hosts"],
@@ -70,6 +75,15 @@ describe("GUI preview DOM composition", () => {
       ["Settings", "/settings"],
     ])
       expect(screen.getByRole("link", { name })).toHaveAttribute("href", href);
+    expect(screen.getByRole("link", { name: "GitHub" })).toHaveAttribute(
+      "href",
+      "https://github.com/ric03uec/clawrium",
+    );
+    expect(screen.getByText("Configuration")).toBeVisible();
+    expect(screen.getByText("Agent fleet manager")).toBeVisible();
+    expect(document.querySelector('[data-nav-style="plain"]')).toBeTruthy();
+    expect(screen.getByLabelText("Collapse sidebar")).toBeEnabled();
+    expect(screen.getByText(/v26\.12\.2/)).toBeVisible();
     expect(screen.getByRole("link", { name: "Hosts" })).toHaveAttribute(
       "aria-current",
       "page",
