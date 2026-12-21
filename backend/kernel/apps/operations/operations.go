@@ -75,7 +75,15 @@ func (r PlaybookRunner) Run(ctx context.Context, host Host, output func(string))
 	}
 	// The inventory argument is data, never a shell fragment. The caller cannot
 	// select a command, playbook, extra vars, or Ansible option.
-	cmd := exec.CommandContext(ctx, binary, "-i", host.ID+",", playbook)
+	args := []string{"-i", host.ID + ",", "-u", "clawtest"}
+	if key := os.Getenv("CLAWRIUM_TEST_SSH_KEY_PATH"); key != "" {
+		args = append(args, "--private-key", key)
+	}
+	args = append(args, playbook)
+	cmd := exec.CommandContext(ctx, binary, args...)
+	if os.Getenv("CLAWRIUM_TEST_SSH_KEY_PATH") != "" {
+		cmd.Env = append(os.Environ(), "ANSIBLE_HOST_KEY_CHECKING=False")
+	}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return nil, err

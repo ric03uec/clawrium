@@ -8,3 +8,8 @@ services:
     ports:
       - "127.0.0.1:${CLAWRIUM_TEST_SSH_PORT:-2222}:2222"
     networks: [edge]
+  server:
+    environment:
+      CLAWRIUM_TEST_SSH_KEY_PATH: /run/clawrium-test/id_ed25519
+    volumes:
+      - ${CLAWRIUM_TEST_SSH_KEY_PATH:?set by the test harness}:/run/clawrium-test/id_ed25519:ro

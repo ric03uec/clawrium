@@ -48,6 +48,7 @@ test-unit:
 	./scripts/run-test-tier.sh unit go test ./backend/kernel/...
 
 test-api:
+	./scripts/run-test-tier.sh api ./scripts/verify-host-operations.sh
 	./scripts/run-test-tier.sh api ./scripts/test-verify-https-ownership.sh
 	./scripts/run-test-tier.sh api ./scripts/test-https-entrypoint.sh
 	./scripts/run-test-tier.sh api ./scripts/verify-https.sh

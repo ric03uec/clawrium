@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Disposable authenticated HTTP acceptance for #1120.  It deliberately owns a
+# fresh Compose project, volume set, ephemeral SSH key, and no host resources.
+set -euo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd)
+id="ops1120-$(od -An -N6 -tx1 /dev/urandom | tr -d ' ')"
+tmp=$(mktemp -d); project="clawrium-${id}"; port=18121; ssh_port=18221
+cleanup(){ docker compose -p "$project" -f "$root/build/docker-compose.yml" -f "$root/build/docker-compose.test.yml" --env-file /dev/null down -v --remove-orphans >/dev/null 2>&1 || true; rm -rf "$tmp"; }; trap cleanup EXIT
+ssh-keygen -q -t ed25519 -N '' -f "$tmp/id_ed25519"
+export CLAWRIUM_TEST_SSH_AUTHORIZED_KEY CLAWRIUM_TEST_SSH_KEY_PATH
+CLAWRIUM_TEST_SSH_AUTHORIZED_KEY=$(<"$tmp/id_ed25519.pub"); CLAWRIUM_TEST_SSH_KEY_PATH="$tmp/id_ed25519"
+CLAWRIUM_PORT="$port" CLAWRIUM_TEST_SSH_PORT="$ssh_port" CLAWRIUM_ADMIN_PASSWORD='isolated-operations-password' docker compose -p "$project" -f "$root/build/docker-compose.yml" -f "$root/build/docker-compose.test.yml" --env-file /dev/null up -d --build --wait
+base=http://127.0.0.1:$port; cookie="$tmp/cookie"
+curl -fsS -c "$cookie" -H 'Content-Type: application/json' --data '{"username":"admin","password":"isolated-operations-password"}' "$base/api/auth/sign-in" >/dev/null
+test "$(curl -s -o /dev/null -w '%{http_code}' "$base/api/hosts/ssh-target/logs")" = 401
+curl -fsS -b "$cookie" -H 'Content-Type: application/json' --data '{"id":"ssh-target","platform":"ubuntu/x86_64"}' "$base/api/hosts/enroll" >/dev/null
+op=$(curl -fsS -b "$cookie" -X POST "$base/api/hosts/ssh-target/operations" | jq -r .id)
+test -n "$op"; curl -fsSN -b "$cookie" "$base/api/hosts/ssh-target/logs/$op/follow" | grep -q 'complete'
+test "$(curl -fsS -b "$cookie" "$base/api/hosts/ssh-target/logs" | jq -r '.operations[0].status')" = succeeded
+echo 'host operations API acceptance passed'
