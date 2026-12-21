@@ -5,9 +5,12 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 id="ops1120-$(od -An -N6 -tx1 /dev/urandom | tr -d ' ')"
 tmp=$(mktemp -d); project="clawrium-${id}"
+compose_files=(-f "$root/build/docker-compose.yml" -f "$root/build/docker-compose.test.yml" -f "$root/build/docker-compose.host-operations.yml")
+if test -n "${CLAWRIUM_VERIFIER_IMAGE:-}"; then compose_files+=(-f "$root/build/docker-compose.verifier.yml"); fi
+dc(){ docker compose -p "$project" "${compose_files[@]}" --env-file /dev/null "$@"; }
 free_port() { local port; while :; do port=$(shuf -i 20000-50000 -n 1); ss -ltn "sport = :$port" | grep -q LISTEN || { printf '%s\n' "$port"; return; }; done; }
 port=$(free_port); ssh_port=$(free_port)
-cleanup(){ test "${CLAWRIUM_KEEP_HOSTOPS:-0}" = 1 || docker compose -p "$project" -f "$root/build/docker-compose.yml" -f "$root/build/docker-compose.test.yml" --env-file /dev/null down -v --remove-orphans >/dev/null 2>&1 || true; test "${CLAWRIUM_KEEP_HOSTOPS:-0}" = 1 || rm -rf "$tmp"; }; trap cleanup EXIT
+cleanup(){ test "${CLAWRIUM_KEEP_HOSTOPS:-0}" = 1 || dc down -v --remove-orphans >/dev/null 2>&1 || true; test "${CLAWRIUM_KEEP_HOSTOPS:-0}" = 1 || rm -rf "$tmp"; }; trap cleanup EXIT
 ssh-keygen -q -t ed25519 -N '' -f "$tmp/id_ed25519"
 export CLAWRIUM_TEST_SSH_AUTHORIZED_KEY CLAWRIUM_TEST_SSH_KEY_PATH CLAWRIUM_TEST_SSH_KNOWN_HOSTS
 CLAWRIUM_TEST_SSH_AUTHORIZED_KEY=$(<"$tmp/id_ed25519.pub"); CLAWRIUM_TEST_SSH_KEY_PATH="$tmp/id_ed25519"; CLAWRIUM_TEST_SSH_KNOWN_HOSTS="$tmp/known_hosts"; : >"$tmp/known_hosts"
@@ -26,10 +29,10 @@ if assert_probe_absent probe-positive "$tmp/probe-positive"; then
   echo 'STAGE=probe-positive failed to reject deliberate marker' >&2
   exit 1
 fi
-if test -n "${CLAWRIUM_SERVER_IMAGE:-}"; then build_flag=(); else build_flag=(--build); fi
-docker compose -p "$project" -f "$root/build/docker-compose.yml" -f "$root/build/docker-compose.test.yml" -f "$root/build/docker-compose.host-operations.yml" --env-file /dev/null up -d "${build_flag[@]}" --wait
+if test -n "${CLAWRIUM_VERIFIER_IMAGE:-}"; then build_flag=(); else build_flag=(--build); fi
+dc up -d "${build_flag[@]}" --wait
 for _ in $(seq 1 20); do
-  if docker compose -p "$project" -f "$root/build/docker-compose.yml" -f "$root/build/docker-compose.test.yml" -f "$root/build/docker-compose.host-operations.yml" --env-file /dev/null exec -T server sh -c 'ssh-keyscan -p 2222 ssh-target; ssh-keyscan -p 2222 ssh-target-2' >"$tmp/known_hosts" 2>/dev/null && test -s "$tmp/known_hosts"; then break; fi
+  if dc exec -T server sh -c 'ssh-keyscan -p 2222 ssh-target; ssh-keyscan -p 2222 ssh-target-2' >"$tmp/known_hosts" 2>/dev/null && test -s "$tmp/known_hosts"; then break; fi
   sleep 1
 done
 test -s "$tmp/known_hosts" || { echo 'STAGE=pin-internal-ssh-target failed' >&2; exit 1; }
@@ -105,28 +108,28 @@ curl -fsS -b "$cookie" "$base/api/hosts/ssh-target/logs" >"$tmp/queued-completed
 jq -e ".operations[] | select(.id==\"$queued\" and .status==\"succeeded\")" "$tmp/queued-completed-history.json" >/dev/null
 # Make one owned target unreachable to prove that the public failure history
 # contains the safe failure state, not raw SSH/Ansible diagnostics or canaries.
-docker compose -p "$project" -f "$root/build/docker-compose.yml" -f "$root/build/docker-compose.test.yml" -f "$root/build/docker-compose.host-operations.yml" --env-file /dev/null stop ssh-target-2 >/dev/null
+dc stop ssh-target-2 >/dev/null
 failed=$(curl -fsS -b "$cookie" -X POST "$base/api/hosts/ssh-target-2/operations" | jq -r .id)
 curl -fsSN -b "$cookie" "$base/api/hosts/ssh-target-2/logs/$failed/follow" >"$tmp/failure.sse"
 curl -fsS -b "$cookie" "$base/api/hosts/ssh-target-2/logs" >"$tmp/failed-history.json"
 jq -e ".operations[] | select(.id==\"$failed\" and .status==\"failed\") | .lines | index(\"remote platform or health check failed\")" "$tmp/failed-history.json" >/dev/null
 assert_probe_absent sse-failure "$tmp/failure.sse"
 assert_probe_absent http-failure-history "$tmp/failed-history.json"
-docker compose -p "$project" -f "$root/build/docker-compose.yml" -f "$root/build/docker-compose.test.yml" -f "$root/build/docker-compose.host-operations.yml" --env-file /dev/null up -d --wait ssh-target-2 >/dev/null
+dc up -d --wait ssh-target-2 >/dev/null
 test "$(curl -fsS -b "$cookie" "$base/api/hosts/ssh-target/logs" | jq -r ".operations[] | select(.id==\"$queued\").status")" = succeeded
 test "$(curl -fsS -b "$cookie" "$base/api/hosts/ssh-target/logs" | jq -r '.operations[0].status')" = succeeded
 test "$(curl -fsS -b "$cookie" "$base/api/hosts/ssh-target-2/logs" | jq -r '.operations[0].status')" = succeeded
-docker compose -p "$project" -f "$root/build/docker-compose.yml" -f "$root/build/docker-compose.test.yml" -f "$root/build/docker-compose.host-operations.yml" --env-file /dev/null kill server >/dev/null
+dc kill server >/dev/null
 export CLAWRIUM_OPERATION_LIMIT=1
-docker compose -p "$project" -f "$root/build/docker-compose.yml" -f "$root/build/docker-compose.test.yml" -f "$root/build/docker-compose.host-operations.yml" --env-file /dev/null up -d server >/dev/null
+dc up -d server >/dev/null
 for _ in $(seq 1 20); do curl -fsS "$base/healthz" >/dev/null && break; sleep 1; done
 cookie="$tmp/cookie-limit"; curl -fsS -c "$cookie" -H 'Content-Type: application/json' --data '{"username":"admin","password":"isolated-operations-password"}' "$base/api/auth/sign-in" >/dev/null
 running=$(curl -fsS -b "$cookie" -X POST "$base/api/hosts/ssh-target/operations" | jq -r .id)
 waiting=$(curl -fsS -b "$cookie" -X POST "$base/api/hosts/ssh-target-2/operations" | jq -r .id)
 for _ in $(seq 1 20); do a=$(curl -fsS -b "$cookie" "$base/api/hosts/ssh-target/logs" | jq -r ".operations[] | select(.id==\"$running\").status"); b=$(curl -fsS -b "$cookie" "$base/api/hosts/ssh-target-2/logs" | jq -r ".operations[] | select(.id==\"$waiting\").status"); test "$a" = running && test "$b" = waiting && break; sleep 1; done
 test "$a" = running; test "$b" = waiting
-docker compose -p "$project" -f "$root/build/docker-compose.yml" -f "$root/build/docker-compose.test.yml" -f "$root/build/docker-compose.host-operations.yml" --env-file /dev/null kill server >/dev/null
-docker compose -p "$project" -f "$root/build/docker-compose.yml" -f "$root/build/docker-compose.test.yml" -f "$root/build/docker-compose.host-operations.yml" --env-file /dev/null up -d server >/dev/null
+dc kill server >/dev/null
+dc up -d server >/dev/null
 for _ in $(seq 1 20); do curl -fsS "$base/healthz" >/dev/null && break; sleep 1; done
 cookie="$tmp/cookie-restart"; curl -fsS -c "$cookie" -H 'Content-Type: application/json' --data '{"username":"admin","password":"isolated-operations-password"}' "$base/api/auth/sign-in" >/dev/null
 test "$(curl -fsS -b "$cookie" "$base/api/hosts/ssh-target/logs" | jq -r ".operations[] | select(.id==\"$running\").status")" = interrupted

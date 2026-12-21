@@ -158,7 +158,7 @@ test("a signed-in browser renders host queue, recovery, and failure history", as
   await expect(second.locator(`[data-operation-id="${other}"]`).getByText("initialize running", { exact: true })).toBeVisible();
   await expect(page.locator(`[data-operation-id="${queued}"]`).getByText("initialize waiting", { exact: true })).toBeVisible();
   await expect(page.locator(`[data-operation-id="${queued}"]`).getByText("initialize succeeded", { exact: true })).toBeVisible({ timeout: 20_000 });
-  const compose = ["compose", "-p", project!, "-f", "build/docker-compose.yml", "-f", "build/docker-compose.test.yml", "-f", "build/docker-compose.host-operations.yml", "--env-file", "/dev/null"];
+  const compose = ["compose", "-p", project!, "-f", "build/docker-compose.yml", "-f", "build/docker-compose.test.yml", "-f", "build/docker-compose.host-operations.yml", ...(process.env.CLAWRIUM_VERIFIER_IMAGE ? ["-f", "build/docker-compose.verifier.yml"] : []), "--env-file", "/dev/null"];
   process.env.CLAWRIUM_OPERATION_LIMIT = "1"; execFileSync("docker", [...compose, "kill", "server"], { stdio: "ignore" }); execFileSync("docker", [...compose, "up", "-d", "server"], { stdio: "ignore" });
   await expect.poll(async () => page.evaluate(async () => { try { return (await (await fetch("/healthz")).json()).status; } catch { return "unavailable"; } }), { timeout: 15_000 }).toBe("healthy");
   const running = await startPainted(page, "ssh-target"); const waiting = await startPainted(second, "ssh-target-2");
@@ -178,7 +178,7 @@ test("a signed-in browser @host-initialize adds, verifies, initializes, and obse
   const password = process.env.CLAWRIUM_HOSTOPS_PASSWORD;
   const project = process.env.CLAWRIUM_HOSTOPS_PROJECT;
   test.skip(!password || !project, "requires isolated host-initialize fixture");
-  const compose = ["compose", "-p", project!, "-f", "build/docker-compose.yml", "-f", "build/docker-compose.test.yml", "-f", "build/docker-compose.host-operations.yml", "--env-file", "/dev/null"];
+  const compose = ["compose", "-p", project!, "-f", "build/docker-compose.yml", "-f", "build/docker-compose.test.yml", "-f", "build/docker-compose.host-operations.yml", ...(process.env.CLAWRIUM_VERIFIER_IMAGE ? ["-f", "build/docker-compose.verifier.yml"] : []), "--env-file", "/dev/null"];
   await page.goto(`${base}/sign-in`);
   await page.getByLabel("Password").fill(password!);
   await page.getByRole("button", { name: "Sign in" }).click();
@@ -246,7 +246,7 @@ test("a signed-in browser @host-initialize rejects an unsupported platform with 
   const password = process.env.CLAWRIUM_HOSTOPS_PASSWORD;
   const project = process.env.CLAWRIUM_HOSTOPS_PROJECT;
   test.skip(!password || !project, "requires isolated host-initialize fixture");
-  const compose = ["compose", "-p", project!, "-f", "build/docker-compose.yml", "-f", "build/docker-compose.test.yml", "-f", "build/docker-compose.host-operations.yml", "--env-file", "/dev/null"];
+  const compose = ["compose", "-p", project!, "-f", "build/docker-compose.yml", "-f", "build/docker-compose.test.yml", "-f", "build/docker-compose.host-operations.yml", ...(process.env.CLAWRIUM_VERIFIER_IMAGE ? ["-f", "build/docker-compose.verifier.yml"] : []), "--env-file", "/dev/null"];
   await page.goto(`${base}/sign-in`);
   await page.getByLabel("Password").fill(password!);
   await page.getByRole("button", { name: "Sign in" }).click();
@@ -293,7 +293,7 @@ test("a signed-in browser @host-initialize refuses a changed machine identity", 
   await page.getByLabel("Host name").fill("browser-1121-identity"); await page.getByLabel("Address").fill("ssh-identity:2222"); await page.getByLabel("SSH user").fill("clawrium");
   await page.getByRole("button", { name: "Request setup block" }).click();
   const setup = await page.getByTestId("host-setup-block").textContent();
-  const compose = ["compose", "-p", project!, "-f", "build/docker-compose.yml", "-f", "build/docker-compose.test.yml", "-f", "build/docker-compose.host-operations.yml", "--env-file", "/dev/null"];
+  const compose = ["compose", "-p", project!, "-f", "build/docker-compose.yml", "-f", "build/docker-compose.test.yml", "-f", "build/docker-compose.host-operations.yml", ...(process.env.CLAWRIUM_VERIFIER_IMAGE ? ["-f", "build/docker-compose.verifier.yml"] : []), "--env-file", "/dev/null"];
   execFileSync("docker", [...compose, "exec", "-T", "ssh-identity", "sh", "-s"], { input: setup!, encoding: "utf8" });
   await page.getByRole("button", { name: "Validate host" }).click(); await expect(page.getByRole("status")).toHaveText("Host verified. Initialize when you are ready to register it.");
   fixture(["set-machine-id", "ssh-identity", "fixture-machine-two"]);
@@ -306,7 +306,7 @@ test("a signed-in browser @host-initialize recovers a real preparation failure",
   const password = process.env.CLAWRIUM_HOSTOPS_PASSWORD; const project = process.env.CLAWRIUM_HOSTOPS_PROJECT;
   test.skip(!password || !project, "requires isolated host-initialize fixture");
   const fixture = (args: string[]) => execFileSync("./scripts/host-enrollment-fixture.sh", args, { env: { ...process.env, CLAWRIUM_HOSTOPS_PROJECT: project! }, encoding: "utf8" });
-  const compose = ["compose", "-p", project!, "-f", "build/docker-compose.yml", "-f", "build/docker-compose.test.yml", "-f", "build/docker-compose.host-operations.yml", "--env-file", "/dev/null"];
+  const compose = ["compose", "-p", project!, "-f", "build/docker-compose.yml", "-f", "build/docker-compose.test.yml", "-f", "build/docker-compose.host-operations.yml", ...(process.env.CLAWRIUM_VERIFIER_IMAGE ? ["-f", "build/docker-compose.verifier.yml"] : []), "--env-file", "/dev/null"];
   await page.goto(`${base}/sign-in`); await page.getByLabel("Password").fill(password!); await page.getByRole("button", { name: "Sign in" }).click();
   await page.getByLabel("Host name").fill("browser-1121-failing"); await page.getByLabel("Address").fill("ssh-failing:2222"); await page.getByLabel("SSH user").fill("clawrium");
   await page.getByRole("button", { name: "Request setup block" }).click();

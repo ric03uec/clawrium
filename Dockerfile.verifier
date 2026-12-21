@@ -1,4 +1,5 @@
 FROM debian:bookworm-slim
+LABEL com.clawrium.owner=ui-verifier
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ansible openssh-client ca-certificates curl && rm -rf /var/lib/apt/lists/*
 COPY clawrium-server /usr/local/bin/clawrium-server
 COPY clawrium-admin /usr/local/bin/clawrium-admin

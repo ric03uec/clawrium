@@ -3,7 +3,8 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/clawrium-ui-parallel.XXXXXX")
 deps_status="$tmp/frontend-deps.status"
-cleanup() { rm -rf "$tmp"; }
+verifier_image_file="$tmp/verifier-image"
+cleanup() { if test -f "$verifier_image_file"; then image=$(<"$verifier_image_file"); test "$(docker image inspect -f '{{ index .Config.Labels "com.clawrium.owner" }}' "$image" 2>/dev/null || true)" = ui-verifier && docker image rm -f "$image" >/dev/null 2>&1 || true; fi; rm -rf "$tmp"; }
 trap cleanup EXIT
 
 # The owned Compose build can run while frontend dependencies are restored.
@@ -21,9 +22,11 @@ build_verifier() {
   local image="clawrium-ui-verifier-$(od -An -N6 -tx1 /dev/urandom | tr -d ' ')" context="$tmp/runtime"
   mkdir -p "$context"
   cp "$root/Dockerfile.verifier" "$context/Dockerfile"
-  CGO_ENABLED=0 go build -trimpath -ldflags='-s -w -X main.schemaVersion=6' -o "$context/clawrium-server" ./backend/kernel/cmd/clawrium-server
+  schema=$(sed -n 's/^var schemaVersion = "\([0-9]*\)".*/\1/p' "$root/backend/kernel/cmd/clawrium-server/main.go")
+  CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.schemaVersion=$schema" -o "$context/clawrium-server" ./backend/kernel/cmd/clawrium-server
   CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o "$context/clawrium-admin" ./backend/kernel/cmd/clawrium-admin
   docker build -q -t "$image" "$context" >/dev/null
+  printf '%s\n' "$image" >"$verifier_image_file"
   printf '%s\n' "$image"
 }
 publish_deps_status() {
@@ -58,7 +61,7 @@ prepare_frontend() {
   rm -rf "$root/backend/kernel/apps/gui/web"/*
   cp -a "$root/out"/. "$root/backend/kernel/apps/gui/web"/
   image=$(build_verifier)
-  fixture_env+=("CLAWRIUM_SERVER_IMAGE=$image")
+  fixture_env+=("CLAWRIUM_VERIFIER_IMAGE=$image")
   env "${fixture_env[@]}" "$root/scripts/run-test-tier.sh" ui "$root/scripts/verify-host-operations.sh" browser & fixture=$!
   # These need the generated export, but not the long-lived host fixture.
   # Keep them on the frontend branch so their results overlap its tail.
