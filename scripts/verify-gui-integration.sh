@@ -9,7 +9,7 @@ case "$run_id" in *[!a-zA-Z0-9-]*|'') echo 'CLAWRIUM_GUI_VERIFY_RUN_ID must be a
 project="clawrium1098gui-${run_id}"
 port="${CLAWRIUM_GUI_VERIFY_PORT:-18098}"
 ssh_port="${CLAWRIUM_GUI_VERIFY_SSH_PORT:-18222}"
-version="${CLAWRIUM_GUI_VERIFY_VERSION:-26.12.2}"
+version="${CLAWRIUM_GUI_VERIFY_VERSION:-26.12.3}"
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/clawrium1098-gui.XXXXXX")
 source_short=$(git -C "$root" rev-parse --short HEAD)
 log="${CLAWRIUM_GUI_VERIFY_LOG:-$root/docs/evidence/1098-gui-${source_short}-${run_id}.log}"
@@ -141,15 +141,15 @@ echo 'PASS: Go-served sign-in/export assets, auth boundary, JSON API boundary, n
 # This is a painted browser check against the same isolated server, rather
 # than a DOM-only approximation of the operator surface.
 CLAWRIUM_LIVE_BASE_URL="$base" CLAWRIUM_LIVE_SHELL_PASSWORD="$admin_password" npm run test:browser
-echo 'PASS: Playwright Chromium rendered sign-in and protected-route redirect'
+echo 'PASS: Playwright Chromium rendered sign-in, populated Hosts inventory, and protected-route redirect'
 
 cookie="$tmp/cookie"
 curl -fsS -c "$cookie" -H 'Content-Type: application/json' --data "{\"username\":\"admin\",\"password\":\"$admin_password\"}" "$base/api/auth/sign-in" >/dev/null
 for path in /hosts /agents /providers /integrations /settings /catalogue; do curl -fsS -b "$cookie" "$base$path" | grep -q 'Clawrium'; done
 curl -fsS -b "$cookie" "$base/settings" | grep -q "$version"
 curl -fsS -b "$cookie" "$base/healthz" | jq -e '.version and .database == "connected"' >/dev/null
-for path in /hosts /agents /providers /integrations; do curl -fsS -b "$cookie" "$base$path" | grep -qi 'not available yet'; done
-echo 'PASS: authenticated shell, four fleet placeholders, live settings health'
+for path in /agents /providers /integrations; do curl -fsS -b "$cookie" "$base$path" | grep -qi 'not available yet'; done
+echo 'PASS: authenticated shell, three fleet placeholders, and live settings health'
 
 CLAWRIUM_LIVE_BASE_URL="$base" CLAWRIUM_LIVE_CURRENT_PASSWORD="$admin_password" CLAWRIUM_LIVE_NEXT_PASSWORD="$gui_password" npx vitest run tests/live-http.dom.test.tsx
 test "$(curl -s -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' --data "{\"username\":\"admin\",\"password\":\"$admin_password\"}" "$base/api/auth/sign-in")" = 401

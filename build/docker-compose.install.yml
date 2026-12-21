@@ -17,12 +17,13 @@ services:
     networks: [database]
 
   server:
-    image: ${CLAWRIUM_IMAGE:-ghcr.io/ric03uec/clawrium}:${CLAWRIUM_VERSION:-26.12.2}
+    image: ${CLAWRIUM_IMAGE:-ghcr.io/ric03uec/clawrium}:${CLAWRIUM_VERSION:-26.12.3}
     environment:
       DATABASE_URL: postgres://clawrium:${CLAWRIUM_DB_PASSWORD:?set CLAWRIUM_DB_PASSWORD in .env}@db:5432/clawrium?sslmode=disable
       CLAWRIUM_ADMIN_PASSWORD: ${CLAWRIUM_ADMIN_PASSWORD:-}
     volumes:
       - clawrium-key:/var/lib/clawrium/key
+      - clawrium-hosts:/var/lib/clawrium/hosts
     ports:
       - "127.0.0.1:${CLAWRIUM_PORT:-8080}:8080"
     depends_on:
@@ -43,3 +44,4 @@ networks:
 volumes:
   clawrium-db:
   clawrium-key:
+  clawrium-hosts:

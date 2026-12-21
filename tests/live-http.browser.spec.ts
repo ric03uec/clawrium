@@ -280,6 +280,8 @@ test("the real browser renders the approved shell across routes and persists its
     await page.getByLabel("Password").fill(shellPassword);
     await page.getByRole("button", { name: "Sign in" }).click();
     await expect(page).toHaveURL(/\/hosts$/);
+    await expect(page.getByRole("button", { name: "Add host", exact: true })).toBeVisible();
+    await expect(page.getByText("No hosts enrolled yet.", { exact: true })).toBeVisible();
   } else {
     await page.route("**/api/auth/session", (route) =>
       route.fulfill({ status: 200, contentType: "application/json", body: "{}" }),

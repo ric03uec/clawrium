@@ -5,7 +5,7 @@
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
-version=${CLAWRIUM_RELEASE_VERSION:-26.12.2}
+version=${CLAWRIUM_RELEASE_VERSION:-26.12.3}
 run_id=${CLAWRIUM_RELEASE_VERIFY_RUN_ID:-$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n')}
 case "$version" in [0-9][0-9].[0-9][0-9].[0-9]) ;; *) echo 'CLAWRIUM_RELEASE_VERSION must be YY.MM.PATCH' >&2; exit 2;; esac
 case "$run_id" in *[!a-zA-Z0-9-]*|'') echo 'CLAWRIUM_RELEASE_VERIFY_RUN_ID must be alphanumeric or hyphenated' >&2; exit 2;; esac
@@ -137,4 +137,34 @@ test "$actual" = "$version"
 cookie="$tmp/cookie"
 curl -fsS -c "$cookie" -H 'Content-Type: application/json' --data '{"username":"admin","password":"release-verification-admin-password"}' "$base/api/auth/sign-in" >/dev/null
 curl -fsS -b "$cookie" "$base/settings" | grep -Fq "$version"
-echo "PASS: image, four CGO-disabled client artifacts, checksums, health, and authenticated GUI footer report $version"
+setup_before="$tmp/release-host-setup.before.sha256"
+setup_after="$tmp/release-host-setup.after.sha256"
+identities_before="$tmp/release-host-identities.before.sha256"
+identities_after="$tmp/release-host-identities.after.sha256"
+request_setup() {
+  printf '%s' '{"name":"release-verifier-host","address":"release-verifier-host:2222","user":"clawrium","labels":{"fixture":"release-artifact"}}' |
+    curl -fsS -b "$cookie" -H 'Content-Type: application/json' --data @- "$base/api/hosts/setup"
+}
+request_setup | jq -er '.setup | strings' | sha256sum >"$setup_before"
+docker compose -p "$project" -f "$tmp/compose.yaml" --env-file "$tmp/.env" exec -T server sh -ceu '
+  cd /var/lib/clawrium/hosts
+  set -- *
+  test "$#" -ge 2
+  for path in "$@"; do test -f "$path"; done
+  sha256sum -- "$@" | LC_ALL=C sort
+' >"$identities_before"
+docker compose -p "$project" -f "$tmp/compose.yaml" --env-file "$tmp/.env" rm -s -f server
+docker compose -p "$project" -f "$tmp/compose.yaml" --env-file "$tmp/.env" up -d --wait server
+actual=$(curl -fsS "$base/healthz" | jq -r .version)
+test "$actual" = "$version"
+docker compose -p "$project" -f "$tmp/compose.yaml" --env-file "$tmp/.env" exec -T server sh -ceu '
+  cd /var/lib/clawrium/hosts
+  set -- *
+  test "$#" -ge 2
+  for path in "$@"; do test -f "$path"; done
+  sha256sum -- "$@" | LC_ALL=C sort
+' >"$identities_after"
+cmp -s "$identities_before" "$identities_after"
+request_setup | jq -er '.setup | strings' | sha256sum >"$setup_after"
+cmp -s "$setup_before" "$setup_after"
+echo "PASS: image, four CGO-disabled client artifacts, checksums, health, authenticated GUI footer, and persisted controller host identities report $version"

@@ -180,7 +180,7 @@ export CLAWRIUM_PORT="$verify_port"
 base_url="http://127.0.0.1:${verify_port}"
 compose_files=(-f "$compose_file" -f "$verify_compose_file")
 compose=(docker compose -p "$project" "${compose_files[@]}" --env-file /dev/null)
-expected_version="26.12.2"
+expected_version="26.12.3"
 expected_ansible="ansible [core 2.14.18]"
 expected_ansible_playbook="ansible-playbook [core 2.14.18]"
 
