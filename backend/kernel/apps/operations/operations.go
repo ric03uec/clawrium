@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -67,6 +68,7 @@ type Host struct {
 	Operations      []*Operation      `json:"operations"`
 }
 type enrollment struct {
+	mu                                                                            sync.Mutex
 	ID, HostID, Address, User, IdentityPath, PublicKey, MachineIdentity, Platform string
 	Labels                                                                        map[string]string
 }
@@ -205,6 +207,7 @@ type Service struct {
 	limit, running, next int
 	wake                 chan struct{}
 	runner               Runner
+	verify               func(*enrollment, string, string, string) (string, string, error)
 	db                   *pgxpool.Pool
 	keyDir               string
 }
@@ -219,7 +222,7 @@ func NewWithRunner(limit int, runner Runner) *Service {
 	if limit < 1 {
 		limit = 2
 	}
-	return &Service{hosts: map[string]*Host{}, enrollments: map[string]*enrollment{}, limit: limit, wake: make(chan struct{}, 1), runner: runner, keyDir: os.Getenv("CLAWRIUM_HOST_KEY_DIR")}
+	return &Service{hosts: map[string]*Host{}, enrollments: map[string]*enrollment{}, limit: limit, wake: make(chan struct{}, 1), runner: runner, verify: verifyEnrollment, keyDir: os.Getenv("CLAWRIUM_HOST_KEY_DIR")}
 }
 func NewPersistent(limit int, runner Runner, db *pgxpool.Pool) (*Service, error) {
 	s := NewWithRunner(limit, runner)
@@ -349,9 +352,24 @@ func (s *Service) enrollmentDir() string {
 	}
 	return filepath.Join(os.TempDir(), "clawrium-host-keys")
 }
+func endpoint(address string) (string, string, error) {
+	host, port, err := net.SplitHostPort(address)
+	if err != nil || !safeTarget.MatchString(host) {
+		return "", "", fmt.Errorf("invalid host address")
+	}
+	n, err := strconv.Atoi(port)
+	if err != nil || n < 1 || n > 65535 {
+		return "", "", fmt.Errorf("invalid host address")
+	}
+	return host, port, nil
+}
+
 func (s *Service) Setup(name, address, user string, labels map[string]string) (string, string, error) {
-	if !safeTarget.MatchString(name) || strings.Contains(address, " ") || address == "" {
+	if !safeTarget.MatchString(name) {
 		return "", "", fmt.Errorf("invalid host name or address")
+	}
+	if _, _, err := endpoint(address); err != nil {
+		return "", "", err
 	}
 	if user == "" {
 		user = "clawrium"
@@ -410,53 +428,63 @@ func setupBlock(user, publicKey string) string {
 }
 func shellQuote(v string) string { return "'" + strings.ReplaceAll(v, "'", "'\\''") + "'" }
 func (s *Service) Validate(id string) (*Host, error) {
-	s.mu.Lock()
+	s.mu.RLock()
 	e := s.enrollments[id]
-	s.mu.Unlock()
+	s.mu.RUnlock()
 	if e == nil {
 		return nil, fmt.Errorf("enrollment not found")
 	}
-	host, port, err := net.SplitHostPort(e.Address)
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	host, port, err := endpoint(e.Address)
 	if err != nil {
-		host, port, err = e.Address, "22", nil
-	}
-	if err != nil || !safeTarget.MatchString(host) {
-		return nil, fmt.Errorf("invalid host address")
+		return nil, err
 	}
 	known := e.IdentityPath + ".known_hosts"
+	platform, machine, err := s.verify(e, host, port, known)
+	if err != nil {
+		return nil, err
+	}
+	if e.MachineIdentity != "" && e.MachineIdentity != machine {
+		return nil, fmt.Errorf("machine identity changed at this address; refusing to operate")
+	}
+	if s.db != nil {
+		if err := s.persist(`UPDATE host_enrollments SET machine_identity=$2,platform=$3,verified_at=now() WHERE id=$1`, e.ID, machine, platform); err != nil {
+			return nil, fmt.Errorf("persist verified enrollment: %w", err)
+		}
+	}
+	e.Platform, e.MachineIdentity = platform, machine
+	return &Host{ID: e.HostID, Name: e.HostID, Kind: "host", Address: e.Address, Labels: maps.Clone(e.Labels), Platform: e.Platform, DesiredState: "ready", Actual: "verified", User: e.User, IdentityPath: e.IdentityPath, KnownHostsPath: known, Port: mustPort(port)}, nil
+}
+
+// verifyEnrollment is deliberately the only SSH observation path. Its errors
+// are fixed operator-facing summaries; raw subprocess output is never exposed.
+func verifyEnrollment(e *enrollment, host, port, known string) (string, string, error) {
 	scan := exec.Command("ssh-keyscan", "-p", port, host)
 	key, err := scan.Output()
 	if err != nil || len(key) == 0 {
-		return nil, fmt.Errorf("host unreachable or setup block was not run")
+		return "", "", fmt.Errorf("host unreachable or setup block was not run")
 	}
 	key = stableHostKeys(key)
 	if previous, readErr := os.ReadFile(known); readErr == nil && string(stableHostKeys(previous)) != string(key) {
-		return nil, fmt.Errorf("host identity changed at this address; refusing to operate")
+		return "", "", fmt.Errorf("host identity changed at this address; refusing to operate")
 	}
 	if err := os.WriteFile(known, key, 0600); err != nil {
-		return nil, err
+		return "", "", err
 	}
 	cmd := exec.Command("ssh", "-i", e.IdentityPath, "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "UserKnownHostsFile="+known, "-p", port, e.User+"@"+host, `. /etc/os-release; printf '%s/%s/%s/' "$ID" "$(uname -s)" "$(uname -m)"; cat /etc/machine-id`)
 	out, err := cmd.Output()
 	if err != nil {
-		return nil, fmt.Errorf("host unreachable or setup block was not run")
+		return "", "", fmt.Errorf("host unreachable or setup block was not run")
 	}
 	bits := strings.Split(strings.TrimSpace(string(out)), "/")
 	if len(bits) != 4 {
-		return nil, fmt.Errorf("platform verification returned an invalid response")
+		return "", "", fmt.Errorf("platform verification returned an invalid response")
 	}
 	if bits[0] != "ubuntu" || bits[1] != "Linux" || bits[2] != "x86_64" {
-		return nil, fmt.Errorf("unsupported platform found %s/%s; supported platforms: ubuntu/x86_64", bits[0], bits[2])
+		return "", "", fmt.Errorf("unsupported platform found %s/%s; supported platforms: ubuntu/x86_64", bits[0], bits[2])
 	}
-	if e.MachineIdentity != "" && e.MachineIdentity != bits[3] {
-		return nil, fmt.Errorf("machine identity changed at this address; refusing to operate")
-	}
-	e.Platform = "ubuntu/x86_64"
-	e.MachineIdentity = bits[3]
-	if s.db != nil {
-		_ = s.persist(`UPDATE host_enrollments SET machine_identity=$2,platform=$3,verified_at=now() WHERE id=$1`, e.ID, e.MachineIdentity, e.Platform)
-	}
-	return &Host{ID: e.HostID, Name: e.HostID, Kind: "host", Address: e.Address, Labels: maps.Clone(e.Labels), Platform: e.Platform, DesiredState: "ready", Actual: "verified", User: e.User, IdentityPath: e.IdentityPath, KnownHostsPath: known, Port: mustPort(port)}, nil
+	return "ubuntu/x86_64", bits[3], nil
 }
 func stableHostKeys(raw []byte) []byte {
 	lines := strings.FieldsFunc(string(raw), func(r rune) bool { return r == '\n' || r == '\r' })
@@ -478,9 +506,12 @@ func (s *Service) InitializeEnrollment(id string) (*Host, *Operation, error) {
 		return nil, nil, fmt.Errorf("enrollment not found")
 	}
 	if existing := s.hosts[e.HostID]; existing != nil {
+		out := cloneHost(existing)
 		s.mu.Unlock()
-		return existing, nil, fmt.Errorf("host name already exists")
+		return out, nil, fmt.Errorf("host name already exists")
 	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
 	h.Actual = "initializing"
 	labels, _ := json.Marshal(h.Labels)
 	h.MachineIdentity = e.MachineIdentity
@@ -514,10 +545,21 @@ func (s *Service) InitializeEnrollment(id string) (*Host, *Operation, error) {
 	h.Operations = append(h.Operations, o)
 	s.hosts[h.ID] = h
 	delete(s.enrollments, id)
+	hostProjection, operationProjection := cloneHost(h), clone(o)
 	s.mu.Unlock()
 	s.signal()
 	go s.scheduler()
-	return h, o, nil
+	return hostProjection, operationProjection, nil
+}
+
+func cloneHost(h *Host) *Host {
+	x := *h
+	x.Labels = maps.Clone(h.Labels)
+	x.Operations = make([]*Operation, len(h.Operations))
+	for i, operation := range h.Operations {
+		x.Operations[i] = clone(operation)
+	}
+	return &x
 }
 func (s *Service) Enroll(id, platform string) error {
 	if id == "" || strings.ContainsAny(id, "/ ") {
