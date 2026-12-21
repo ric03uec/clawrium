@@ -34,8 +34,28 @@ case "${1:-}" in
     : "${2:?service is required}"
     "${compose[@]}" exec -T "$2" sh -c 'rm -f /home/clawrium/.config/clawrium/host-state.json'
     ;;
+  add-authorized-key)
+    : "${2:?service is required}"
+    : "${3:?user is required}"
+    # Read the public key from stdin so fixture credentials never become an
+    # argv value or a durable compose artifact. This is used only for an
+    # independently generated, disposable verifier key.
+    "${compose[@]}" exec -T "$2" sh -ceu '
+      key=$(cat)
+      case "$key" in ssh-ed25519\ *) ;; *) exit 2;; esac
+      home=$(getent passwd "$1" | cut -d: -f6)
+      grep -qxF "$key" "$home/.ssh/authorized_keys" || printf "%s\\n" "$key" >> "$home/.ssh/authorized_keys"
+    ' sh "$3"
+    ;;
+  set-authorized-keys-mode)
+    : "${2:?service is required}"
+    : "${3:?user is required}"
+    : "${4:?mode is required}"
+    case "$4" in 400|600) ;; *) echo 'mode must be 400 or 600' >&2; exit 2;; esac
+    "${compose[@]}" exec -T "$2" sh -ceu 'home=$(getent passwd "$1" | cut -d: -f6); chmod "$2" "$home/.ssh/authorized_keys"' sh "$3" "$4"
+    ;;
   *)
-    echo 'usage: host-enrollment-fixture.sh block-prepare SERVICE USER | clear-prepare-block SERVICE USER | set-machine-id SERVICE ID | remove-managed-state SERVICE' >&2
+    echo 'usage: host-enrollment-fixture.sh block-prepare SERVICE USER | clear-prepare-block SERVICE USER | set-machine-id SERVICE ID | remove-managed-state SERVICE | add-authorized-key SERVICE USER | set-authorized-keys-mode SERVICE USER MODE' >&2
     exit 2
     ;;
 esac
