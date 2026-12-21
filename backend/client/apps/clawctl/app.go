@@ -521,10 +521,14 @@ func Run() {
 			fail("read host setup response: %v", err)
 		}
 		r.Body.Close()
-		if v.EnrollmentID == "" || v.Setup == "" || v.ExpiresAt == "" {
+		if v.EnrollmentID == "" || v.Setup == "" {
 			fail("host setup returned a malformed response")
 		}
-		fmt.Printf("Run this setup block on %s:\n%s\n\nEnrollment ID: %s\nExpires at: %s\nThen run: clawctl host validate %s %s\n", name, v.Setup, v.EnrollmentID, v.ExpiresAt, name, v.EnrollmentID)
+		fmt.Printf("Run this setup block on %s:\n%s\n\nEnrollment ID: %s\n", name, v.Setup, v.EnrollmentID)
+		if v.ExpiresAt != "" {
+			fmt.Printf("Expires at: %s\n", v.ExpiresAt)
+		}
+		fmt.Printf("Then run: clawctl host validate %s %s\n", name, v.EnrollmentID)
 		return
 	}
 	if len(args) == 4 && args[0] == "host" && args[1] == "validate" {
