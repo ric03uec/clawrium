@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 stage=bootstrap
-trap 'status=$?; printf "STAGE=%s line=%s\n" "$stage" "${BASH_LINENO[0]:-$LINENO}" >&2; exit "$status"' ERR
+trap 'status=$?; printf "STAGE=%s result=failed\n" "$stage" >&2; exit "$status"' ERR
 root=$(cd "$(dirname "$0")/.." && pwd)
 : "${CLAWRIUM_HOSTOPS_URL:?}" "${CLAWRIUM_HOSTOPS_PROJECT:?}"
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
@@ -37,7 +37,37 @@ setup(){
 id(){ jq -r .enrollment_id "$tmp/$1"; }
 validate(){ api -X POST -H 'Content-Type: application/json' --data "{\"enrollment_id\":\"$(id "$1")\"}" "$base/api/hosts/$1/validate"; }
 init(){ api -X POST -H 'Content-Type: application/json' --data "{\"enrollment_id\":\"$(id "$1")\"}" "$base/api/hosts/$1/initialize"; }
-waitop(){ local n=$1 o=$2 w=$3 g; for _ in $(seq 1 40); do g=$(api "$base/api/hosts/$n/logs" | jq -r ".operations[]|select(.id==\"$o\")|.status"); test "$g" = "$w" && return; sleep 1; done; return 1; }
+status_diagnostic(){
+  local n=$1 body=$tmp/status-diagnostic-$n
+  if curl -sS --max-time 5 -b "$cookie" "$base/api/hosts/$n" >"$body"; then
+    jq -c '{id:.host.id,name:.host.name,actual_state:.host.actual_state,readiness:.host.readiness,reachable:.host.observation.reachable,reason:.host.observation.reason,last_checked_at:.host.last_checked_at}' "$body" >&2 || true
+  else
+    echo "HOST_STATUS name=$n unavailable" >&2
+  fi
+}
+waitop(){
+  local n=$1 o=$2 w=$3 g=''
+  for _ in $(seq 1 40); do
+    g=$(api "$base/api/hosts/$n/logs" | jq -r ".operations[]|select(.id==\"$o\")|.status")
+    test "$g" = "$w" && return
+    sleep 1
+  done
+  printf 'OPERATION_STATUS host=%s expected=%s actual=%s\n' "$n" "$w" "${g:-missing}" >&2
+  status_diagnostic "$n"
+  return 1
+}
+wait_ssh_ready(){
+  local service=$1 attempt
+  for attempt in $(seq 1 30); do
+    if "${compose[@]}" exec -T server ssh -i /run/clawrium-test/id_ed25519 -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/run/clawrium-test/known_hosts -p 2222 "clawtest@$service" true >/dev/null 2>&1; then
+      printf 'SSH_READY service=%s attempt=%s\n' "$service" "$attempt" >&2
+      return
+    fi
+    sleep 1
+  done
+  printf 'SSH_READY service=%s result=unavailable\n' "$service" >&2
+  return 1
+}
 stage=authentication
 signin
 stage=unauthenticated-rejections
@@ -88,9 +118,17 @@ api -X POST "$base/api/hosts/http-ready/check" >"$tmp/status-missing"
 jq -e '.host.actual_state=="not_ready" and .host.readiness=="not_ready" and .host.observation.managed_state=="missing" and (.host.observation.missing|index("clawrium host state"))' "$tmp/status-missing" >/dev/null
 stage=status-unreachable-last-known
 "${compose[@]}" stop ssh-target >/dev/null
-api -X POST "$base/api/hosts/http-ready/check" >"$tmp/status-unreachable"
+unreachable_code=$(curl -sS -o "$tmp/status-unreachable" -w '%{http_code}' -b "$cookie" -X POST "$base/api/hosts/http-ready/check")
+printf 'STATUS_CHECK host=http-ready expected=200 actual=%s\n' "$unreachable_code" >&2
+if test "$unreachable_code" != 200; then
+  jq -c '{error:.error,message:.message}' "$tmp/status-unreachable" >&2 || true
+  status_diagnostic http-ready
+  exit 1
+fi
+jq -c '{actual_state:.host.actual_state,readiness:.host.readiness,reachable:.host.observation.reachable,reason:.host.observation.reason,last_known_reachable:.host.last_known_observation.reachable,observation_age_seconds:.host.observation_age_seconds}' "$tmp/status-unreachable" >&2
 jq -e '.host.actual_state=="unreachable" and .host.observation.reachable==false and .host.observation.reason=="host unreachable or status playbook failed" and .host.last_known_observation.reachable and .host.last_observed_at and .host.observation_age_seconds>=0' "$tmp/status-unreachable" >/dev/null
 "${compose[@]}" start ssh-target >/dev/null
+wait_ssh_ready ssh-target
 stage=status-reinitialize-recovery
 recovery=$(api -X POST "$base/api/hosts/http-ready/operations" | jq -r .id)
 waitop http-ready "$recovery" succeeded

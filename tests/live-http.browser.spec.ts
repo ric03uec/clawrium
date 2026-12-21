@@ -469,7 +469,7 @@ test("a signed-in browser @host-initialize renders a clawctl-created host", asyn
   expect(http).toMatchObject({ name: "cli-1121-host", address: "ssh-target-2:2222", platform: "ubuntu/x86_64", desired_state: "ready", actual_state: "ready", labels: { origin: "cli" } });
 });
 
-test("a signed-in browser updates, repairs, and safely rotates a host across HTTP and clawctl", async ({ page }) => {
+test("@host-update a signed-in browser updates, repairs, and safely rotates a host across HTTP and clawctl", async ({ page }) => {
   test.setTimeout(120_000);
   const password = process.env.CLAWRIUM_HOSTOPS_PASSWORD;
   const clawctl = process.env.CLAWRIUM_HOSTOPS_CLAWCTL;

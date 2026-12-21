@@ -245,7 +245,14 @@ func (r StatusPlaybookRunner) Check(ctx context.Context, host Host) (*Observatio
 	}
 	if host.MachineIdentity != "" {
 		identity, err := exec.CommandContext(ctx, "ssh", "-i", host.IdentityPath, "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "UserKnownHostsFile="+host.KnownHostsPath, "-p", fmt.Sprint(host.Port), host.User+"@"+target, "cat /etc/machine-id").Output()
-		if err != nil || strings.TrimSpace(string(identity)) != host.MachineIdentity {
+		// A stopped or otherwise unreachable target must remain distinguishable
+		// from a reachable machine whose pinned identity no longer matches.
+		// Treating both as an identity change prevented the status surface from
+		// retaining the correct last-known observation during a restart.
+		if err != nil {
+			return &Observation{Reachable: false, Reason: "host unreachable or status playbook failed"}, nil
+		}
+		if strings.TrimSpace(string(identity)) != host.MachineIdentity {
 			return &Observation{Reachable: false, Reason: "host identity changed or could not be verified"}, nil
 		}
 	}
