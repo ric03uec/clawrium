@@ -746,6 +746,30 @@ func sharesHostKey(a, b []byte) bool {
 	}
 	return false
 }
+
+// trustedHostKeys asks OpenSSH to select entries for precisely the prior
+// endpoint. This deliberately supports hashed entries and port-qualified
+// records without treating a different host in a shared known_hosts file as
+// authority for an address reassignment.
+func trustedHostKeys(path, host, port string) ([]byte, error) {
+	var out []byte
+	for _, query := range []string{host, net.JoinHostPort(host, port)} {
+		result, err := exec.Command("ssh-keygen", "-F", query, "-f", path).Output()
+		if err != nil {
+			continue
+		}
+		for _, line := range strings.Split(string(result), "\n") {
+			if !strings.HasPrefix(line, "#") && strings.TrimSpace(line) != "" {
+				out = append(out, line...)
+				out = append(out, '\n')
+			}
+		}
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("no pinned host key for prior address")
+	}
+	return out, nil
+}
 func mustPort(v string) int { var n int; fmt.Sscanf(v, "%d", &n); return n }
 func (s *Service) InitializeEnrollment(id string) (*Host, *Operation, error) {
 	// Validate again here: a prior observation is never authority to operate a
@@ -1239,11 +1263,15 @@ func (s *Service) Update(reference string, in UpdateInput) (*Host, error) {
 		if err != nil {
 			return nil, err
 		}
-		pinned, pinErr := os.ReadFile(snapshot.KnownHostsPath)
+		oldHost, oldPort, endpointErr := endpoint(snapshot.Address)
+		if endpointErr != nil {
+			return nil, endpointErr
+		}
+		pinned, pinErr := trustedHostKeys(snapshot.KnownHostsPath, oldHost, oldPort)
 		if pinErr != nil {
 			return nil, fmt.Errorf("read pinned host identity: %w", pinErr)
 		}
-		if candidate.MachineIdentity != snapshot.MachineIdentity || !sharesHostKey(pinned, candidate.HostKeys) {
+		if candidate.MachineIdentity != snapshot.MachineIdentity || !sameHostKeys(pinned, candidate.HostKeys) {
 			s.mu.Lock()
 			pending, exists := s.pendingMoves[snapshot.ID]
 			if !exists || pending.Address != candidate.Address || pending.MachineIdentity != candidate.MachineIdentity || pending.Platform != candidate.Platform || !sameHostKeys(pending.HostKeys, candidate.HostKeys) {
@@ -1270,11 +1298,15 @@ func (s *Service) Update(reference string, in UpdateInput) (*Host, error) {
 	staged := cloneHost(h)
 	var stagedPin string
 	if in.Address != nil && *in.Address != h.Address {
-		pinned, pinErr := os.ReadFile(h.KnownHostsPath)
+		oldHost, oldPort, endpointErr := endpoint(h.Address)
+		if endpointErr != nil {
+			return nil, endpointErr
+		}
+		pinned, pinErr := trustedHostKeys(h.KnownHostsPath, oldHost, oldPort)
 		if pinErr != nil {
 			return nil, fmt.Errorf("read pinned host identity: %w", pinErr)
 		}
-		changedIdentity := candidate.MachineIdentity != h.MachineIdentity || !sharesHostKey(pinned, candidate.HostKeys)
+		changedIdentity := candidate.MachineIdentity != h.MachineIdentity || !sameHostKeys(pinned, candidate.HostKeys)
 		if changedIdentity {
 			pending, ok := s.pendingMoves[h.ID]
 			if !ok || pending.Token != in.ConfirmationToken || in.ConfirmIdentity != h.Name || pending.Address != candidate.Address || pending.MachineIdentity != candidate.MachineIdentity || pending.Platform != candidate.Platform || !sameHostKeys(pending.HostKeys, candidate.HostKeys) {

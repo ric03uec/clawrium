@@ -68,6 +68,24 @@ func TestReinitializeRouteQueuesTypedOperation(t *testing.T) {
 	waitTerminal(t, s, "reinit-host", got.ID)
 }
 
+func TestTrustedHostKeysDoesNotBorrowSharedEntry(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "known_hosts")
+	if err := os.WriteFile(path, []byte("first ssh-ed25519 AAAAfirst\nsecond ssh-ed25519 AAAAsecond\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	keys, err := trustedHostKeys(path, "first", "2222")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sameHostKeys(keys, []byte("candidate ssh-ed25519 AAAAfirst\n")) {
+		t.Fatalf("wrong selected keys %q", keys)
+	}
+	if sameHostKeys(keys, []byte("candidate ssh-ed25519 AAAAsecond\n")) {
+		t.Fatal("accepted key belonging only to another host")
+	}
+}
+
 type statusRunner struct {
 	observation *Observation
 	started     chan struct{}
