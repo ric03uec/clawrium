@@ -10,8 +10,12 @@ trap cleanup EXIT
 # The fixture waits for this marker only at its eventual Playwright boundary,
 # so npm's dependency work is no longer a serial prelude to image readiness.
 fixture_env=("CLAWRIUM_HOSTOPS_BROWSER_READY_FILE=$deps_status")
-if test -x /usr/bin/google-chrome; then
-  fixture_env+=("PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH=/usr/bin/google-chrome")
+browser_executable=${PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH:-}
+if test -z "$browser_executable" && test -x /usr/bin/google-chrome; then
+  browser_executable=/usr/bin/google-chrome
+fi
+if test -n "$browser_executable"; then
+  fixture_env+=("PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH=$browser_executable")
 fi
 env "${fixture_env[@]}" "$root/scripts/run-test-tier.sh" ui "$root/scripts/verify-host-operations.sh" browser & fixture=$!
 publish_deps_status() {
@@ -20,9 +24,16 @@ publish_deps_status() {
   mv "$staged" "$deps_status"
 }
 prepare_frontend() {
-  "$root/scripts/run-test-tier.sh" ui make frontend-deps
-  if ! test -x /usr/bin/google-chrome; then
-    "$root/scripts/run-test-tier.sh" ui npx playwright install --with-deps chromium
+  local status
+  "$root/scripts/run-test-tier.sh" ui make frontend-deps || {
+    status=$?
+    return "$status"
+  }
+  if test -z "$browser_executable"; then
+    "$root/scripts/run-test-tier.sh" ui npx playwright install --with-deps chromium || {
+      status=$?
+      return "$status"
+    }
   fi
 }
 (
