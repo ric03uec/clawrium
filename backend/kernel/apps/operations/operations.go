@@ -237,6 +237,25 @@ func (s *Service) persist(sql string, args ...any) error {
 	}
 	return nil
 }
+func (s *Service) persistTerminal(o *Operation, now time.Time, state []byte, lines []string) error {
+	if s.db == nil {
+		return nil
+	}
+	tx, err := s.db.Begin(context.Background())
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(context.Background())
+	if _, err = tx.Exec(context.Background(), `UPDATE host_operations SET status=$2,finished_at=$3,duration_ms=$4,actual_state=$5 WHERE id=$1`, o.ID, o.Status, now, o.DurationMS, state); err != nil {
+		return err
+	}
+	for _, line := range lines {
+		if _, err = tx.Exec(context.Background(), `INSERT INTO host_operation_logs(operation_id,line) VALUES($1,$2)`, o.ID, line); err != nil {
+			return err
+		}
+	}
+	return tx.Commit(context.Background())
+}
 func (s *Service) signal() {
 	select {
 	case s.wake <- struct{}{}:
@@ -366,16 +385,21 @@ func (s *Service) run(host Host, o *Operation) {
 	if err != nil {
 		o.Status = "failed"
 		o.Lines = append(o.Lines, "workflow initialize failed")
-		_ = s.persist(`INSERT INTO host_operation_logs(operation_id,line) VALUES($1,$2)`, o.ID, "workflow initialize failed")
 	} else {
 		o.Status = "succeeded"
 		o.Lines = append(o.Lines, "host initialized", "workflow initialize succeeded")
-		_ = s.persist(`INSERT INTO host_operation_logs(operation_id,line) VALUES($1,$2),($1,$3)`, o.ID, "host initialized", "workflow initialize succeeded")
 	}
 	o.FinishedAt = &now
 	o.DurationMS = now.Sub(o.StartedAt).Milliseconds()
 	state, _ := json.Marshal(result)
-	s.persist(`UPDATE host_operations SET status=$2,finished_at=$3,duration_ms=$4,actual_state=$5 WHERE id=$1`, o.ID, o.Status, now, o.DurationMS, state)
+	terminal := []string{"workflow initialize failed"}
+	if o.Status == "succeeded" {
+		terminal = []string{"host initialized", "workflow initialize succeeded"}
+	}
+	if e := s.persistTerminal(o, now, state, terminal); e != nil {
+		o.Status = "failed"
+		o.Lines = append(o.Lines, "terminal persistence failed")
+	}
 	s.running--
 	s.signal()
 	go s.scheduler()
