@@ -548,14 +548,6 @@ func (s *Service) Start(host string) (*Operation, error) {
 		s.mu.Unlock()
 		return nil, fmt.Errorf("host not enrolled")
 	}
-	if h.Actual == "ready" && len(h.Operations) > 0 {
-		last := h.Operations[len(h.Operations)-1]
-		if last.Status == "succeeded" {
-			x := clone(last)
-			s.mu.Unlock()
-			return x, nil
-		}
-	}
 	s.next++
 	b := make([]byte, 12)
 	if _, err := rand.Read(b); err != nil {
