@@ -24,7 +24,7 @@ import (
 	"github.com/ric03uec/clawrium/backend/system/version"
 )
 
-var schemaVersion = "3" // Set at image build time; a server never accepts a newer database schema.
+var schemaVersion = "4" // Set at image build time; a server never accepts a newer database schema.
 
 var errNewerSchema = errors.New("database schema is newer than this server")
 
@@ -85,7 +85,7 @@ func commandVersion(name string) string {
 
 func targetSchema() (int, error) {
 	target, err := strconv.Atoi(schemaVersion)
-	if err != nil || target < 1 || target > 3 {
+	if err != nil || target < 1 || target > 4 {
 		return 0, fmt.Errorf("invalid server schema version %q", schemaVersion)
 	}
 	return target, nil
@@ -136,6 +136,7 @@ func migrate(ctx context.Context, conn *pgx.Conn) error {
 		"CREATE EXTENSION IF NOT EXISTS vector; CREATE TABLE IF NOT EXISTS kernel_metadata (key text PRIMARY KEY, value text NOT NULL, updated_at timestamptz NOT NULL DEFAULT now()); INSERT INTO kernel_metadata(key, value) VALUES ('installation_id', md5(random()::text || clock_timestamp()::text)) ON CONFLICT (key) DO NOTHING",
 		"ALTER TABLE kernel_metadata ADD COLUMN IF NOT EXISTS kind text NOT NULL DEFAULT 'system'; CREATE INDEX IF NOT EXISTS kernel_metadata_kind_idx ON kernel_metadata(kind); CREATE TABLE IF NOT EXISTS kernel_events (id bigserial PRIMARY KEY, kind text NOT NULL, created_at timestamptz NOT NULL DEFAULT now())",
 		access.Migration(),
+		operations.Migration(),
 	}
 	for version := 1; version <= target; version++ {
 		if version <= current {
@@ -273,6 +274,13 @@ func main() {
 	// Host work remains in the kernel boundary.  The authenticated client and
 	// browser only request the fixed workflow; neither receives a shell.
 	hostOperations := operations.New(2)
+	if accessService != nil {
+		if persisted, persistErr := operations.NewPersistent(2, operations.PlaybookRunner{}, accessService.DB); persistErr != nil {
+			log.Printf("operations persistence unavailable: %v", persistErr)
+		} else {
+			hostOperations = persisted
+		}
+	}
 	mux.HandleFunc("/api/hosts/", hostOperations.Handler)
 	mux.Handle("/", gui.Handler())
 	mux.Handle("/healthz", health.Handler(func() health.Snapshot {

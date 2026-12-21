@@ -15,12 +15,18 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 //go:embed playbooks/ubuntu-x86_64-initialize.yml
 var ubuntuInitialize string
 
 const Initialize = "initialize"
+
+func Migration() string {
+	return `CREATE TABLE IF NOT EXISTS hosts (id text PRIMARY KEY, platform text NOT NULL CHECK(platform='ubuntu/x86_64'), created_at timestamptz NOT NULL DEFAULT now()); CREATE TABLE IF NOT EXISTS host_operations (id text PRIMARY KEY, host_id text NOT NULL REFERENCES hosts(id) ON DELETE CASCADE, operation_type text NOT NULL CHECK(operation_type='initialize'), status text NOT NULL CHECK(status IN ('waiting','running','succeeded','failed','interrupted')), started_at timestamptz, finished_at timestamptz, duration_ms bigint NOT NULL DEFAULT 0, actual_state jsonb NOT NULL DEFAULT '{}'::jsonb, sequence bigserial NOT NULL); CREATE TABLE IF NOT EXISTS host_operation_logs (operation_id text NOT NULL REFERENCES host_operations(id) ON DELETE CASCADE, sequence bigserial PRIMARY KEY, line text NOT NULL, created_at timestamptz NOT NULL DEFAULT now()); CREATE INDEX IF NOT EXISTS host_operations_host_sequence ON host_operations(host_id, sequence);`
+}
 
 type Operation struct {
 	ID         string     `json:"id"`
@@ -90,6 +96,7 @@ type Service struct {
 	limit, running, next int
 	wake                 chan struct{}
 	runner               Runner
+	db                   *pgxpool.Pool
 }
 
 func New(limit int) *Service {
@@ -103,6 +110,67 @@ func NewWithRunner(limit int, runner Runner) *Service {
 		limit = 2
 	}
 	return &Service{hosts: map[string]*Host{}, limit: limit, wake: make(chan struct{}, 1), runner: runner}
+}
+func NewPersistent(limit int, runner Runner, db *pgxpool.Pool) (*Service, error) {
+	s := NewWithRunner(limit, runner)
+	s.db = db
+	rows, err := db.Query(context.Background(), `SELECT id, platform FROM hosts`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		h := &Host{}
+		if err := rows.Scan(&h.ID, &h.Platform); err != nil {
+			return nil, err
+		}
+		s.hosts[h.ID] = h
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	_, err = db.Exec(context.Background(), `UPDATE host_operations SET status='interrupted', finished_at=now(), duration_ms=EXTRACT(EPOCH FROM(now()-started_at))*1000 WHERE status='running'`)
+	if err != nil {
+		return nil, err
+	}
+	for _, h := range s.hosts {
+		r, e := db.Query(context.Background(), `SELECT id, operation_type,status,COALESCE(started_at,'epoch'),finished_at,duration_ms FROM host_operations WHERE host_id=$1 ORDER BY sequence`, h.ID)
+		if e != nil {
+			return nil, e
+		}
+		for r.Next() {
+			o := &Operation{}
+			if e := r.Scan(&o.ID, &o.Type, &o.Status, &o.StartedAt, &o.FinishedAt, &o.DurationMS); e != nil {
+				r.Close()
+				return nil, e
+			}
+			h.Operations = append(h.Operations, o)
+			logs, le := db.Query(context.Background(), `SELECT line FROM host_operation_logs WHERE operation_id=$1 ORDER BY sequence`, o.ID)
+			if le != nil {
+				r.Close()
+				return nil, le
+			}
+			for logs.Next() {
+				var line string
+				if le = logs.Scan(&line); le != nil {
+					logs.Close()
+					r.Close()
+					return nil, le
+				}
+				o.Lines = append(o.Lines, line)
+			}
+			logs.Close()
+		}
+		r.Close()
+	}
+	return s, nil
+}
+func (s *Service) persist(sql string, args ...any) {
+	if s.db != nil {
+		if _, err := s.db.Exec(context.Background(), sql, args...); err != nil {
+			fmt.Printf("operation persistence failed: %v\n", err)
+		}
+	}
 }
 func (s *Service) signal() {
 	select {
@@ -123,6 +191,7 @@ func (s *Service) Enroll(id, platform string) error {
 		return fmt.Errorf("host already enrolled")
 	}
 	s.hosts[id] = &Host{ID: id, Platform: platform}
+	s.persist(`INSERT INTO hosts(id,platform) VALUES($1,$2)`, id, platform)
 	return nil
 }
 func (s *Service) Start(host string) (*Operation, error) {
@@ -135,6 +204,7 @@ func (s *Service) Start(host string) (*Operation, error) {
 	s.next++
 	o := &Operation{ID: fmt.Sprintf("%s-%d", host, s.next), Type: Initialize, Status: "waiting"}
 	h.Operations = append(h.Operations, o)
+	s.persist(`INSERT INTO host_operations(id,host_id,operation_type,status) VALUES($1,$2,$3,$4)`, o.ID, host, o.Type, o.Status)
 	response := clone(o)
 	s.mu.Unlock()
 	s.signal()
@@ -175,6 +245,10 @@ func (s *Service) scheduler() {
 		pick.Status = "running"
 		pick.StartedAt = time.Now().UTC()
 		pick.Lines = []string{"workflow initialize started", "running shipped ubuntu/x86_64 initialize playbook"}
+		s.persist(`UPDATE host_operations SET status='running',started_at=$2 WHERE id=$1`, pick.ID, pick.StartedAt)
+		for _, line := range pick.Lines {
+			s.persist(`INSERT INTO host_operation_logs(operation_id,line) VALUES($1,$2)`, pick.ID, line)
+		}
 		s.running++
 		var owner *Host
 		for _, h := range s.hosts {
@@ -192,7 +266,13 @@ func (s *Service) scheduler() {
 	}
 }
 func (s *Service) run(host Host, o *Operation) {
-	result, err := s.runner.Run(context.Background(), host, func(line string) { s.mu.Lock(); o.Lines = append(o.Lines, redact(line)); s.mu.Unlock() })
+	result, err := s.runner.Run(context.Background(), host, func(line string) {
+		line = redact(line)
+		s.mu.Lock()
+		o.Lines = append(o.Lines, line)
+		s.mu.Unlock()
+		s.persist(`INSERT INTO host_operation_logs(operation_id,line) VALUES($1,$2)`, o.ID, line)
+	})
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if o.Status != "running" {
@@ -208,7 +288,8 @@ func (s *Service) run(host Host, o *Operation) {
 	}
 	o.FinishedAt = &now
 	o.DurationMS = now.Sub(o.StartedAt).Milliseconds()
-	_ = result
+	state, _ := json.Marshal(result)
+	s.persist(`UPDATE host_operations SET status=$2,finished_at=$3,duration_ms=$4,actual_state=$5 WHERE id=$1`, o.ID, o.Status, now, o.DurationMS, state)
 	s.running--
 	s.signal()
 	go s.scheduler()
@@ -253,6 +334,8 @@ func (s *Service) InterruptRunning() {
 				o.FinishedAt = &now
 				o.DurationMS = now.Sub(o.StartedAt).Milliseconds()
 				o.Lines = append(o.Lines, "workflow interrupted by kernel restart")
+				s.persist(`UPDATE host_operations SET status='interrupted',finished_at=$2,duration_ms=$3 WHERE id=$1`, o.ID, now, o.DurationMS)
+				s.persist(`INSERT INTO host_operation_logs(operation_id,line) VALUES($1,$2)`, o.ID, "workflow interrupted by kernel restart")
 				s.running--
 			}
 		}
