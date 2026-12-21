@@ -140,6 +140,18 @@ dc exec -T ssh-target test -f "/home/$account/.config/clawrium/host-state.json"
 jq -er .cleanupCommand "$work/forced" | dc exec -T ssh-target sh -s
 assert_revoked forced
 
+# Reuse the same controller database and key volume. A successful response
+# must survive a process restart before the operator reuses the host name.
+stage=restart
+dc restart server >/dev/null
+for _ in $(seq 1 40); do
+  if curl -fsS --max-time 2 "$base/healthz" >/dev/null 2>&1; then break; fi
+  sleep 0.25
+done
+curl -fsS -c "$cookie" -H 'Content-Type: application/json' \
+  --data '{"username":"admin","password":"isolated-operations-password"}' "$base/api/auth/sign-in" >/dev/null
+assert_forgotten
+
 stage=reenroll
 enroll reused
 api -X DELETE "$base/api/hosts/$host" >/dev/null
