@@ -4,16 +4,20 @@ services:
     build:
       context: ../tests/ssh-target
     environment:
+      CLAWRIUM_TEST_MACHINE_ID: fixture-target-one
       CLAWRIUM_TEST_SSH_AUTHORIZED_KEY: ${CLAWRIUM_TEST_SSH_AUTHORIZED_KEY:?set by the test harness}
       CLAWRIUM_TEST_RAW_PROBE: ${CLAWRIUM_TEST_RAW_PROBE:-}
       CLAWRIUM_TEST_OPERATION_DELAY: ${CLAWRIUM_TEST_OPERATION_DELAY:-3}
     ports:
       - "127.0.0.1:${CLAWRIUM_TEST_SSH_PORT:-2222}:2222"
-    networks: [edge]
+    networks:
+      edge:
+        aliases: [ssh-target-alias]
   ssh-target-2:
     build:
       context: ../tests/ssh-target
     environment:
+      CLAWRIUM_TEST_MACHINE_ID: fixture-target-two
       CLAWRIUM_TEST_SSH_AUTHORIZED_KEY: ${CLAWRIUM_TEST_SSH_AUTHORIZED_KEY:?set by the test harness}
       CLAWRIUM_TEST_RAW_PROBE: ${CLAWRIUM_TEST_RAW_PROBE:-}
       CLAWRIUM_TEST_OPERATION_DELAY: ${CLAWRIUM_TEST_OPERATION_DELAY:-3}

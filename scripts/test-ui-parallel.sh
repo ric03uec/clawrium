@@ -55,16 +55,20 @@ wait_stage() {
   fi
 }
 build_native_verifier() {
-  local schema goarch
+  local schema goarch status=0
   schema=$(sed -n 's/^var schemaVersion = "\([0-9]*\)".*/\1/p' "$root/backend/kernel/cmd/clawrium-server/main.go")
   test -n "$schema"
   goarch=${CLAWRIUM_VERIFIER_GOARCH:-$(go env GOARCH)}
+  # This final server build follows the fresh export handoff so its embedded
+  # web assets cannot come from the warm-up path.
   GOOS=linux GOARCH="$goarch" CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.schemaVersion=$schema" -o "$runtime_context/clawrium-server" ./backend/kernel/cmd/clawrium-server & server_build=$!
-  GOOS=linux GOARCH="$goarch" CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o "$runtime_context/clawrium-admin" ./backend/kernel/cmd/clawrium-admin & admin_build=$!
-  local status=0
   if ! wait_stage 'native verifier server build' "$server_build"; then status=1; fi
-  if ! wait_stage 'native verifier admin build' "$admin_build"; then status=1; fi
   return "$status"
+}
+build_native_admin_warm() {
+  local goarch=${CLAWRIUM_VERIFIER_GOARCH:-$(go env GOARCH)}
+  mkdir -p "$runtime_context"
+  GOOS=linux GOARCH="$goarch" CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o "$runtime_context/clawrium-admin" ./backend/kernel/cmd/clawrium-admin
 }
 build_verifier_image() {
   local image="clawrium-ui-verifier-$(od -An -N6 -tx1 /dev/urandom | tr -d ' ')"
@@ -160,9 +164,43 @@ run_export_assertions() {
   if ! wait_stage 'exported Chromium assertion' "$browser"; then status=1; fi
   return "$status"
 }
+browser_selection='follows host history|host queue|@host-initialize|@host-status|@host-update|updates, repairs, and safely rotates'
+browser_initialize_selection='@host-status|@host-initialize'
+browser_update_selection='@host-update'
+browser_other_exclusion="$browser_initialize_selection|$browser_update_selection"
+list_browser_selection() {
+  npx playwright test tests/live-http.browser.spec.ts --list --grep "$1" "${@:2}" | sed -n 's/^  .*› /› /p' | LC_ALL=C sort
+}
+verify_browser_selection_union() {
+  local all initialize update other raw_union all_count union_count
+  all=$(list_browser_selection "$browser_selection")
+  initialize=$(list_browser_selection "$browser_selection" --grep "$browser_initialize_selection")
+  update=$(list_browser_selection "$browser_selection" --grep "$browser_update_selection")
+  # Filter the canonical list, rather than asking Playwright for every test
+  # outside these tags (which would add unrelated browser acceptance cases).
+  other=$(printf '%s\n' "$all" | grep -Ev "$browser_other_exclusion" || true)
+  raw_union=$(printf '%s\n%s\n%s\n' "$initialize" "$update" "$other" | sed '/^$/d' | LC_ALL=C sort)
+  all_count=$(printf '%s\n' "$all" | sed '/^$/d' | wc -l | tr -d ' ')
+  union_count=$(printf '%s\n' "$raw_union" | sed '/^$/d' | wc -l | tr -d ' ')
+  test "$all_count" -gt 0
+  test -n "$initialize"
+  test -n "$update"
+  test -n "$other"
+  test "$all" = "$raw_union"
+  test "$all_count" = "$union_count"
+  printf 'PASS: browser selection union (%s cases; 15 today)\n' "$all_count"
+}
 run_fixture() {
-  local image=$1
-  env "${fixture_env[@]}" "CLAWRIUM_VERIFIER_IMAGE=$image" "CLAWRIUM_HOSTOPS_COMPOSE_OVERRIDE=$ssh_compose_override" "$root/scripts/run-test-tier.sh" ui "$root/scripts/verify-host-operations.sh" browser
+  local image=$1 group=$2
+  local -a group_env
+  if test "$group" = initialize; then
+    group_env=("CLAWRIUM_HOSTOPS_BROWSER_GREP=$browser_initialize_selection")
+  elif test "$group" = update; then
+    group_env=("CLAWRIUM_HOSTOPS_BROWSER_GREP=$browser_update_selection")
+  else
+    group_env=("CLAWRIUM_HOSTOPS_BROWSER_GREP=$browser_selection" "CLAWRIUM_HOSTOPS_BROWSER_GREP_INVERT=$browser_other_exclusion")
+  fi
+  env "${fixture_env[@]}" "${group_env[@]}" "CLAWRIUM_VERIFIER_IMAGE=$image" "CLAWRIUM_HOSTOPS_COMPOSE_OVERRIDE=$ssh_compose_override" "$root/scripts/run-test-tier.sh" ui "$root/scripts/verify-host-operations.sh" browser
 }
 prepare_frontend() {
   if "$root/scripts/run-test-tier.sh" ui make frontend-deps; then :; else
@@ -210,18 +248,38 @@ prepare_frontend() {
 (
   status=0
   frontend_checks=
+  native_admin_warm=
+  selection_validation=
   reap_frontend_checks() {
     if test -n "$frontend_checks"; then
       if ! wait_stage 'frontend checks' "$frontend_checks"; then status=1; fi
       frontend_checks=
     fi
   }
+  reap_native_admin_warm() {
+    if test -n "$native_admin_warm"; then
+      if ! wait_stage 'native verifier admin warm build' "$native_admin_warm"; then status=1; fi
+      native_admin_warm=
+    fi
+  }
+  reap_selection_validation() {
+    if test -n "$selection_validation"; then
+      if ! wait_stage 'browser selection union' "$selection_validation"; then status=1; fi
+      selection_validation=
+    fi
+  }
+  # Keep this child inside the pipeline which owns the runtime context and can
+  # reap it on every early-exit path; build_native_verifier is a background
+  # grandchild and cannot reliably wait for an outer-shell child.
+  build_native_admin_warm & native_admin_warm=$!
   if prepare_frontend; then
     publish_deps_status ready
+    verify_browser_selection_union & selection_validation=$!
   else
     frontend_status=$?
     publish_deps_status failed
     record_failure 'frontend dependencies' "$frontend_status"
+    reap_native_admin_warm
     exit "$frontend_status"
   fi
 
@@ -256,6 +314,8 @@ prepare_frontend() {
     printf 'SKIP: native verifier builds (frontend export unavailable)\n' >&2
     status=1
   fi
+  reap_native_admin_warm
+  reap_selection_validation
   if ! wait_background_status 'shared SSH fixture image build' "$ssh_fixture_status" "$ssh_fixture_build"; then status=1; fi
   if ! wait_background_status 'Postgres image pull' "$postgres_status" "$postgres_pull"; then status=1; fi
   if test -f "$ssh_image_file"; then
@@ -279,13 +339,19 @@ prepare_frontend() {
     exit "$image_failure"
   fi
 
-  run_fixture "$image" & fixture=$!
+  # Initialization retains source order. The independent update workflow has
+  # its own stack, leaving queue/history in a third owned project.
+  run_fixture "$image" initialize & fixture_initialize=$!
+  run_fixture "$image" update & fixture_update=$!
+  run_fixture "$image" other & fixture_other=$!
   run_export_assertions & export_assertions=$!
   # These checks have no dependency on a running host fixture.  Deliberately
   # wait only after the fixture has begun so a lint or DOM tail cannot delay
   # the real browser surface.
   reap_frontend_checks
-  if ! wait_stage 'host operations fixture' "$fixture"; then status=1; fi
+  if ! wait_stage 'host operations initialize fixture' "$fixture_initialize"; then status=1; fi
+  if ! wait_stage 'host operations update fixture' "$fixture_update"; then status=1; fi
+  if ! wait_stage 'host operations other fixture' "$fixture_other"; then status=1; fi
   if ! wait_stage 'export assertions' "$export_assertions"; then status=1; fi
   exit "$status"
 ) & pipeline=$!

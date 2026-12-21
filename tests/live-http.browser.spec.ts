@@ -76,7 +76,11 @@ test("a signed-in browser @host-status explicitly checks a host and shares its o
     expect(missingState.observation.managed_state).not.toBe("present");
     const missingReason = missingState.observation.reason || `managed state is ${missingState.observation.managed_state}`;
     expect(missing.output.join("")).toContain(missingReason);
+    const guiMissingCheck = page.waitForResponse((response) => response.request().method() === "POST" && response.url().endsWith(`/api/hosts/${name}/check`));
     await page.getByRole("button", { name: "Check host" }).click();
+    const missingResponse = await guiMissingCheck;
+    expect(missingResponse.status()).toBe(200);
+    expect((await missingResponse.json()).host.observation.managed_state).not.toBe("present");
     await expect(page.getByRole("status")).toContainText(missingReason);
     execFileSync(clawctl!, ["host", "initialize", name], { env, encoding: "utf8" });
     await expect.poll(async () => page.evaluate(async (host) => (await (await fetch(`/api/hosts/${encodeURIComponent(host)}`, { credentials: "same-origin" })).json()).host.actual_state, name), { timeout: 20_000 }).toBe("ready");
@@ -143,14 +147,18 @@ test("a signed-in browser follows host history across navigation", async ({ brow
   const probe = process.env.CLAWRIUM_TEST_RAW_PROBE;
   const clawctl = process.env.CLAWRIUM_HOSTOPS_CLAWCTL;
   const config = process.env.CLAWRIUM_HOSTOPS_CONFIG_DIR;
+  const project = process.env.CLAWRIUM_HOSTOPS_PROJECT;
   test.skip(!password, "requires isolated host-operation fixture");
-  test.skip(!clawctl || !config, "requires built clawctl fixture");
+  test.skip(!clawctl || !config || !project, "requires built clawctl fixture");
   const operationBodies: string[] = [];
-  const operationBodyReads: Promise<void>[] = [];
-  page.on("response", async (response) => {
-    if (response.url().includes("/api/hosts/") && response.request().method() === "GET") {
-      operationBodyReads.push(response.text().then((body) => { operationBodies.push(body); }));
-    }
+  // Capture authenticated host JSON before it reaches page lifecycle. Reading
+  // a Response after a later navigation can lose the underlying resource.
+  await page.route("**/api/hosts/**", async (route) => {
+    if (route.request().method() !== "GET") return route.continue();
+    const upstream = await route.fetch();
+    const body = await upstream.body();
+    operationBodies.push(body.toString("utf8"));
+    await route.fulfill({ response: upstream, body });
   });
   await page.goto(`${base}/sign-in`);
   await page.getByLabel("Password").fill(password!);
@@ -173,6 +181,8 @@ test("a signed-in browser follows host history across navigation", async ({ brow
     if (status === "succeeded") expect(logs).toContain("workflow initialize succeeded");
   };
   cli(["server", "set", base!]); cli(["sign-in", "--password-stdin"], password!);
+  const fixture = (args: string[]) => execFileSync("./scripts/host-enrollment-fixture.sh", args, { env: { ...process.env, CLAWRIUM_HOSTOPS_PROJECT: project! }, encoding: "utf8" });
+  fixture(["hold-operation", "ssh-target"]);
   const apiID = await page.evaluate(async () => (await (await fetch("/api/hosts/ssh-target/operations", { method: "POST", credentials: "same-origin" })).json()).id);
   const apiRow = page.locator(`[data-operation-id="${apiID}"]`);
   await expect(apiRow.getByText("initialize running", { exact: true })).toBeVisible();
@@ -193,6 +203,7 @@ test("a signed-in browser follows host history across navigation", async ({ brow
   } finally {
     await secondContext.close();
   }
+  fixture(["release-operation", "ssh-target"]);
   await page.goto(`${base}/settings`);
   await page.goto(`${base}/hosts`);
   await page.getByRole("button", { name: "ssh-target", exact: true }).click();
@@ -220,7 +231,6 @@ test("a signed-in browser follows host history across navigation", async ({ brow
   await expect(uiRow.getByText("initialize succeeded", { exact: true })).toBeVisible({ timeout: 15000 });
   await assertRecord(uiID, "succeeded");
   if (probe) {
-    await Promise.all(operationBodyReads);
     expect(operationBodies.length).toBeGreaterThan(0);
     expect(operationBodies.join("\n")).not.toContain(probe);
     await expect(page.locator("body")).not.toContainText(probe);
@@ -274,7 +284,7 @@ test("a signed-in browser @host-initialize adds, verifies, initializes, and obse
   await page.getByLabel("Password").fill(password!);
   await page.getByRole("button", { name: "Sign in" }).click();
   await page.getByLabel("Host name").fill(""); await page.getByLabel("Host name").fill("browser-1121-host");
-  await page.getByLabel("Address").fill(""); await page.getByLabel("Address").fill("ssh-target:2222");
+  await page.getByLabel("Address", { exact: true }).fill(""); await page.getByLabel("Address", { exact: true }).fill("ssh-target:2222");
   await page.getByLabel("SSH user").fill("clawrium");
   await page.getByLabel("Labels (JSON object)").fill('{"surface":"browser","issue":"1121"}');
   await page.getByRole("button", { name: "Request setup block" }).click();
@@ -285,7 +295,7 @@ test("a signed-in browser @host-initialize adds, verifies, initializes, and obse
   await page.getByRole("button", { name: "Validate host" }).click();
   await expect(page.getByRole("status")).toHaveText("Host verified. Initialize when you are ready to register it.");
   await expect(page.getByText("verified", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Initialize host" }).click();
+  await page.getByRole("button", { name: "Initialize host", exact: true }).click();
   await expect(page.getByRole("status")).toHaveText("Initialize operation started; following host readiness.");
   await expect(page.getByRole("button", { name: "browser-1121-host", exact: true })).toBeVisible();
   await expect(page.getByText("desired state")).toBeVisible();
@@ -309,7 +319,7 @@ test("a signed-in browser @host-initialize shows enrollment rejection reasons", 
   await page.getByLabel("Password").fill(password!);
   await page.getByRole("button", { name: "Sign in" }).click();
   await page.getByLabel("Host name").fill("browser-1121-unreachable");
-  await page.getByLabel("Address").fill("missing-1121:22");
+  await page.getByLabel("Address", { exact: true }).fill("missing-1121:22");
   await page.getByLabel("SSH user").fill("clawrium");
   await page.getByRole("button", { name: "Request setup block" }).click();
   await expect(page.getByTestId("host-setup-block")).toBeVisible();
@@ -323,10 +333,28 @@ test("a signed-in browser @host-initialize rejects a setup block that was not ru
   await page.goto(`${base}/sign-in`);
   await page.getByLabel("Password").fill(password!);
   await page.getByRole("button", { name: "Sign in" }).click();
-  await page.getByLabel("Host name").fill("browser-1121-skipped-setup");
-  await page.getByLabel("Address").fill("ssh-target-2:2222");
-  await page.getByLabel("SSH user").fill("clawrium");
+  await expect(page).toHaveURL(/\/hosts$/);
+  const hostName = page.getByLabel("Host name");
+  const address = page.getByLabel("Address", { exact: true });
+  const sshUser = page.getByLabel("SSH user");
+  await expect(hostName).toBeVisible();
+  await hostName.fill("browser-1121-skipped-setup");
+  await address.fill("ssh-target-2:2222");
+  await sshUser.fill("clawrium");
+  // Confirm hydration has retained the edited values before sending setup.
+  await expect(hostName).toHaveValue("browser-1121-skipped-setup");
+  await expect(address).toHaveValue("ssh-target-2:2222");
+  await expect(sshUser).toHaveValue("clawrium");
+  const setupPosted = page.waitForResponse((response) =>
+    response.request().method() === "POST" &&
+    response.url().endsWith("/api/hosts/setup"),
+  );
   await page.getByRole("button", { name: "Request setup block" }).click();
+  const setupResponse = await setupPosted;
+  expect(setupResponse.status()).toBe(201);
+  const setup = await setupResponse.json() as { enrollment_id?: string; setup?: string };
+  expect(setup.enrollment_id).toEqual(expect.any(String));
+  expect(setup.setup).toEqual(expect.any(String));
   await expect(page.getByTestId("host-setup-block")).toBeVisible();
   await page.getByRole("button", { name: "Validate host" }).click();
   await expect(page.getByRole("status")).toHaveText("host unreachable or setup block was not run");
@@ -342,7 +370,7 @@ test("a signed-in browser @host-initialize rejects an unsupported platform with 
   await page.getByLabel("Password").fill(password!);
   await page.getByRole("button", { name: "Sign in" }).click();
   await page.getByLabel("Host name").fill("browser-1121-unsupported");
-  await page.getByLabel("Address").fill("ssh-unsupported:2222");
+  await page.getByLabel("Address", { exact: true }).fill("ssh-unsupported:2222");
   await page.getByLabel("SSH user").fill("clawrium");
   await page.getByRole("button", { name: "Request setup block" }).click();
   const setup = await page.getByTestId("host-setup-block").textContent();
@@ -357,7 +385,7 @@ test("a signed-in browser @host-initialize rejects a duplicate host name", async
   test.skip(!password, "requires isolated host-initialize fixture");
   await page.goto(`${base}/sign-in`); await page.getByLabel("Password").fill(password!); await page.getByRole("button", { name: "Sign in" }).click();
   await page.getByLabel("Host name").fill("browser-1121-host");
-  await page.getByLabel("Address").fill("ssh-target:2222");
+  await page.getByLabel("Address", { exact: true }).fill("ssh-target:2222");
   await page.getByLabel("SSH user").fill("clawrium");
   await page.getByRole("button", { name: "Request setup block" }).click();
   await expect(page.getByRole("status")).toHaveText("host name already exists");
@@ -381,14 +409,14 @@ test("a signed-in browser @host-initialize refuses a changed machine identity", 
   test.skip(!password || !project, "requires isolated host-initialize fixture");
   const fixture = (args: string[]) => execFileSync("./scripts/host-enrollment-fixture.sh", args, { env: { ...process.env, CLAWRIUM_HOSTOPS_PROJECT: project! }, encoding: "utf8" });
   await page.goto(`${base}/sign-in`); await page.getByLabel("Password").fill(password!); await page.getByRole("button", { name: "Sign in" }).click();
-  await page.getByLabel("Host name").fill("browser-1121-identity"); await page.getByLabel("Address").fill("ssh-identity:2222"); await page.getByLabel("SSH user").fill("clawrium");
+  await page.getByLabel("Host name").fill("browser-1121-identity"); await page.getByLabel("Address", { exact: true }).fill("ssh-identity:2222"); await page.getByLabel("SSH user").fill("clawrium");
   await page.getByRole("button", { name: "Request setup block" }).click();
   const setup = await page.getByTestId("host-setup-block").textContent();
   const compose = composeArgs(project!);
   execFileSync("docker", [...compose, "exec", "-T", "ssh-identity", "sh", "-s"], { input: setup!, encoding: "utf8" });
   await page.getByRole("button", { name: "Validate host" }).click(); await expect(page.getByRole("status")).toHaveText("Host verified. Initialize when you are ready to register it.");
   fixture(["set-machine-id", "ssh-identity", "fixture-machine-two"]);
-  await page.getByRole("button", { name: "Initialize host" }).click();
+  await page.getByRole("button", { name: "Initialize host", exact: true }).click();
   await expect(page.getByRole("status")).toHaveText("machine identity changed at this address; refusing to operate");
   await expect(page.getByText("Enrolled hosts").locator("..")).not.toContainText("browser-1121-identity");
 });
@@ -399,12 +427,12 @@ test("a signed-in browser @host-initialize recovers a real preparation failure",
   const fixture = (args: string[]) => execFileSync("./scripts/host-enrollment-fixture.sh", args, { env: { ...process.env, CLAWRIUM_HOSTOPS_PROJECT: project! }, encoding: "utf8" });
   const compose = composeArgs(project!);
   await page.goto(`${base}/sign-in`); await page.getByLabel("Password").fill(password!); await page.getByRole("button", { name: "Sign in" }).click();
-  await page.getByLabel("Host name").fill("browser-1121-failing"); await page.getByLabel("Address").fill("ssh-failing:2222"); await page.getByLabel("SSH user").fill("clawrium");
+  await page.getByLabel("Host name").fill("browser-1121-failing"); await page.getByLabel("Address", { exact: true }).fill("ssh-failing:2222"); await page.getByLabel("SSH user").fill("clawrium");
   await page.getByRole("button", { name: "Request setup block" }).click();
   const setup = await page.getByTestId("host-setup-block").textContent();
   execFileSync("docker", [...compose, "exec", "-T", "ssh-failing", "sh", "-s"], { input: setup!, encoding: "utf8" });
   await page.getByRole("button", { name: "Validate host" }).click(); fixture(["block-prepare", "ssh-failing", "clawrium"]);
-  await page.getByRole("button", { name: "Initialize host" }).click();
+  await page.getByRole("button", { name: "Initialize host", exact: true }).click();
   await expect(page.getByText("initialize failed", { exact: true })).toBeVisible({ timeout: 20_000 });
   fixture(["clear-prepare-block", "ssh-failing", "clawrium"]);
   await page.getByRole("button", { name: "Retry initialization" }).click();
@@ -413,12 +441,15 @@ test("a signed-in browser @host-initialize recovers a real preparation failure",
 
 test("a signed-in browser @host-initialize reads a GUI-created host consistently through HTTP and clawctl", async ({ page }) => {
   const password = process.env.CLAWRIUM_HOSTOPS_PASSWORD; const clawctl = process.env.CLAWRIUM_HOSTOPS_CLAWCTL; const config = process.env.CLAWRIUM_HOSTOPS_CONFIG_DIR;
-  test.skip(!password || !clawctl || !config, "requires isolated host-initialize fixture and built clawctl");
+  test.skip(!password || !clawctl || !config || !base, "requires isolated host-initialize fixture and built clawctl");
   await page.goto(`${base}/sign-in`); await page.getByLabel("Password").fill(password!); await page.getByRole("button", { name: "Sign in" }).click();
   await page.getByRole("button", { name: "browser-1121-host", exact: true }).click();
   await expect(page.getByText("ssh-target:2222", { exact: true })).toBeVisible();
   const http = await page.evaluate(async () => (await (await fetch("/api/hosts/browser-1121-host", { credentials: "same-origin" })).json()).host);
-  const cli = execFileSync(clawctl!, ["host", "describe", "browser-1121-host"], { env: { ...process.env, CLAWRIUM_CONFIG_DIR: config! }, encoding: "utf8" });
+  const env = { ...process.env, CLAWRIUM_CONFIG_DIR: config! };
+  execFileSync(clawctl!, ["server", "set", base!], { env, encoding: "utf8" });
+  execFileSync(clawctl!, ["sign-in", "--password-stdin"], { env, input: password!, encoding: "utf8" });
+  const cli = execFileSync(clawctl!, ["host", "describe", "browser-1121-host"], { env, encoding: "utf8" });
   expect(http).toMatchObject({ name: "browser-1121-host", address: "ssh-target:2222", platform: "ubuntu/x86_64", desired_state: "ready", actual_state: "ready", labels: { surface: "browser", issue: "1121" } });
   expect(cli).toContain("Name: browser-1121-host"); expect(cli).toContain("Address: ssh-target:2222"); expect(cli).toContain("Platform: ubuntu/x86_64"); expect(cli).toContain("Labels: issue=1121, surface=browser");
 });
@@ -463,4 +494,115 @@ test("a signed-in browser @host-initialize renders a clawctl-created host", asyn
   await page.getByRole("button", { name: "cli-1121-host", exact: true }).click(); await expect(page.getByText("ssh-target-2:2222", { exact: true })).toBeVisible();
   const http = await page.evaluate(async () => (await (await fetch("/api/hosts/cli-1121-host", { credentials: "same-origin" })).json()).host);
   expect(http).toMatchObject({ name: "cli-1121-host", address: "ssh-target-2:2222", platform: "ubuntu/x86_64", desired_state: "ready", actual_state: "ready", labels: { origin: "cli" } });
+});
+
+test("@host-update a signed-in browser updates, repairs, and safely rotates a host across HTTP and clawctl", async ({ page }) => {
+  test.setTimeout(120_000);
+  const password = process.env.CLAWRIUM_HOSTOPS_PASSWORD;
+  const clawctl = process.env.CLAWRIUM_HOSTOPS_CLAWCTL;
+  const config = process.env.CLAWRIUM_HOSTOPS_CONFIG_DIR;
+  const project = process.env.CLAWRIUM_HOSTOPS_PROJECT;
+  test.skip(!password || !clawctl || !config || !project, "requires the owned host-operation browser fixture");
+  const env = { ...process.env, CLAWRIUM_CONFIG_DIR: config! };
+  const fixture = (args: string[], input?: string) => execFileSync("./scripts/host-enrollment-fixture.sh", args, { env: { ...process.env, CLAWRIUM_HOSTOPS_PROJECT: project! }, input, encoding: "utf8" });
+  const read = async (host: string) => page.evaluate(async (name) => (await (await fetch(`/api/hosts/${encodeURIComponent(name)}`, { credentials: "same-origin" })).json()).host, host);
+  const waitOperation = async (host: string, id: string, status: string) => {
+    await expect.poll(async () => (await read(host)).operations?.find((operation: { id: string }) => operation.id === id)?.status, { timeout: 30_000 }).toBe(status);
+    return (await read(host)).operations.find((operation: { id: string }) => operation.id === id);
+  };
+  await page.goto(`${base}/sign-in`);
+  await page.getByLabel("Password").fill(password!);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page).toHaveURL(/\/hosts$/);
+  execFileSync(clawctl!, ["server", "set", base!], { env, encoding: "utf8" });
+  execFileSync(clawctl!, ["sign-in", "--password-stdin"], { env, input: password!, encoding: "utf8" });
+  // Provision a test-owned host through the literal GUI so no previous test's
+  // connection snapshot or identity pin becomes an input to this acceptance.
+  await page.getByLabel("Host name").fill("browser-1123-source");
+  await page.getByLabel("Address", { exact: true }).fill("ssh-target:2222");
+  await page.getByLabel("SSH user").fill("clawrium");
+  await page.getByLabel("Labels (JSON object)").fill('{"origin":"setup"}');
+  await page.getByRole("button", { name: "Request setup block" }).click();
+  const setup = await page.getByTestId("host-setup-block").textContent();
+  execFileSync("docker", [...composeArgs(project!), "exec", "-T", "ssh-target", "sh", "-s"], { input: setup!, encoding: "utf8" });
+  execFileSync("docker", [...composeArgs(project!), "exec", "-T", "ssh-target-2", "sh", "-s"], { input: setup!, encoding: "utf8" });
+  fixture(["set-machine-id", "ssh-target", "browser-1123-target-one"]);
+  fixture(["set-machine-id", "ssh-target-2", "browser-1123-target-two"]);
+  await page.getByRole("button", { name: "Validate host", exact: true }).click();
+  await page.getByRole("button", { name: "Initialize host", exact: true }).click();
+  await expect.poll(async () => (await read("browser-1123-source"))?.actual_state, { timeout: 30_000 }).toBe("ready");
+
+  // A same-machine address, name, and label edit originates in the painted UI.
+  await page.getByLabel("New host name (optional)").fill("browser-1123-host");
+  await page.getByLabel("New address (optional)").fill("ssh-target-alias:2222");
+  await page.getByLabel("Replacement labels (JSON object, optional)").fill('{"origin":"gui","issue":"1123"}');
+  await page.getByRole("button", { name: "Save host changes" }).click();
+  await expect(page.getByRole("status")).toHaveText("Host updated.");
+  const gui = await read("browser-1123-host");
+  expect(gui).toMatchObject({ name: "browser-1123-host", address: "ssh-target-alias:2222", labels: { origin: "gui", issue: "1123" } });
+  expect(JSON.parse(execFileSync(clawctl!, ["host", "describe", "browser-1123-host", "--json"], { env, encoding: "utf8" })).host).toMatchObject({ name: gui.name, address: gui.address, labels: gui.labels });
+
+  // HTTP and clawctl changes are immediately painted by the same signed-in page.
+  const http = await page.evaluate(async () => (await (await fetch("/api/hosts/browser-1123-host", { method: "PATCH", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ labels: { origin: "http", issue: "1123" } }) })).json()).host);
+  expect(http.labels).toEqual({ origin: "http", issue: "1123" });
+  await page.reload(); await page.getByRole("button", { name: "browser-1123-host", exact: true }).click();
+  await expect(page.getByText("issue=1123, origin=http", { exact: true })).toBeVisible();
+  execFileSync(clawctl!, ["host", "edit", "browser-1123-host", "--label", "origin=cli"], { env, encoding: "utf8" });
+  await page.reload(); await page.getByRole("button", { name: "browser-1123-host", exact: true }).click();
+  await expect(page.getByText("issue=1123, origin=cli", { exact: true })).toBeVisible();
+
+  // A different pinned identity requires a typed name; cancelling and rejecting leave the durable host alone.
+  await page.getByLabel("New address (optional)").fill("ssh-target-2:2222");
+  await page.getByRole("button", { name: "Save host changes" }).click();
+  await expect(page.getByRole("dialog", { name: "Confirm machine identity" })).toBeVisible();
+  await expect(page.getByText("Proposed address: ssh-target-2:2222", { exact: true })).toBeVisible();
+  const before = await read("browser-1123-host");
+  await page.getByRole("button", { name: "Cancel update" }).click();
+  expect(await read("browser-1123-host")).toMatchObject({ address: before.address, labels: before.labels });
+  await page.getByRole("button", { name: "Save host changes" }).click();
+  await page.getByLabel("Current host name").fill("wrong-name");
+  await page.getByRole("button", { name: "Confirm intended machine" }).click();
+  await expect(page.getByRole("status")).toContainText("Type browser-1123-host exactly");
+  expect(await read("browser-1123-host")).toMatchObject({ address: before.address, labels: before.labels });
+  await page.getByLabel("Current host name").fill("browser-1123-host");
+  await page.getByRole("button", { name: "Confirm intended machine" }).click();
+  await expect(page.getByRole("status")).toHaveText("Host updated.");
+  expect(await read("browser-1123-host")).toMatchObject({ address: "ssh-target-2:2222", labels: { origin: "cli", issue: "1123" } });
+
+  fixture(["remove-managed-state", "ssh-target-2"]);
+  const reinitialize = page.waitForResponse((response) => response.request().method() === "POST" && response.url().endsWith("/reinitialize") && response.status() === 202);
+  await page.getByRole("button", { name: "Reinitialize host" }).click();
+  await expect(page.getByRole("status")).toContainText("Reinitialize operation started");
+  const { id: reinitializeID } = await (await reinitialize).json() as { id: string };
+  await expect(waitOperation("browser-1123-host", reinitializeID, "succeeded")).resolves.toMatchObject({ actual_state: { configuration: "initialized" } });
+  execFileSync("docker", [...composeArgs(project!), "exec", "-T", "ssh-target-2", "test", "-s", "/home/clawrium/.config/clawrium/host-state.json"]);
+  expect(execFileSync("docker", [...composeArgs(project!), "exec", "-T", "ssh-target-2", "stat", "-c", "%a", "/home/clawrium/.config/clawrium/host-state.json"], { encoding: "utf8" }).trim()).toBe("600");
+
+  const keyDir = execFileSync("mktemp", ["-d"], { encoding: "utf8" }).trim();
+  try {
+    execFileSync("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-f", `${keyDir}/unrelated`], { encoding: "utf8" });
+    fixture(["add-authorized-key", "ssh-target-2", "clawrium"], execFileSync("cat", [`${keyDir}/unrelated.pub`], { encoding: "utf8" }));
+    const rotateSuccess = page.waitForResponse((response) => response.request().method() === "POST" && response.url().endsWith("/rotate-key") && response.status() === 202);
+    await page.getByRole("button", { name: "Rotate SSH key" }).click();
+    await expect(page.getByRole("status")).toContainText("SSH key rotation operation started");
+    const { id: rotatedID } = await (await rotateSuccess).json() as { id: string };
+    const rotated = await waitOperation("browser-1123-host", rotatedID, "succeeded");
+    expect(rotated).toMatchObject({ actual_state: { new_key: "works", old_key: "retired", rotation: "complete" } });
+    fixture(["install-retire-barrier"]);
+    const rotatePartial = page.waitForResponse((response) => response.request().method() === "POST" && response.url().endsWith("/rotate-key") && response.status() === 202);
+    await page.getByRole("button", { name: "Rotate SSH key" }).click();
+    const { id: partialID } = await (await rotatePartial).json() as { id: string };
+    fixture(["wait-retire-barrier"]);
+    fixture(["block-authorized-key-writes", "ssh-target-2", "clawrium"]);
+    fixture(["release-retire-barrier"]);
+    const partial = await waitOperation("browser-1123-host", partialID, "failed");
+    expect(partial).toMatchObject({ actual_state: { new_key: "works", rotation: "incomplete" } });
+    await expect(page.getByText("new managed key works; prior managed key retirement is incomplete", { exact: true })).toBeVisible();
+    const visible = await page.locator("body").innerText();
+    expect(visible).not.toMatch(/\/var\/lib\/clawrium|BEGIN OPENSSH PRIVATE KEY|ssh-ed25519 AAAA/);
+  } finally {
+    fixture(["allow-authorized-key-writes", "ssh-target-2", "clawrium"]);
+    fixture(["remove-retire-barrier"]);
+    execFileSync("rm", ["-rf", keyDir]);
+  }
 });

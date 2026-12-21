@@ -1,0 +1,19 @@
+---
+# Authorize exactly one controller-generated public key.  This action is
+# idempotent and does not remove or rewrite unrelated authorized keys.
+- name: authorize next Clawrium SSH key on Ubuntu x86_64
+  hosts: all
+  gather_facts: true
+  tasks:
+    - name: verify the enrolled Ubuntu x86_64 platform remotely
+      ansible.builtin.assert:
+        that:
+          - ansible_distribution == 'Ubuntu'
+          - ansible_architecture == 'x86_64'
+    - name: preserve existing authorized keys while adding the next managed key
+      ansible.builtin.lineinfile:
+        path: "{{ ansible_env.HOME }}/.ssh/authorized_keys"
+        line: "{{ clawrium_managed_public_key }}"
+        create: true
+        mode: "0600"
+        state: present

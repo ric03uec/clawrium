@@ -3,7 +3,10 @@ package operations
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,9 +20,102 @@ type runner struct {
 	err   error
 }
 
+func TestUpdateMetadataKeepsStableHostAndHistory(t *testing.T) {
+	s := NewWithRunner(1, runner{})
+	if err := s.Enroll("stable-host", "ubuntu/x86_64"); err != nil {
+		t.Fatal(err)
+	}
+	o, err := s.Start("stable-host")
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitTerminal(t, s, "stable-host", o.ID)
+	name := "renamed-host"
+	labels := map[string]string{"site": "west"}
+	h, err := s.Update("stable-host", UpdateInput{Name: &name, Labels: &labels})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h.ID != "stable-host" || h.Name != name || h.Labels["site"] != "west" || len(h.Operations) != 1 {
+		t.Fatalf("update lost stable host state: %#v", h)
+	}
+	byName, err := s.Host(name)
+	if err != nil || byName.ID != "stable-host" {
+		t.Fatalf("renamed lookup=%#v err=%v", byName, err)
+	}
+	if _, err := s.Find(name, o.ID); err != nil {
+		t.Fatalf("renamed history lookup: %v", err)
+	}
+}
+
+func TestReinitializeRouteQueuesTypedOperation(t *testing.T) {
+	s := NewWithRunner(1, runner{})
+	if err := s.Enroll("reinit-host", "ubuntu/x86_64"); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/api/hosts/reinit-host/reinitialize", strings.NewReader(`{}`))
+	w := httptest.NewRecorder()
+	s.Handler(w, req)
+	if w.Code != http.StatusAccepted {
+		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
+	}
+	var got Operation
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Type != Reinitialize {
+		t.Fatalf("type=%q", got.Type)
+	}
+	waitTerminal(t, s, "reinit-host", got.ID)
+}
+
+func TestTrustedHostKeysDoesNotBorrowSharedEntry(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "known_hosts")
+	if err := os.WriteFile(path, []byte("first ssh-ed25519 AAAAfirst\nsecond ssh-ed25519 AAAAsecond\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	keys, err := trustedHostKeys(path, "first", "2222")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sameHostKeys(keys, []byte("candidate ssh-ed25519 AAAAfirst\n")) {
+		t.Fatalf("wrong selected keys %q", keys)
+	}
+	if sameHostKeys(keys, []byte("candidate ssh-ed25519 AAAAsecond\n")) {
+		t.Fatal("accepted key belonging only to another host")
+	}
+}
+
+func TestObserveAddressStartsWithAbsentCandidatePin(t *testing.T) {
+	s := NewWithRunner(1, runner{})
+	s.verify = func(_ *enrollment, _, _, known string) (string, string, error) {
+		if _, err := os.Stat(known); !os.IsNotExist(err) {
+			t.Fatalf("candidate pin exists: %v", err)
+		}
+		if err := os.WriteFile(known, []byte("candidate ssh-ed25519 AAAAcandidate\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		return "ubuntu/x86_64", "candidate-machine", nil
+	}
+	_, err := s.observeAddress(&Host{ID: "fixture", Name: "fixture", User: "clawtest", IdentityPath: "/tmp/key"}, "candidate.example:2222")
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 type statusRunner struct {
 	observation *Observation
 	started     chan struct{}
+}
+
+type canceledStatusRunner struct{ started chan struct{} }
+
+func (r canceledStatusRunner) Check(ctx context.Context, _ Host) (*Observation, error) {
+	close(r.started)
+	<-ctx.Done()
+	// Mirrors a subprocess whose canceled context looks like an SSH failure.
+	return &Observation{Reachable: false, Reason: "host unreachable or status playbook failed"}, nil
 }
 
 func (r statusRunner) Check(_ context.Context, _ Host) (*Observation, error) {
@@ -94,6 +190,79 @@ func TestCheckSerializesWithSameHostOperation(t *testing.T) {
 	}
 	if err := <-done; err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestCheckCancellationWhileQueuedDoesNotObserveOrPublish(t *testing.T) {
+	s := NewWithRunner(1, runner{})
+	if err := s.Enroll("queued-status", "ubuntu/x86_64"); err != nil {
+		t.Fatal(err)
+	}
+	started := make(chan struct{})
+	s.checker = statusRunner{observation: observedStatus(1, 1, 1), started: started}
+	h := mustHost(t, s, "queued-status")
+	h.statusMu.Lock()
+	defer h.statusMu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	_, err := s.Check(ctx, "queued-status")
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("queued check error = %v", err)
+	}
+	select {
+	case <-started:
+		t.Fatal("queued check reached the runner")
+	default:
+	}
+	got := mustHost(t, s, "queued-status")
+	if got.LastCheckedAt != nil || got.LastObservedAt != nil || got.Observation != nil {
+		t.Fatalf("queued cancellation mutated projection: %#v", got)
+	}
+}
+
+func TestCheckCancellationWhileObservingDoesNotPublishFailure(t *testing.T) {
+	s := NewWithRunner(1, runner{})
+	if err := s.Enroll("observing-status", "ubuntu/x86_64"); err != nil {
+		t.Fatal(err)
+	}
+	started := make(chan struct{})
+	s.checker = canceledStatusRunner{started: started}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	_, err := s.Check(ctx, "observing-status")
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("observing check error = %v", err)
+	}
+	select {
+	case <-started:
+	default:
+		t.Fatal("check did not reach runner")
+	}
+	got := mustHost(t, s, "observing-status")
+	if got.LastCheckedAt != nil || got.LastObservedAt != nil || got.Observation != nil || got.Actual != "ready" {
+		t.Fatalf("canceled observation mutated projection: %#v", got)
+	}
+}
+
+func TestCheckHandlerReturnsSafeTimeoutWithoutPublishing(t *testing.T) {
+	s := NewWithRunner(1, runner{})
+	if err := s.Enroll("timeout-status", "ubuntu/x86_64"); err != nil {
+		t.Fatal(err)
+	}
+	h := mustHost(t, s, "timeout-status")
+	h.statusMu.Lock()
+	defer h.statusMu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	req := httptest.NewRequest(http.MethodPost, "/api/hosts/timeout-status/check", nil).WithContext(ctx)
+	w := httptest.NewRecorder()
+	s.Handler(w, req)
+	if w.Code != http.StatusGatewayTimeout || !strings.Contains(w.Body.String(), "timed out before observing") {
+		t.Fatalf("timeout response=%d %s", w.Code, w.Body.String())
+	}
+	got := mustHost(t, s, "timeout-status")
+	if got.LastCheckedAt != nil || got.LastObservedAt != nil || got.Observation != nil {
+		t.Fatalf("timeout handler mutated projection: %#v", got)
 	}
 }
 

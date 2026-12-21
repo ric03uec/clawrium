@@ -54,11 +54,28 @@ test "$(jq -r '.hosts[] | select(.name == "ssh-target") | .last_observed_at' "$t
 "$tmp/clawctl" host describe ssh-target --json >"$tmp/status-read-again.json"
 test "$(jq -r '.host.last_observed_at' "$tmp/status-read-again.json")" = "$observed"
 test -n "${CLAWRIUM_HOSTOPS_PROJECT:-}" || { echo 'CLAWRIUM_HOSTOPS_PROJECT required' >&2; exit 2; }
-compose=(docker compose -p "$CLAWRIUM_HOSTOPS_PROJECT" -f "$root/build/docker-compose.yml" -f "$root/build/docker-compose.test.yml" -f "$root/build/docker-compose.host-operations.yml" --env-file /dev/null)
+compose_files=(-f "$root/build/docker-compose.yml" -f "$root/build/docker-compose.test.yml" -f "$root/build/docker-compose.host-operations.yml")
+if test -n "${CLAWRIUM_VERIFIER_IMAGE:-}"; then
+  compose_files+=(-f "$root/build/docker-compose.verifier.yml")
+fi
 if test -n "${CLAWRIUM_HOSTOPS_COMPOSE_OVERRIDE:-}"; then
   test -f "$CLAWRIUM_HOSTOPS_COMPOSE_OVERRIDE"
-  compose=(docker compose -p "$CLAWRIUM_HOSTOPS_PROJECT" -f "$root/build/docker-compose.yml" -f "$root/build/docker-compose.test.yml" -f "$root/build/docker-compose.host-operations.yml" -f "$CLAWRIUM_HOSTOPS_COMPOSE_OVERRIDE" --env-file /dev/null)
+  compose_files+=(-f "$CLAWRIUM_HOSTOPS_COMPOSE_OVERRIDE")
 fi
+compose=(docker compose -p "$CLAWRIUM_HOSTOPS_PROJECT" "${compose_files[@]}" --env-file /dev/null)
+assert_verifier_server_image() {
+  test -z "${CLAWRIUM_VERIFIER_IMAGE:-}" && return 0
+  local expected actual container
+  expected=$(docker image inspect -f '{{.Id}}' "$CLAWRIUM_VERIFIER_IMAGE")
+  container=$("${compose[@]}" ps -q server)
+  test -n "$container"
+  actual=$(docker inspect -f '{{.Image}}' "$container")
+  if test "$actual" != "$expected"; then
+    printf 'STAGE=verifier-image expected=%s actual=%s\n' "$expected" "$actual" >&2
+    return 1
+  fi
+  printf 'PASS: immutable verifier server image\n'
+}
 # The literal client starts two independent hosts and a same-host successor.
 # The fixture-only remote observation delay keeps this state inspectable.
 "$tmp/clawctl" host initialize ssh-target >"$tmp/overlap-a.out" 2>"$tmp/overlap-a.err" & overlap_a=$!
@@ -102,6 +119,7 @@ grep -q 'host unreachable' "$tmp/status-unreachable.out" "$tmp/status-unreachabl
 export CLAWRIUM_OPERATION_LIMIT=1
 "${compose[@]}" kill server >/dev/null
 "${compose[@]}" up -d server >/dev/null
+assert_verifier_server_image
 for _ in $(seq 1 20); do curl -fsS "$CLAWRIUM_HOSTOPS_URL/healthz" >/dev/null && break; sleep 1; done
 printf '%s' "$CLAWRIUM_HOSTOPS_PASSWORD" | "$tmp/clawctl" sign-in --password-stdin >/dev/null
 "$tmp/clawctl" host initialize ssh-target >"$tmp/restart.out" 2>"$tmp/restart.err" & interrupted=$!
@@ -121,6 +139,7 @@ grep -q "^$interrupted_id initialize running .* [0-9]*ms$" "$tmp/restart-running
 grep -q "^$global_wait_id initialize waiting .* 0ms$" "$tmp/global-wait.logs"
 "${compose[@]}" kill server >/dev/null
 "${compose[@]}" up -d server >/dev/null
+assert_verifier_server_image
 for _ in $(seq 1 20); do curl -fsS "$CLAWRIUM_HOSTOPS_URL/healthz" >/dev/null && break; sleep 1; done
 printf '%s' "$CLAWRIUM_HOSTOPS_PASSWORD" | "$tmp/clawctl" sign-in --password-stdin >/dev/null
 if wait "$interrupted"; then echo 'interrupted follow unexpectedly succeeded' >&2; exit 1; fi

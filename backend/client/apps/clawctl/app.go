@@ -26,7 +26,13 @@ import (
 	"golang.org/x/term"
 )
 
-const timeout = 5 * time.Second
+const (
+	// Ordinary control-plane requests should fail quickly when the server is
+	// unreachable. A live host status refresh is a synchronous Ansible run,
+	// whose bounded kernel deadline is 25 seconds, so it needs its own budget.
+	timeout          = 5 * time.Second
+	hostCheckTimeout = 30 * time.Second
+)
 
 type client struct {
 	base, token string
@@ -157,6 +163,112 @@ func checkReason(h host) string {
 }
 func checkFailed(h host) bool {
 	return h.Readiness == "unreachable" || h.Readiness == "not_ready" || h.Readiness == "not-ready"
+}
+
+// hostPatch is deliberately only an HTTP representation. Host updates, identity
+// verification, key creation, and all remote work remain kernel-owned.
+type hostPatch struct {
+	Name              *string            `json:"name,omitempty"`
+	Address           *string            `json:"address,omitempty"`
+	Labels            *map[string]string `json:"labels,omitempty"`
+	ConfirmIdentity   string             `json:"confirmIdentity,omitempty"`
+	ConfirmationToken string             `json:"confirmationToken,omitempty"`
+}
+
+type identityConflict struct {
+	Error             string            `json:"error"`
+	Candidate         map[string]string `json:"candidate"`
+	ConfirmationToken string            `json:"confirmationToken"`
+}
+
+func getHost(c *client, name string) host {
+	r := mustReach(c, http.MethodGet, "/api/hosts/"+url.PathEscape(name), nil, true)
+	if r.StatusCode != http.StatusOK {
+		fail("host describe failed: %s", message(r))
+	}
+	defer r.Body.Close()
+	var body struct {
+		Host host `json:"host"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || hostName(body.Host) == "" {
+		fail("read host description: %v", err)
+	}
+	return body.Host
+}
+
+func confirmHostIdentity(name string, candidate map[string]string) string {
+	if address := candidate["address"]; address != "" {
+		fmt.Fprintf(os.Stderr, "Proposed address: %s\n", address)
+	}
+	if identity := candidate["machine_identity"]; identity != "" {
+		fmt.Fprintf(os.Stderr, "Candidate machine identity: %s\n", identity)
+	}
+	if platform := candidate["platform"]; platform != "" {
+		fmt.Fprintf(os.Stderr, "Candidate platform: %s\n", platform)
+	}
+	fmt.Fprintf(os.Stderr, "Machine identity changed. Type the host name %q to confirm this is the intended machine: ", name)
+	line, err := bufio.NewReader(os.Stdin).ReadString('\n')
+	if err != nil && len(line) == 0 {
+		fail("read identity confirmation: %v", err)
+	}
+	return strings.TrimSpace(line)
+}
+
+func patchHost(c *client, name string, patch hostPatch) {
+	r := mustReach(c, http.MethodPatch, "/api/hosts/"+url.PathEscape(name), patch, true)
+	if r.StatusCode == http.StatusConflict {
+		var conflict identityConflict
+		_ = json.NewDecoder(r.Body).Decode(&conflict)
+		r.Body.Close()
+		if patch.ConfirmationToken != "" {
+			fail("host update rejected: %s", valueOr(conflict.Error, "machine identity changed"))
+		}
+		confirmed := patch.ConfirmIdentity
+		if confirmed == "" {
+			confirmed = confirmHostIdentity(name, conflict.Candidate)
+		}
+		if confirmed != name {
+			fail("host update rejected: identity confirmation must exactly match %q", name)
+		}
+		patch.ConfirmIdentity, patch.ConfirmationToken = confirmed, conflict.ConfirmationToken
+		patchHost(c, name, patch)
+		return
+	}
+	if r.StatusCode != http.StatusOK {
+		fail("host update rejected: %s", message(r))
+	}
+	defer r.Body.Close()
+	var body struct {
+		Host host `json:"host"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || hostName(body.Host) == "" {
+		fail("read host update response: %v", err)
+	}
+	printHost(body.Host)
+}
+
+func startHostOperation(c *client, name, action string) {
+	r := mustReach(c, http.MethodPost, "/api/hosts/"+url.PathEscape(name)+"/"+action, map[string]any{}, true)
+	if r.StatusCode != http.StatusAccepted {
+		fail("%s failed: %s", action, message(r))
+	}
+	defer r.Body.Close()
+	var body struct {
+		ID        string `json:"id"`
+		Operation struct {
+			ID string `json:"id"`
+		} `json:"operation"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		fail("read %s response: %v", action, err)
+	}
+	if body.ID == "" {
+		body.ID = body.Operation.ID
+	}
+	if body.ID == "" {
+		fail("read %s response: missing operation id", action)
+	}
+	followOperation(c, name, body.ID)
 }
 
 // parseHostCreate retains the previous one-hostname operator form while also
@@ -307,6 +419,14 @@ Commands:
   host validate <name> <enrollment-id> verify a prepared host without registering it
   host initialize <name> [enrollment-id]
                               complete enrollment (with an ID), or retry and follow it
+  host edit <name> [--name NAME] [--address HOST:PORT] [--label KEY=VALUE] [--remove-label KEY] [--confirm-name NAME]
+                              update host metadata; changing address verifies machine identity
+  host address <name> <HOST:PORT> update the host address (legacy shortcut)
+  host alias <name> <NAME>      rename the host (legacy shortcut)
+  host label <name> set KEY=VALUE|remove KEY
+                              change a host label (legacy shortcut)
+  host reinitialize <name>      re-apply the supported host initialization and follow its log
+  host rotate-key <name>        replace the host SSH key and follow its log
   host follow <name> <operation-id> follow an operation log
   host logs <name>           read that host's operation log
   host get|list              list hosts (legacy format; --json is available on list)
@@ -406,9 +526,18 @@ func message(res *http.Response) string {
 	return res.Status
 }
 func mustReach(c *client, method, path string, body any, auth bool) *http.Response {
-	res, err := c.request(context.Background(), method, path, body, auth)
+	return mustReachWithin(c, method, path, body, auth, timeout)
+}
+func mustReachWithin(c *client, method, path string, body any, auth bool, requestTimeout time.Duration) *http.Response {
+	// Do not change the shared client: ordinary commands issued afterwards
+	// retain their short transport deadline.
+	scoped := *c
+	httpClient := *c.http
+	httpClient.Timeout = requestTimeout
+	scoped.http = &httpClient
+	res, err := scoped.request(context.Background(), method, path, body, auth)
 	if err != nil {
-		fail("server %s is unreachable within %s: %v", c.base, timeout, err)
+		fail("server %s is unreachable within %s: %v", c.base, requestTimeout, err)
 	}
 	return res
 }
@@ -725,7 +854,7 @@ func Run() {
 		return
 	}
 	if len(args) == 3 && args[0] == "host" && args[1] == "check" {
-		r := mustReach(c, http.MethodPost, "/api/hosts/"+url.PathEscape(args[2])+"/check", nil, true)
+		r := mustReachWithin(c, http.MethodPost, "/api/hosts/"+url.PathEscape(args[2])+"/check", nil, true, hostCheckTimeout)
 		if r.StatusCode != http.StatusOK {
 			fail("host check failed: %s", message(r))
 		}
@@ -744,6 +873,100 @@ func Run() {
 		if checkFailed(v.Host) {
 			fail("host check: %s; last known state: %s", checkReason(v.Host), observedText(v.Host))
 		}
+		return
+	}
+	if len(args) == 3 && args[0] == "host" && (args[1] == "reinitialize" || args[1] == "rotate-key") {
+		startHostOperation(c, args[2], args[1])
+		return
+	}
+	if len(args) >= 3 && args[0] == "host" && args[1] == "edit" {
+		name := args[2]
+		patch := hostPatch{}
+		labelsChanged := false
+		labels := map[string]string{}
+		for i := 3; i < len(args); i++ {
+			switch args[i] {
+			case "--name":
+				i++
+				if i >= len(args) || args[i] == "" {
+					fail("host edit: --name requires a value")
+				}
+				patch.Name = &args[i]
+			case "--address":
+				i++
+				if i >= len(args) || args[i] == "" {
+					fail("host edit: --address requires HOST:PORT")
+				}
+				if _, _, err := net.SplitHostPort(args[i]); err != nil {
+					fail("host edit: --address must be HOST:PORT")
+				}
+				patch.Address = &args[i]
+			case "--confirm-name":
+				i++
+				if i >= len(args) || args[i] == "" {
+					fail("host edit: --confirm-name requires the current host name")
+				}
+				patch.ConfirmIdentity = args[i]
+			case "--label", "--remove-label":
+				if !labelsChanged {
+					for key, value := range getHost(c, name).Labels {
+						labels[key] = value
+					}
+					labelsChanged = true
+				}
+				i++
+				if i >= len(args) || args[i] == "" {
+					fail("host edit: %s requires a value", args[i-1])
+				}
+				if args[i-1] == "--label" {
+					pair := strings.SplitN(args[i], "=", 2)
+					if len(pair) != 2 || pair[0] == "" || pair[1] == "" {
+						fail("host edit: --label requires KEY=VALUE")
+					}
+					labels[pair[0]] = pair[1]
+				} else {
+					delete(labels, args[i])
+				}
+			default:
+				fail("host edit: unknown option %s", args[i])
+			}
+		}
+		if patch.Name == nil && patch.Address == nil && !labelsChanged {
+			fail("host edit: provide an update")
+		}
+		if labelsChanged {
+			patch.Labels = &labels
+		}
+		patchHost(c, name, patch)
+		return
+	}
+	if len(args) == 4 && args[0] == "host" && args[1] == "address" {
+		if _, _, err := net.SplitHostPort(args[3]); err != nil {
+			fail("host address: address must be HOST:PORT")
+		}
+		patchHost(c, args[2], hostPatch{Address: &args[3]})
+		return
+	}
+	if len(args) == 4 && args[0] == "host" && args[1] == "alias" {
+		patchHost(c, args[2], hostPatch{Name: &args[3]})
+		return
+	}
+	if len(args) == 5 && args[0] == "host" && args[1] == "label" && (args[3] == "set" || args[3] == "remove") {
+		h := getHost(c, args[2])
+		labels := h.Labels
+		if labels == nil {
+			labels = map[string]string{}
+		}
+		if args[3] == "set" {
+			pair := strings.SplitN(args[4], "=", 2)
+			if len(pair) != 2 || pair[0] == "" || pair[1] == "" {
+				fail("host label: set requires KEY=VALUE")
+			}
+			labels[pair[0]] = pair[1]
+		} else {
+			delete(labels, args[4])
+		}
+		patchHost(c, args[2], hostPatch{Labels: &labels})
 		return
 	}
 	if (len(args) == 3 || len(args) == 4) && args[0] == "host" && args[1] == "initialize" {

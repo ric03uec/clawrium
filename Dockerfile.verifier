@@ -1,6 +1,8 @@
 FROM debian:bookworm-slim AS runtime-dependencies
 LABEL com.clawrium.owner=ui-verifier
-RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ansible openssh-client ca-certificates curl && rm -rf /var/lib/apt/lists/*
+# The shipped operation playbooks use ansible.builtin modules only, so the
+# smaller core package is sufficient for the verifier runtime.
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ansible-core openssh-client ca-certificates curl && rm -rf /var/lib/apt/lists/*
 
 FROM runtime-dependencies
 COPY clawrium-server /usr/local/bin/clawrium-server

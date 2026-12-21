@@ -51,12 +51,7 @@ test-api:
 	./scripts/test-api-parallel.sh
 
 test-cli:
-	./scripts/run-test-tier.sh cli ./scripts/verify-host-operations.sh cli
-	./scripts/run-test-tier.sh cli go vet ./backend/client/...
-	./scripts/run-test-tier.sh cli go test ./backend/client/...
-	./scripts/run-test-tier.sh cli go build ./backend/kernel/cmd/clawrium-server
-	./scripts/run-test-tier.sh cli env CGO_ENABLED=0 go build ./backend/client/cmd/clawctl
-	# app_test drives clawctl's sign-in/status/logout commands over httptest HTTP.
+	./scripts/test-cli-parallel.sh
 
 test-ui:
 	./scripts/test-ui-parallel.sh
