@@ -1,9 +1,100 @@
 import { expect, test } from "@playwright/test";
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 
 const base = process.env.CLAWRIUM_LIVE_BASE_URL;
+const composeArgs = (project: string) => [
+  "compose", "-p", project,
+  "-f", "build/docker-compose.yml",
+  "-f", "build/docker-compose.test.yml",
+  "-f", "build/docker-compose.host-operations.yml",
+  ...(process.env.CLAWRIUM_VERIFIER_IMAGE ? ["-f", "build/docker-compose.verifier.yml"] : []),
+  ...(process.env.CLAWRIUM_HOSTOPS_COMPOSE_OVERRIDE ? ["-f", process.env.CLAWRIUM_HOSTOPS_COMPOSE_OVERRIDE] : []),
+  "--env-file", "/dev/null",
+];
 
 test.skip(!base, "requires the isolated GUI integration server");
+
+test("a signed-in browser @host-status explicitly checks a host and shares its observation with HTTP and clawctl", async ({ page }) => {
+  test.setTimeout(60_000);
+  const password = process.env.CLAWRIUM_HOSTOPS_PASSWORD;
+  const clawctl = process.env.CLAWRIUM_HOSTOPS_CLAWCTL;
+  const config = process.env.CLAWRIUM_HOSTOPS_CONFIG_DIR;
+  const project = process.env.CLAWRIUM_HOSTOPS_PROJECT;
+  test.skip(!password || !clawctl || !config || !project, "requires the isolated host-status fixture and built clawctl");
+  const env = { ...process.env, CLAWRIUM_CONFIG_DIR: config! };
+  const name = "browser-1122-status";
+  const compose = composeArgs(project!);
+  await page.goto(`${base}/sign-in`);
+  await page.getByLabel("Password").fill(password!);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page).toHaveURL(/\/hosts$/);
+  execFileSync(clawctl!, ["server", "set", base!], { env, encoding: "utf8" });
+  execFileSync(clawctl!, ["sign-in", "--password-stdin"], { env, input: password!, encoding: "utf8" });
+  const setup = await page.evaluate(async (host) => await (await fetch("/api/hosts/setup", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: host, address: "ssh-target:2222", user: "clawrium", labels: { origin: "browser-status" } }) })).json(), name);
+  execFileSync("docker", [...compose, "exec", "-T", "ssh-target", "sh", "-s"], { input: setup.setup, encoding: "utf8" });
+  const enrollment = await page.evaluate(async ({ host, id }) => {
+    const validate = await fetch(`/api/hosts/${encodeURIComponent(host)}/validate`, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enrollment_id: id }) });
+    const initialize = await fetch(`/api/hosts/${encodeURIComponent(host)}/initialize`, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enrollment_id: id }) });
+    return [validate.status, initialize.status];
+  }, { host: name, id: setup.enrollment_id });
+  expect(enrollment).toEqual([200, 202]);
+  await expect.poll(async () => page.evaluate(async (host) => (await (await fetch(`/api/hosts/${encodeURIComponent(host)}`, { credentials: "same-origin" })).json()).host.actual_state, name), { timeout: 20_000 }).toBe("ready");
+  const checkedHTTP = await page.evaluate(async (host) => (await (await fetch(`/api/hosts/${encodeURIComponent(host)}/check`, { method: "POST", credentials: "same-origin" })).json()).host, name);
+  await page.getByRole("button", { name, exact: true }).click();
+  await expect(page.getByText(checkedHTTP.last_observed_at, { exact: true })).toBeVisible();
+  await expect(page.getByText(/CPU: \d+ logical cores/)).toBeVisible();
+  await expect(page.getByText(/Memory: \d+ bytes/)).toBeVisible();
+  await expect(page.getByText(/Disk .* bytes free/)).toBeVisible();
+  const http = await page.evaluate(async (host) => (await (await fetch(`/api/hosts/${encodeURIComponent(host)}`, { credentials: "same-origin" })).json()).host, name);
+  const cli = JSON.parse(execFileSync(clawctl!, ["host", "describe", name, "--json"], { env, encoding: "utf8" })).host;
+  const list = JSON.parse(execFileSync(clawctl!, ["host", "list", "--json"], { env, encoding: "utf8" })).hosts.find((host: { name: string }) => host.name === name);
+  expect(checkedHTTP).toMatchObject({ readiness: "ready", observation: { reachable: true, managed_state: "present" } });
+  expect(cli.last_observed_at).toBe(checkedHTTP.last_observed_at);
+  expect(list.last_observed_at).toBe(checkedHTTP.last_observed_at);
+  expect(http.observation).toMatchObject({ platform: checkedHTTP.observation.platform, cpu: checkedHTTP.observation.cpu, memory: checkedHTTP.observation.memory, disk: { path: checkedHTTP.observation.disk.path, total_bytes: checkedHTTP.observation.disk.total_bytes } });
+  const beforeRead = http.last_observed_at;
+  await page.evaluate(async (host) => { await fetch("/api/hosts"); await fetch(`/api/hosts/${encodeURIComponent(host)}`); }, name);
+  await page.waitForTimeout(1_100); // Covers a real GUI polling tick, which must remain a passive read.
+  const afterRead = JSON.parse(execFileSync(clawctl!, ["host", "describe", name, "--json"], { env, encoding: "utf8" })).host;
+  expect(afterRead.last_observed_at).toBe(beforeRead);
+  await page.waitForTimeout(1_100);
+  execFileSync(clawctl!, ["host", "check", name], { env, encoding: "utf8" });
+  const checkedCLI = await page.evaluate(async (host) => (await (await fetch(`/api/hosts/${encodeURIComponent(host)}`, { credentials: "same-origin" })).json()).host, name);
+  expect(checkedCLI.last_observed_at).not.toBe(checkedHTTP.last_observed_at);
+  expect(checkedCLI.observation).toMatchObject({ reachable: true, platform: checkedHTTP.observation.platform, cpu: checkedHTTP.observation.cpu, memory: checkedHTTP.observation.memory });
+  await page.waitForTimeout(1_100);
+  await page.getByRole("button", { name: "Check host" }).click();
+  await expect(page.getByRole("status")).toHaveText("Host check completed.");
+  const checkedGUI = await page.evaluate(async (host) => (await (await fetch(`/api/hosts/${encodeURIComponent(host)}`, { credentials: "same-origin" })).json()).host, name);
+  expect(checkedGUI.last_observed_at).not.toBe(checkedCLI.last_observed_at);
+  expect(JSON.parse(execFileSync(clawctl!, ["host", "describe", name, "--json"], { env, encoding: "utf8" })).host.last_observed_at).toBe(checkedGUI.last_observed_at);
+  try {
+    execFileSync("./scripts/host-enrollment-fixture.sh", ["remove-managed-state", "ssh-target", "clawrium"], { env: { ...process.env, CLAWRIUM_HOSTOPS_PROJECT: project! }, encoding: "utf8" });
+    const missing = spawnSync(clawctl!, ["host", "check", name], { env, encoding: "utf8" });
+    expect(missing.status).not.toBe(0);
+    const missingState = await page.evaluate(async (host) => (await (await fetch(`/api/hosts/${encodeURIComponent(host)}`, { credentials: "same-origin" })).json()).host, name);
+    expect(missingState.observation.managed_state).not.toBe("present");
+    const missingReason = missingState.observation.reason || `managed state is ${missingState.observation.managed_state}`;
+    expect(missing.output.join("")).toContain(missingReason);
+    await page.getByRole("button", { name: "Check host" }).click();
+    await expect(page.getByRole("status")).toContainText(missingReason);
+    execFileSync(clawctl!, ["host", "initialize", name], { env, encoding: "utf8" });
+    await expect.poll(async () => page.evaluate(async (host) => (await (await fetch(`/api/hosts/${encodeURIComponent(host)}`, { credentials: "same-origin" })).json()).host.actual_state, name), { timeout: 20_000 }).toBe("ready");
+    execFileSync("docker", [...compose, "stop", "ssh-target"], { stdio: "ignore" });
+    await page.getByRole("button", { name: "Check host" }).click();
+    await expect(page.getByRole("status")).toContainText("host unreachable");
+    await expect(page.getByText("Last known state")).toBeVisible();
+    const failed = spawnSync(clawctl!, ["host", "check", name], { env, encoding: "utf8" });
+    expect(failed.status).not.toBe(0);
+    expect(failed.output.join("")).toContain("host unreachable");
+    const unreachable = await page.evaluate(async (host) => (await (await fetch(`/api/hosts/${encodeURIComponent(host)}`, { credentials: "same-origin" })).json()).host, name);
+    expect(unreachable.observation_age_seconds).toEqual(expect.any(Number));
+    expect(unreachable.last_known_observation).toMatchObject({ reachable: true });
+    expect(failed.output.join("")).toMatch(/Last observed: .*\(\d+s ago\)/);
+  } finally {
+    execFileSync("docker", [...compose, "up", "-d", "--wait", "ssh-target"], { stdio: "ignore" });
+  }
+});
 
 test("the real browser receives the exported sign-in surface", async ({ page }) => {
   await page.goto(`${base}/sign-in`);
@@ -158,7 +249,7 @@ test("a signed-in browser renders host queue, recovery, and failure history", as
   await expect(second.locator(`[data-operation-id="${other}"]`).getByText("initialize running", { exact: true })).toBeVisible();
   await expect(page.locator(`[data-operation-id="${queued}"]`).getByText("initialize waiting", { exact: true })).toBeVisible();
   await expect(page.locator(`[data-operation-id="${queued}"]`).getByText("initialize succeeded", { exact: true })).toBeVisible({ timeout: 20_000 });
-  const compose = ["compose", "-p", project!, "-f", "build/docker-compose.yml", "-f", "build/docker-compose.test.yml", "-f", "build/docker-compose.host-operations.yml", ...(process.env.CLAWRIUM_VERIFIER_IMAGE ? ["-f", "build/docker-compose.verifier.yml"] : []), "--env-file", "/dev/null"];
+  const compose = composeArgs(project!);
   process.env.CLAWRIUM_OPERATION_LIMIT = "1"; execFileSync("docker", [...compose, "kill", "server"], { stdio: "ignore" }); execFileSync("docker", [...compose, "up", "-d", "server"], { stdio: "ignore" });
   await expect.poll(async () => page.evaluate(async () => { try { return (await (await fetch("/healthz")).json()).status; } catch { return "unavailable"; } }), { timeout: 15_000 }).toBe("healthy");
   const running = await startPainted(page, "ssh-target"); const waiting = await startPainted(second, "ssh-target-2");
@@ -178,7 +269,7 @@ test("a signed-in browser @host-initialize adds, verifies, initializes, and obse
   const password = process.env.CLAWRIUM_HOSTOPS_PASSWORD;
   const project = process.env.CLAWRIUM_HOSTOPS_PROJECT;
   test.skip(!password || !project, "requires isolated host-initialize fixture");
-  const compose = ["compose", "-p", project!, "-f", "build/docker-compose.yml", "-f", "build/docker-compose.test.yml", "-f", "build/docker-compose.host-operations.yml", ...(process.env.CLAWRIUM_VERIFIER_IMAGE ? ["-f", "build/docker-compose.verifier.yml"] : []), "--env-file", "/dev/null"];
+  const compose = composeArgs(project!);
   await page.goto(`${base}/sign-in`);
   await page.getByLabel("Password").fill(password!);
   await page.getByRole("button", { name: "Sign in" }).click();
@@ -246,7 +337,7 @@ test("a signed-in browser @host-initialize rejects an unsupported platform with 
   const password = process.env.CLAWRIUM_HOSTOPS_PASSWORD;
   const project = process.env.CLAWRIUM_HOSTOPS_PROJECT;
   test.skip(!password || !project, "requires isolated host-initialize fixture");
-  const compose = ["compose", "-p", project!, "-f", "build/docker-compose.yml", "-f", "build/docker-compose.test.yml", "-f", "build/docker-compose.host-operations.yml", ...(process.env.CLAWRIUM_VERIFIER_IMAGE ? ["-f", "build/docker-compose.verifier.yml"] : []), "--env-file", "/dev/null"];
+  const compose = composeArgs(project!);
   await page.goto(`${base}/sign-in`);
   await page.getByLabel("Password").fill(password!);
   await page.getByRole("button", { name: "Sign in" }).click();
@@ -293,7 +384,7 @@ test("a signed-in browser @host-initialize refuses a changed machine identity", 
   await page.getByLabel("Host name").fill("browser-1121-identity"); await page.getByLabel("Address").fill("ssh-identity:2222"); await page.getByLabel("SSH user").fill("clawrium");
   await page.getByRole("button", { name: "Request setup block" }).click();
   const setup = await page.getByTestId("host-setup-block").textContent();
-  const compose = ["compose", "-p", project!, "-f", "build/docker-compose.yml", "-f", "build/docker-compose.test.yml", "-f", "build/docker-compose.host-operations.yml", ...(process.env.CLAWRIUM_VERIFIER_IMAGE ? ["-f", "build/docker-compose.verifier.yml"] : []), "--env-file", "/dev/null"];
+  const compose = composeArgs(project!);
   execFileSync("docker", [...compose, "exec", "-T", "ssh-identity", "sh", "-s"], { input: setup!, encoding: "utf8" });
   await page.getByRole("button", { name: "Validate host" }).click(); await expect(page.getByRole("status")).toHaveText("Host verified. Initialize when you are ready to register it.");
   fixture(["set-machine-id", "ssh-identity", "fixture-machine-two"]);
@@ -306,7 +397,7 @@ test("a signed-in browser @host-initialize recovers a real preparation failure",
   const password = process.env.CLAWRIUM_HOSTOPS_PASSWORD; const project = process.env.CLAWRIUM_HOSTOPS_PROJECT;
   test.skip(!password || !project, "requires isolated host-initialize fixture");
   const fixture = (args: string[]) => execFileSync("./scripts/host-enrollment-fixture.sh", args, { env: { ...process.env, CLAWRIUM_HOSTOPS_PROJECT: project! }, encoding: "utf8" });
-  const compose = ["compose", "-p", project!, "-f", "build/docker-compose.yml", "-f", "build/docker-compose.test.yml", "-f", "build/docker-compose.host-operations.yml", ...(process.env.CLAWRIUM_VERIFIER_IMAGE ? ["-f", "build/docker-compose.verifier.yml"] : []), "--env-file", "/dev/null"];
+  const compose = composeArgs(project!);
   await page.goto(`${base}/sign-in`); await page.getByLabel("Password").fill(password!); await page.getByRole("button", { name: "Sign in" }).click();
   await page.getByLabel("Host name").fill("browser-1121-failing"); await page.getByLabel("Address").fill("ssh-failing:2222"); await page.getByLabel("SSH user").fill("clawrium");
   await page.getByRole("button", { name: "Request setup block" }).click();
@@ -338,7 +429,7 @@ test("a signed-in browser @host-initialize renders an HTTP-created host", async 
   await page.goto(`${base}/sign-in`); await page.getByLabel("Password").fill(password!); await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page).toHaveURL(/\/hosts$/);
   const setup = await page.evaluate(async () => await (await fetch("/api/hosts/setup", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "http-1121-host", address: "ssh-target:2222", user: "clawrium", labels: { origin: "http" } }) })).json());
-  const compose = ["compose", "-p", project!, "-f", "build/docker-compose.yml", "-f", "build/docker-compose.test.yml", "-f", "build/docker-compose.host-operations.yml", "--env-file", "/dev/null"];
+  const compose = composeArgs(project!);
   execFileSync("docker", [...compose, "exec", "-T", "ssh-target", "sh", "-s"], { input: setup.setup, encoding: "utf8" });
   const statuses = await page.evaluate(async (s) => {
     const validate = await fetch("/api/hosts/http-1121-host/validate", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enrollment_id: s.enrollment_id }) });
@@ -363,7 +454,7 @@ test("a signed-in browser @host-initialize renders a clawctl-created host", asyn
   const created = execFileSync(clawctl!, ["host", "create", "cli-1121-host", "ssh-target-2:2222", "--user", "clawrium", "--label", "origin=cli"], { env, encoding: "utf8" });
   const enrollment = created.match(/^Enrollment ID: (.+)$/m)?.[1]; const setup = created.split(/^Run this setup block on .+$/m)[1]?.trim().split(/\n\s*\n/)[0];
   expect(enrollment).toBeTruthy(); expect(setup).toBeTruthy();
-  const compose = ["compose", "-p", project!, "-f", "build/docker-compose.yml", "-f", "build/docker-compose.test.yml", "-f", "build/docker-compose.host-operations.yml", "--env-file", "/dev/null"];
+  const compose = composeArgs(project!);
   execFileSync("docker", [...compose, "exec", "-T", "ssh-target-2", "sh", "-s"], { input: setup!, encoding: "utf8" });
   execFileSync(clawctl!, ["host", "validate", "cli-1121-host", enrollment!], { env, encoding: "utf8" }); execFileSync(clawctl!, ["host", "initialize", "cli-1121-host", enrollment!], { env, encoding: "utf8" });
   const described = execFileSync(clawctl!, ["host", "describe", "cli-1121-host"], { env, encoding: "utf8" });

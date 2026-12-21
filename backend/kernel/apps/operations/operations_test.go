@@ -17,6 +17,130 @@ type runner struct {
 	err   error
 }
 
+type statusRunner struct {
+	observation *Observation
+	started     chan struct{}
+}
+
+func (r statusRunner) Check(_ context.Context, _ Host) (*Observation, error) {
+	if r.started != nil {
+		close(r.started)
+	}
+	return cloneObservation(r.observation), nil
+}
+
+func TestCheckStoresLastKnownSnapshotAndPassiveReadsDoNotRefresh(t *testing.T) {
+	s := NewWithRunner(1, runner{})
+	if err := s.Enroll("status-host", "ubuntu/x86_64"); err != nil {
+		t.Fatal(err)
+	}
+	s.checker = statusRunner{observation: observedStatus(2, 1024, 4096)}
+	ready, err := s.Check(context.Background(), "status-host")
+	if err != nil || ready.Actual != "ready" || ready.LastObservedAt == nil || ready.LastKnown == nil {
+		t.Fatalf("ready=%#v err=%v", ready, err)
+	}
+	checked := *ready.LastCheckedAt
+	before := *ready.LastObservedAt
+	time.Sleep(time.Millisecond)
+	for _, h := range append(s.Hosts(), mustHost(t, s, "status-host")) {
+		if !h.LastCheckedAt.Equal(checked) || !h.LastObservedAt.Equal(before) || h.ObservationAge < 0 {
+			t.Fatalf("passive projection mutated timestamps: %#v", h)
+		}
+	}
+	s.checker = statusRunner{observation: &Observation{Reachable: false, Reason: "fixture unreachable"}}
+	failed, err := s.Check(context.Background(), "status-host")
+	if err != nil || failed.Actual != "unreachable" || failed.LastKnown == nil || !failed.LastKnown.Reachable || !failed.LastObservedAt.Equal(before) {
+		t.Fatalf("failed=%#v err=%v", failed, err)
+	}
+}
+
+func mustHost(t *testing.T, s *Service, id string) *Host {
+	t.Helper()
+	h, err := s.Host(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return h
+}
+
+func TestCheckSerializesWithSameHostOperation(t *testing.T) {
+	r := &firstRunnerBarrier{started: make(chan struct{}), release: make(chan struct{})}
+	s := NewWithRunner(1, r)
+	if err := s.Enroll("same-host", "ubuntu/x86_64"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Start("same-host"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-r.started:
+	case <-time.After(time.Second):
+		t.Fatal("operation did not start")
+	}
+	statusStarted := make(chan struct{})
+	s.checker = statusRunner{observation: observedStatus(1, 1, 1), started: statusStarted}
+	done := make(chan error, 1)
+	go func() { _, err := s.Check(context.Background(), "same-host"); done <- err }()
+	select {
+	case <-statusStarted:
+		t.Fatal("check overlapped same-host operation")
+	case <-time.After(30 * time.Millisecond):
+	}
+	close(r.release)
+	select {
+	case <-statusStarted:
+	case <-time.After(time.Second):
+		t.Fatal("check did not run after operation")
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestInitializePublishesObservedReadinessBeforeStatusCheckAndFailureDoesNotLie(t *testing.T) {
+	s := NewWithRunner(1, runner{})
+	if err := s.Enroll("initialize-observation", "ubuntu/x86_64"); err != nil {
+		t.Fatal(err)
+	}
+	o, err := s.Start("initialize-observation")
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitTerminal(t, s, "initialize-observation", o.ID)
+	h := mustHost(t, s, "initialize-observation")
+	if h.Actual != "ready" || h.Readiness != "ready" || h.Observation == nil || !h.Observation.Reachable || h.Observation.ManagedState != "present" || h.LastObservedAt == nil || h.LastCheckedAt != nil {
+		t.Fatalf("initialize projection=%#v", h)
+	}
+	observed := *h.LastObservedAt
+	s.runner = runner{err: fmt.Errorf("fixture failure")}
+	fail, err := s.Start("initialize-observation")
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitTerminal(t, s, "initialize-observation", fail.ID)
+	h = mustHost(t, s, "initialize-observation")
+	if h.Actual != "failed" || h.Readiness != "unknown" || h.Observation != nil || h.LastKnown == nil || !h.LastKnown.Reachable || !h.LastObservedAt.Equal(observed) {
+		t.Fatalf("failed initialize projection=%#v", h)
+	}
+}
+
+func waitTerminal(t *testing.T, s *Service, host, id string) {
+	t.Helper()
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		o, err := s.Find(host, id)
+		if err == nil && (o.Status == "succeeded" || o.Status == "failed") {
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatalf("operation %s did not become terminal", id)
+}
+
+func observedStatus(cores int, memory, disk int64) *Observation {
+	return &Observation{Reachable: true, Platform: &PlatformObservation{OS: "ubuntu", Architecture: "x86_64"}, CPU: &CPUObservation{LogicalCores: cores}, Memory: &MemoryObservation{TotalBytes: memory}, Disk: &DiskObservation{Path: "/", TotalBytes: disk}, ManagedState: "present"}
+}
+
 func (r runner) Run(_ context.Context, _ Host, out func(string)) (map[string]string, error) {
 	out("runner output")
 	time.Sleep(r.delay)

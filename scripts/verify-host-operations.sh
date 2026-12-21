@@ -7,6 +7,10 @@ id="ops1120-$(od -An -N6 -tx1 /dev/urandom | tr -d ' ')"
 tmp=$(mktemp -d); project="clawrium-${id}"
 compose_files=(-f "$root/build/docker-compose.yml" -f "$root/build/docker-compose.test.yml" -f "$root/build/docker-compose.host-operations.yml")
 if test -n "${CLAWRIUM_VERIFIER_IMAGE:-}"; then compose_files+=(-f "$root/build/docker-compose.verifier.yml"); fi
+if test -n "${CLAWRIUM_HOSTOPS_COMPOSE_OVERRIDE:-}"; then
+  test -f "$CLAWRIUM_HOSTOPS_COMPOSE_OVERRIDE"
+  compose_files+=(-f "$CLAWRIUM_HOSTOPS_COMPOSE_OVERRIDE")
+fi
 dc(){ docker compose -p "$project" "${compose_files[@]}" --env-file /dev/null "$@"; }
 free_port() { local port; while :; do port=$(shuf -i 20000-50000 -n 1); ss -ltn "sport = :$port" | grep -q LISTEN || { printf '%s\n' "$port"; return; }; done; }
 port=$(free_port); ssh_port=$(free_port)
@@ -61,7 +65,7 @@ if test "${1:-}" = browser; then
     done
     test -f "$CLAWRIUM_HOSTOPS_BROWSER_READY_FILE" || { echo 'STAGE=frontend-deps readiness timed out' >&2; exit 1; }
   fi
-  PLAYWRIGHT_OUTPUT_DIR="$tmp/playwright-results" CLAWRIUM_LIVE_BASE_URL="$base" CLAWRIUM_HOSTOPS_PASSWORD='isolated-operations-password' CLAWRIUM_HOSTOPS_CLAWCTL="$tmp/clawctl" CLAWRIUM_HOSTOPS_CONFIG_DIR="$tmp/clawctl-config" CLAWRIUM_HOSTOPS_PROJECT="$project" npx playwright test tests/live-http.browser.spec.ts --grep 'follows host history|host queue|@host-initialize'
+  PLAYWRIGHT_OUTPUT_DIR="$tmp/playwright-results" CLAWRIUM_LIVE_BASE_URL="$base" CLAWRIUM_HOSTOPS_PASSWORD='isolated-operations-password' CLAWRIUM_HOSTOPS_CLAWCTL="$tmp/clawctl" CLAWRIUM_HOSTOPS_CONFIG_DIR="$tmp/clawctl-config" CLAWRIUM_HOSTOPS_PROJECT="$project" npx playwright test tests/live-http.browser.spec.ts --grep 'follows host history|host queue|@host-initialize|@host-status'
   exit $?
 fi
 curl -fsS -b "$cookie" -X POST "$base/api/hosts/ssh-target/operations" >"$tmp/op1" & p1=$!

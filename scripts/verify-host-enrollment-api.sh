@@ -41,7 +41,7 @@ waitop(){ local n=$1 o=$2 w=$3 g; for _ in $(seq 1 40); do g=$(api "$base/api/ho
 stage=authentication
 signin
 stage=unauthenticated-rejections
-for p in /api/hosts/setup /api/hosts/a/validate /api/hosts/a/initialize; do test "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$base$p")" = 401; done
+for p in /api/hosts/setup /api/hosts/a/validate /api/hosts/a/initialize /api/hosts/a/check; do test "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$base$p")" = 401; done
 stage=happy-setup
 setup http-ready ssh-target:2222 ssh-target
 stage=happy-validation
@@ -63,6 +63,14 @@ jq -e '.host.actual_state=="ready" and .host.labels.surface=="http"' "$tmp/ready
   sha256sum /home/clawrium/.ssh/authorized_keys
   stat -c "%U:%G:%a:%Y" /home/clawrium/.ssh/authorized_keys /home/clawrium/.config/clawrium /home/clawrium/.config/clawrium/host-state.json
 ' >"$tmp/ready-before"
+stage=status-success-and-passive-reads
+api -X POST "$base/api/hosts/http-ready/check" >"$tmp/status-ready"
+jq -e '.host.actual_state=="ready" and .host.readiness=="ready" and .host.observation.reachable and .host.observation.platform.os=="ubuntu" and .host.observation.platform.architecture=="x86_64" and .host.observation.cpu.logical_cores>=1 and .host.observation.memory.total_bytes>0 and .host.observation.disk.total_bytes>0 and .host.observation.disk.free_bytes>=0 and .host.observation.managed_state=="present" and .host.last_checked_at==.host.last_observed_at' "$tmp/status-ready" >/dev/null
+test "$("${compose[@]}" exec -T ssh-target sh -c 'df -B1 --output=size / | sed -n "2p" | tr -d " "')" = "$(jq -r '.host.observation.disk.total_bytes|tostring' "$tmp/status-ready")"
+checked=$(jq -r '.host.last_checked_at' "$tmp/status-ready")
+api "$base/api/hosts" >"$tmp/status-list"; api "$base/api/hosts/http-ready" >"$tmp/status-describe"
+jq -e --arg checked "$checked" '.hosts[]|select(.name=="http-ready")|.last_checked_at==$checked' "$tmp/status-list" >/dev/null
+jq -e --arg checked "$checked" '.host.last_checked_at==$checked' "$tmp/status-describe" >/dev/null
 stage=idempotent-retry
 retry=$(api -X POST "$base/api/hosts/http-ready/operations" | jq -r .id)
 waitop http-ready "$retry" succeeded
@@ -71,6 +79,22 @@ waitop http-ready "$retry" succeeded
   stat -c "%U:%G:%a:%Y" /home/clawrium/.ssh/authorized_keys /home/clawrium/.config/clawrium /home/clawrium/.config/clawrium/host-state.json
 ' >"$tmp/ready-after"
 cmp "$tmp/ready-before" "$tmp/ready-after"
+stage=status-missing-managed-state
+CLAWRIUM_HOSTOPS_PROJECT="$CLAWRIUM_HOSTOPS_PROJECT" "$root/scripts/host-enrollment-fixture.sh" remove-managed-state ssh-target
+api -X POST "$base/api/hosts/http-ready/check" >"$tmp/status-missing"
+jq -e '.host.actual_state=="not_ready" and .host.readiness=="not_ready" and .host.observation.managed_state=="missing" and (.host.observation.missing|index("clawrium host state"))' "$tmp/status-missing" >/dev/null
+stage=status-unreachable-last-known
+"${compose[@]}" stop ssh-target >/dev/null
+api -X POST "$base/api/hosts/http-ready/check" >"$tmp/status-unreachable"
+jq -e '.host.actual_state=="unreachable" and .host.observation.reachable==false and .host.observation.reason=="host unreachable or status playbook failed" and .host.last_known_observation.reachable and .host.last_observed_at and .host.observation_age_seconds>=0' "$tmp/status-unreachable" >/dev/null
+"${compose[@]}" start ssh-target >/dev/null
+stage=status-reinitialize-recovery
+recovery=$(api -X POST "$base/api/hosts/http-ready/operations" | jq -r .id)
+waitop http-ready "$recovery" succeeded
+api "$base/api/hosts/http-ready" >"$tmp/status-recovered"
+jq -e '.host.actual_state=="ready" and .host.readiness=="ready" and .host.observation.reachable and .host.observation.managed_state=="present" and .host.last_observed_at and .host.last_checked_at' "$tmp/status-recovered" >/dev/null
+recovered_observed=$(jq -r '.host.last_observed_at' "$tmp/status-recovered")
+recovered_checked=$(jq -r '.host.last_checked_at' "$tmp/status-recovered")
 stage=duplicate-setup
 test "$(code -X POST -H 'Content-Type: application/json' --data '{"name":"http-ready","address":"ssh-target-2:2222"}' "$base/api/hosts/setup")" = 409
 
@@ -114,7 +138,17 @@ setup http-durable ssh-target-2:2222 ssh-target-2
 "${compose[@]}" kill server >/dev/null
 "${compose[@]}" up -d server >/dev/null
 for _ in $(seq 1 20); do curl -fsS "$base/healthz" >/dev/null && break; sleep 1; done
-signin; validate http-durable >/dev/null
+signed=0
+for _ in $(seq 1 20); do if signin; then signed=1; break; fi; sleep 1; done
+test "$signed" = 1
+validated=0
+for _ in $(seq 1 20); do if validate http-durable >/dev/null; then validated=1; break; fi; sleep 1; done
+test "$validated" = 1
+stage=status-recovery-survives-kernel-restart
+api "$base/api/hosts/http-ready" >"$tmp/status-recovered-after-restart"
+api "$base/api/hosts" >"$tmp/status-list-after-restart"
+jq -e --arg observed "$recovered_observed" --arg checked "$recovered_checked" '.host.actual_state=="ready" and .host.readiness=="ready" and .host.observation.reachable and .host.last_observed_at==$observed and .host.last_checked_at==$checked' "$tmp/status-recovered-after-restart" >/dev/null
+jq -e --arg observed "$recovered_observed" --arg checked "$recovered_checked" '.hosts[]|select(.name=="http-ready")|.actual_state=="ready" and .readiness=="ready" and .last_observed_at==$observed and .last_checked_at==$checked' "$tmp/status-list-after-restart" >/dev/null
 
 stage=identity-change
 setup http-identity ssh-identity:2222 ssh-identity

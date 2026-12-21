@@ -29,6 +29,9 @@ import (
 //go:embed playbooks/ubuntu-x86_64-initialize.yml
 var ubuntuInitialize string
 
+//go:embed playbooks/ubuntu-x86_64-status.yml
+var ubuntuStatus string
+
 const Initialize = "initialize"
 
 func Migration() string {
@@ -39,6 +42,9 @@ func ConnectionMigration() string {
 }
 func EnrollmentMigration() string {
 	return `ALTER TABLE hosts ADD COLUMN IF NOT EXISTS address text NOT NULL DEFAULT ''; ALTER TABLE hosts ADD COLUMN IF NOT EXISTS labels jsonb NOT NULL DEFAULT '{}'::jsonb; ALTER TABLE hosts ADD COLUMN IF NOT EXISTS actual_state text NOT NULL DEFAULT 'ready'; ALTER TABLE hosts ADD COLUMN IF NOT EXISTS machine_identity text NOT NULL DEFAULT ''; CREATE TABLE IF NOT EXISTS host_enrollments (id text PRIMARY KEY, host_id text NOT NULL UNIQUE, address text NOT NULL, ssh_user text NOT NULL, labels jsonb NOT NULL DEFAULT '{}'::jsonb, identity_path text NOT NULL, public_key text NOT NULL, machine_identity text, platform text, verified_at timestamptz, created_at timestamptz NOT NULL DEFAULT now());`
+}
+func StatusMigration() string {
+	return `ALTER TABLE hosts ADD COLUMN IF NOT EXISTS readiness text NOT NULL DEFAULT 'unknown'; ALTER TABLE hosts ADD COLUMN IF NOT EXISTS observation jsonb NOT NULL DEFAULT '{}'::jsonb; ALTER TABLE hosts ADD COLUMN IF NOT EXISTS last_known_observation jsonb NOT NULL DEFAULT '{}'::jsonb; ALTER TABLE hosts ADD COLUMN IF NOT EXISTS last_checked_at timestamptz; ALTER TABLE hosts ADD COLUMN IF NOT EXISTS last_observed_at timestamptz;`
 }
 
 type Operation struct {
@@ -59,6 +65,12 @@ type Host struct {
 	Labels          map[string]string `json:"labels"`
 	DesiredState    string            `json:"desired_state"`
 	Actual          string            `json:"actual_state"`
+	Readiness       string            `json:"readiness"`
+	LastCheckedAt   *time.Time        `json:"last_checked_at,omitempty"`
+	LastObservedAt  *time.Time        `json:"last_observed_at,omitempty"`
+	ObservationAge  int64             `json:"observation_age_seconds"`
+	Observation     *Observation      `json:"observation,omitempty"`
+	LastKnown       *Observation      `json:"last_known_observation,omitempty"`
 	Platform        string            `json:"platform"`
 	User            string            `json:"-"`
 	IdentityPath    string            `json:"-"`
@@ -66,6 +78,32 @@ type Host struct {
 	Port            int               `json:"-"`
 	MachineIdentity string            `json:"-"`
 	Operations      []*Operation      `json:"operations"`
+	statusMu        *sync.Mutex
+}
+type PlatformObservation struct {
+	OS           string `json:"os"`
+	Architecture string `json:"architecture"`
+}
+type CPUObservation struct {
+	LogicalCores int `json:"logical_cores"`
+}
+type MemoryObservation struct {
+	TotalBytes int64 `json:"total_bytes"`
+}
+type DiskObservation struct {
+	Path       string `json:"path"`
+	TotalBytes int64  `json:"total_bytes"`
+	FreeBytes  int64  `json:"free_bytes"`
+}
+type Observation struct {
+	Reachable    bool                 `json:"reachable"`
+	Reason       string               `json:"reason,omitempty"`
+	Platform     *PlatformObservation `json:"platform,omitempty"`
+	CPU          *CPUObservation      `json:"cpu,omitempty"`
+	Memory       *MemoryObservation   `json:"memory,omitempty"`
+	Disk         *DiskObservation     `json:"disk,omitempty"`
+	ManagedState string               `json:"managed_state,omitempty"`
+	Missing      []string             `json:"missing,omitempty"`
 }
 type enrollment struct {
 	mu                                                                            sync.Mutex
@@ -97,6 +135,10 @@ type Runner interface {
 	Run(context.Context, Host, func(string)) (map[string]string, error)
 }
 type PlaybookRunner struct{ Binary string }
+type StatusRunner interface {
+	Check(context.Context, Host) (*Observation, error)
+}
+type StatusPlaybookRunner struct{ Binary string }
 
 var safeTarget = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$`)
 var safeUser = regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,30}$`)
@@ -180,6 +222,70 @@ func (r PlaybookRunner) Run(ctx context.Context, host Host, output func(string))
 	return map[string]string{"initialized": "true", "platform": host.Platform, "health": "observed", "configuration": "initialized"}, nil
 }
 
+// Check runs a second, status-only shipped playbook. It writes only a typed
+// result into a controller-owned temporary directory; diagnostics stay private.
+func (r StatusPlaybookRunner) Check(ctx context.Context, host Host) (*Observation, error) {
+	if host.Platform != "ubuntu/x86_64" || host.User == "" || host.IdentityPath == "" || host.KnownHostsPath == "" || host.Port < 1 || host.Port > 65535 {
+		return &Observation{Reachable: false, Reason: "host connection is not enrolled"}, nil
+	}
+	target := host.Address
+	if parsed, _, err := net.SplitHostPort(target); err == nil {
+		target = parsed
+	}
+	if host.MachineIdentity != "" {
+		identity, err := exec.CommandContext(ctx, "ssh", "-i", host.IdentityPath, "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "UserKnownHostsFile="+host.KnownHostsPath, "-p", fmt.Sprint(host.Port), host.User+"@"+target, "cat /etc/machine-id").Output()
+		if err != nil || strings.TrimSpace(string(identity)) != host.MachineIdentity {
+			return &Observation{Reachable: false, Reason: "host identity changed or could not be verified"}, nil
+		}
+	}
+	dir, err := os.MkdirTemp("", "clawrium-status-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(dir)
+	if err := os.Chmod(dir, 0700); err != nil {
+		return nil, err
+	}
+	playbook := filepath.Join(dir, "status.yml")
+	if err := os.WriteFile(playbook, []byte(ubuntuStatus), 0600); err != nil {
+		return nil, err
+	}
+	result := filepath.Join(dir, "observation.json")
+	binary := r.Binary
+	if binary == "" {
+		binary = "ansible-playbook"
+	}
+	args := []string{"-i", target + ",", "-u", host.User, "--private-key", host.IdentityPath, "--extra-vars", fmt.Sprintf("ansible_port=%d status_result_path=%s", host.Port, result), "--ssh-common-args=-o UserKnownHostsFile=" + host.KnownHostsPath + " -o StrictHostKeyChecking=yes", playbook}
+	cmd := exec.CommandContext(ctx, binary, args...)
+	stdout, _ := cmd.StdoutPipe()
+	stderr, _ := cmd.StderrPipe()
+	if err := cmd.Start(); err != nil {
+		return &Observation{Reachable: false, Reason: "host unreachable or status playbook failed"}, nil
+	}
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() { defer wg.Done(); _, _ = io.Copy(io.Discard, stdout) }()
+	go func() { defer wg.Done(); _, _ = io.Copy(io.Discard, stderr) }()
+	err = cmd.Wait()
+	wg.Wait()
+	if err != nil {
+		return &Observation{Reachable: false, Reason: "host unreachable or status playbook failed"}, nil
+	}
+	raw, err := os.ReadFile(result)
+	if err != nil {
+		return &Observation{Reachable: false, Reason: "status playbook returned no observation"}, nil
+	}
+	o := &Observation{}
+	if err := json.Unmarshal(raw, o); err != nil || !o.Reachable || o.Platform == nil || o.CPU == nil || o.Memory == nil || o.Disk == nil || o.Platform.OS != "ubuntu" || o.Platform.Architecture != "x86_64" || o.CPU.LogicalCores < 1 || o.Memory.TotalBytes < 1 || o.Disk.TotalBytes < 1 {
+		return &Observation{Reachable: false, Reason: "status playbook returned an invalid observation"}, nil
+	}
+	if o.ManagedState == "missing" {
+		o.Missing = []string{"clawrium host state"}
+		o.Reason = "Clawrium host state is missing"
+	}
+	return o, nil
+}
+
 var safeProgressEvents = map[string]struct{}{
 	"connecting to enrolled host":                {},
 	"remote workflow started":                    {},
@@ -207,6 +313,7 @@ type Service struct {
 	limit, running, next int
 	wake                 chan struct{}
 	runner               Runner
+	checker              StatusRunner
 	verify               func(*enrollment, string, string, string) (string, string, error)
 	db                   *pgxpool.Pool
 	keyDir               string
@@ -222,7 +329,7 @@ func NewWithRunner(limit int, runner Runner) *Service {
 	if limit < 1 {
 		limit = 2
 	}
-	return &Service{hosts: map[string]*Host{}, enrollments: map[string]*enrollment{}, limit: limit, wake: make(chan struct{}, 1), runner: runner, verify: verifyEnrollment, keyDir: os.Getenv("CLAWRIUM_HOST_KEY_DIR")}
+	return &Service{hosts: map[string]*Host{}, enrollments: map[string]*enrollment{}, limit: limit, wake: make(chan struct{}, 1), runner: runner, checker: StatusPlaybookRunner{}, verify: verifyEnrollment, keyDir: os.Getenv("CLAWRIUM_HOST_KEY_DIR")}
 }
 func NewPersistent(limit int, runner Runner, db *pgxpool.Pool) (*Service, error) {
 	s := NewWithRunner(limit, runner)
@@ -230,18 +337,26 @@ func NewPersistent(limit int, runner Runner, db *pgxpool.Pool) (*Service, error)
 	if s.keyDir == "" {
 		s.keyDir = "/var/lib/clawrium/hosts"
 	}
-	rows, err := db.Query(context.Background(), `SELECT id, platform,COALESCE(ssh_user,''),COALESCE(ssh_identity_path,''),COALESCE(ssh_known_hosts_path,''),COALESCE(ssh_port,0),COALESCE(address,''),labels,actual_state,machine_identity FROM hosts`)
+	rows, err := db.Query(context.Background(), `SELECT id, platform,COALESCE(ssh_user,''),COALESCE(ssh_identity_path,''),COALESCE(ssh_known_hosts_path,''),COALESCE(ssh_port,0),COALESCE(address,''),labels,actual_state,machine_identity,readiness,observation,last_known_observation,last_checked_at,last_observed_at FROM hosts`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		h := &Host{}
-		var labels []byte
-		if err := rows.Scan(&h.ID, &h.Platform, &h.User, &h.IdentityPath, &h.KnownHostsPath, &h.Port, &h.Address, &labels, &h.Actual, &h.MachineIdentity); err != nil {
+		var labels, observation, lastKnown []byte
+		if err := rows.Scan(&h.ID, &h.Platform, &h.User, &h.IdentityPath, &h.KnownHostsPath, &h.Port, &h.Address, &labels, &h.Actual, &h.MachineIdentity, &h.Readiness, &observation, &lastKnown, &h.LastCheckedAt, &h.LastObservedAt); err != nil {
 			return nil, err
 		}
 		_ = json.Unmarshal(labels, &h.Labels)
+		h.statusMu = &sync.Mutex{}
+		var decodeErr error
+		if h.Observation, decodeErr = decodeObservation(observation); decodeErr != nil {
+			return nil, fmt.Errorf("decode persisted observation: %w", decodeErr)
+		}
+		if h.LastKnown, decodeErr = decodeObservation(lastKnown); decodeErr != nil {
+			return nil, fmt.Errorf("decode persisted last known observation: %w", decodeErr)
+		}
 		h.Name, h.Kind, h.DesiredState = h.ID, "host", "ready"
 		s.hosts[h.ID] = h
 	}
@@ -307,11 +422,56 @@ func NewPersistent(limit int, runner Runner, db *pgxpool.Pool) (*Service, error)
 			logs.Close()
 		}
 		r.Close()
+		if recoverTerminalObservation(h) {
+			observation, _ := json.Marshal(h.Observation)
+			lastKnown, _ := json.Marshal(h.LastKnown)
+			if err := s.persist(`UPDATE hosts SET actual_state=$2,readiness=$3,observation=$4,last_known_observation=$5,last_observed_at=$6 WHERE id=$1`, h.ID, h.Actual, h.Readiness, observation, lastKnown, h.LastObservedAt); err != nil {
+				return nil, err
+			}
+		}
 	}
 	// Recovery has loaded every host and its ordered operations. Schedule only
 	// now, so persisted waiting work can resume without a new client request.
 	go s.scheduler()
 	return s, nil
+}
+func decodeObservation(raw []byte) (*Observation, error) {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" || trimmed == "{}" {
+		return nil, nil
+	}
+	var observation *Observation
+	if err := json.Unmarshal(raw, &observation); err != nil {
+		return nil, err
+	}
+	return observation, nil
+}
+
+// recoverTerminalObservation upgrades v6 rows using only durable terminal
+// operation evidence. A host with no successful terminal record stays unknown.
+func recoverTerminalObservation(h *Host) bool {
+	if h.Observation != nil || h.LastKnown != nil || h.Readiness != "unknown" {
+		return false
+	}
+	changed := false
+	for _, o := range h.Operations {
+		if o.Status != "succeeded" || o.FinishedAt == nil || o.ActualState["health"] != "observed" || o.ActualState["platform"] != "ubuntu/x86_64" {
+			continue
+		}
+		observed := &Observation{Reachable: true, Platform: &PlatformObservation{OS: "ubuntu", Architecture: "x86_64"}, ManagedState: "present"}
+		h.LastKnown, h.LastObservedAt = observed, o.FinishedAt
+		changed = true
+	}
+	if !changed {
+		return false
+	}
+	latest := h.Operations[len(h.Operations)-1]
+	if latest.Status == "succeeded" && latest.ActualState["health"] == "observed" {
+		h.Actual, h.Readiness, h.Observation = "ready", "ready", cloneObservation(h.LastKnown)
+	} else {
+		h.Actual, h.Readiness, h.Observation = "failed", "unknown", nil
+	}
+	return true
 }
 func (s *Service) persist(sql string, args ...any) error {
 	if s.db != nil {
@@ -321,7 +481,7 @@ func (s *Service) persist(sql string, args ...any) error {
 	}
 	return nil
 }
-func (s *Service) persistTerminal(o *Operation, now time.Time, state []byte, lines []string) error {
+func (s *Service) persistTerminal(o *Operation, now time.Time, state []byte, lines []string, h *Host) error {
 	if s.db == nil {
 		return nil
 	}
@@ -331,6 +491,11 @@ func (s *Service) persistTerminal(o *Operation, now time.Time, state []byte, lin
 	}
 	defer tx.Rollback(context.Background())
 	if _, err = tx.Exec(context.Background(), `UPDATE host_operations SET status=$2,finished_at=$3,duration_ms=$4,actual_state=$5 WHERE id=$1`, o.ID, o.Status, now, o.DurationMS, state); err != nil {
+		return err
+	}
+	observation, _ := json.Marshal(h.Observation)
+	lastKnown, _ := json.Marshal(h.LastKnown)
+	if _, err = tx.Exec(context.Background(), `UPDATE hosts SET actual_state=$2,readiness=$3,observation=$4,last_known_observation=$5,last_observed_at=$6 WHERE id=$1`, h.ID, h.Actual, h.Readiness, observation, lastKnown, h.LastObservedAt); err != nil {
 		return err
 	}
 	for _, line := range lines {
@@ -542,6 +707,7 @@ func (s *Service) InitializeEnrollment(id string) (*Host, *Operation, error) {
 			return nil, nil, fmt.Errorf("persist enrollment: %w", err)
 		}
 	}
+	h.statusMu = &sync.Mutex{}
 	h.Operations = append(h.Operations, o)
 	s.hosts[h.ID] = h
 	delete(s.enrollments, id)
@@ -555,11 +721,46 @@ func (s *Service) InitializeEnrollment(id string) (*Host, *Operation, error) {
 func cloneHost(h *Host) *Host {
 	x := *h
 	x.Labels = maps.Clone(h.Labels)
+	x.Observation = cloneObservation(h.Observation)
+	x.LastKnown = cloneObservation(h.LastKnown)
+	setObservationAge(&x)
 	x.Operations = make([]*Operation, len(h.Operations))
 	for i, operation := range h.Operations {
 		x.Operations[i] = clone(operation)
 	}
 	return &x
+}
+func cloneObservation(o *Observation) *Observation {
+	if o == nil {
+		return nil
+	}
+	x := *o
+	x.Missing = append([]string{}, o.Missing...)
+	if o.Platform != nil {
+		p := *o.Platform
+		x.Platform = &p
+	}
+	if o.CPU != nil {
+		p := *o.CPU
+		x.CPU = &p
+	}
+	if o.Memory != nil {
+		p := *o.Memory
+		x.Memory = &p
+	}
+	if o.Disk != nil {
+		p := *o.Disk
+		x.Disk = &p
+	}
+	return &x
+}
+func setObservationAge(h *Host) {
+	if h.LastObservedAt != nil {
+		age := time.Since(*h.LastObservedAt).Seconds()
+		if age > 0 {
+			h.ObservationAge = int64(age)
+		}
+	}
 }
 func (s *Service) Enroll(id, platform string) error {
 	if id == "" || strings.ContainsAny(id, "/ ") {
@@ -584,7 +785,7 @@ func (s *Service) Enroll(id, platform string) error {
 	if err := s.persist(`INSERT INTO hosts(id,platform,ssh_user,ssh_identity_path,ssh_known_hosts_path,ssh_port) VALUES($1,$2,$3,$4,$5,$6)`, id, platform, c.User, c.IdentityPath, c.KnownHostsPath, c.Port); err != nil {
 		return fmt.Errorf("persist host: %w", err)
 	}
-	s.hosts[id] = &Host{ID: id, Name: id, Kind: "host", DesiredState: "ready", Actual: "ready", Labels: map[string]string{}, Platform: platform, Address: id, User: c.User, IdentityPath: c.IdentityPath, KnownHostsPath: c.KnownHostsPath, Port: c.Port}
+	s.hosts[id] = &Host{ID: id, Name: id, Kind: "host", DesiredState: "ready", Actual: "ready", Readiness: "unknown", Labels: map[string]string{}, Platform: platform, Address: id, User: c.User, IdentityPath: c.IdentityPath, KnownHostsPath: c.KnownHostsPath, Port: c.Port, statusMu: &sync.Mutex{}}
 	return nil
 }
 func (s *Service) Start(host string) (*Operation, error) {
@@ -668,6 +869,10 @@ func (s *Service) scheduler() {
 	}
 }
 func (s *Service) run(host Host, o *Operation) {
+	if host.statusMu != nil {
+		host.statusMu.Lock()
+		defer host.statusMu.Unlock()
+	}
 	result, err := s.runner.Run(context.Background(), host, func(line string) {
 		line = safeProgress(line)
 		s.mu.Lock()
@@ -680,26 +885,35 @@ func (s *Service) run(host Host, o *Operation) {
 	if o.Status != "running" {
 		return
 	}
-	now := time.Now().UTC()
-	if err != nil {
-		o.Status = "failed"
-		for _, h := range s.hosts {
-			for _, candidate := range h.Operations {
-				if candidate == o {
-					h.Actual = "failed"
-				}
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	var owner *Host
+	for _, h := range s.hosts {
+		for _, candidate := range h.Operations {
+			if candidate == o {
+				owner = h
+				break
 			}
 		}
+		if owner != nil {
+			break
+		}
+	}
+	if owner == nil {
+		return
+	}
+	staged := cloneHost(owner)
+	if err != nil {
+		o.Status = "failed"
+		// A failed workflow is not an observation proving the old readiness.
+		staged.Actual, staged.Readiness, staged.Observation = "failed", "unknown", nil
 		o.Lines = append(o.Lines, "workflow initialize failed")
 	} else {
 		o.Status = "succeeded"
-		for _, h := range s.hosts {
-			for _, candidate := range h.Operations {
-				if candidate == o {
-					h.Actual = "ready"
-				}
-			}
-		}
+		// Initialization's fixed playbook observed the supported platform and
+		// successfully wrote the managed state, but it did not measure capacity.
+		observed := &Observation{Reachable: true, Platform: &PlatformObservation{OS: "ubuntu", Architecture: "x86_64"}, ManagedState: "present"}
+		staged.Actual, staged.Readiness = "ready", "ready"
+		staged.Observation, staged.LastKnown, staged.LastObservedAt = observed, cloneObservation(observed), &now
 		o.ActualState = result
 		o.Lines = append(o.Lines, "host initialized", "workflow initialize succeeded")
 	}
@@ -710,9 +924,12 @@ func (s *Service) run(host Host, o *Operation) {
 	if o.Status == "succeeded" {
 		terminal = []string{"host initialized", "workflow initialize succeeded"}
 	}
-	if e := s.persistTerminal(o, now, state, terminal); e != nil {
+	if e := s.persistTerminal(o, now, state, terminal, staged); e != nil {
 		o.Status = "failed"
 		o.Lines = append(o.Lines, "terminal persistence failed")
+	} else {
+		owner.Actual, owner.Readiness = staged.Actual, staged.Readiness
+		owner.Observation, owner.LastKnown, owner.LastObservedAt = staged.Observation, staged.LastKnown, staged.LastObservedAt
 	}
 	s.running--
 	s.signal()
@@ -747,6 +964,9 @@ func (s *Service) Hosts() []*Host {
 		x := *h
 		x.Operations = nil
 		x.Labels = maps.Clone(h.Labels)
+		x.Observation = cloneObservation(h.Observation)
+		x.LastKnown = cloneObservation(h.LastKnown)
+		setObservationAge(&x)
 		out = append(out, &x)
 	}
 	return out
@@ -764,7 +984,64 @@ func (s *Service) Host(id string) (*Host, error) {
 	for i, o := range h.Operations {
 		x.Operations[i] = clone(o)
 	}
+	setObservationAge(&x)
 	return &x, nil
+}
+
+// Check is the sole status-refresh path. Reads intentionally only project the
+// stored result; they never reach a machine or advance either timestamp.
+func (s *Service) Check(ctx context.Context, id string) (*Host, error) {
+	s.mu.RLock()
+	h := s.hosts[id]
+	if h == nil {
+		s.mu.RUnlock()
+		return nil, fmt.Errorf("host not found")
+	}
+	input := cloneHost(h)
+	s.mu.RUnlock()
+	if input.statusMu != nil {
+		input.statusMu.Lock()
+		defer input.statusMu.Unlock()
+	}
+	o, err := s.checker.Check(ctx, *input)
+	if err != nil {
+		return nil, err
+	}
+	if o == nil {
+		return nil, fmt.Errorf("status checker returned no observation")
+	}
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	h = s.hosts[id]
+	if h == nil {
+		return nil, fmt.Errorf("host not found")
+	}
+	staged := cloneHost(h)
+	staged.LastCheckedAt = &now
+	staged.Observation = cloneObservation(o)
+	if o.Reachable {
+		staged.LastObservedAt = &now
+		staged.LastKnown = cloneObservation(o)
+		if o.ManagedState == "missing" {
+			staged.Actual, staged.Readiness = "not_ready", "not_ready"
+		} else {
+			staged.Actual, staged.Readiness = "ready", "ready"
+		}
+	} else {
+		staged.Actual, staged.Readiness = "unreachable", "unreachable"
+	}
+	observation, _ := json.Marshal(staged.Observation)
+	lastKnown, _ := json.Marshal(staged.LastKnown)
+	if err := s.persist(`UPDATE hosts SET actual_state=$2,readiness=$3,observation=$4,last_known_observation=$5,last_checked_at=$6,last_observed_at=$7 WHERE id=$1`, staged.ID, staged.Actual, staged.Readiness, observation, lastKnown, staged.LastCheckedAt, staged.LastObservedAt); err != nil {
+		return nil, fmt.Errorf("persist status observation: %w", err)
+	}
+	// Keep the live operation slice and its pointers: scheduler goroutines can
+	// still own them while a status result is being persisted.
+	h.Actual, h.Readiness = staged.Actual, staged.Readiness
+	h.LastCheckedAt, h.LastObservedAt = staged.LastCheckedAt, staged.LastObservedAt
+	h.Observation, h.LastKnown = staged.Observation, staged.LastKnown
+	return cloneHost(h), nil
 }
 func (s *Service) Find(host, id string) (*Operation, error) {
 	a, e := s.Logs(host)
@@ -919,6 +1196,19 @@ func (s *Service) Handler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		write(w, 202, o)
+		return
+	}
+	if len(p) == 2 && p[1] == "check" && r.Method == "POST" {
+		h, e := s.Check(r.Context(), host)
+		if e != nil {
+			status := 500
+			if e.Error() == "host not found" {
+				status = 404
+			}
+			write(w, status, map[string]string{"error": e.Error()})
+			return
+		}
+		write(w, 200, map[string]any{"host": h})
 		return
 	}
 	if len(p) == 2 && p[1] == "logs" && r.Method == "GET" {

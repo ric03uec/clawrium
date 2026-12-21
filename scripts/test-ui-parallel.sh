@@ -4,14 +4,24 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/clawrium-ui-parallel.XXXXXX")
 deps_status="$tmp/frontend-deps.status"
 runtime_status="$tmp/runtime-dependencies.status"
+postgres_status="$tmp/postgres-pull.status"
+ssh_fixture_status="$tmp/ssh-fixture-build.status"
 verifier_image_file="$tmp/verifier-image"
+ssh_image_file="$tmp/ssh-fixture-image"
+ssh_compose_override="$tmp/ssh-fixture-image.yml"
 runtime_image="clawrium-ui-runtime-dependencies-$(od -An -N6 -tx1 /dev/urandom | tr -d ' ')"
 runtime_context="$tmp/runtime"
+postgres_pull=
+ssh_fixture_build=
 cleanup() {
-  local image
+  local image ssh_image
   if test -f "$verifier_image_file"; then
     image=$(<"$verifier_image_file")
     test "$(docker image inspect -f '{{ index .Config.Labels "com.clawrium.owner" }}' "$image" 2>/dev/null || true)" = ui-verifier && docker image rm -f "$image" >/dev/null 2>&1 || true
+  fi
+  if test -f "$ssh_image_file"; then
+    ssh_image=$(<"$ssh_image_file")
+    test "$(docker image inspect -f '{{ index .Config.Labels "com.clawrium.owner" }}' "$ssh_image" 2>/dev/null || true)" = ui-verifier && docker image rm -f "$ssh_image" >/dev/null 2>&1 || true
   fi
   test "$(docker image inspect -f '{{ index .Config.Labels "com.clawrium.owner" }}' "$runtime_image" 2>/dev/null || true)" = ui-verifier && docker image rm -f "$runtime_image" >/dev/null 2>&1 || true
   rm -rf "$tmp"
@@ -64,6 +74,22 @@ build_verifier_image() {
   printf '%s\n' "$image" >"$verifier_image_file"
   printf '%s\n' "$image"
 }
+build_ssh_fixture_image() {
+  local image="clawrium-ui-ssh-fixture-$(od -An -N6 -tx1 /dev/urandom | tr -d ' ')" context=${CLAWRIUM_TEST_SSH_FIXTURE_CONTEXT:-"$root/tests/ssh-target"}
+  if docker build -q --label com.clawrium.owner=ui-verifier -t "$image" "$context" >/dev/null; then :; else
+    return $?
+  fi
+  printf '%s\n' "$image" >"$ssh_image_file"
+}
+write_ssh_compose_override() {
+  local image=$1 service
+  {
+    printf 'services:\n'
+    for service in ssh-target ssh-target-2 ssh-unsupported ssh-failing ssh-identity; do
+      printf '  %s:\n    image: %s\n    pull_policy: never\n' "$service" "$image"
+    done
+  } >"$ssh_compose_override"
+}
 prepare_runtime_dependencies() {
   if mkdir -p "$runtime_context" && cp "$root/Dockerfile.verifier" "$runtime_context/Dockerfile" && docker build --target runtime-dependencies -q -t "$runtime_image" "$runtime_context" >/dev/null; then :; else
     return $?
@@ -79,11 +105,34 @@ publish_runtime_status() {
   printf '%s\n' "$value" >"$staged"
   mv "$staged" "$runtime_status"
 }
+publish_background_status() {
+  local file=$1 value=$2 staged
+  staged="$file.$$.new"
+  printf '%s\n' "$value" >"$staged"
+  mv "$staged" "$file"
+}
 wait_runtime_dependencies() {
   local status
   until test -f "$runtime_status"; do sleep 0.1; done
   status=$(<"$runtime_status")
   test "$status" -eq 0
+}
+wait_background_status() {
+  local stage=$1 file=$2 pid=$3 status
+  until test -f "$file"; do
+    if ! kill -0 "$pid" 2>/dev/null; then
+      record_failure "$stage" 'missing status from exited child'
+      return 1
+    fi
+    sleep 0.1
+  done
+  status=$(<"$file")
+  if test "$status" -eq 0; then
+    printf 'PASS: %s\n' "$stage"
+    return 0
+  fi
+  record_failure "$stage" "$status"
+  return "$status"
 }
 copy_generated_export() {
   if rm -rf "$root/backend/kernel/apps/gui/web"/* && cp -a "$root/out"/. "$root/backend/kernel/apps/gui/web"/; then :; else
@@ -113,7 +162,7 @@ run_export_assertions() {
 }
 run_fixture() {
   local image=$1
-  env "${fixture_env[@]}" "CLAWRIUM_VERIFIER_IMAGE=$image" "$root/scripts/run-test-tier.sh" ui "$root/scripts/verify-host-operations.sh" browser
+  env "${fixture_env[@]}" "CLAWRIUM_VERIFIER_IMAGE=$image" "CLAWRIUM_HOSTOPS_COMPOSE_OVERRIDE=$ssh_compose_override" "$root/scripts/run-test-tier.sh" ui "$root/scripts/verify-host-operations.sh" browser
 }
 prepare_frontend() {
   if "$root/scripts/run-test-tier.sh" ui make frontend-deps; then :; else
@@ -125,6 +174,27 @@ prepare_frontend() {
     fi
   fi
 }
+
+# The image pull and fixture build share no inputs with Node setup.  Starting
+# them here keeps Compose from placing either on the browser fixture's path.
+(
+  if docker pull pgvector/pgvector:pg17 >/dev/null; then
+    publish_background_status "$postgres_status" 0
+  else
+    pull_failure=$?
+    publish_background_status "$postgres_status" "$pull_failure"
+    exit "$pull_failure"
+  fi
+) & postgres_pull=$!
+(
+  if build_ssh_fixture_image; then
+    publish_background_status "$ssh_fixture_status" 0
+  else
+    image_failure=$?
+    publish_background_status "$ssh_fixture_status" "$image_failure"
+    exit "$image_failure"
+  fi
+) & ssh_fixture_build=$!
 
 # The apt layer is independent of Node work and is intentionally started before
 # npm ci. Its named stage lets the final verifier build reuse the exact layer.
@@ -139,6 +209,13 @@ prepare_frontend() {
 ) & runtime_dependencies=$!
 (
   status=0
+  frontend_checks=
+  reap_frontend_checks() {
+    if test -n "$frontend_checks"; then
+      if ! wait_stage 'frontend checks' "$frontend_checks"; then status=1; fi
+      frontend_checks=
+    fi
+  }
   if prepare_frontend; then
     publish_deps_status ready
   else
@@ -168,7 +245,6 @@ prepare_frontend() {
     # export failed before the native verifier could start.
     native_verifier=''
   fi
-  if ! wait_stage 'frontend checks' "$frontend_checks"; then status=1; fi
   if wait_runtime_dependencies; then :; else
     runtime_failure=$?
     record_failure 'verifier runtime dependencies' "$runtime_failure"
@@ -180,15 +256,35 @@ prepare_frontend() {
     printf 'SKIP: native verifier builds (frontend export unavailable)\n' >&2
     status=1
   fi
-  if test "$status" -ne 0; then exit "$status"; fi
+  if ! wait_background_status 'shared SSH fixture image build' "$ssh_fixture_status" "$ssh_fixture_build"; then status=1; fi
+  if ! wait_background_status 'Postgres image pull' "$postgres_status" "$postgres_pull"; then status=1; fi
+  if test -f "$ssh_image_file"; then
+    if write_ssh_compose_override "$(<"$ssh_image_file")"; then :; else
+      override_failure=$?
+      record_failure 'SSH fixture override' "$override_failure"
+      status=1
+    fi
+  else
+    printf 'SKIP: SSH fixture override (fixture image unavailable)\n' >&2
+    status=1
+  fi
+  if test "$status" -ne 0; then
+    reap_frontend_checks
+    exit "$status"
+  fi
   if image=$(build_verifier_image); then :; else
     image_failure=$?
     record_failure 'verifier image build' "$image_failure"
+    reap_frontend_checks
     exit "$image_failure"
   fi
 
   run_fixture "$image" & fixture=$!
   run_export_assertions & export_assertions=$!
+  # These checks have no dependency on a running host fixture.  Deliberately
+  # wait only after the fixture has begun so a lint or DOM tail cannot delay
+  # the real browser surface.
+  reap_frontend_checks
   if ! wait_stage 'host operations fixture' "$fixture"; then status=1; fi
   if ! wait_stage 'export assertions' "$export_assertions"; then status=1; fi
   exit "$status"
@@ -199,4 +295,6 @@ if ! wait_stage 'UI pipeline' "$pipeline"; then status=1; fi
 # A dependency failure before the frontend reaches its wait point must still be
 # reported after every independent branch has finished.
 if ! wait_stage 'verifier runtime dependency branch' "$runtime_dependencies"; then status=1; fi
+if ! wait_stage 'shared SSH fixture image build' "$ssh_fixture_build"; then status=1; fi
+if ! wait_stage 'Postgres image pull' "$postgres_pull"; then status=1; fi
 exit "$status"
