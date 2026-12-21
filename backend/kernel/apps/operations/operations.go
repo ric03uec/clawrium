@@ -36,7 +36,6 @@ var ubuntuStatus string
 const (
 	Initialize   = "initialize"
 	Reinitialize = "reinitialize"
-	RotateKey    = "rotate-key"
 )
 
 func Migration() string {
@@ -146,12 +145,6 @@ type Runner interface {
 	Run(context.Context, Host, func(string)) (map[string]string, error)
 }
 
-// KeyRotationRunner has an explicit activation seam: its workflow must prove
-// the newly generated key works before activate durably makes it authoritative,
-// and may retire the old key only after activate succeeds.
-type KeyRotationRunner interface {
-	Rotate(context.Context, Host, string, func(string), func(string) error) (map[string]string, error)
-}
 type PlaybookRunner struct{ Binary string }
 type StatusRunner interface {
 	Check(context.Context, Host) (*Observation, error)
@@ -305,13 +298,29 @@ func (r StatusPlaybookRunner) Check(ctx context.Context, host Host) (*Observatio
 }
 
 var safeProgressEvents = map[string]struct{}{
-	"connecting to enrolled host":                {},
-	"remote workflow started":                    {},
-	"remote platform observed: ubuntu/x86_64":    {},
-	"remote health observation succeeded":        {},
-	"remote platform or health check failed":     {},
-	"host identity changed; refusing to operate": {},
-	"unable to start fixed remote workflow":      {},
+	"connecting to enrolled host":                                       {},
+	"remote workflow started":                                           {},
+	"remote platform observed: ubuntu/x86_64":                           {},
+	"remote health observation succeeded":                               {},
+	"remote platform or health check failed":                            {},
+	"host identity changed; refusing to operate":                        {},
+	"unable to start fixed remote workflow":                             {},
+	"prior managed key cannot verify the pinned host identity":          {},
+	"authorizing next managed ssh key":                                  {},
+	"new managed key was not authorized":                                {},
+	"new managed key cannot reach the pinned host":                      {},
+	"unverified next managed key was retired":                           {},
+	"unverified next managed key may remain authorized":                 {},
+	"new managed key verified":                                          {},
+	"new managed key verified but durable activation failed":            {},
+	"retiring prior managed ssh key":                                    {},
+	"new managed key works; prior managed key retirement is incomplete": {},
+	"new managed key cannot reach the pinned host after retirement":     {},
+	"prior managed key still works; retirement is incomplete":           {},
+	"prior managed key outcome could not be determined":                 {},
+	"new managed key works; prior managed key retired":                  {},
+	"retiring stale pending managed ssh key":                            {},
+	"stale pending managed key could not be retired":                    {},
 }
 
 // safeProgress is an allowlist, not a secret detector. Public history must
@@ -1011,16 +1020,20 @@ func (s *Service) run(host Host, o *Operation) {
 	staged := cloneHost(owner)
 	if err != nil {
 		o.Status = "failed"
-		// A failed workflow is not an observation proving the old readiness.
-		staged.Actual, staged.Readiness, staged.Observation = "failed", "unknown", nil
+		if o.Type != RotateKey {
+			// A failed workflow is not an observation proving the old readiness.
+			staged.Actual, staged.Readiness, staged.Observation = "failed", "unknown", nil
+		}
 		o.Lines = append(o.Lines, "workflow "+o.Type+" failed")
 	} else {
 		o.Status = "succeeded"
-		// Initialization's fixed playbook observed the supported platform and
-		// successfully wrote the managed state, but it did not measure capacity.
-		observed := &Observation{Reachable: true, Platform: &PlatformObservation{OS: "ubuntu", Architecture: "x86_64"}, ManagedState: "present"}
-		staged.Actual, staged.Readiness = "ready", "ready"
-		staged.Observation, staged.LastKnown, staged.LastObservedAt = observed, cloneObservation(observed), &now
+		if o.Type != RotateKey {
+			// Initialization's fixed playbook observed the supported platform and
+			// successfully wrote the managed state, but it did not measure capacity.
+			observed := &Observation{Reachable: true, Platform: &PlatformObservation{OS: "ubuntu", Architecture: "x86_64"}, ManagedState: "present"}
+			staged.Actual, staged.Readiness = "ready", "ready"
+			staged.Observation, staged.LastKnown, staged.LastObservedAt = observed, cloneObservation(observed), &now
+		}
 		o.ActualState = result
 		o.Lines = append(o.Lines, "host "+o.Type+" succeeded", "workflow "+o.Type+" succeeded")
 	}
@@ -1175,7 +1188,21 @@ func (s *Service) Update(reference string, in UpdateInput) (*Host, error) {
 		return nil, fmt.Errorf("host not found")
 	}
 	snapshot := cloneHost(current)
+	statusMu := current.statusMu
 	s.mu.RUnlock()
+	if statusMu != nil {
+		statusMu.Lock()
+		defer statusMu.Unlock()
+	}
+	s.mu.RLock()
+	current = s.hosts[snapshot.ID]
+	if current != nil {
+		snapshot = cloneHost(current)
+	}
+	s.mu.RUnlock()
+	if current == nil {
+		return nil, fmt.Errorf("host not found")
+	}
 	if in.Name != nil && !safeTarget.MatchString(*in.Name) {
 		return nil, fmt.Errorf("invalid host name")
 	}
@@ -1279,6 +1306,14 @@ func (s *Service) Check(ctx context.Context, id string) (*Host, error) {
 		input.statusMu.Lock()
 		defer input.statusMu.Unlock()
 	}
+	s.mu.RLock()
+	if live := s.hosts[input.ID]; live != nil {
+		input = cloneHost(live)
+	} else {
+		s.mu.RUnlock()
+		return nil, fmt.Errorf("host not found")
+	}
+	s.mu.RUnlock()
 	o, err := s.checker.Check(ctx, *input)
 	if err != nil {
 		return nil, err

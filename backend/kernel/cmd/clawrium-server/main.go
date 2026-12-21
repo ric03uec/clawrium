@@ -295,6 +295,7 @@ func main() {
 		if persistErr != nil {
 			log.Printf("operations persistence unavailable: %v", persistErr)
 		} else {
+			persisted.SetKeyRotationRunner(operations.SSHKeyRotationRunner{})
 			hostOperations = persisted
 		}
 	}
