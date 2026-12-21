@@ -686,7 +686,7 @@ export default function HostsPage() {
       </Card>
 
       <Dialog open={addOpen} onOpenChange={setAddOpen}>
-        <DialogContent trackingId="hosts.dialog.add" className="max-w-2xl max-h-[90vh] overflow-y-auto">
+        <DialogContent trackingId="hosts.dialog.add" className="sm:max-w-2xl max-h-[90vh] overflow-y-auto">
           <DialogHeader><DialogTitle>Add host</DialogTitle><DialogDescription>Generate a setup block, validate the enrolled machine, then follow initialization live.</DialogDescription></DialogHeader>
         <form onSubmit={requestSetup}>
           <Field trackingId="hosts.field.name" label="Host name" htmlFor="host-name"><Input id="host-name" trackingId="hosts.input.name" value={name} onChange={(event) => setName(event.target.value)} required /></Field>
@@ -738,12 +738,12 @@ export default function HostsPage() {
       </Dialog>
 
       <Dialog open={detailOpen && !!displayedHost} onOpenChange={setDetailOpen}>
-        <DialogContent trackingId="hosts.dialog.detail" className="max-w-4xl max-h-[90vh] overflow-y-auto">
+        <DialogContent trackingId="hosts.dialog.detail" className="sm:max-w-4xl max-h-[90vh] overflow-y-auto">
         {displayedHost ? (
           <>
             <DialogHeader><DialogTitle>{hostName(displayedHost)}</DialogTitle><DialogDescription>{displayedHost.address || "Pending verification"} · {displayedHost.account || "SSH account pending"}</DialogDescription></DialogHeader>
             <StatusChip trackingId="hosts.status.detail" status={displayedHost.readiness || displayedHost.actual_state || "unknown"} label={`${displayedHost.desired_state || "pending"} / ${displayedHost.actual_state || "pending"}`} />
-            <div className="grid grid-cols-1 gap-5 md:grid-cols-2"><section aria-label="Machine"><h3>Machine</h3><KeyValueList trackingId="hosts.key-value.machine"><KeyValueItem label="Platform">{displayedHost.platform || "pending verification"}</KeyValueItem><KeyValueItem label="Operating system">{displayedHost.platform_details?.os || displayedHost.observation?.platform?.os || "unknown"}</KeyValueItem><KeyValueItem label="CPU">{displayedHost.observation?.cpu?.logical_cores ?? "unknown"} logical cores</KeyValueItem><KeyValueItem label="Memory">{displayedHost.observation?.memory?.total_bytes ?? "unknown"} bytes</KeyValueItem><KeyValueItem label="Disk">{observationText(displayedHost.observation)}</KeyValueItem></KeyValueList></section>
+            <div className="grid grid-cols-1 gap-5 lg:grid-cols-2"><section aria-label="Machine"><h3>Machine</h3><KeyValueList trackingId="hosts.key-value.machine"><KeyValueItem label="Platform">{displayedHost.platform || "pending verification"}</KeyValueItem><KeyValueItem label="Operating system">{displayedHost.platform_details?.os || displayedHost.observation?.platform?.os || "unknown"}</KeyValueItem><KeyValueItem label="CPU">{displayedHost.observation?.cpu?.logical_cores ?? "unknown"} logical cores</KeyValueItem><KeyValueItem label="Memory">{displayedHost.observation?.memory?.total_bytes ?? "unknown"} bytes</KeyValueItem><KeyValueItem label="Disk">{observationText(displayedHost.observation)}</KeyValueItem></KeyValueList></section>
             <section aria-label="Connectivity"><h3>Connectivity</h3><KeyValueList trackingId="hosts.key-value.connectivity"><KeyValueItem label="Address">{displayedHost.address || "pending verification"}</KeyValueItem><KeyValueItem label="Account">{displayedHost.account || "pending verification"}</KeyValueItem><KeyValueItem label="Last status check">{displayedHost.last_checked_at || "never"}</KeyValueItem><KeyValueItem label="Last observation">{observedText(displayedHost)}</KeyValueItem><KeyValueItem label="Status reason">{observationReason(displayedHost.observation) || "No failure reported."}</KeyValueItem></KeyValueList></section></div>
             <Button
               trackingId="hosts.button.check"
