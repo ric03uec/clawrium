@@ -1,5 +1,5 @@
 /** Nonvisual DOM/component integration tests. JSDOM supplies no layout or font fidelity. */
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -161,6 +161,23 @@ describe("GUI preview DOM composition", () => {
     expect(await screen.findByRole("status")).toHaveTextContent("Host check: host unreachable");
     expect(screen.getAllByText(/61s ago/)[0]).toBeVisible();
     expect(screen.getByRole("region", { name: "Machine" })).toHaveTextContent("logical cores");
+  });
+
+  it("keeps an open detail attached to the stable host id after an external rename", async () => {
+    let renamed = false;
+    vi.stubGlobal("fetch", vi.fn(async (input) => {
+      const url = String(input);
+      const host = { id: "host-1", name: renamed ? "edge-renamed" : "edge-original", address: "edge.test:22", readiness: "ready" };
+      if (url.endsWith("/api/hosts")) return new Response(JSON.stringify({ hosts: [host] }));
+      if (url.endsWith("/host-1")) return new Response(JSON.stringify({ host }));
+      if (url.endsWith("/logs")) return new Response(JSON.stringify({ operations: [] }));
+      return new Response(JSON.stringify({ host }));
+    }));
+    const user = userEvent.setup();
+    render(<HostsPage />);
+    await user.click(await screen.findByRole("button", { name: "edge-original" }));
+    renamed = true;
+    await waitFor(() => expect(screen.getByRole("dialog", { name: "edge-renamed" })).toBeVisible(), { timeout: 1500 });
   });
 
   it("names a host before deletion and only uses force after an unreachable failure", async () => {
