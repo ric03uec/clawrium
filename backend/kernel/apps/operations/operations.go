@@ -720,22 +720,45 @@ func (s *Service) persistSynchronousTerminal(o *Operation, h *Host, includeHost 
 	return tx.Commit(context.Background())
 }
 
-func finishSynchronousAction(o *Operation, status string) {
+func stagedSynchronousTerminal(o *Operation, status string) *Operation {
+	staged := clone(o)
 	now := time.Now().UTC().Truncate(time.Microsecond)
-	o.Status, o.FinishedAt = status, &now
-	o.DurationMS = now.Sub(o.StartedAt).Milliseconds()
-	o.Lines = append(o.Lines, synchronousTerminalLines(o.Type, status)...)
+	staged.Status, staged.FinishedAt = status, &now
+	staged.DurationMS = now.Sub(staged.StartedAt).Milliseconds()
+	staged.Lines = append(staged.Lines, synchronousTerminalLines(staged.Type, status)...)
+	return staged
 }
 
-func (s *Service) failSynchronousAction(id string, o *Operation, status string) {
+func publishSynchronousTerminal(o, staged *Operation) {
+	o.Status, o.FinishedAt, o.DurationMS = staged.Status, staged.FinishedAt, staged.DurationMS
+	o.Lines = append([]string{}, staged.Lines...)
+}
+
+// commitSynchronousTerminal makes the in-memory pointer follow the durable
+// transaction, never lead it. A storage rejection intentionally leaves the
+// running record intact so startup recovery can interrupt it truthfully.
+func commitSynchronousTerminal(o, staged *Operation, persist func() error) error {
+	if err := persist(); err != nil {
+		return err
+	}
+	publishSynchronousTerminal(o, staged)
+	return nil
+}
+
+func (s *Service) failSynchronousAction(id string, o *Operation, status string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if o.Status != "running" || s.hosts[id] == nil {
-		return
+		return nil
 	}
-	finishSynchronousAction(o, status)
-	_ = s.persistSynchronousTerminal(o, nil, false, nil)
+	staged := stagedSynchronousTerminal(o, status)
+	if err := commitSynchronousTerminal(o, staged, func() error {
+		return s.persistSynchronousTerminal(staged, nil, false, nil)
+	}); err != nil {
+		return err
+	}
 	s.signal()
+	return nil
 }
 func (s *Service) persistTerminal(o *Operation, now time.Time, state []byte, lines []string, h *Host) error {
 	if s.db == nil {
@@ -1628,9 +1651,12 @@ func (s *Service) Update(reference string, in UpdateInput) (result *Host, retErr
 	if err != nil {
 		return nil, fmt.Errorf("persist host update action: %w", err)
 	}
+	preservePending := false
 	defer func() {
-		if retErr != nil {
-			s.failSynchronousAction(snapshot.ID, action, "failed")
+		if retErr != nil && !preservePending {
+			if err := s.failSynchronousAction(snapshot.ID, action, "failed"); err != nil {
+				retErr = errors.Join(retErr, fmt.Errorf("persist host update action: %w", err))
+			}
 		}
 	}()
 	if in.Name != nil && !safeTarget.MatchString(*in.Name) {
@@ -1721,12 +1747,18 @@ func (s *Service) Update(reference string, in UpdateInput) (result *Host, retErr
 	if in.Labels != nil {
 		staged.Labels = maps.Clone(*in.Labels)
 	}
-	finishSynchronousAction(action, "succeeded")
-	if err := s.persistSynchronousTerminal(action, staged, true, func(tx pgx.Tx) error {
-		labels, _ := json.Marshal(staged.Labels)
-		_, err := tx.Exec(context.Background(), `UPDATE hosts SET name=$2,address=$3,ssh_port=$4,ssh_known_hosts_path=$5,labels=$6,machine_identity=$7,platform=$8 WHERE id=$1`, staged.ID, staged.Name, staged.Address, staged.Port, staged.KnownHostsPath, labels, staged.MachineIdentity, staged.Platform)
-		return err
+	terminal := stagedSynchronousTerminal(action, "succeeded")
+	if err := commitSynchronousTerminal(action, terminal, func() error {
+		return s.persistSynchronousTerminal(terminal, staged, true, func(tx pgx.Tx) error {
+			labels, _ := json.Marshal(staged.Labels)
+			_, err := tx.Exec(context.Background(), `UPDATE hosts SET name=$2,address=$3,ssh_port=$4,ssh_known_hosts_path=$5,labels=$6,machine_identity=$7,platform=$8 WHERE id=$1`, staged.ID, staged.Name, staged.Address, staged.Port, staged.KnownHostsPath, labels, staged.MachineIdentity, staged.Platform)
+			return err
+		})
 	}); err != nil {
+		// The host and terminal record share this transaction. If it rejects the
+		// update, leave the already-durable running action recoverable at startup
+		// rather than claiming a terminal outcome that was not committed.
+		preservePending = true
 		if stagedPin != "" {
 			_ = os.Remove(stagedPin)
 		}
@@ -1782,10 +1814,12 @@ func (s *Service) Check(ctx context.Context, id string) (*Host, error) {
 	}
 	o, err := s.checker.Check(ctx, *input)
 	if err != nil {
+		status := "failed"
 		if ctx.Err() != nil {
-			s.failSynchronousAction(input.ID, action, "interrupted")
-		} else {
-			s.failSynchronousAction(input.ID, action, "failed")
+			status = "interrupted"
+		}
+		if terminalErr := s.failSynchronousAction(input.ID, action, status); terminalErr != nil {
+			return nil, errors.Join(err, fmt.Errorf("persist status action: %w", terminalErr))
 		}
 		return nil, err
 	}
@@ -1793,26 +1827,38 @@ func (s *Service) Check(ctx context.Context, id string) (*Host, error) {
 	// unreachable observation. Never overwrite a previously good projection
 	// when this request no longer owns a live observation window.
 	if err := ctx.Err(); err != nil {
-		s.failSynchronousAction(input.ID, action, "interrupted")
+		if terminalErr := s.failSynchronousAction(input.ID, action, "interrupted"); terminalErr != nil {
+			return nil, errors.Join(err, fmt.Errorf("persist status action: %w", terminalErr))
+		}
 		return nil, err
 	}
 	if o == nil {
-		s.failSynchronousAction(input.ID, action, "failed")
+		if terminalErr := s.failSynchronousAction(input.ID, action, "failed"); terminalErr != nil {
+			return nil, fmt.Errorf("status checker returned no observation: persist status action: %w", terminalErr)
+		}
 		return nil, fmt.Errorf("status checker returned no observation")
 	}
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := ctx.Err(); err != nil {
-		finishSynchronousAction(action, "interrupted")
-		_ = s.persistSynchronousTerminal(action, nil, false, nil)
+		terminal := stagedSynchronousTerminal(action, "interrupted")
+		if terminalErr := commitSynchronousTerminal(action, terminal, func() error {
+			return s.persistSynchronousTerminal(terminal, nil, false, nil)
+		}); terminalErr != nil {
+			return nil, errors.Join(err, fmt.Errorf("persist status action: %w", terminalErr))
+		}
 		s.signal()
 		return nil, err
 	}
 	h = s.hosts[input.ID]
 	if h == nil {
-		finishSynchronousAction(action, "failed")
-		_ = s.persistSynchronousTerminal(action, nil, false, nil)
+		terminal := stagedSynchronousTerminal(action, "failed")
+		if err := commitSynchronousTerminal(action, terminal, func() error {
+			return s.persistSynchronousTerminal(terminal, nil, false, nil)
+		}); err != nil {
+			return nil, fmt.Errorf("host not found; persist status action: %w", err)
+		}
 		s.signal()
 		return nil, fmt.Errorf("host not found")
 	}
@@ -1830,15 +1876,15 @@ func (s *Service) Check(ctx context.Context, id string) (*Host, error) {
 	} else {
 		staged.Actual, staged.Readiness = "unreachable", "unreachable"
 	}
-	finishSynchronousAction(action, "succeeded")
-	if err := s.persistSynchronousTerminal(action, staged, true, func(tx pgx.Tx) error {
-		observation, _ := json.Marshal(staged.Observation)
-		lastKnown, _ := json.Marshal(staged.LastKnown)
-		_, err := tx.Exec(context.Background(), `UPDATE hosts SET actual_state=$2,readiness=$3,observation=$4,last_known_observation=$5,last_checked_at=$6,last_observed_at=$7 WHERE id=$1`, staged.ID, staged.Actual, staged.Readiness, observation, lastKnown, staged.LastCheckedAt, staged.LastObservedAt)
-		return err
+	terminal := stagedSynchronousTerminal(action, "succeeded")
+	if err := commitSynchronousTerminal(action, terminal, func() error {
+		return s.persistSynchronousTerminal(terminal, staged, true, func(tx pgx.Tx) error {
+			observation, _ := json.Marshal(staged.Observation)
+			lastKnown, _ := json.Marshal(staged.LastKnown)
+			_, err := tx.Exec(context.Background(), `UPDATE hosts SET actual_state=$2,readiness=$3,observation=$4,last_known_observation=$5,last_checked_at=$6,last_observed_at=$7 WHERE id=$1`, staged.ID, staged.Actual, staged.Readiness, observation, lastKnown, staged.LastCheckedAt, staged.LastObservedAt)
+			return err
+		})
 	}); err != nil {
-		// The live projection has not changed, but the action remains terminal in
-		// memory only when its durable transaction fails.
 		return nil, fmt.Errorf("persist status observation: %w", err)
 	}
 	// Keep the live operation slice and its pointers: scheduler goroutines can

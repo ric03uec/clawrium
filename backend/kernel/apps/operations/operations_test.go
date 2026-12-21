@@ -371,6 +371,30 @@ func TestUpdateFailureIsTerminalAndDoesNotExposeLabels(t *testing.T) {
 	}
 }
 
+func TestSynchronousTerminalTransactionFailureLeavesRecoverableRunningHistory(t *testing.T) {
+	s := NewWithRunner(1, runner{})
+	if err := s.Enroll("transaction-history", "ubuntu/x86_64"); err != nil {
+		t.Fatal(err)
+	}
+	h := s.hosts["transaction-history"]
+	action := &Operation{ID: "op-transaction", Type: Check, Status: "running", StartedAt: time.Now().UTC(), Lines: []string{"host check started"}}
+	h.Operations = append(h.Operations, action)
+	s.running = 1
+	terminal := stagedSynchronousTerminal(action, "succeeded")
+	if err := commitSynchronousTerminal(action, terminal, func() error { return errors.New("fixture transaction rejected") }); err == nil {
+		t.Fatal("terminal transaction unexpectedly succeeded")
+	}
+	if action.Status != "running" || action.FinishedAt != nil || len(action.Lines) != 1 || action.Lines[0] != "host check started" {
+		t.Fatalf("failed transaction published terminal history: %#v", action)
+	}
+	// A restart can now make the durable running record truthful rather than
+	// preserving a false success that was never committed.
+	s.InterruptRunning()
+	if action.Status != "interrupted" || action.FinishedAt == nil || !strings.Contains(strings.Join(action.Lines, "\n"), "workflow interrupted by kernel restart") {
+		t.Fatalf("startup interruption did not recover pending history: %#v", action)
+	}
+}
+
 func TestCheckHandlerReturnsSafeTimeoutWithoutPublishing(t *testing.T) {
 	s := NewWithRunner(1, runner{})
 	if err := s.Enroll("timeout-status", "ubuntu/x86_64"); err != nil {
