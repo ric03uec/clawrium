@@ -160,6 +160,25 @@ run_export_assertions() {
   if ! wait_stage 'exported Chromium assertion' "$browser"; then status=1; fi
   return "$status"
 }
+browser_selection='follows host history|host queue|@host-initialize|@host-status|@host-update|updates, repairs, and safely rotates'
+list_browser_selection() {
+  npx playwright test tests/live-http.browser.spec.ts --list --grep "$1" "${@:2}" | sed -n 's/^  .*› /› /p' | LC_ALL=C sort
+}
+verify_browser_selection_union() {
+  local all initialize other union all_count union_count
+  all=$(list_browser_selection "$browser_selection")
+  initialize=$(list_browser_selection "$browser_selection" --grep '@host-initialize')
+  other=$(list_browser_selection "$browser_selection" --grep-invert '@host-initialize')
+  union=$(printf '%s\n%s\n' "$initialize" "$other" | sed '/^$/d' | LC_ALL=C sort -u)
+  all_count=$(printf '%s\n' "$all" | sed '/^$/d' | wc -l | tr -d ' ')
+  union_count=$(printf '%s\n' "$union" | sed '/^$/d' | wc -l | tr -d ' ')
+  test "$all_count" -gt 0
+  test -n "$initialize"
+  test -n "$other"
+  test "$all" = "$union"
+  test "$all_count" = "$union_count"
+  printf 'PASS: browser selection union (%s cases; 15 today)\n' "$all_count"
+}
 run_fixture() {
   local image=$1
   env "${fixture_env[@]}" "CLAWRIUM_VERIFIER_IMAGE=$image" "CLAWRIUM_HOSTOPS_COMPOSE_OVERRIDE=$ssh_compose_override" "$root/scripts/run-test-tier.sh" ui "$root/scripts/verify-host-operations.sh" browser
