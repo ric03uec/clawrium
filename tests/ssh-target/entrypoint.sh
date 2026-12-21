@@ -5,6 +5,9 @@ set -eu
 if test -n "${CLAWRIUM_TEST_MACHINE_ID:-}"; then
   printf '%s\n' "$CLAWRIUM_TEST_MACHINE_ID" > /etc/machine-id
 fi
+if test -n "${CLAWRIUM_TEST_HOST_PLATFORM:-}"; then
+  printf '%s\n' "$CLAWRIUM_TEST_HOST_PLATFORM" > /run/clawrium-test-platform
+fi
 printf '%s\n' "$CLAWRIUM_TEST_SSH_AUTHORIZED_KEY" > /home/clawtest/.ssh/authorized_keys
 chown clawtest:clawtest /home/clawtest/.ssh/authorized_keys
 chmod 600 /home/clawtest/.ssh/authorized_keys
