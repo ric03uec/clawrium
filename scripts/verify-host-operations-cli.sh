@@ -30,6 +30,25 @@ for _ in $(seq 1 20); do test -s "$tmp/follow.out" && grep -q 'workflow initiali
 test -s "$tmp/follow.out"; grep -q 'workflow initialize' "$tmp/follow.out"; kill -0 "$follower"; kill "$follower"; wait "$follower" || true
 for _ in $(seq 1 20); do "$tmp/clawctl" host logs ssh-target >"$tmp/logs"; grep -q 'succeeded' "$tmp/logs" && break; sleep 1; done
 grep -q 'succeeded' "$tmp/logs"; grep -q 'workflow initialize' "$tmp/logs"
+test -n "${CLAWRIUM_HOSTOPS_PROJECT:-}" || { echo 'CLAWRIUM_HOSTOPS_PROJECT required' >&2; exit 2; }
+compose=(docker compose -p "$CLAWRIUM_HOSTOPS_PROJECT" -f "$root/build/docker-compose.yml" -f "$root/build/docker-compose.test.yml" -f "$root/build/docker-compose.host-operations.yml" --env-file /dev/null)
+"${compose[@]}" stop ssh-target-2 >/dev/null
+if "$tmp/clawctl" host initialize ssh-target-2 >"$tmp/failure.out" 2>"$tmp/failure.err"; then
+  echo 'unavailable host unexpectedly succeeded' >&2; exit 1
+fi
+"$tmp/clawctl" host logs ssh-target-2 >"$tmp/failure.logs"
+grep -q 'failed' "$tmp/failure.logs"; grep -q 'workflow initialize failed' "$tmp/failure.logs"
+"${compose[@]}" up -d --wait ssh-target-2 >/dev/null
+"$tmp/clawctl" host initialize ssh-target >"$tmp/restart.out" 2>"$tmp/restart.err" & interrupted=$!
+for _ in $(seq 1 20); do test -s "$tmp/restart.out" && kill -0 "$interrupted" 2>/dev/null && break; sleep 1; done
+kill -0 "$interrupted"
+"${compose[@]}" kill server >/dev/null
+"${compose[@]}" up -d server >/dev/null
+for _ in $(seq 1 20); do curl -fsS "$CLAWRIUM_HOSTOPS_URL/healthz" >/dev/null && break; sleep 1; done
+printf '%s' "$CLAWRIUM_HOSTOPS_PASSWORD" | "$tmp/clawctl" sign-in --password-stdin >/dev/null
+if wait "$interrupted"; then echo 'interrupted follow unexpectedly succeeded' >&2; exit 1; fi
+for _ in $(seq 1 20); do "$tmp/clawctl" host logs ssh-target >"$tmp/interrupted.logs" && grep -q 'workflow interrupted by kernel restart' "$tmp/interrupted.logs" && break; sleep 1; done
+grep -q 'interrupted' "$tmp/interrupted.logs"; grep -q 'workflow interrupted by kernel restart' "$tmp/interrupted.logs"
 assert_probe_absent cli-follow-stdout "$tmp/follow.out"
 assert_probe_absent cli-follow-stderr "$tmp/follow.err"
 assert_probe_absent cli-history "$tmp/logs"
