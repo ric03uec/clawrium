@@ -145,12 +145,24 @@ func (r PlaybookRunner) Run(ctx context.Context, host Host, output func(string))
 	output("remote health observation succeeded")
 	return map[string]string{"initialized": "true", "platform": host.Platform, "health": "observed"}, nil
 }
-func redact(line string) string {
-	lower := strings.ToLower(line)
-	if strings.Contains(lower, "password") || strings.Contains(lower, "private key") || strings.Contains(lower, "canary") {
-		return "[redacted execution output]"
+
+var safeProgressEvents = map[string]struct{}{
+	"connecting to enrolled host":             {},
+	"remote workflow started":                 {},
+	"remote platform observed: ubuntu/x86_64": {},
+	"remote health observation succeeded":     {},
+	"remote platform or health check failed":  {},
+	"unable to start fixed remote workflow":   {},
+}
+
+// safeProgress is an allowlist, not a secret detector. Public history must
+// never depend on identifying every sensitive token that a subprocess could
+// print; only the shipped workflow's fixed progress vocabulary is retained.
+func safeProgress(line string) string {
+	if _, ok := safeProgressEvents[line]; ok {
+		return line
 	}
-	return line
+	return "unrecognized workflow progress withheld"
 }
 
 type Service struct {
@@ -377,7 +389,7 @@ func (s *Service) scheduler() {
 }
 func (s *Service) run(host Host, o *Operation) {
 	result, err := s.runner.Run(context.Background(), host, func(line string) {
-		line = redact(line)
+		line = safeProgress(line)
 		s.mu.Lock()
 		o.Lines = append(o.Lines, line)
 		s.mu.Unlock()
