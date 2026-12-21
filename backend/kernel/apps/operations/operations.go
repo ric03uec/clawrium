@@ -500,7 +500,7 @@ func write(w http.ResponseWriter, status int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 func (s *Service) Handler(w http.ResponseWriter, r *http.Request) {
-	p := strings.Split(strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/hosts/"), "/"), "/")
+	p := strings.Split(strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/hosts"), "/"), "/")
 	if len(p) == 1 && p[0] == "" && r.Method == "GET" {
 		write(w, 200, map[string]any{"hosts": s.Hosts()})
 		return

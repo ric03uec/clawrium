@@ -52,6 +52,13 @@ for _ in $(seq 1 20); do
   a=$(curl -fsS -b "$cookie" "$base/api/hosts/ssh-target/logs" | jq -r ".operations[] | select(.id==\"$op\").status"); b=$(curl -fsS -b "$cookie" "$base/api/hosts/ssh-target-2/logs" | jq -r ".operations[] | select(.id==\"$op2\").status"); q=$(curl -fsS -b "$cookie" "$base/api/hosts/ssh-target/logs" | jq -r ".operations[] | select(.id==\"$queued\").status"); test "$a" = running && test "$b" = running && test "$q" = waiting && break; sleep 1
 done
 test "$a" = running; test "$b" = running; test "$q" = waiting
+second="$tmp/second-cookie"
+curl --max-time 3 -fsS -c "$second" -H 'Content-Type: application/json' --data '{"username":"admin","password":"isolated-operations-password"}' "$base/api/auth/sign-in" >/dev/null
+curl --max-time 3 -fsS "$base/healthz" >/dev/null
+curl --max-time 3 -fsS -b "$second" "$base/api/hosts" >"$tmp/hosts.json"
+jq -e '.hosts | map(.id) | index("ssh-target") and index("ssh-target-2")' "$tmp/hosts.json" >/dev/null
+test "$(curl -fsS -b "$cookie" "$base/api/hosts/ssh-target/logs" | jq -r ".operations[] | select(.id==\"$op\").status")" = running
+for url in "$base/api/hosts" "$base/api/hosts/ssh-target/operations" "$base/api/hosts/ssh-target/logs" "$base/api/hosts/ssh-target/logs/$op/follow"; do test "$(curl --max-time 3 -s -o /dev/null -w '%{http_code}' "$url")" = 401; test "$(curl --max-time 3 -s -o /dev/null -w '%{http_code}' -H 'Cookie: clawrium_session=invalid' "$url")" = 401; done
 curl -fsS -b "$cookie" "$base/api/hosts/ssh-target/logs" >"$tmp/first-history.json"
 jq -e '.operations[] | select(.id != null) | .actual_state // {}' "$tmp/first-history.json" >/dev/null
 assert_probe_absent http-running-history "$tmp/first-history.json"

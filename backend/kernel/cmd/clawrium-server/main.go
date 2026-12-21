@@ -295,7 +295,7 @@ func main() {
 			hostOperations = persisted
 		}
 	}
-	mux.HandleFunc("/api/hosts/", func(w http.ResponseWriter, r *http.Request) {
+	hostsHandler := func(w http.ResponseWriter, r *http.Request) {
 		if hostOperations == nil {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusServiceUnavailable)
@@ -303,14 +303,9 @@ func main() {
 			return
 		}
 		hostOperations.Handler(w, r)
-	})
-	mux.HandleFunc("/api/hosts", func(w http.ResponseWriter, r *http.Request) {
-		if hostOperations == nil {
-			w.WriteHeader(http.StatusServiceUnavailable)
-			return
-		}
-		hostOperations.Handler(w, r)
-	})
+	}
+	mux.HandleFunc("/api/hosts", hostsHandler)
+	mux.HandleFunc("/api/hosts/", hostsHandler)
 	mux.Handle("/", gui.Handler())
 	mux.Handle("/healthz", health.Handler(func() health.Snapshot {
 		k.mu.RLock()
