@@ -147,15 +147,21 @@ test("a signed-in browser follows host history across navigation", async ({ brow
   const probe = process.env.CLAWRIUM_TEST_RAW_PROBE;
   const clawctl = process.env.CLAWRIUM_HOSTOPS_CLAWCTL;
   const config = process.env.CLAWRIUM_HOSTOPS_CONFIG_DIR;
+  const project = process.env.CLAWRIUM_HOSTOPS_PROJECT;
   test.skip(!password, "requires isolated host-operation fixture");
-  test.skip(!clawctl || !config, "requires built clawctl fixture");
+  test.skip(!clawctl || !config || !project, "requires built clawctl fixture");
   const operationBodies: string[] = [];
+  const operationBodyErrors: string[] = [];
   const operationBodyReads: Promise<void>[] = [];
   page.on("response", async (response) => {
     if (response.url().includes("/api/hosts/") && response.request().method() === "GET") {
-      operationBodyReads.push(response.text().then((body) => { operationBodies.push(body); }));
+      operationBodyReads.push(response.text().then((body) => { operationBodies.push(body); }).catch((error) => { operationBodyErrors.push(String(error)); }));
     }
   });
+  const flushOperationBodies = async () => {
+    await Promise.all(operationBodyReads.splice(0));
+    expect(operationBodyErrors).toEqual([]);
+  };
   await page.goto(`${base}/sign-in`);
   await page.getByLabel("Password").fill(password!);
   await page.getByRole("button", { name: "Sign in" }).click();
@@ -177,6 +183,8 @@ test("a signed-in browser follows host history across navigation", async ({ brow
     if (status === "succeeded") expect(logs).toContain("workflow initialize succeeded");
   };
   cli(["server", "set", base!]); cli(["sign-in", "--password-stdin"], password!);
+  const fixture = (args: string[]) => execFileSync("./scripts/host-enrollment-fixture.sh", args, { env: { ...process.env, CLAWRIUM_HOSTOPS_PROJECT: project! }, encoding: "utf8" });
+  fixture(["hold-operation", "ssh-target"]);
   const apiID = await page.evaluate(async () => (await (await fetch("/api/hosts/ssh-target/operations", { method: "POST", credentials: "same-origin" })).json()).id);
   const apiRow = page.locator(`[data-operation-id="${apiID}"]`);
   await expect(apiRow.getByText("initialize running", { exact: true })).toBeVisible();
@@ -197,6 +205,8 @@ test("a signed-in browser follows host history across navigation", async ({ brow
   } finally {
     await secondContext.close();
   }
+  fixture(["release-operation", "ssh-target"]);
+  await flushOperationBodies();
   await page.goto(`${base}/settings`);
   await page.goto(`${base}/hosts`);
   await page.getByRole("button", { name: "ssh-target", exact: true }).click();
@@ -224,7 +234,7 @@ test("a signed-in browser follows host history across navigation", async ({ brow
   await expect(uiRow.getByText("initialize succeeded", { exact: true })).toBeVisible({ timeout: 15000 });
   await assertRecord(uiID, "succeeded");
   if (probe) {
-    await Promise.all(operationBodyReads);
+    await flushOperationBodies();
     expect(operationBodies.length).toBeGreaterThan(0);
     expect(operationBodies.join("\n")).not.toContain(probe);
     await expect(page.locator("body")).not.toContainText(probe);

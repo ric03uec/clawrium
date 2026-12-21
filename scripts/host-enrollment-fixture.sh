@@ -34,6 +34,14 @@ case "${1:-}" in
     : "${2:?service is required}"
     "${compose[@]}" exec -T "$2" sh -c 'rm -f /home/clawrium/.config/clawrium/host-state.json'
     ;;
+  hold-operation)
+    : "${2:?service is required}"
+    "${compose[@]}" exec -T "$2" sh -c ': > /tmp/clawrium-operation-hold'
+    ;;
+  release-operation)
+    : "${2:?service is required}"
+    "${compose[@]}" exec -T "$2" sh -c 'rm -f /tmp/clawrium-operation-hold'
+    ;;
   add-authorized-key)
     : "${2:?service is required}"
     : "${3:?user is required}"
@@ -102,7 +110,7 @@ case "${1:-}" in
     "${compose[@]}" exec -T "$2" sh -ceu 'home=$(getent passwd "$1" | cut -d: -f6); chmod 700 "$home/.ssh"' sh "$3"
     ;;
   *)
-    echo 'usage: host-enrollment-fixture.sh block-prepare SERVICE USER | clear-prepare-block SERVICE USER | set-machine-id SERVICE ID | remove-managed-state SERVICE | add-authorized-key SERVICE USER | set-authorized-keys-mode SERVICE USER MODE | install-retire-barrier | wait-retire-barrier | release-retire-barrier | remove-retire-barrier | block-authorized-key-writes SERVICE USER | allow-authorized-key-writes SERVICE USER' >&2
+    echo 'usage: host-enrollment-fixture.sh block-prepare SERVICE USER | clear-prepare-block SERVICE USER | set-machine-id SERVICE ID | remove-managed-state SERVICE | hold-operation SERVICE | release-operation SERVICE | add-authorized-key SERVICE USER | set-authorized-keys-mode SERVICE USER MODE | install-retire-barrier | wait-retire-barrier | release-retire-barrier | remove-retire-barrier | block-authorized-key-writes SERVICE USER | allow-authorized-key-writes SERVICE USER' >&2
     exit 2
     ;;
 esac
