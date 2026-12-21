@@ -546,7 +546,7 @@ func (s *Service) Start(host string) (*Operation, error) {
 	h := s.hosts[host]
 	if h == nil {
 		s.mu.Unlock()
-		return nil, fmt.Errorf("host not enrolled")
+		return nil, fmt.Errorf("host not found")
 	}
 	s.next++
 	b := make([]byte, 12)
@@ -685,7 +685,7 @@ func (s *Service) Logs(host string) ([]*Operation, error) {
 	defer s.mu.RUnlock()
 	h := s.hosts[host]
 	if h == nil {
-		return nil, fmt.Errorf("host not enrolled")
+		return nil, fmt.Errorf("host not found")
 	}
 	a := make([]*Operation, len(h.Operations))
 	for i, o := range h.Operations {
@@ -710,7 +710,7 @@ func (s *Service) Host(id string) (*Host, error) {
 	defer s.mu.RUnlock()
 	h := s.hosts[id]
 	if h == nil {
-		return nil, fmt.Errorf("host not enrolled")
+		return nil, fmt.Errorf("host not found")
 	}
 	x := *h
 	x.Labels = maps.Clone(h.Labels)
