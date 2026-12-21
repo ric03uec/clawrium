@@ -165,6 +165,52 @@ func checkFailed(h host) bool {
 	return h.Readiness == "unreachable" || h.Readiness == "not_ready" || h.Readiness == "not-ready"
 }
 
+type hostDeleteResponse struct {
+	Deleted        bool   `json:"deleted"`
+	Name           string `json:"name"`
+	CleanupCommand string `json:"cleanupCommand"`
+}
+
+// deleteHost is deliberately only an authenticated kernel request.  The
+// kernel decides whether remote cleanup can run and supplies the operator
+// command for a forced/offline deletion; clawctl never reaches the host.
+func deleteHost(c *client, name, confirmation string, force bool) {
+	if !force {
+		if confirmation == "" {
+			fmt.Fprintf(os.Stderr, "Type the host name %q to confirm deletion: ", name)
+			line, err := bufio.NewReader(os.Stdin).ReadString('\n')
+			if err != nil && len(line) == 0 {
+				fail("read deletion confirmation: %v", err)
+			}
+			confirmation = strings.TrimSpace(line)
+		}
+		if confirmation != name {
+			fail("host deletion declined: confirmation must exactly match %q", name)
+		}
+	}
+
+	path := "/api/hosts/" + url.PathEscape(name)
+	if force {
+		path += "?force=true"
+	}
+	r := mustReach(c, http.MethodDelete, path, nil, true)
+	if r.StatusCode != http.StatusOK {
+		fail("host deletion failed: %s", message(r))
+	}
+	defer r.Body.Close()
+	var body hostDeleteResponse
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		fail("read host deletion response: %v", err)
+	}
+	if !body.Deleted || body.Name != name {
+		fail("host deletion returned a malformed response")
+	}
+	fmt.Printf("Deleted host: %s\n", body.Name)
+	if body.CleanupCommand != "" {
+		fmt.Printf("Operator cleanup command:\n%s\n", body.CleanupCommand)
+	}
+}
+
 // hostPatch is deliberately only an HTTP representation. Host updates, identity
 // verification, key creation, and all remote work remain kernel-owned.
 type hostPatch struct {
@@ -427,6 +473,8 @@ Commands:
                               change a host label (legacy shortcut)
   host reinitialize <name>      re-apply the supported host initialization and follow its log
   host rotate-key <name>        replace the host SSH key and follow its log
+  host delete <name> [--confirm-name NAME] [--force]
+                              delete a host; type its exact name to confirm unless forced
   host follow <name> <operation-id> follow an operation log
   host logs <name>           read that host's operation log
   host get|list              list hosts (legacy format; --json is available on list)
@@ -877,6 +925,26 @@ func Run() {
 	}
 	if len(args) == 3 && args[0] == "host" && (args[1] == "reinitialize" || args[1] == "rotate-key") {
 		startHostOperation(c, args[2], args[1])
+		return
+	}
+	if len(args) >= 3 && args[0] == "host" && args[1] == "delete" {
+		name := args[2]
+		confirmation, force := "", false
+		for i := 3; i < len(args); i++ {
+			switch args[i] {
+			case "--confirm-name":
+				i++
+				if i >= len(args) || args[i] == "" {
+					fail("host delete: --confirm-name requires the host name")
+				}
+				confirmation = args[i]
+			case "--force":
+				force = true
+			default:
+				fail("host delete: unknown option %s", args[i])
+			}
+		}
+		deleteHost(c, name, confirmation, force)
 		return
 	}
 	if len(args) >= 3 && args[0] == "host" && args[1] == "edit" {
