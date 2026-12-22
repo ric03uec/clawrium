@@ -718,6 +718,7 @@ test("a signed-in browser renders host queue, recovery, and failure history", as
   };
   const startPainted = async (view: typeof page, host: string) => {
     await expect(view.getByRole("heading", { name: host, exact: true })).toBeVisible();
+    await view.locator('[data-i7n-name="hosts.tab.settings"]').click();
     const posted = view.waitForResponse((response) => response.request().method() === "POST" && response.url().endsWith(`/api/hosts/${host}/operations`) && response.status() === 202);
     await view.locator('[data-i7n-name="hosts.button.retry"]').click();
     const operation = await (await posted).json() as { id: string };
@@ -727,10 +728,21 @@ test("a signed-in browser renders host queue, recovery, and failure history", as
     return operation.id;
   };
   await signIn(page, "ssh-target"); await signIn(second, "ssh-target-2");
-  const first = await startPainted(page, "ssh-target"); const other = await startPainted(second, "ssh-target-2"); const queued = await startPainted(page, "ssh-target");
-  await expect(page.locator(`[data-operation-id="${first}"]`)).toContainText(/initialize.*running/);
-  await expect(second.locator(`[data-operation-id="${other}"]`)).toContainText(/initialize.*running/);
-  await expect(page.locator(`[data-operation-id="${queued}"]`)).toContainText(/initialize.*waiting/);
+  const hold = (action:string, service:string) => execFileSync("./scripts/host-enrollment-fixture.sh",[action,service],{env:{...process.env,CLAWRIUM_HOSTOPS_PROJECT:project!}});
+  hold("hold-operation","ssh-target");
+  hold("hold-operation","ssh-target-2");
+  let queued: string;
+  try {
+    const first = await startPainted(page, "ssh-target");
+    const other = await startPainted(second, "ssh-target-2");
+    queued = await startPainted(page, "ssh-target");
+    await expect(page.locator(`[data-operation-id="${first}"]`)).toContainText(/initialize.*running/);
+    await expect(second.locator(`[data-operation-id="${other}"]`)).toContainText(/initialize.*running/);
+    await expect(page.locator(`[data-operation-id="${queued}"]`)).toContainText(/initialize.*waiting/);
+  } finally {
+    hold("release-operation","ssh-target");
+    hold("release-operation","ssh-target-2");
+  }
   await expect(page.locator(`[data-operation-id="${queued}"]`)).toContainText(/initialize.*succeeded/, { timeout: 20_000 });
   const compose = composeArgs(project!);
   process.env.CLAWRIUM_OPERATION_LIMIT = "1"; execFileSync("docker", [...compose, "kill", "server"], { stdio: "ignore" }); execFileSync("docker", [...compose, "up", "-d", "server"], { stdio: "ignore" });
@@ -1195,6 +1207,7 @@ test("@host-update a signed-in browser updates, repairs, and safely rotates a ho
   execFileSync("docker", [...composeArgs(project!), "exec", "-T", "ssh-target-2", "test", "-s", "/home/clawrium/.config/clawrium/host-state.json"]);
   expect(execFileSync("docker", [...composeArgs(project!), "exec", "-T", "ssh-target-2", "stat", "-c", "%a", "/home/clawrium/.config/clawrium/host-state.json"], { encoding: "utf8" }).trim()).toBe("600");
 
+  await page.locator('[data-i7n-name="hosts.tab.settings"]').click();
   const keyDir = execFileSync("mktemp", ["-d"], { encoding: "utf8" }).trim();
   try {
     execFileSync("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-f", `${keyDir}/unrelated`], { encoding: "utf8" });
