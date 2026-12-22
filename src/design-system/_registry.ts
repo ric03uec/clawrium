@@ -45,6 +45,8 @@ export const PRIMITIVE_IDS = [
   "segmented-control",
   "key-value-list",
   "confirm-dialog",
+  "action-list",
+  "picker-dialog",
   // data
   "data-table",
   "data-chart",

@@ -59,6 +59,30 @@ function humanBytes(bytes: number) {
 
 test.skip(!base, "requires the isolated GUI integration server");
 
+test("a signed-in browser @catalogue-1144 renders the action list and searchable picker", async ({ page }) => {
+  const password = process.env.CLAWRIUM_HOSTOPS_PASSWORD;
+  test.skip(!password, "requires the isolated authenticated browser fixture");
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await page.goto(`${base}/sign-in`);
+  await page.getByLabel("Password").fill(password!);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page).toHaveURL(/\/hosts$/);
+  await page.goto(`${base}/catalogue`, { waitUntil: "domcontentloaded" });
+  await expect(page.locator('[data-i7n-component="action-list"][data-tone="danger"]')).toBeVisible();
+  await expect(page.getByText("Remove preview data", { exact: true })).toBeVisible();
+  await page.screenshot({ path: test.info().outputPath("1144-catalogue-authenticated-desktop.png"), fullPage: true });
+  await page.getByRole("button", { name: "Choose preview agent" }).click();
+  const picker = page.getByRole("dialog", { name: "Choose preview agent" });
+  await expect(picker).toBeVisible();
+  await picker.getByRole("searchbox", { name: "Search items" }).fill("Nova");
+  await expect(picker.getByText("Nova", { exact: true })).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.screenshot({ path: test.info().outputPath("1144-catalogue-authenticated-narrow-picker.png"), fullPage: true });
+  await picker.getByText("Nova", { exact: true }).click();
+  await picker.getByRole("button", { name: "Select" }).click();
+  await expect(page.getByText("Selected: Nova", { exact: true })).toBeVisible();
+});
+
 test("a signed-in browser @host-status explicitly checks a host and shares its observation with HTTP and clawctl", async ({ page }) => {
   test.setTimeout(60_000);
   const password = process.env.CLAWRIUM_HOSTOPS_PASSWORD;

@@ -339,6 +339,31 @@ a.ds-brand:hover .ds-brand-title { color: var(--accent-foreground); }
 /* Confirm dialog */
 .ds-confirm-dialog { max-width: 440px; }
 
+/* Action list */
+.ds-action-list { container-type: inline-size; }
+.ds-action-list__title { margin: 0 0 8px; color: var(--muted-foreground); font: 600 12px/1.2 var(--font-sans); letter-spacing: .04em; text-transform: uppercase; }
+.ds-action-list__container { overflow: hidden; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-card); }
+.ds-action-list[data-tone="danger"] .ds-action-list__title { color: var(--destructive); }
+.ds-action-list[data-tone="danger"] .ds-action-list__container { border-color: rgb(239 68 68 / 40%); }
+.ds-action-row { display: flex; align-items: center; gap: 16px; padding: 16px; }
+.ds-action-row + .ds-action-row { border-top: 1px solid var(--border); }
+.ds-action-row__copy { min-width: 0; flex: 1 1 auto; }
+.ds-action-row__title { color: var(--foreground); font: 500 14px/1.4 var(--font-sans); }
+.ds-action-row__description { max-width: 640px; margin-top: 4px; color: var(--muted-foreground); font: 14px/1.45 var(--font-sans); }
+.ds-action-row__action { flex: 0 0 auto; }
+@container (max-width: 420px) { .ds-action-row { align-items: flex-start; flex-wrap: wrap; } .ds-action-row__action { width: 100%; } }
+
+/* Picker dialog */
+.ds-picker-dialog { max-width: 480px; }
+.ds-picker-dialog__items { max-height: 256px; overflow-y: auto; border: 1px solid var(--border); border-radius: 8px; }
+.ds-picker-dialog__item { display: flex; align-items: center; justify-content: space-between; width: 100%; gap: 16px; padding: 12px 14px; border: 0; border-bottom: 1px solid var(--border); background: var(--surface-card); color: var(--foreground); font: 500 14px/1.4 var(--font-sans); text-align: left; cursor: pointer; }
+.ds-picker-dialog__item:last-child { border-bottom: 0; }
+.ds-picker-dialog__item:hover:not(:disabled), .ds-picker-dialog__item[aria-pressed="true"] { background: var(--accent); }
+.ds-picker-dialog__item:focus-visible { position: relative; outline: 2px solid var(--primary); outline-offset: -2px; }
+.ds-picker-dialog__item:disabled { cursor: not-allowed; opacity: .5; }
+.ds-picker-dialog__item small { flex: 0 1 auto; color: var(--muted-foreground); font: 12px/1.4 var(--font-sans); text-align: right; }
+.ds-picker-dialog__empty { margin: 0; padding: 32px 16px; color: var(--muted-foreground); font: 14px/1.4 var(--font-sans); text-align: center; }
+
 /* Auth card */
 .ds-auth-page { min-height: 100vh; display: grid; place-items: center; padding: 24px; background: var(--background); }
 .ds-auth-card { width: min(420px, 100%); display: flex; flex-direction: column; gap: 20px; padding: 28px; background: var(--surface-card); border: 1px solid var(--border); border-radius: 14px; }
