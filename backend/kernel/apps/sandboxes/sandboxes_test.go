@@ -55,15 +55,21 @@ func TestRuntimeStoredSandboxKey(t *testing.T) {
 		t.Fatal("read fixture dump")
 	}
 	encoded, hexPlain := base64.StdEncoding.EncodeToString(private), hex.EncodeToString(private)
-	if !bytes.Contains(dump, []byte(base64.StdEncoding.EncodeToString(ciphertext))) {
+	if !bytes.Contains(dump, []byte(`\\x`+hex.EncodeToString(ciphertext))) {
 		t.Fatal("backup missing stored ciphertext")
 	}
-	for _, forbidden := range [][]byte{private, []byte(encoded), []byte(hexPlain)} {
-		if bytes.Contains(dump, forbidden) {
-			t.Fatal("backup contains plaintext key encoding")
+	leaks := func(candidate []byte) bool {
+		for _, forbidden := range [][]byte{private, []byte(encoded), []byte(hexPlain), []byte(`\\x` + hexPlain)} {
+			if bytes.Contains(candidate, forbidden) {
+				return true
+			}
 		}
+		return false
 	}
-	if !bytes.Contains([]byte("sample "+encoded), []byte(encoded)) {
+	if leaks(dump) {
+		t.Fatal("backup contains plaintext key encoding")
+	}
+	if !leaks([]byte("sample " + encoded)) {
 		t.Fatal("leak detector positive control failed")
 	}
 }
