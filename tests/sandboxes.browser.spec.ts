@@ -178,13 +178,16 @@ test(`Create and inspect sandboxes on their own pages ${tags}`, async ({
     input: password!,
     encoding: "utf8",
   });
-  const listLoaded = page.waitForResponse(
-    (r) => r.url().endsWith("/api/sandboxes") && r.ok(),
-  );
   await page.goto(`${base}/sandboxes`);
-  assertPublicPayload(await (await listLoaded).json());
   const table = page.locator('[data-i7n-name="sandboxes.list.table"]');
   await expect(table).toBeVisible();
+  // Host-list polling also reads this endpoint for sandbox counts. Wait until
+  // the Sandboxes document is rendered, then inspect its own next poll rather
+  // than a response attached to the document we just left.
+  const listLoaded = page.waitForResponse(
+    (response) => response.url().endsWith("/api/sandboxes") && response.ok(),
+  );
+  assertPublicPayload(await (await listLoaded).json());
   const created = await page.request.post(`${base}/api/sandboxes`, {
     data: {
       name: httpID,

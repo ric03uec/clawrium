@@ -36,6 +36,7 @@ type Operation = {
   finished_at?: string;
 };
 type Row = Install & { user: string; sandbox?: Sandbox };
+type Detail = { identifier: string; name: string };
 
 const timestamp = (value?: string) => {
   if (!value) return "never";
@@ -55,8 +56,9 @@ export function HostSandboxes({ hostId, hostName }: { hostId: string; hostName: 
   const [sandboxes, setSandboxes] = useState<Sandbox[]>([]);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [uninstall, setUninstall] = useState<Row | null>(null);
-  const [detail, setDetail] = useState<Row | null>(null);
+  const [detail, setDetail] = useState<Detail | null>(null);
   const [operations, setOperations] = useState<Operation[]>([]);
+  const [acceptedOperationId, setAcceptedOperationId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [loadError, setLoadError] = useState("");
   const [actionError, setActionError] = useState("");
@@ -99,16 +101,42 @@ export function HostSandboxes({ hostId, hostName }: { hostId: string; hostName: 
     return !present && sandbox.hosts.length < sandbox.max_install_count;
   }), [host?.sandboxes, sandboxes]);
 
-  const loadDetails = async (row: Row) => {
-    setDetail(row);
-    try {
-      const response = await fetch(`/api/sandboxes/${encodeURIComponent(row.identifier)}/logs?host=${encodeURIComponent(hostId)}`, { credentials: "same-origin", cache: "no-store" });
-      if (!response.ok) throw Error(await responseMessage(response));
-      setOperations((await response.json()).operations || []);
-    } catch (cause) {
-      setLoadError(cause instanceof Error ? cause.message : "Unable to load sandbox operation logs.");
-    }
+  const selectDetails = (row: Pick<Row, "identifier" | "name">) => {
+    setDetail({ identifier: row.identifier, name: row.name });
+    setAcceptedOperationId(null);
+    setOperations([]);
   };
+  useEffect(() => {
+    if (!detail) return;
+    const controller = new AbortController();
+    let revision = 0;
+    const readLogs = async () => {
+      const current = ++revision;
+      try {
+        const response = await fetch(`/api/sandboxes/${encodeURIComponent(detail.identifier)}/logs?host=${encodeURIComponent(hostId)}`, {
+          credentials: "same-origin", cache: "no-store", signal: controller.signal,
+        });
+        if (!response.ok) throw Error(await responseMessage(response));
+        const next = (await response.json()).operations as Operation[] || [];
+        if (controller.signal.aborted || current !== revision) return;
+        setOperations((previous) => {
+          const accepted = acceptedOperationId
+            ? previous.find((operation) => operation.id === acceptedOperationId)
+            : undefined;
+          return accepted && !next.some((operation) => operation.id === accepted.id)
+            ? [accepted, ...next]
+            : next;
+        });
+        setLoadError("");
+      } catch (cause) {
+        if (!controller.signal.aborted && current === revision)
+          setLoadError(cause instanceof Error ? cause.message : "Unable to load sandbox operation logs.");
+      }
+    };
+    void readLogs();
+    const interval = window.setInterval(() => void readLogs(), 1_000);
+    return () => { controller.abort(); window.clearInterval(interval); };
+  }, [acceptedOperationId, detail, hostId]);
   const run = async (kind: "install" | "sync" | "uninstall", sandbox: Sandbox | Row) => {
     setBusy(true); setActionError("");
     try {
@@ -117,9 +145,12 @@ export function HostSandboxes({ hostId, hostName }: { hostId: string; hostName: 
       });
       if (!response.ok) throw Error(await responseMessage(response));
       const operation = (await response.json()).operation;
-      if (operation) setOperations((current) => [operation, ...current.filter((item) => item.id !== operation.id)]);
+      if (kind !== "uninstall") selectDetails(sandbox as Row);
+      if (operation) {
+        setAcceptedOperationId(operation.id);
+        setOperations((current) => [operation, ...current.filter((item) => item.id !== operation.id)]);
+      }
       setPickerOpen(false); setUninstall(null); setReload((value) => value + 1);
-      if (kind !== "uninstall") await loadDetails(sandbox as Row);
     } catch (cause) {
       setActionError(cause instanceof Error ? cause.message : `Unable to ${kind} sandbox.`);
     } finally { setBusy(false); }
@@ -132,7 +163,7 @@ export function HostSandboxes({ hostId, hostName }: { hostId: string; hostName: 
     { id: "actions", header: "Actions", cell: ({ row }) => <div className="flex flex-wrap gap-2">
       <Button trackingId="hosts.sandboxes.sync" size="sm" disabled={busy} onClick={() => void run("sync", row.original)}>Sync</Button>
       <Button trackingId="hosts.sandboxes.uninstall" size="sm" variant="destructive" disabled={busy} onClick={() => setUninstall(row.original)}>Uninstall</Button>
-      <Button trackingId="hosts.sandboxes.details" size="sm" variant="outline" onClick={() => void loadDetails(row.original)}>Show details</Button>
+      <Button trackingId="hosts.sandboxes.details" size="sm" variant="outline" onClick={() => selectDetails(row.original)}>Show details</Button>
     </div> },
   ];
 
@@ -143,8 +174,8 @@ export function HostSandboxes({ hostId, hostName }: { hostId: string; hostName: 
     <PickerDialog trackingId="hosts.picker.install" open={pickerOpen} onOpenChange={setPickerOpen} title={`Install a sandbox on ${hostName}`} description="Only sandboxes that are not on this host and are below their max install count are listed." items={candidates.map((sandbox) => ({ id: sandbox.identifier, label: sandbox.name, detail: sandbox.identifier }))} onPick={(id) => { const sandbox = candidates.find((item) => item.identifier === id); if (sandbox) void run("install", sandbox); }} confirmLabel="Install" searchPlaceholder="Search sandboxes…" emptyMessage="No sandbox is waiting to be installed here." pending={busy} error={error} />
     <ConfirmDialog trackingId="hosts.dialog.uninstall" open={Boolean(uninstall)} onOpenChange={(open) => { if (!open) setUninstall(null); }} title="Uninstall sandbox" description={uninstall ? `Uninstall ${uninstall.name} from ${hostName}? Its user and files are removed from this host; the sandbox stays in Clawrium and on its other hosts.` : undefined} confirmLabel="Uninstall" tone="destructive" pending={busy} error={error} onConfirm={() => { if (uninstall) void run("uninstall", uninstall); }} />
     {detail && <section aria-label="Sandbox details" className="space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-2"><h3>{detail.name} details</h3><Button trackingId="hosts.button.close-details" size="sm" variant="ghost" onClick={() => setDetail(null)}>Close details</Button></div>
-      {detail.reason && <Callout trackingId="hosts.sandboxes.failure" tone="danger" title={detail.reason} />}
+      <div className="flex flex-wrap items-center justify-between gap-2"><h3>{(rows.find((row) => row.identifier === detail.identifier)?.name || detail.name)} details</h3><Button trackingId="hosts.button.close-details" size="sm" variant="ghost" onClick={() => setDetail(null)}>Close details</Button></div>
+      {rows.find((row) => row.identifier === detail.identifier)?.reason && <Callout trackingId="hosts.sandboxes.failure" tone="danger" title={rows.find((row) => row.identifier === detail.identifier)?.reason || ""} />}
       {operations.length ? operations.map((operation) => <article key={operation.id} data-operation-id={operation.id} className="space-y-2"><div className="flex flex-wrap items-center gap-2"><StatusChip trackingId="hosts.status.operation" status={chipStatus(operation.status)} label={operation.status} /><strong>{operation.type}</strong><code>{operation.id}</code>{operation.reason && <span>Reason: {operation.reason}</span>}</div><Terminal trackingId="hosts.terminal.operation" chrome title={`${detail.name} ${operation.type} operation log`} lines={(operation.lines || ["No log lines were recorded for this operation."]).map((text) => ({ text, ok: operation.status === "succeeded", err: operation.status === "failed" }))} /></article>) : <p>No operations recorded for this sandbox on this host.</p>}
     </section>}
   </section>;
