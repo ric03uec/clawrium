@@ -44,3 +44,20 @@ cli sandbox logs "$install_id" --host "$install_host" >"$tmp/sync-logs"
 grep -Fq "$sync_op succeeded" "$tmp/sync-logs"; grep -Fq 'sandbox sync succeeded' "$tmp/sync-logs"
 if cli sandbox sync "$install_id" --host missing-host >"$tmp/sync-missing" 2>&1; then exit 1; fi
 grep -Fq 'host not found' "$tmp/sync-missing"
+# #1149: compiled clawctl follows uninstall by operation ID, frees the slot,
+# and submits the exact displayed inventory for destructive sandbox deletion.
+cli sandbox create cli-uninstall --max-install-count 1 >"$tmp/uninstall-create"
+uninstall_id=$(sed -n 's/^Identifier: //p' "$tmp/uninstall-create")
+cli sandbox install "$uninstall_id" --host "$install_host" >"$tmp/uninstall-install"
+cli sandbox uninstall "$uninstall_id" --host "$install_host" >"$tmp/uninstall"
+uninstall_op=$(sed -n 's/^Operation: //p' "$tmp/uninstall")
+test -n "$uninstall_op"; grep -Fq 'sandbox uninstall succeeded' "$tmp/uninstall"
+cli sandbox logs "$uninstall_id" --host "$install_host" >"$tmp/uninstall-logs"
+grep -Fq "$uninstall_op succeeded" "$tmp/uninstall-logs"
+cli sandbox install "$uninstall_id" --host "$install_host" >"$tmp/uninstall-reinstall"
+cli sandbox delete "$uninstall_id" --confirm-name cli-uninstall >"$tmp/uninstall-delete"
+grep -Fq 'Deleting sandbox cli-uninstall from hosts:' "$tmp/uninstall-delete"; grep -Fq 'Deleted sandbox: cli-uninstall' "$tmp/uninstall-delete"
+cli sandbox create cli-zero-delete >"$tmp/zero-delete-create"
+zero_id=$(sed -n 's/^Identifier: //p' "$tmp/zero-delete-create")
+cli sandbox delete "$zero_id" --confirm-name cli-zero-delete >"$tmp/zero-delete"
+grep -Fq 'Deleted sandbox: cli-zero-delete' "$tmp/zero-delete"

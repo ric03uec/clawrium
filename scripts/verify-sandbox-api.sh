@@ -298,4 +298,33 @@ sync_reinstall=$(jq -r '.operation.id' "$tmp/sync-reinstall-op")
 for _ in $(seq 1 45); do api "$base/api/sandboxes/$install_id/logs?host=$install_host" >"$tmp/sync-reinstall-logs"; test "$(jq -r --arg id "$sync_reinstall" '.operations[]|select(.id==$id)|.status' "$tmp/sync-reinstall-logs")" = succeeded && break; sleep 1; done
 jq -e --arg id "$sync_reinstall" '.operations[]|select(.id==$id and .status=="succeeded")' "$tmp/sync-reinstall-logs" >/dev/null
 "${compose[@]}" exec -T ssh-target sh -ceu 'test "$(cat /home/claw-install-api/sync-data)" = retained-data'
+# #1149: authenticated uninstall uses the enrolled host identity and a
+# root-owned marker, releases capacity, retains a durable log, and permits an
+# idempotent reinstall. An unauthenticated request is rejected first.
+stage=sandbox-uninstall
+api -X POST -H 'Content-Type: application/json' --data '{"name":"uninstall api","max_install_count":1}' "$base/api/sandboxes" >"$tmp/uninstall-create"
+uninstall_id=$(jq -r .sandbox.identifier "$tmp/uninstall-create")
+test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' --data "{\"host\":\"$install_host\"}" "$base/api/sandboxes/$uninstall_id/uninstall")" = 401
+api -X POST -H 'Content-Type: application/json' --data "{\"host\":\"$install_host\"}" "$base/api/sandboxes/$uninstall_id/install" >"$tmp/uninstall-install"
+uninstall_install=$(jq -r .operation.id "$tmp/uninstall-install")
+for _ in $(seq 1 45); do api "$base/api/sandboxes/$uninstall_id/logs?host=$install_host" >"$tmp/uninstall-install-logs"; test "$(jq -r --arg id "$uninstall_install" '.operations[]|select(.id==$id)|.status' "$tmp/uninstall-install-logs")" = succeeded && break; sleep 1; done
+api -X POST -H 'Content-Type: application/json' --data "{\"host\":\"$install_host\"}" "$base/api/sandboxes/$uninstall_id/uninstall" >"$tmp/uninstall-op"
+uninstall_op=$(jq -r .operation.id "$tmp/uninstall-op")
+for _ in $(seq 1 45); do api "$base/api/sandboxes/$uninstall_id/logs?host=$install_host" >"$tmp/uninstall-logs"; test "$(jq -r --arg id "$uninstall_op" '.operations[]|select(.id==$id)|.status' "$tmp/uninstall-logs")" = succeeded && break; sleep 1; done
+jq -e --arg id "$uninstall_op" '.operations[]|select(.id==$id and .type=="uninstall" and .status=="succeeded")|(.lines|index("sandbox uninstall succeeded"))' "$tmp/uninstall-logs" >/dev/null
+api "$base/api/sandboxes/$uninstall_id" | jq -e '.sandbox.hosts==[]' >/dev/null
+"${compose[@]}" exec -T ssh-target sh -ceu ' ! getent passwd claw-uninstall-api; test ! -e /var/lib/clawrium/sandbox-owners/uninstall-api'
+api -X POST -H 'Content-Type: application/json' --data "{\"host\":\"$install_host\"}" "$base/api/sandboxes/$uninstall_id/install" >"$tmp/uninstall-reinstall"
+uninstall_reinstall=$(jq -r .operation.id "$tmp/uninstall-reinstall")
+for _ in $(seq 1 45); do api "$base/api/sandboxes/$uninstall_id/logs?host=$install_host" >"$tmp/uninstall-reinstall-logs"; test "$(jq -r --arg id "$uninstall_reinstall" '.operations[]|select(.id==$id)|.status' "$tmp/uninstall-reinstall-logs")" = succeeded && break; sleep 1; done
+# Delete requires the exact inventory; a stale empty confirmation preserves the
+# sandbox and key, then the actual inventory succeeds.
+test "$(code -X DELETE -H 'Content-Type: application/json' --data '{"confirm_name":"uninstall api","hosts":[]}' "$base/api/sandboxes/$uninstall_id")" = 409
+api "$base/api/sandboxes/$uninstall_id" | jq -e --arg host "$install_host" '.sandbox.hosts[]|select(.name==$host)' >/dev/null
+api -X DELETE -H 'Content-Type: application/json' --data "{\"confirm_name\":\"uninstall api\",\"hosts\":[\"$install_host\"]}" "$base/api/sandboxes/$uninstall_id" | jq -e '.deleted==true' >/dev/null
+test "$(code "$base/api/sandboxes/$uninstall_id")" = 404
+# A zero-host sandbox has an empty, checked confirmation and is removed at once.
+api -X POST -H 'Content-Type: application/json' --data '{"name":"zero host delete"}' "$base/api/sandboxes" >"$tmp/zero-delete"
+zero_id=$(jq -r .sandbox.identifier "$tmp/zero-delete")
+api -X DELETE -H 'Content-Type: application/json' --data '{"confirm_name":"zero host delete","hosts":[]}' "$base/api/sandboxes/$zero_id" | jq -e '.deleted==true' >/dev/null
 printf 'sandbox HTTP acceptance passed\n'

@@ -101,12 +101,16 @@ func (s *Service) Install(ctx context.Context, ref, hostRef string) (*Operation,
 	var name, identifier, user, public string
 	var encrypted []byte
 	var maximum int
-	err = tx.QueryRow(ctx, `SELECT name,identifier,user_name,public_key,private_key_ciphertext,max_install_count FROM sandboxes WHERE name=$1 OR identifier=$1 FOR UPDATE`, ref).Scan(&name, &identifier, &user, &public, &encrypted, &maximum)
+	var deleting bool
+	err = tx.QueryRow(ctx, `SELECT name,identifier,user_name,public_key,private_key_ciphertext,max_install_count,deleting FROM sandboxes WHERE name=$1 OR identifier=$1 FOR UPDATE`, ref).Scan(&name, &identifier, &user, &public, &encrypted, &maximum, &deleting)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, errors.New("sandbox not found")
 		}
 		return nil, err
+	}
+	if deleting {
+		return nil, errors.New("sandbox deletion is already running")
 	}
 	_, err = admitInstall(ctx, tx, name, h.ID, maximum)
 	if err != nil {

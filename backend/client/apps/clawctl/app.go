@@ -351,12 +351,32 @@ func deleteHost(c *client, name, confirmation string, force bool) {
 	if confirmation != name {
 		fail("host deletion declined: confirmation must exactly match %q", name)
 	}
+	sandboxes := []string{}
+	// Older servers did not expose host detail on this path; retain their
+	// empty-inventory delete compatibility while current kernels get a checked
+	// inventory in the destructive request.
+	inspect := mustReach(c, http.MethodGet, "/api/hosts/"+url.PathEscape(name), nil, true)
+	if inspect.StatusCode == http.StatusOK {
+		var detail struct {
+			Host host `json:"host"`
+		}
+		if json.NewDecoder(inspect.Body).Decode(&detail) == nil {
+			for _, item := range detail.Host.Sandboxes {
+				sandboxes = append(sandboxes, item.Identifier)
+			}
+		}
+	}
+	inspect.Body.Close()
+	sort.Strings(sandboxes)
+	if len(sandboxes) > 0 {
+		fmt.Printf("Deleting host %s will uninstall sandboxes: %s\n", name, strings.Join(sandboxes, ", "))
+	}
 
 	path := "/api/hosts/" + url.PathEscape(name)
 	if force {
 		path += "?force=true"
 	}
-	r := mustReachWithin(c, http.MethodDelete, path, nil, true, hostDeleteTimeout)
+	r := mustReachWithin(c, http.MethodDelete, path, map[string]any{"sandboxes": sandboxes}, true, hostDeleteTimeout)
 	if r.StatusCode != http.StatusOK {
 		fail("host deletion failed: %s", message(r))
 	}
@@ -653,6 +673,8 @@ Commands:
   sandbox edit <sandbox> [--name TEXT] [--description TEXT] [--label KEY=VALUE] [--max-install-count N] [--replace-keys]
   sandbox install <sandbox> --host <host> install and follow a sandbox operation
   sandbox sync <sandbox> --host <host> sync and follow a sandbox operation
+  sandbox uninstall <sandbox> --host <host> remove a sandbox account from one host and follow it
+  sandbox delete <sandbox> --confirm-name NAME delete a sandbox after confirming its current host inventory
   sandbox logs <sandbox> [--host <host>] read sandbox operations
   settings get
   settings set default-max-install-count <n>
@@ -1044,7 +1066,7 @@ func Run() {
 		printSandbox(v.Sandbox)
 		return
 	}
-	if len(args) == 5 && args[0] == "sandbox" && (args[1] == "install" || args[1] == "sync") && args[3] == "--host" {
+	if len(args) == 5 && args[0] == "sandbox" && (args[1] == "install" || args[1] == "sync" || args[1] == "uninstall") && args[3] == "--host" {
 		kind := args[1]
 		r := mustReach(c, http.MethodPost, "/api/sandboxes/"+url.PathEscape(args[2])+"/"+kind, map[string]string{"host": args[4]}, true)
 		if r.StatusCode != http.StatusAccepted {
@@ -1060,6 +1082,47 @@ func Run() {
 		r.Body.Close()
 		fmt.Printf("Operation: %s\n", v.Operation.ID)
 		followSandbox(c, valueOr(v.Operation.SandboxIdentifier, args[2]), valueOr(v.Operation.Host, args[4]), v.Operation.ID, kind)
+		return
+	}
+	if len(args) == 4 && args[0] == "sandbox" && args[1] == "delete" && args[2] != "" && args[3] != "" {
+		if args[3] != "--confirm-name" {
+			usage(os.Stderr)
+			os.Exit(2)
+		}
+		usage(os.Stderr)
+		os.Exit(2)
+	}
+	if len(args) == 5 && args[0] == "sandbox" && args[1] == "delete" && args[3] == "--confirm-name" {
+		ref, confirmation := args[2], args[4]
+		get := mustReach(c, http.MethodGet, "/api/sandboxes/"+url.PathEscape(ref), nil, true)
+		if get.StatusCode != http.StatusOK {
+			fail("sandbox delete failed: %s", message(get))
+		}
+		var current struct {
+			Sandbox sandbox `json:"sandbox"`
+		}
+		if e := json.NewDecoder(get.Body).Decode(&current); e != nil {
+			get.Body.Close()
+			fail("read sandbox delete: %v", e)
+		}
+		get.Body.Close()
+		if confirmation != current.Sandbox.Name {
+			fail("sandbox delete requires --confirm-name %q", current.Sandbox.Name)
+		}
+		hosts := make([]string, 0, len(current.Sandbox.Hosts))
+		for _, h := range current.Sandbox.Hosts {
+			hosts = append(hosts, h.Name)
+		}
+		sort.Strings(hosts)
+		if len(hosts) > 0 {
+			fmt.Printf("Deleting sandbox %s from hosts: %s\n", current.Sandbox.Name, strings.Join(hosts, ", "))
+		}
+		r := mustReachWithin(c, http.MethodDelete, "/api/sandboxes/"+url.PathEscape(ref), map[string]any{"confirm_name": confirmation, "hosts": hosts}, true, hostDeleteTimeout)
+		if r.StatusCode != http.StatusOK {
+			fail("sandbox delete failed: %s", message(r))
+		}
+		r.Body.Close()
+		fmt.Printf("Deleted sandbox: %s\n", current.Sandbox.Name)
 		return
 	}
 	if len(args) >= 3 && len(args) <= 5 && args[0] == "sandbox" && args[1] == "logs" {

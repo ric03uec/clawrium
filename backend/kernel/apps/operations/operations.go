@@ -453,6 +453,7 @@ type Service struct {
 	runners              map[string]Runner
 	keyRotator           KeyRotationRunner
 	deleter              HostDeleteRunner
+	sandboxCleanup       func(context.Context, string, bool) error
 	checker              StatusRunner
 	verify               func(*enrollment, string, string, string) (string, string, error)
 	db                   *pgxpool.Pool
@@ -504,6 +505,14 @@ func (s *Service) SetDeleteRunner(runner HostDeleteRunner) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.deleter = runner
+}
+
+// SetSandboxCleanup permits the sandbox owner to run its durable uninstall
+// workflow before host retirement without giving this package sandbox keys.
+func (s *Service) SetSandboxCleanup(cleanup func(context.Context, string, bool) error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.sandboxCleanup = cleanup
 }
 func NewPersistent(limit int, runner Runner, db *pgxpool.Pool) (*Service, error) {
 	s := NewWithRunner(limit, runner)
@@ -916,9 +925,33 @@ exec runuser -u "$user" -- env HOME="$home" SANDBOX_KEY="$key" sh -ceu '
 '
 `
 
+const sandboxRemover = `#!/bin/sh
+set -eu
+test "$#" = 2 || { echo 'invalid sandbox removal request' >&2; exit 64; }
+user=$1 identifier=$2
+case "$identifier" in ''|*[!a-z0-9-]*) echo 'invalid sandbox removal request' >&2; exit 64;; esac
+test "$user" = "claw-$identifier" || { echo 'invalid sandbox removal request' >&2; exit 64; }
+owner="/var/lib/clawrium/sandbox-owners/$identifier"
+if entry=$(getent passwd "$user"); then :; else
+  status=$?
+  test "$status" = 2 || { echo 'sandbox account lookup failed' >&2; exit 65; }
+  if test -e "$owner"; then
+    test -f "$owner" && test ! -L "$owner" && test "$(cat "$owner")" = "$user" || { echo 'sandbox ownership marker is unsafe' >&2; exit 65; }
+    test ! -e "/home/$user" || { echo 'sandbox account removal is incomplete' >&2; exit 65; }
+    rm -f "$owner"
+  fi
+  exit 0
+fi
+oldifs=$IFS; IFS=:; set -- $entry; IFS=$oldifs
+test "$1" = "$user" && test "$3" -ge 1000 && test "$5" = "clawrium-sandbox-$identifier" && test "$6" = "/home/$user" || { echo 'sandbox account is unsafe' >&2; exit 65; }
+test -f "$owner" && test ! -L "$owner" && test "$(cat "$owner")" = "$user" || { echo 'sandbox ownership marker is missing' >&2; exit 65; }
+userdel --remove "$user"
+rm -f "$owner"
+`
+
 func setupBlock(user, publicKey string) string {
 	// The public key is intentionally the only credential in the operator block.
-	return fmt.Sprintf("run() { if [ \"$(id -u)\" -eq 0 ]; then \"$@\"; else sudo \"$@\"; fi; }\nuser=%s\nif ! id -u \"$user\" >/dev/null 2>&1; then run useradd --create-home --shell /bin/bash \"$user\"; fi\nhome=$(getent passwd \"$user\" | cut -d: -f6)\ngroup=$(id -gn \"$user\")\nrun install -d -m 700 -o \"$user\" -g \"$group\" \"$home/.ssh\"\nkey=%s\nrun touch \"$home/.ssh/authorized_keys\"\nif ! run grep -qxF \"$key\" \"$home/.ssh/authorized_keys\"; then printf '%%s\\n' \"$key\" | run tee -a \"$home/.ssh/authorized_keys\" >/dev/null; fi\nrun chown \"$user:$group\" \"$home/.ssh/authorized_keys\"\nrun chmod 600 \"$home/.ssh/authorized_keys\"\nrun install -d -m 755 /usr/local/libexec\nrun tee /usr/local/libexec/clawrium-provision-sandbox >/dev/null <<'CLAWRIUM_PROVISIONER'\n%s\nCLAWRIUM_PROVISIONER\nrun chown root:root /usr/local/libexec/clawrium-provision-sandbox\nrun chmod 755 /usr/local/libexec/clawrium-provision-sandbox\nprintf '%%s\\n' \"$user ALL=(root) NOPASSWD: /usr/local/libexec/clawrium-provision-sandbox\" | run tee /etc/sudoers.d/clawrium-sandbox-provisioner >/dev/null\nrun chmod 440 /etc/sudoers.d/clawrium-sandbox-provisioner", shellQuote(user), shellQuote(publicKey), sandboxProvisioner)
+	return fmt.Sprintf("run() { if [ \"$(id -u)\" -eq 0 ]; then \"$@\"; else sudo \"$@\"; fi; }\nuser=%s\nif ! id -u \"$user\" >/dev/null 2>&1; then run useradd --create-home --shell /bin/bash \"$user\"; fi\nhome=$(getent passwd \"$user\" | cut -d: -f6)\ngroup=$(id -gn \"$user\")\nrun install -d -m 700 -o \"$user\" -g \"$group\" \"$home/.ssh\"\nkey=%s\nrun touch \"$home/.ssh/authorized_keys\"\nif ! run grep -qxF \"$key\" \"$home/.ssh/authorized_keys\"; then printf '%%s\\n' \"$key\" | run tee -a \"$home/.ssh/authorized_keys\" >/dev/null; fi\nrun chown \"$user:$group\" \"$home/.ssh/authorized_keys\"\nrun chmod 600 \"$home/.ssh/authorized_keys\"\nrun install -d -m 755 /usr/local/libexec\nrun tee /usr/local/libexec/clawrium-provision-sandbox >/dev/null <<'CLAWRIUM_PROVISIONER'\n%s\nCLAWRIUM_PROVISIONER\nrun tee /usr/local/libexec/clawrium-remove-sandbox >/dev/null <<'CLAWRIUM_REMOVER'\n%s\nCLAWRIUM_REMOVER\nrun chown root:root /usr/local/libexec/clawrium-provision-sandbox /usr/local/libexec/clawrium-remove-sandbox\nrun chmod 755 /usr/local/libexec/clawrium-provision-sandbox /usr/local/libexec/clawrium-remove-sandbox\nprintf '%%s\\n' \"$user ALL=(root) NOPASSWD: /usr/local/libexec/clawrium-provision-sandbox, /usr/local/libexec/clawrium-remove-sandbox\" | run tee /etc/sudoers.d/clawrium-sandbox-provisioner >/dev/null\nrun chmod 440 /etc/sudoers.d/clawrium-sandbox-provisioner", shellQuote(user), shellQuote(publicKey), sandboxProvisioner, sandboxRemover)
 }
 func shellQuote(v string) string { return "'" + strings.ReplaceAll(v, "'", "'\\''") + "'" }
 func (s *Service) Validate(id string) (*Host, error) {
@@ -1257,7 +1290,7 @@ func (s *Service) StartType(host, operationType string) (*Operation, error) {
 // DeleteHost queues a host retirement behind all earlier work for that host,
 // then waits for the terminal outcome.  The operation remains observable via
 // the normal host and log routes while it is waiting or running.
-func (s *Service) DeleteHost(reference string, force bool) (string, error) {
+func (s *Service) DeleteHost(reference string, force bool, confirmed ...string) (string, error) {
 	s.mu.Lock()
 	h := s.resolveLocked(reference)
 	if h == nil {
@@ -1284,13 +1317,11 @@ func (s *Service) DeleteHost(reference string, force bool) (string, error) {
 		state["force"] = "true"
 	}
 	o := &Operation{ID: fmt.Sprintf("op-%s", hex.EncodeToString(b)), Type: Delete, Status: "waiting", ActualState: state}
-	h.Operations = append(h.Operations, o)
-	stateJSON, _ := json.Marshal(state)
-	if err := s.persist(`INSERT INTO host_operations(id,host_id,operation_type,status,actual_state) VALUES($1,$2,$3,$4,$5)`, o.ID, h.ID, o.Type, o.Status, stateJSON); err != nil {
-		h.Operations = h.Operations[:len(h.Operations)-1]
+	if err := s.reserveHostDelete(h.ID, o, confirmed); err != nil {
 		s.mu.Unlock()
-		return "", fmt.Errorf("persist delete operation: %w", err)
+		return "", err
 	}
+	h.Operations = append(h.Operations, o)
 	done := make(chan struct{})
 	s.waiters[o.ID] = done
 	s.mu.Unlock()
@@ -1392,7 +1423,7 @@ func (s *Service) run(host Host, o *Operation) {
 		s.persist(`INSERT INTO host_operation_logs(operation_id,line) VALUES($1,$2)`, o.ID, line)
 	}
 	s.mu.RLock()
-	runner, keyRotator, deleter := s.runners[o.Type], s.keyRotator, s.deleter
+	runner, keyRotator, deleter, sandboxCleanup := s.runners[o.Type], s.keyRotator, s.deleter, s.sandboxCleanup
 	forceDelete := o.ActualState["force"] == "true"
 	if o.Type == Initialize {
 		runner = s.runner
@@ -1405,14 +1436,34 @@ func (s *Service) run(host Host, o *Operation) {
 		// Collect at execution, after all earlier queued work for this host has
 		// settled. A rotation ahead of delete may have changed the active key.
 		keys, keyErr := ManagedPublicKeys(host, s.keyDir)
-		if keyErr != nil {
+		var identifiers []string
+		if raw := o.ActualState["confirmed_sandboxes"]; raw != "" {
+			err = json.Unmarshal([]byte(raw), &identifiers)
+		}
+		switch {
+		case keyErr != nil:
 			err = keyErr
-		} else if forceDelete {
-			cleanupCommand = ForceCleanupCommand(host, keys)
-		} else if deleter == nil {
-			err = fmt.Errorf("host deletion is unavailable")
-		} else {
-			err = deleter.Delete(context.Background(), host, keys, output)
+		case err != nil:
+			err = errors.New("invalid persisted sandbox inventory")
+		case forceDelete:
+			// PurgeHost deletes the association rows with the host in one DB
+			// transaction. A forced operation never contacts the machine.
+			cleanupCommand = forceCleanupCommand(host, keys, identifiers)
+		case deleter == nil:
+			err = errors.New("host deletion is unavailable")
+		default:
+			if len(identifiers) > 0 {
+				if failure := verifyDeleteIdentity(context.Background(), host); failure != nil {
+					err = failure
+				} else if sandboxCleanup == nil {
+					err = errors.New("sandbox cleanup is unavailable")
+				} else {
+					err = sandboxCleanup(context.Background(), host.ID, false)
+				}
+			}
+			if err == nil {
+				err = deleter.Delete(context.Background(), host, keys, output)
+			}
 		}
 	} else if o.Type == RotateKey && keyRotator != nil {
 		result, err = keyRotator.Rotate(context.Background(), host, o.ID, output, func(identityPath string) error {
@@ -2050,9 +2101,9 @@ func (s *Service) Handler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(p) == 1 && p[0] != "" && r.Method == http.MethodDelete {
-		host, hostErr := s.Host(p[0])
-		if hostErr != nil {
-			write(w, http.StatusNotFound, map[string]string{"error": hostErr.Error()})
+		host, err := s.Host(p[0])
+		if err != nil {
+			write(w, http.StatusNotFound, map[string]string{"error": "host not found"})
 			return
 		}
 		force := false
@@ -2063,8 +2114,24 @@ func (s *Service) Handler(w http.ResponseWriter, r *http.Request) {
 			}
 			force = true
 		}
-		cleanupCommand, err := s.DeleteHost(p[0], force)
+		var in struct {
+			Sandboxes []string `json:"sandboxes"`
+		}
+		if r.Body != nil {
+			decoder := json.NewDecoder(r.Body)
+			decoder.DisallowUnknownFields()
+			if e := decoder.Decode(&in); e != io.EOF && (e != nil || decoder.Decode(&struct{}{}) != io.EOF) {
+				write(w, 400, map[string]string{"error": "invalid host delete confirmation"})
+				return
+			}
+		}
+		cleanupCommand, err := s.DeleteHost(p[0], force, in.Sandboxes...)
 		if err != nil {
+			var changed *hostInventoryChanged
+			if errors.As(err, &changed) {
+				write(w, 409, map[string]any{"error": changed.Error(), "sandboxes": changed.current})
+				return
+			}
 			status := http.StatusUnprocessableEntity
 			if err.Error() == "host not found" {
 				status = http.StatusNotFound

@@ -95,6 +95,12 @@ func New(db *pgxpool.Pool, installationKey []byte, hosts ...*operations.Service)
 	if _, err := db.Exec(context.Background(), `WITH interrupted AS (UPDATE sandbox_operations SET status='failed',reason='workflow interrupted by kernel restart',finished_at=now() WHERE status='running' RETURNING sandbox_name,host_name) UPDATE sandbox_hosts h SET state='failed',reason='workflow interrupted by kernel restart' FROM interrupted i WHERE h.sandbox_name=i.sandbox_name AND h.host_name=i.host_name`); err != nil {
 		return nil, err
 	}
+	// Delete reservations are controller-local. A shutdown can interrupt after
+	// reservation but before any remote operation starts; release it so the
+	// operator can inspect and retry rather than strand the sandbox forever.
+	if _, err := db.Exec(context.Background(), `UPDATE sandboxes SET deleting=false WHERE deleting=true`); err != nil {
+		return nil, err
+	}
 	return s, nil
 }
 
@@ -156,6 +162,15 @@ CREATE OR REPLACE VIEW sandbox_host_key_refs AS
  JOIN sandbox_hosts h USING (sandbox_name,host_name)
  WHERE o.key_pending AND o.key_fingerprint IS NOT NULL;
 `
+}
+
+// UninstallMigration adds the reverse, root-owned lifecycle operation.  It is
+// deliberately a new migration: installations made by older kernels retain
+// their complete history and can still be removed safely.
+func UninstallMigration() string {
+	return `ALTER TABLE sandbox_operations DROP CONSTRAINT IF EXISTS sandbox_operations_operation_type_check;
+ALTER TABLE sandbox_operations ADD CONSTRAINT sandbox_operations_operation_type_check CHECK(operation_type IN ('install','sync','uninstall'));
+ALTER TABLE sandboxes ADD COLUMN IF NOT EXISTS deleting boolean NOT NULL DEFAULT false;`
 }
 
 // EditMigration is deliberately separate from the create migration. Existing
@@ -578,7 +593,7 @@ func write(w http.ResponseWriter, status int, body any) {
 func (s *Service) Handler(w http.ResponseWriter, r *http.Request) {
 	p := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/sandboxes"), "/")
 	parts := strings.Split(p, "/")
-	if len(parts) == 2 && parts[0] != "" && (parts[1] == "install" || parts[1] == "sync") && r.Method == http.MethodPost {
+	if len(parts) == 2 && parts[0] != "" && (parts[1] == "install" || parts[1] == "sync" || parts[1] == "uninstall") && r.Method == http.MethodPost {
 		var in struct {
 			Host string `json:"host"`
 		}
@@ -590,6 +605,8 @@ func (s *Service) Handler(w http.ResponseWriter, r *http.Request) {
 		var e error
 		if parts[1] == "sync" {
 			o, e = s.Sync(r.Context(), parts[0], in.Host)
+		} else if parts[1] == "uninstall" {
+			o, e = s.Uninstall(r.Context(), parts[0], in.Host)
 		} else {
 			o, e = s.Install(r.Context(), parts[0], in.Host)
 		}
@@ -677,6 +694,29 @@ func (s *Service) Handler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		write(w, 200, map[string]any{"sandbox": x})
+	case p != "" && r.Method == http.MethodDelete:
+		var q struct {
+			ConfirmName string   `json:"confirm_name"`
+			Hosts       []string `json:"hosts"`
+		}
+		if json.NewDecoder(r.Body).Decode(&q) != nil {
+			write(w, 400, map[string]string{"error": "invalid sandbox delete confirmation"})
+			return
+		}
+		sort.Strings(q.Hosts)
+		name, e := s.Delete(r.Context(), p, q.ConfirmName, q.Hosts)
+		if e != nil {
+			status := http.StatusUnprocessableEntity
+			if e.Error() == "sandbox not found" {
+				status = 404
+			}
+			if strings.Contains(e.Error(), "inventory changed") {
+				status = 409
+			}
+			write(w, status, map[string]string{"error": e.Error()})
+			return
+		}
+		write(w, 200, map[string]any{"deleted": true, "name": name})
 	default:
 		write(w, 405, map[string]string{"error": "method not allowed"})
 	}
