@@ -469,6 +469,7 @@ test("a signed-in browser removes sandboxes and deletes reachable and unreachabl
     expect((await sandboxRecord(peerID)).hosts).toEqual([]);
     expect(forcedBody.cleanupCommand).toContain(peerUser);
     await expect(page.locator('[data-i7n-name="hosts.terminal.cleanup"]')).toContainText(forcedBody.cleanupCommand);
+    await captureHostEvidence(page, "cleanup");
     await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: base });
     await page.getByRole("button", { name: "Copy cleanup command" }).click();
     const copied = await page.evaluate(() => navigator.clipboard.readText());
