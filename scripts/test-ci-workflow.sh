@@ -11,6 +11,7 @@ full='{"jobs":[
  {"name":"test-ui-frontend","started_at":"2030-01-01T00:00:00Z","completed_at":"2030-01-01T00:00:01Z","conclusion":"success"},
  {"name":"test-ui-hosts-initialize","started_at":"2030-01-01T00:00:00Z","completed_at":"2030-01-01T00:00:01Z","conclusion":"success"},
  {"name":"test-ui-hosts-update","started_at":"2030-01-01T00:00:00Z","completed_at":"2030-01-01T00:00:01Z","conclusion":"success"},
+ {"name":"test-ui-hosts-delete","started_at":"2030-01-01T00:00:00Z","completed_at":"2030-01-01T00:00:01Z","conclusion":"success"},
  {"name":"test-ui-hosts-other","started_at":"2030-01-01T00:00:00Z","completed_at":"2030-01-01T00:00:01Z","conclusion":"success"},
  {"name":"test-ui","started_at":"2030-01-01T00:00:01Z","completed_at":"2030-01-01T00:00:02Z","conclusion":"success"}]}'
 printf '%s' "$full" | "$checker" >/dev/null

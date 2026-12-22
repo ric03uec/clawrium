@@ -22,8 +22,14 @@ async function openAddHost(page: import("@playwright/test").Page) {
 }
 
 async function openHostDetail(page: import("@playwright/test").Page, name: string) {
-  await page.getByRole("button", { name, exact: true }).click();
-  await expect(page.getByRole("dialog", { name })).toBeVisible();
+  const row = page.getByRole("button", { name, exact: true });
+  await expect(row).toBeVisible({ timeout: 15_000 });
+  await expect.poll(async () => page.evaluate(async (host) => {
+    const response = await fetch(`/api/hosts/${encodeURIComponent(host)}`, { credentials: "same-origin" });
+    return response.ok ? (await response.json()).host.name : "";
+  }, name), { timeout: 15_000 }).toBe(name);
+  await row.click();
+  await expect(page.getByRole("dialog", { name })).toBeVisible({ timeout: 15_000 });
 }
 
 // The list can paint a newly-created host before the detail poll has received
