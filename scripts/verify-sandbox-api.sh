@@ -1,16 +1,40 @@
 #!/usr/bin/env bash
 # #1145 HTTP acceptance, run only against the caller's owned Compose project.
 set -euo pipefail
+# Keep failure evidence useful without exposing fixture values or command text.
+trap 'status=$?; printf "VERIFY_SANDBOX_API_ERROR script=%s stage=%s line=%s status=%s\n" "${BASH_SOURCE[0]##*/}" "${stage:-setup}" "$LINENO" "$status" >&2' ERR
 root=$(cd "$(dirname "$0")/.." && pwd)
 : "${CLAWRIUM_HOSTOPS_URL:?}" "${CLAWRIUM_HOSTOPS_PROJECT:?}"
-tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+tmp=$(mktemp -d)
 base=$CLAWRIUM_HOSTOPS_URL; cookie=$tmp/cookie
 compose=(docker compose -p "$CLAWRIUM_HOSTOPS_PROJECT" -f "$root/build/docker-compose.yml" -f "$root/build/docker-compose.test.yml" -f "$root/build/docker-compose.host-operations.yml" --env-file /dev/null)
+restore_fixture() {
+  "${compose[@]}" exec -T ssh-target sh -ceu '
+    provisioner=/usr/local/libexec/clawrium-provision-sandbox
+    if test -f "$provisioner.real"; then
+      touch /tmp/clawrium-provision-release
+      mv "$provisioner.real" "$provisioner"
+    fi
+    rm -f /etc/clawrium-test-host-platform
+  '
+}
+cleanup() {
+  local result=$?
+  restore_fixture >/dev/null 2>&1 || { test "$result" -ne 0 || result=1; }
+  rm -rf "$tmp"
+  exit "$result"
+}
+trap cleanup EXIT
 # A separate database begins at schema 11 inside this owned fixture, so the
 # migration test cannot accidentally pass against the already-upgraded server.
 "${compose[@]}" exec -T db createdb -U clawrium clawrium_sandbox_migration
-db_ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "${CLAWRIUM_HOSTOPS_PROJECT}-db-1")
-CLAWRIUM_SANDBOX_TEST_DATABASE_URL="postgres://clawrium:clawrium@${db_ip}:5432/clawrium_sandbox_migration?sslmode=disable" go test ./backend/kernel/apps/sandboxes -run '^TestPostgresEditMigrationAndRetirement$' -count=1
+# Run the database-backed kernel tests inside the owned database container.
+# Rootless Docker deliberately does not guarantee that a host process can
+# address a container's private IP, while loopback here is the real fixture DB.
+sandbox_tests="$tmp/sandbox-kernel-tests"
+CGO_ENABLED=0 go test -c -o "$sandbox_tests" ./backend/kernel/apps/sandboxes
+"${compose[@]}" cp "$sandbox_tests" db:/tmp/sandbox-kernel-tests
+"${compose[@]}" exec -T -e CLAWRIUM_SANDBOX_TEST_DATABASE_URL='postgres://clawrium:clawrium@127.0.0.1:5432/clawrium_sandbox_migration?sslmode=disable' db /tmp/sandbox-kernel-tests -test.run '^TestPostgres(EditMigrationAndRetirement|InstallReservations)$' -test.count=1
 curl -fsS -c "$cookie" -H 'Content-Type: application/json' --data '{"username":"admin","password":"isolated-operations-password"}' "$base/api/auth/sign-in" >/dev/null
 api(){ curl -fsS -b "$cookie" "$@"; }
 code(){ curl -s -o "$tmp/body" -w '%{http_code}' -b "$cookie" "$@"; }
@@ -77,4 +101,131 @@ umask 077
 "${compose[@]}" exec -T db sh -ceu "psql -U clawrium -d clawrium -Atc \"select encode(private_key_ciphertext,'base64') from sandboxes where identifier='api-alpha'\"" | base64 -d >"$tmp/ciphertext"
 test -s "$tmp/installation.key" && test -s "$tmp/ciphertext"
 CLAWRIUM_SANDBOX_TEST_KEY_FILE="$tmp/installation.key" CLAWRIUM_SANDBOX_TEST_CIPHER_FILE="$tmp/ciphertext" CLAWRIUM_SANDBOX_TEST_DUMP_FILE="$tmp/backup" CLAWRIUM_SANDBOX_TEST_FINGERPRINT="$second_rotated_fingerprint" go test ./backend/kernel/apps/sandboxes -run '^TestRuntimeStoredSandboxKey$' -count=1
+# #1147 uses the owned Ubuntu SSH fixture.  The operation creates the account
+# with the enrolled host key, then proves access using only the sandbox key.
+install_host=http-ready
+host_ready_op=$(api -X POST "$base/api/hosts/$install_host/operations" | jq -r .id)
+for _ in $(seq 1 45); do api "$base/api/hosts/$install_host/logs" >"$tmp/host-ready-logs"; test "$(jq -r --arg id "$host_ready_op" '.operations[]|select(.id==$id)|.status' "$tmp/host-ready-logs")" = succeeded && break; sleep 1; done
+test "$(jq -r --arg id "$host_ready_op" '.operations[]|select(.id==$id)|.status' "$tmp/host-ready-logs")" = succeeded
+for _ in $(seq 1 20); do
+  api -X POST "$base/api/hosts/$install_host/check" >"$tmp/host-ready-check"
+  jq -e '.host.readiness=="ready"' "$tmp/host-ready-check" >/dev/null && break
+  sleep 1
+done
+jq -e '.host.readiness=="ready"' "$tmp/host-ready-check" >/dev/null
+# Platform drift on the owned machine is observed before provisioning, refused
+# without a pair mutation, and restored immediately for later acceptance work.
+"${compose[@]}" exec -T ssh-target sh -ceu 'printf "%s\n" ubuntu/arm64 > /etc/clawrium-test-host-platform'
+api -X POST -H 'Content-Type: application/json' --data '{"name":"unsupported refusal"}' "$base/api/sandboxes" >"$tmp/unsupported-sandbox"
+unsupported=$(jq -r .sandbox.identifier "$tmp/unsupported-sandbox")
+test "$(code -X POST -H 'Content-Type: application/json' --data "{\"host\":\"$install_host\"}" "$base/api/sandboxes/$unsupported/install")" = 422
+grep -Fq 'unsupported platform found ubuntu/aarch64' "$tmp/body"
+api "$base/api/sandboxes/$unsupported" | jq -e '.sandbox.hosts==[]' >/dev/null
+"${compose[@]}" exec -T ssh-target rm -f /etc/clawrium-test-host-platform
+api -X POST "$base/api/hosts/$install_host/check" >"$tmp/platform-restored"
+api "$base/api/hosts/$install_host" | jq -e '.host.platform=="ubuntu/x86_64" and .host.readiness=="ready"' >/dev/null
+api -X POST -H 'Content-Type: application/json' --data '{"name":"install api","max_install_count":1}' "$base/api/sandboxes" >"$tmp/install-sandbox"
+install_id=$(jq -r .sandbox.identifier "$tmp/install-sandbox")
+controller_fp=$(jq -er '.host.ssh_key_fingerprint' "$tmp/host-ready-check")
+sandbox_fp=$(jq -er '.sandbox.key_fingerprint' "$tmp/install-sandbox")
+auth_start=$(date -u +%Y-%m-%dT%H:%M:%S.%NZ)
+test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' --data "{\"host\":\"$install_host\"}" "$base/api/sandboxes/$install_id/install")" = 401
+api -X POST -H 'Content-Type: application/json' --data "{\"host\":\"$install_host\"}" "$base/api/sandboxes/$install_id/install" >"$tmp/install-op"
+op=$(jq -r .operation.id "$tmp/install-op"); test -n "$op"
+for _ in $(seq 1 45); do api "$base/api/sandboxes/$install_id/logs?host=$install_host" >"$tmp/install-logs"; test "$(jq -r --arg id "$op" '.operations[]|select(.id==$id)|.status' "$tmp/install-logs")" = succeeded && break; sleep 1; done
+jq -e --arg id "$op" '.operations[]|select(.id==$id and .status=="succeeded")|(.lines|index("sandbox install succeeded"))' "$tmp/install-logs" >/dev/null
+# OpenSSH records the authenticated account and public fingerprint on the target.
+"${compose[@]}" logs --no-color --no-log-prefix --since "$auth_start" ssh-target >"$tmp/ssh-logins"
+awk -v controller="$controller_fp" -v sandbox="$sandbox_fp" '
+  { sub(/\r$/, "") }
+  /Accepted publickey for clawrium from / && $NF == controller { bootstrap = NR }
+  /Accepted publickey for claw-install-api from / && $NF == sandbox { verified = NR }
+  END {
+    if (!bootstrap || verified <= bootstrap) {
+      printf "SSH identity verification failed (controller=%d, sandbox=%d)\n", !!bootstrap, !!verified > "/dev/stderr"
+      exit 1
+    }
+  }
+' "$tmp/ssh-logins"
+api "$base/api/sandboxes/$install_id" | jq -e --arg host "$install_host" '.sandbox.hosts[]|select(.name==$host and .state=="installed" and (.installed_at|length>0))' >/dev/null
+"${compose[@]}" exec -T ssh-target sh -ceu 'test "$(id -Gn claw-install-api)" = claw-install-api; ! su -s /bin/sh claw-install-api -c "sudo -n true"'
+"${compose[@]}" exec -T ssh-target sh -ceu 'id -u claw-install-api; ssh-keygen -lf /home/claw-install-api/.ssh/authorized_keys; stat -c "%Y" /home/claw-install-api/.ssh/authorized_keys; sha256sum /home/claw-install-api/.ssh/authorized_keys' >"$tmp/installed-identity-before"
+test "$(code -X POST -H 'Content-Type: application/json' --data "{\"host\":\"$install_host\"}" "$base/api/sandboxes/$install_id/install")" = 409
+grep -Fq 'already installed' "$tmp/body"
+# A foreign account is refused before the playbook changes its key or groups.
+"${compose[@]}" exec -T ssh-target sh -ceu 'useradd -m -s /bin/bash claw-account-conflict'
+"${compose[@]}" exec -T ssh-target sh -ceu 'install -d -m 700 -o claw-account-conflict -g claw-account-conflict /home/claw-account-conflict/.ssh; printf "%s\n" foreign-key > /home/claw-account-conflict/.ssh/authorized_keys; chown claw-account-conflict:claw-account-conflict /home/claw-account-conflict/.ssh/authorized_keys; chmod 600 /home/claw-account-conflict/.ssh/authorized_keys; sha256sum /home/claw-account-conflict/.ssh/authorized_keys' >"$tmp/conflict-key-before"
+api -X POST -H 'Content-Type: application/json' --data '{"name":"account conflict"}' "$base/api/sandboxes" >"$tmp/conflict-sandbox"
+conflict=$(jq -r .sandbox.identifier "$tmp/conflict-sandbox")
+api -X POST -H 'Content-Type: application/json' --data "{\"host\":\"$install_host\"}" "$base/api/sandboxes/$conflict/install" >"$tmp/conflict-op"
+conflict_op=$(jq -r .operation.id "$tmp/conflict-op")
+for _ in $(seq 1 45); do api "$base/api/sandboxes/$conflict/logs?host=$install_host" >"$tmp/conflict-logs"; test "$(jq -r --arg id "$conflict_op" '.operations[]|select(.id==$id)|.status' "$tmp/conflict-logs")" = failed && break; sleep 1; done
+  jq -e --arg id "$conflict_op" '.operations[]|select(.id==$id and .status=="failed" and .reason=="sandbox user already exists")' "$tmp/conflict-logs" >/dev/null
+"${compose[@]}" exec -T ssh-target sh -ceu 'test "$(id -Gn claw-account-conflict)" = claw-account-conflict'
+"${compose[@]}" exec -T ssh-target sh -ceu 'sha256sum /home/claw-account-conflict/.ssh/authorized_keys' >"$tmp/conflict-key-after"; cmp "$tmp/conflict-key-before" "$tmp/conflict-key-after"
+# A failure on one pair cannot change the previously-installed account or key.
+"${compose[@]}" exec -T ssh-target sh -ceu 'id -u claw-install-api; ssh-keygen -lf /home/claw-install-api/.ssh/authorized_keys; stat -c "%Y" /home/claw-install-api/.ssh/authorized_keys; sha256sum /home/claw-install-api/.ssh/authorized_keys' >"$tmp/installed-identity-after-failure"
+cmp "$tmp/installed-identity-before" "$tmp/installed-identity-after-failure"
+# A selected server restart never leaves Installing behind. The recovered pair
+# is retryable and the fixed workflow's ownership marker makes the replay safe.
+"${compose[@]}" exec -T ssh-target sh -se <<'INSTALL_BARRIER'
+set -eu
+provisioner=/usr/local/libexec/clawrium-provision-sandbox
+mv "$provisioner" "$provisioner.real"
+cat >"$provisioner" <<'WRAPPER'
+#!/bin/sh
+set -eu
+/usr/local/libexec/clawrium-provision-sandbox.real "$@"
+if test "$2" = restart-retry; then
+  touch /tmp/clawrium-provision-ready
+  for attempt in $(seq 1 300); do
+    test ! -e /tmp/clawrium-provision-release || exit 0
+    sleep 0.1
+  done
+  exit 75
+fi
+WRAPPER
+chmod 755 "$provisioner"
+INSTALL_BARRIER
+api -X POST -H 'Content-Type: application/json' --data '{"name":"restart retry","max_install_count":1}' "$base/api/sandboxes" >"$tmp/restart-sandbox"
+restart_id=$(jq -r .sandbox.identifier "$tmp/restart-sandbox")
+api -X POST -H 'Content-Type: application/json' --data "{\"host\":\"$install_host\"}" "$base/api/sandboxes/$restart_id/install" >"$tmp/restart-op"
+restart_op=$(jq -r .operation.id "$tmp/restart-op")
+for _ in $(seq 1 20); do api "$base/api/sandboxes/$restart_id/logs?host=$install_host" >"$tmp/restart-logs"; test "$(jq -r --arg id "$restart_op" '.operations[]|select(.id==$id)|.status' "$tmp/restart-logs")" = running && break; sleep .1; done
+test "$(jq -r --arg id "$restart_op" '.operations[]|select(.id==$id)|.status' "$tmp/restart-logs")" = running
+for _ in $(seq 1 50); do "${compose[@]}" exec -T ssh-target test -e /tmp/clawrium-provision-ready && break; sleep .1; done
+"${compose[@]}" exec -T ssh-target test -e /tmp/clawrium-provision-ready
+"${compose[@]}" exec -T ssh-target sh -ceu 'id -u claw-restart-retry; ssh-keygen -lf /home/claw-restart-retry/.ssh/authorized_keys; stat -c "%Y" /home/claw-restart-retry/.ssh/authorized_keys' >"$tmp/retry-provisioned-before"
+"${compose[@]}" restart server >/dev/null
+restore_fixture
+for _ in $(seq 1 30); do if api "$base/api/sandboxes/$restart_id/logs?host=$install_host" >"$tmp/restarted-logs"; then break; fi; sleep 1; done
+jq -e --arg id "$restart_op" '.operations[]|select(.id==$id and .status=="failed" and .reason=="workflow interrupted by kernel restart")' "$tmp/restarted-logs" >/dev/null
+api -X POST -H 'Content-Type: application/json' --data "{\"host\":\"$install_host\"}" "$base/api/sandboxes/$restart_id/install" >"$tmp/retry-op"
+retry_op=$(jq -r .operation.id "$tmp/retry-op")
+for _ in $(seq 1 45); do api "$base/api/sandboxes/$restart_id/logs?host=$install_host" >"$tmp/retry-logs"; test "$(jq -r --arg id "$retry_op" '.operations[]|select(.id==$id)|.status' "$tmp/retry-logs")" = succeeded && break; sleep 1; done
+jq -e --arg id "$retry_op" '.operations[]|select(.id==$id and .status=="succeeded")' "$tmp/retry-logs" >/dev/null
+"${compose[@]}" exec -T ssh-target sh -ceu 'id -u claw-restart-retry; ssh-keygen -lf /home/claw-restart-retry/.ssh/authorized_keys; stat -c "%Y" /home/claw-restart-retry/.ssh/authorized_keys' >"$tmp/retry-provisioned-after"
+cmp "$tmp/retry-provisioned-before" "$tmp/retry-provisioned-after"
+# A known-unready host is refused before a pair reservation or operation is
+# written. Restart the owned target afterwards for later verifier phases.
+"${compose[@]}" stop ssh-target >/dev/null
+api -X POST "$base/api/hosts/$install_host/check" | jq -e '.host.readiness=="unreachable"' >/dev/null
+api -X POST -H 'Content-Type: application/json' --data '{"name":"not ready refusal"}' "$base/api/sandboxes" >"$tmp/not-ready-sandbox"
+not_ready=$(jq -r .sandbox.identifier "$tmp/not-ready-sandbox")
+test "$(code -X POST -H 'Content-Type: application/json' --data "{\"host\":\"$install_host\"}" "$base/api/sandboxes/$not_ready/install")" = 422
+grep -Fq 'not ready' "$tmp/body"
+api "$base/api/sandboxes/$not_ready" | jq -e '.sandbox.hosts==[]' >/dev/null
+api "$base/api/sandboxes/$not_ready/logs" | jq -e '.operations==[]' >/dev/null
+# Start the same container so its enrolled account, SSH keys and hostname
+# aliases survive. Recreating it would leave the following update case with
+# a different machine at the same address.
+"${compose[@]}" start ssh-target >/dev/null
+for _ in $(seq 1 20); do
+  if api -X POST "$base/api/hosts/$install_host/check" >"$tmp/host-restored" &&
+     jq -e '.host.readiness=="ready"' "$tmp/host-restored" >/dev/null; then
+    break
+  fi
+  sleep 1
+done
+jq -e '.host.readiness=="ready"' "$tmp/host-restored" >/dev/null
 printf 'sandbox HTTP acceptance passed\n'

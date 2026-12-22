@@ -1,0 +1,22 @@
+---
+- name: install a Clawrium sandbox user on Ubuntu x86_64
+  hosts: all
+  gather_facts: true
+  vars:
+    sandbox_user: ""
+    sandbox_identifier: ""
+    sandbox_public_key: ""
+  tasks:
+    - name: assert supported platform
+      ansible.builtin.assert:
+        that: [ansible_distribution == 'Ubuntu', ansible_architecture == 'x86_64']
+        fail_msg: "unsupported platform"
+    - name: provision sandbox through the enrolled controller helper
+      ansible.builtin.command:
+        argv:
+          - sudo
+          - -n
+          - /usr/local/libexec/clawrium-provision-sandbox
+          - "{{ sandbox_user }}"
+          - "{{ sandbox_identifier }}"
+          - "{{ sandbox_public_key }}"

@@ -3,6 +3,15 @@
 Keep this file focused on judgment calls. Implementation contracts, schemas,
 and required commands belong in code, tests, or task-specific documentation.
 
+## Hosted CI
+
+Keep intermediate commits and handoffs between workers local. Never trigger
+hosted CI for a partial issue or individual subtask, including through a
+branch push, early PR, manual dispatch, or rerun. Integrate the full issue,
+run the relevant checks locally, then push the complete revision once for PR
+validation. If hosted checks fail, diagnose and batch corrections locally.
+Required checks on the merged revision still run on main.
+
 ## Evidence-aware delivery
 
 1. **Prove the operator surface that changed.** When changing an operator

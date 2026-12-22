@@ -60,7 +60,7 @@ create_setup() {
   local out
   out=$(cli host create "$name" "$address" --user "$user" --label fixture=owned)
   if grep -Eq -- '-----BEGIN [A-Z ]*PRIVATE KEY-----' <<<"$out"; then fail create "kernel private key appeared in client output"; fi
-  setup_block=$(awk '/^Run this setup block on / { in_block=1; next } in_block && /^$/ { exit } in_block { print }' <<<"$out")
+  setup_block=$(awk '/^Run this setup block on / { in_block=1; next } in_block && /^Enrollment ID: / { exit } in_block { print }' <<<"$out")
   enrollment_id=$(sed -n 's/^Enrollment ID: //p' <<<"$out")
   test -n "$setup_block" || fail create "missing setup block"
   test -n "$enrollment_id" || fail create "missing enrollment id"
@@ -76,6 +76,11 @@ run_setup_on() {
 # initialize path and is visible through every CLI read surface.
 create_setup ready-host "$supported_address"
 run_setup_on supported-setup "$CLAWRIUM_1121_SUPPORTED_TARGET"
+"${compose[@]}" exec -T "$CLAWRIUM_1121_SUPPORTED_TARGET" sh -ceu '
+  test "$(stat -c %U:%G:%a /usr/local/libexec/clawrium-provision-sandbox)" = root:root:755
+  visudo -cf /etc/sudoers.d/clawrium-sandbox-provisioner >/dev/null
+  grep -Fx "clawrium ALL=(root) NOPASSWD: /usr/local/libexec/clawrium-provision-sandbox" /etc/sudoers.d/clawrium-sandbox-provisioner
+'
 validated=$(cli host validate ready-host "$enrollment_id")
 require_text validate 'Actual state: verified' "$validated"
 initialized=$(cli host initialize ready-host "$enrollment_id")

@@ -73,11 +73,25 @@ test("a signed-in browser @sandbox-1145 creates sandboxes consistently across HT
   const password = process.env.CLAWRIUM_HOSTOPS_PASSWORD;
   const clawctl = process.env.CLAWRIUM_HOSTOPS_CLAWCTL;
   const config = process.env.CLAWRIUM_HOSTOPS_CONFIG_DIR;
-  test.skip(!password || !clawctl || !config, "requires isolated authenticated fixture and built clawctl");
+  const project = process.env.CLAWRIUM_HOSTOPS_PROJECT;
+  test.skip(!password || !clawctl || !config || !project, "requires isolated authenticated fixture and built clawctl");
   await page.goto(`${base}/sign-in`);
   await page.getByLabel("Password").fill(password!);
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page).toHaveURL(/\/hosts$/, { timeout: 15_000 });
+  // Install on the same normal enrollment identity that operators create,
+  // rather than the legacy transport alias supplied by the test container.
+  const host = "sandbox-browser-host";
+  const enrollment = await page.evaluate(async (name) => {
+    const response = await fetch("/api/hosts/setup", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name, address: "ssh-target:2222", user: "clawrium", labels: { fixture: "sandbox-browser" } }) });
+    return response.json();
+  }, host) as { enrollment_id: string; setup: string };
+  execFileSync("docker", [...composeArgs(project!), "exec", "-T", "ssh-target", "sh", "-s"], { input: enrollment.setup, encoding: "utf8" });
+  await page.evaluate(async ({ name, id }) => {
+    await fetch(`/api/hosts/${name}/validate`, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enrollment_id: id }) });
+    await fetch(`/api/hosts/${name}/initialize`, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enrollment_id: id }) });
+  }, { name: host, id: enrollment.enrollment_id });
+  await expect.poll(async () => page.evaluate(async (name) => (await (await fetch(`/api/hosts/${name}`, { credentials: "same-origin" })).json()).host.readiness, host)).toBe("ready");
   await page.goto(`${base}/sandboxes`);
   await expect(page.getByRole("button", { name: "Create sandbox", exact: true })).toBeVisible();
   const env = { ...process.env, CLAWRIUM_CONFIG_DIR: config! };
@@ -110,10 +124,101 @@ test("a signed-in browser @sandbox-1145 creates sandboxes consistently across HT
     await expect(detail).toContainText(sandbox.description);
     await expect(detail).toContainText(sandbox.key_fingerprint);
   }
-  await page.reload();
+  // #1147 starts on the literal signed-in GUI control. The fixture's owned
+  // Ubuntu host deliberately keeps the operation running long enough for the
+  // browser to paint that state before the same ID completes elsewhere.
+  await page.getByRole("button", { name: "http-browser-sandbox", exact: true }).click();
+  const sandboxDetail = page.locator('[data-i7n-name="sandboxes.card.detail"]');
+  await page.setViewportSize({ width: 390, height: 844 });
+  const hostInput = sandboxDetail.getByLabel("Ready host", { exact: true });
+  const installButton = sandboxDetail.getByRole("button", { name: "Install on host", exact: true });
+  for (const control of [hostInput, installButton]) {
+    await control.scrollIntoViewIfNeeded();
+    const bounds = await control.boundingBox();
+    expect(bounds).not.toBeNull();
+    expect(bounds!.x).toBeGreaterThanOrEqual(0);
+    expect(bounds!.width).toBeGreaterThan(90);
+    expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(390);
+  }
+  await hostInput.fill(host);
+  const installResponse = page.waitForResponse((response) => response.request().method() === "POST" && response.url().endsWith(`/api/sandboxes/${http.sandbox.identifier}/install`) && response.status() === 202);
+  await sandboxDetail.getByRole("button", { name: "Install on host", exact: true }).click();
+  const install = await (await installResponse).json() as { operation: { id: string } };
+  const installID = install.operation.id;
+  const sandboxCreate = page.locator('[data-i7n-name="sandboxes.card.create"]');
+  await expect(sandboxCreate.getByRole("alert")).toContainText(`Install operation ${installID} started.`);
+  const installRow = page.locator(`[data-operation-id="${installID}"]`);
+  await expect(installRow).toContainText("running", { timeout: 15_000 });
+  await expect(installRow).toContainText("succeeded", { timeout: 30_000 });
+  await expect(installRow).toContainText("sandbox install succeeded");
+  await expect(page.getByLabel("Sandbox host states")).toContainText(host);
+  await expect(page.getByLabel("Sandbox host states")).toContainText("installed");
+  // The page keeps backend rejection text visible after the button is used a
+  // second time; no separate API-only assertion stands in for this surface.
+  const refusedInstall = page.waitForResponse((response) => response.request().method() === "POST" && response.url().endsWith(`/api/sandboxes/${http.sandbox.identifier}/install`) && response.status() === 409);
+  await sandboxDetail.getByRole("button", { name: "Install on host", exact: true }).click();
+  await refusedInstall;
+  await expect(sandboxCreate.getByRole("alert")).toContainText(/already installed/i);
+  const installLogs = execFileSync(clawctl!, ["sandbox", "logs", http.sandbox.identifier, "--host", host], { env, encoding: "utf8" });
+  expect(installLogs).toContain(`${installID} succeeded`);
+  expect(installLogs).toContain("sandbox install succeeded");
+  const installedRecord = await page.request.get(`${base}/api/sandboxes/${http.sandbox.identifier}/logs`, { params: { host } });
+  expect(installedRecord.ok()).toBe(true);
+  expect((await installedRecord.json()).operations).toContainEqual(expect.objectContaining({
+    id: installID, host, status: "succeeded", lines: expect.arrayContaining(["sandbox install succeeded"]),
+  }));
+
+  // Read the HTTP-started operation from the painted detail and the CLI.
+  await page.getByRole("button", { name: gui.name, exact: true }).click();
+  const accepted = await page.request.post(`${base}/api/sandboxes/${gui.identifier}/install`, { data: { host } });
+  expect(accepted.status()).toBe(202);
+  const httpOperationID = (await accepted.json()).operation.id;
+  const httpOperation = sandboxDetail.locator(`[data-operation-id="${httpOperationID}"]`);
+  await expect(httpOperation).toContainText("succeeded", { timeout: 30_000 });
+  const httpInstallLogs = execFileSync(clawctl!, ["sandbox", "logs", gui.identifier, "--host", host], { env, encoding: "utf8" });
+  expect(httpInstallLogs).toContain(`${httpOperationID} succeeded`);
+  expect(httpInstallLogs).toContain("sandbox install succeeded");
+
+  // A CLI-initiated operation against an unrelated account must fail, and
+  // both other clients must display the same retained reason and operation.
+  execFileSync("docker", [...composeArgs(project!), "exec", "-T", "ssh-target", "useradd", "--create-home", cli.user]);
+  const cliInstall = spawnSync(clawctl!, ["sandbox", "install", cli.identifier, "--host", host], { env, encoding: "utf8", timeout: 30_000 });
+  expect(cliInstall.error).toBeUndefined();
+  expect(cliInstall.status).not.toBeNull();
+  expect(cliInstall.status).not.toBe(0);
+  expect(cliInstall.stderr).toContain("sandbox user already exists");
+  const cliOperationID = /^Operation: (\S+)$/m.exec(cliInstall.stdout)?.[1];
+  expect(cliOperationID).toBeTruthy();
+  const failedRecord = await page.request.get(`${base}/api/sandboxes/${cli.identifier}/logs`, { params: { host } });
+  expect(failedRecord.ok()).toBe(true);
+  expect((await failedRecord.json()).operations).toContainEqual(expect.objectContaining({
+    id: cliOperationID, host, status: "failed", reason: "sandbox user already exists",
+    lines: expect.arrayContaining(["sandbox install failed"]),
+  }));
+  await page.getByRole("button", { name: cli.name, exact: true }).click();
+  const failedOperation = sandboxDetail.locator(`[data-operation-id="${cliOperationID}"]`);
+  await expect(failedOperation).toContainText("failed");
+  await expect(failedOperation).toContainText("sandbox user already exists");
+  await page.goto(`${base}/hosts`);
+  await openHostDetail(page, host);
+  const hostSandboxes = page.getByLabel("Host sandboxes");
+  await expect(hostSandboxes).toContainText("http-browser-sandbox");
+  await expect(hostSandboxes.locator(`[data-operation-id="${installID}"]`)).toContainText("succeeded");
+  await hostSandboxes.locator(`[data-operation-id="${installID}"]`).getByRole("button").click();
+  await expect(hostSandboxes).toContainText("sandbox install succeeded");
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await page.screenshot({ path: evidenceDirectory ? join(evidenceDirectory, "1147-host-install-desktop.png") : test.info().outputPath("1147-host-install-desktop.png"), fullPage: true });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.screenshot({ path: evidenceDirectory ? join(evidenceDirectory, "1147-host-install-narrow.png") : test.info().outputPath("1147-host-install-narrow.png"), fullPage: false });
+  await page.goto(`${base}/sandboxes`);
   await expect(page.getByRole("button", { name: "http-browser-sandbox", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "http-browser-sandbox", exact: true }).click();
   await expect(page.locator('[data-i7n-name="sandboxes.card.detail"]')).toContainText("HTTP origin");
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await page.screenshot({ path: evidenceDirectory ? join(evidenceDirectory, "1147-sandbox-install-desktop.png") : test.info().outputPath("1147-sandbox-install-desktop.png"), fullPage: true });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await installButton.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: evidenceDirectory ? join(evidenceDirectory, "1147-sandbox-install-narrow.png") : test.info().outputPath("1147-sandbox-install-narrow.png"), fullPage: false });
   expect(cliOutput).toContain("Name: cli-browser-sandbox");
   expect(gui).toMatchObject({ name: "gui-browser-sandbox", description: "GUI origin", labels: { origin: "gui" }, max_install_count: 5 });
   // #1146 browser editing is a literal painted interaction. It preserves the
@@ -918,7 +1023,7 @@ test("a signed-in browser @host-initialize renders a clawctl-created host", asyn
   const env = { ...process.env, CLAWRIUM_CONFIG_DIR: config! };
   execFileSync(clawctl!, ["server", "set", base!], { env, encoding: "utf8" }); execFileSync(clawctl!, ["sign-in", "--password-stdin"], { env, input: password!, encoding: "utf8" });
   const created = execFileSync(clawctl!, ["host", "create", "cli-1121-host", "ssh-target-2:2222", "--user", "clawrium", "--label", "origin=cli"], { env, encoding: "utf8" });
-  const enrollment = created.match(/^Enrollment ID: (.+)$/m)?.[1]; const setup = created.split(/^Run this setup block on .+$/m)[1]?.trim().split(/\n\s*\n/)[0];
+  const enrollment = created.match(/^Enrollment ID: (.+)$/m)?.[1]; const setup = created.split(/^Run this setup block on .+$/m)[1]?.split(/^Enrollment ID: /m)[0]?.trim();
   expect(enrollment).toBeTruthy(); expect(setup).toBeTruthy();
   const compose = composeArgs(project!);
   execFileSync("docker", [...compose, "exec", "-T", "ssh-target-2", "sh", "-s"], { input: setup!, encoding: "utf8" });

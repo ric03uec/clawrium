@@ -72,6 +72,9 @@ func TestPostgresEditMigrationAndRetirement(t *testing.T) {
 	if associations != 2 || logs != 1 {
 		t.Fatalf("migrated associations=%d logs=%d", associations, logs)
 	}
+	if _, err = pool.Exec(ctx, InstallMigration()); err != nil {
+		t.Fatal(err)
+	}
 	service, err := New(pool, []byte("01234567890123456789012345678901"))
 	if err != nil {
 		t.Fatal(err)
@@ -111,6 +114,89 @@ func TestPostgresEditMigrationAndRetirement(t *testing.T) {
 	}
 	if keyed != 0 {
 		t.Fatal("retired key survived after all hosts moved")
+	}
+}
+
+// TestPostgresInstallReservations invokes the same locked admission helper as
+// Install. It uses no machine: several durable host rows model capacity,
+// configured key rotation, and a failed pair retry independently of SSH.
+func TestPostgresInstallReservations(t *testing.T) {
+	dsn := os.Getenv("CLAWRIUM_SANDBOX_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("CLAWRIUM_SANDBOX_TEST_DATABASE_URL is not set")
+	}
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	for _, migration := range []string{"CREATE TABLE IF NOT EXISTS hosts (id text PRIMARY KEY)", Migration(), EditMigration(), InstallMigration()} {
+		if _, err = pool.Exec(ctx, migration); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const name = "sandbox-reservation-test"
+	const id = "sandbox-reservation-test-id"
+	const fp = "reservation-fingerprint"
+	_, _ = pool.Exec(ctx, "DELETE FROM sandboxes WHERE identifier=$1", id)
+	if _, err = pool.Exec(ctx, "INSERT INTO sandboxes(name,identifier,max_install_count,user_name,key_fingerprint,private_key_ciphertext,public_key) VALUES($1,$2,3,'claw-sandbox-reservation-test-id',$3,'cipher','public')", name, id, fp); err != nil {
+		t.Fatal(err)
+	}
+	for _, host := range []string{"reservation-host-1", "reservation-host-2", "reservation-host-3", "reservation-host-4"} {
+		if _, err = pool.Exec(ctx, "INSERT INTO hosts(id) VALUES($1) ON CONFLICT DO NOTHING", host); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reserve := func(host, state string) {
+		tx, e := pool.Begin(ctx)
+		if e != nil {
+			t.Fatal(e)
+		}
+		got, e := admitInstall(ctx, tx, name, host, 3)
+		if e != nil {
+			tx.Rollback(ctx)
+			t.Fatalf("admit %s: %v", host, e)
+		}
+		if got != "" {
+			tx.Rollback(ctx)
+			t.Fatalf("new pair %s had state %q", host, got)
+		}
+		if _, e = tx.Exec(ctx, "INSERT INTO sandbox_hosts(sandbox_name,host_name,state,key_fingerprint) VALUES($1,$2,$3,$4)", name, host, state, fp); e != nil {
+			tx.Rollback(ctx)
+			t.Fatal(e)
+		}
+		if e = tx.Commit(ctx); e != nil {
+			t.Fatal(e)
+		}
+	}
+	reserve("reservation-host-1", "installed")
+	reserve("reservation-host-2", "failed")
+	reserve("reservation-host-3", "configured")
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = admitInstall(ctx, tx, name, "reservation-host-4", 3)
+	_ = tx.Rollback(ctx)
+	if err == nil || !strings.Contains(err.Error(), "max install count") {
+		t.Fatalf("fourth host error=%v", err)
+	}
+	tx, err = pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, err := admitInstall(ctx, tx, name, "reservation-host-2", 3)
+	_ = tx.Rollback(ctx)
+	if err != nil || state != "failed" {
+		t.Fatalf("failed pair retry state=%q err=%v", state, err)
+	}
+	var rows int
+	if err = pool.QueryRow(ctx, "SELECT count(*) FROM sandbox_hosts WHERE sandbox_name=$1", name).Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	if rows != 3 {
+		t.Fatalf("refused fourth host mutated reservations=%d", rows)
 	}
 }
 

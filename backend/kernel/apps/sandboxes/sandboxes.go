@@ -21,6 +21,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/ric03uec/clawrium/backend/kernel/apps/operations"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -40,8 +41,21 @@ type Sandbox struct {
 	Hosts           []Host            `json:"hosts"`
 }
 type Host struct {
-	Name  string `json:"name"`
-	State string `json:"state"`
+	Name        string `json:"name"`
+	State       string `json:"state"`
+	Reason      string `json:"reason,omitempty"`
+	InstalledAt string `json:"installed_at,omitempty"`
+}
+type Operation struct {
+	ID         string   `json:"id"`
+	Sandbox    string   `json:"sandbox"`
+	Host       string   `json:"host"`
+	Type       string   `json:"type"`
+	Status     string   `json:"status"`
+	Reason     string   `json:"reason,omitempty"`
+	StartedAt  string   `json:"started_at,omitempty"`
+	FinishedAt string   `json:"finished_at,omitempty"`
+	Lines      []string `json:"lines"`
 }
 type createRequest struct {
 	Name            string            `json:"name"`
@@ -61,15 +75,26 @@ type settingRequest struct {
 }
 
 type Service struct {
-	DB  *pgxpool.Pool
-	key []byte
+	DB    *pgxpool.Pool
+	key   []byte
+	hosts *operations.Service
 }
 
-func New(db *pgxpool.Pool, installationKey []byte) (*Service, error) {
+func New(db *pgxpool.Pool, installationKey []byte, hosts ...*operations.Service) (*Service, error) {
 	if len(installationKey) != 32 {
 		return nil, errors.New("sandbox encryption key is invalid")
 	}
-	return &Service{DB: db, key: append([]byte(nil), installationKey...)}, nil
+	s := &Service{DB: db, key: append([]byte(nil), installationKey...)}
+	if len(hosts) != 0 {
+		s.hosts = hosts[0]
+	}
+	// Remote work cannot safely be assumed to have completed after a kernel
+	// death.  Preserve the pair so retry can verify an idempotent replay, but
+	// never leave an operator-facing Installing state behind.
+	if _, err := db.Exec(context.Background(), `WITH interrupted AS (UPDATE sandbox_operations SET status='failed',reason='workflow interrupted by kernel restart',finished_at=now() WHERE status='running' RETURNING sandbox_name,host_name) UPDATE sandbox_hosts h SET state='failed',reason='workflow interrupted by kernel restart' FROM interrupted i WHERE h.sandbox_name=i.sandbox_name AND h.host_name=i.host_name`); err != nil {
+		return nil, err
+	}
+	return s, nil
 }
 
 func Migration() string {
@@ -95,6 +120,23 @@ CREATE TABLE IF NOT EXISTS sandbox_hosts (
  PRIMARY KEY(sandbox_name,host_name)
 );
 CREATE TABLE IF NOT EXISTS sandbox_logs (id bigserial PRIMARY KEY, sandbox_name text NOT NULL REFERENCES sandboxes(name) ON DELETE CASCADE, host_name text REFERENCES hosts(id) ON DELETE CASCADE, created_at timestamptz NOT NULL DEFAULT now(), line text NOT NULL);
+`
+}
+
+// InstallMigration keeps sandbox work separate from host operations while
+// retaining the explicit FK which lets either detail page show the same log.
+func InstallMigration() string {
+	return `
+ALTER TABLE sandbox_hosts ADD COLUMN IF NOT EXISTS reason text NOT NULL DEFAULT '';
+ALTER TABLE sandbox_hosts ADD COLUMN IF NOT EXISTS installed_at timestamptz;
+CREATE TABLE IF NOT EXISTS sandbox_operations (
+ id text PRIMARY KEY, sandbox_name text NOT NULL REFERENCES sandboxes(name) ON UPDATE CASCADE ON DELETE CASCADE,
+ host_name text NOT NULL REFERENCES hosts(id) ON DELETE CASCADE, operation_type text NOT NULL CHECK(operation_type='install'),
+ status text NOT NULL CHECK(status IN ('running','succeeded','failed')), reason text NOT NULL DEFAULT '',
+ started_at timestamptz NOT NULL DEFAULT now(), finished_at timestamptz
+);
+CREATE INDEX IF NOT EXISTS sandbox_operations_pair_idx ON sandbox_operations(sandbox_name,host_name,started_at);
+CREATE TABLE IF NOT EXISTS sandbox_operation_logs (operation_id text NOT NULL REFERENCES sandbox_operations(id) ON DELETE CASCADE, sequence bigserial PRIMARY KEY, line text NOT NULL, created_at timestamptz NOT NULL DEFAULT now());
 `
 }
 
@@ -453,22 +495,26 @@ func (s *Service) Get(ctx context.Context, ref string) (*Sandbox, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.DB.Query(ctx, "SELECT host_name,state FROM sandbox_hosts WHERE sandbox_name=$1 ORDER BY host_name", x.Name)
+	rows, err := s.DB.Query(ctx, "SELECT host_name,state,reason,installed_at FROM sandbox_hosts WHERE sandbox_name=$1 ORDER BY host_name", x.Name)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var h Host
-		if err := rows.Scan(&h.Name, &h.State); err != nil {
+		var installed *time.Time
+		if err := rows.Scan(&h.Name, &h.State, &h.Reason, &installed); err != nil {
 			return nil, err
+		}
+		if installed != nil {
+			h.InstalledAt = installed.UTC().Format(time.RFC3339Nano)
 		}
 		x.Hosts = append(x.Hosts, h)
 	}
 	return x, rows.Err()
 }
 func (s *Service) List(ctx context.Context) ([]Sandbox, error) {
-	rows, err := s.DB.Query(ctx, `SELECT s.name,s.identifier,s.description,s.labels,s.max_install_count,s.user_name,s.key_fingerprint,s.key_replaced_at,COALESCE((SELECT jsonb_agg(jsonb_build_object('name',h.host_name,'state',h.state) ORDER BY h.host_name) FROM sandbox_hosts h WHERE h.sandbox_name=s.name),'[]'::jsonb) FROM sandboxes s ORDER BY s.name`)
+	rows, err := s.DB.Query(ctx, `SELECT s.name,s.identifier,s.description,s.labels,s.max_install_count,s.user_name,s.key_fingerprint,s.key_replaced_at,COALESCE((SELECT jsonb_agg(jsonb_build_object('name',h.host_name,'state',h.state,'reason',h.reason,'installed_at',h.installed_at) ORDER BY h.host_name) FROM sandbox_hosts h WHERE h.sandbox_name=s.name),'[]'::jsonb) FROM sandboxes s ORDER BY s.name`)
 	if err != nil {
 		return nil, err
 	}
@@ -502,6 +548,43 @@ func write(w http.ResponseWriter, status int, body any) {
 }
 func (s *Service) Handler(w http.ResponseWriter, r *http.Request) {
 	p := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/sandboxes"), "/")
+	parts := strings.Split(p, "/")
+	if len(parts) == 2 && parts[0] != "" && parts[1] == "install" && r.Method == http.MethodPost {
+		var in struct {
+			Host string `json:"host"`
+		}
+		if json.NewDecoder(r.Body).Decode(&in) != nil || in.Host == "" {
+			write(w, 400, map[string]string{"error": "host is required"})
+			return
+		}
+		o, e := s.Install(r.Context(), parts[0], in.Host)
+		if e != nil {
+			status := http.StatusUnprocessableEntity
+			if errors.Is(e, pgx.ErrNoRows) || e.Error() == "sandbox not found" || e.Error() == "host not found" {
+				status = 404
+			}
+			if strings.Contains(e.Error(), "already") || strings.Contains(e.Error(), "max install") {
+				status = 409
+			}
+			write(w, status, map[string]string{"error": e.Error()})
+			return
+		}
+		write(w, http.StatusAccepted, map[string]any{"operation": o})
+		return
+	}
+	if len(parts) == 2 && parts[0] != "" && parts[1] == "logs" && r.Method == http.MethodGet {
+		x, e := s.InstallationLogs(r.Context(), parts[0], r.URL.Query().Get("host"))
+		if e != nil {
+			write(w, 500, map[string]string{"error": "read sandbox logs"})
+			return
+		}
+		write(w, 200, map[string]any{"operations": x})
+		return
+	}
+	if len(parts) != 1 {
+		write(w, 404, map[string]string{"error": "not found"})
+		return
+	}
 	switch {
 	case p == "" && r.Method == http.MethodGet:
 		x, e := s.List(r.Context())

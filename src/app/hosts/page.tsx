@@ -67,7 +67,9 @@ type Host = {
   ssh_key_fingerprint?: string;
   machine_identity?: string;
   operations?: Operation[];
+  sandboxes?: { name: string; identifier: string; state: string; reason?: string; installed_at?: string }[];
 };
+type SandboxOperation = Operation & { sandbox: string; host: string; reason?: string; finished_at?: string };
 type Setup = { enrollment_id: string; setup: string; expires_at?: string };
 type HostUpdate = {
   name?: string;
@@ -178,6 +180,8 @@ export default function HostsPage() {
   const [setup, setSetup] = useState<Setup | null>(null);
   const [selected, setSelected] = useState<Host | null>(null);
   const [logs, setLogs] = useState<Operation[]>([]);
+  const [sandboxOperations, setSandboxOperations] = useState<SandboxOperation[]>([]);
+  const [selectedSandboxOperationId, setSelectedSandboxOperationId] = useState<string | null>(null);
   const [hosts, setHosts] = useState<Host[]>([]);
   const [addNotice, setAddNotice] = useState("");
   const [detailNotice, setDetailNotice] = useState("");
@@ -311,6 +315,8 @@ export default function HostsPage() {
     setSetup(null);
     setSelected(null);
     setLogs([]);
+    setSandboxOperations([]);
+    setSelectedSandboxOperationId(null);
     setDetailNotice("");
     setBusy(false);
     setDeleteConfirmation("");
@@ -324,6 +330,27 @@ export default function HostsPage() {
     setUpdateLabels("");
     setDetailOpen(true);
   }, []);
+  const sandboxProjection = useMemo(() => selected?.sandboxes || [], [selected?.sandboxes]);
+  useEffect(() => {
+    const host = selectedId.current || name;
+    if (!host) return;
+    const controller = new AbortController();
+    const poll = async () => {
+      try {
+        const operationLists = await Promise.all(sandboxProjection.map(async (sandbox) => {
+          const logsResponse = await fetch(`/api/sandboxes/${encodeURIComponent(sandbox.identifier)}/logs?host=${encodeURIComponent(host)}`, { credentials: "same-origin", cache: "no-store", signal: controller.signal });
+          if (!logsResponse.ok) return [] as SandboxOperation[];
+          return (await logsResponse.json()).operations || [];
+        }));
+        if (!controller.signal.aborted && (selectedId.current || name) === host) {
+          setSandboxOperations(operationLists.flat());
+        }
+      } catch { /* a later poll can recover a restarted kernel */ }
+    };
+    void poll();
+    const interval = window.setInterval(() => { void poll(); }, 1000);
+    return () => { controller.abort(); window.clearInterval(interval); };
+  }, [name, sandboxProjection]);
   useEffect(() => {
     const controller = new AbortController();
     let polling = false;
@@ -1094,6 +1121,27 @@ export default function HostsPage() {
               >
                 Check host
               </Button>
+              <section aria-label="Host sandboxes" className="space-y-3">
+                <h3>Sandboxes on this host</h3>
+                {displayedHost.sandboxes?.length ? displayedHost.sandboxes.map((sandbox) => {
+                  const operations = sandboxOperations.filter((operation) => operation.sandbox === sandbox.name);
+                  return <article key={sandbox.identifier} className="space-y-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <strong>{sandbox.name}</strong>
+                      <StatusChip trackingId="hosts.status.sandbox" status={sandbox.state === "installed" ? "online" : sandbox.state === "failed" ? "error" : "checking"} label={sandbox.state} />
+                      {sandbox.installed_at && <time dateTime={sandbox.installed_at}>Installed {formatTimestamp(sandbox.installed_at)}</time>}
+                    </div>
+                    {sandbox.reason && <p>Reason: {sandbox.reason}</p>}
+                    {operations.map((operation) => <div key={operation.id} data-operation-id={operation.id} className="space-y-2">
+                      <Button trackingId="hosts.button.sandbox-operation-log" type="button" variant="ghost" size="sm" onClick={() => setSelectedSandboxOperationId(operation.id)}>
+                        {operation.type} · {operation.status}
+                      </Button>
+                      {operation.reason && <p>Reason: {operation.reason}</p>}
+                      {selectedSandboxOperationId === operation.id && <Terminal trackingId="hosts.terminal.sandbox-operation-log" chrome title={`${sandbox.name} ${operation.type} operation log`} lines={(operation.lines || ["No log lines were recorded for this operation."]).map((text) => ({ text, ok: operation.status === "succeeded", err: operation.status === "failed" }))} />}
+                    </div>)}
+                  </article>;
+                }) : <p>No sandboxes are associated with this host.</p>}
+              </section>
               <section aria-label="Actions" className="grid gap-3">
                 <h3>Actions</h3>
                 <form
