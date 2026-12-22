@@ -134,6 +134,8 @@ test("a signed-in browser @sandbox-1145 creates sandboxes consistently across HT
   const rotated = await page.evaluate(async () => (await (await fetch(`/api/sandboxes/${gui.identifier}`, { credentials: "same-origin" })).json()).sandbox);
   expect(rotated.identifier).toBe(gui.identifier); expect(rotated.key_fingerprint).not.toBe(beforeRotate); expect(rotated.key_replaced_at).toBeTruthy();
   expect(execFileSync(clawctl!, ["sandbox", "describe", gui.identifier], { env, encoding: "utf8" })).toContain("Name: gui-browser-renamed");
+  await page.setViewportSize({ width: 1440, height: 960 }); await page.screenshot({ path: evidenceDirectory ? join(evidenceDirectory, "1146-sandbox-edit-desktop.png") : test.info().outputPath("1146-sandbox-edit-desktop.png"), fullPage: true });
+  await page.setViewportSize({ width: 390, height: 844 }); await page.screenshot({ path: evidenceDirectory ? join(evidenceDirectory, "1146-sandbox-edit-narrow.png") : test.info().outputPath("1146-sandbox-edit-narrow.png"), fullPage: false });
   await page.goto(`${base}/settings`);
   const defaultCount = page.getByLabel("Default sandbox max install count", { exact: true });
   await expect(defaultCount).toHaveValue("3");
