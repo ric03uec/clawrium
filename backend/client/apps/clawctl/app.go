@@ -650,6 +650,7 @@ Commands:
   sandbox create <name> [--description TEXT] [--label KEY=VALUE] [--max-install-count N]
   sandbox edit <sandbox> [--name TEXT] [--description TEXT] [--label KEY=VALUE] [--max-install-count N] [--replace-keys]
   sandbox install <sandbox> --host <host> install and follow a sandbox operation
+	  sandbox sync <sandbox> --host <host> sync and follow a sandbox operation
   sandbox logs <sandbox> [--host <host>] read sandbox install operations
   settings get
   settings set default-max-install-count <n>
@@ -1052,6 +1053,23 @@ func Run() {
 		if e := json.NewDecoder(r.Body).Decode(&v); e != nil {
 			r.Body.Close()
 			fail("read sandbox install: %v", e)
+		}
+		r.Body.Close()
+		fmt.Printf("Operation: %s\n", v.Operation.ID)
+		followSandbox(c, args[2], args[4], v.Operation.ID)
+		return
+	}
+	if len(args) == 5 && args[0] == "sandbox" && args[1] == "sync" && args[3] == "--host" {
+		r := mustReach(c, http.MethodPost, "/api/sandboxes/"+url.PathEscape(args[2])+"/sync", map[string]string{"host": args[4]}, true)
+		if r.StatusCode != http.StatusAccepted {
+			fail("sandbox sync failed: %s", message(r))
+		}
+		var v struct {
+			Operation sandboxOperation `json:"operation"`
+		}
+		if e := json.NewDecoder(r.Body).Decode(&v); e != nil {
+			r.Body.Close()
+			fail("read sandbox sync: %v", e)
 		}
 		r.Body.Close()
 		fmt.Printf("Operation: %s\n", v.Operation.ID)

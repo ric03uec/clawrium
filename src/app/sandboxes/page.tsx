@@ -226,6 +226,17 @@ export default function SandboxesPage() {
       await refresh();
     } catch (x) { setNotice(x instanceof Error ? x.message : "Unable to install sandbox."); } finally { setBusy(false); }
   }
+  async function sync(host: string) {
+    if (!selected) return;
+    setBusy(true); setNotice("");
+    try {
+      const r = await fetch(`/api/sandboxes/${encodeURIComponent(selected.identifier)}/sync`, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ host }) });
+      if (!r.ok) throw Error(await message(r));
+      const body = await r.json();
+      setOperations((current) => [body.operation, ...current.filter((operation) => operation.id !== body.operation.id)]);
+      setSelectedOperation(body.operation.id); setNotice(`Sync operation ${body.operation.id} started.`); await refresh();
+    } catch (x) { setNotice(x instanceof Error ? x.message : "Unable to sync sandbox."); } finally { setBusy(false); }
+  }
   return (
     <PreviewShell
       className={styles.shell}
@@ -309,6 +320,7 @@ export default function SandboxesPage() {
                 <StatusChip trackingId="sandboxes.status.host" status={host.state === "installed" ? "online" : host.state === "failed" ? "error" : "checking"} label={host.state} />
                 {host.installed_at && <time dateTime={host.installed_at}>Installed {host.installed_at}</time>}
                 {host.reason && <span>Reason: {host.reason}</span>}
+                <Button trackingId="sandboxes.sync.button" type="button" size="sm" disabled={busy} onClick={() => void sync(host.name)}>Sync</Button>
               </div>
             )) : <p>No hosts have this sandbox.</p>}
           </section>

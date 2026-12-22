@@ -161,6 +161,150 @@ func (s *Service) runInstall(id, name, identifier, user, public string, encrypte
 	s.finish(id, name, host.ID, "succeeded", "")
 }
 
+// Sync re-applies one sandbox generation to one existing host.  Unlike
+// install it deliberately never uses the enrolled host identity: the account
+// is reached using the generation recorded for that host, which is either the
+// current sandbox key or a retained key awaiting rotation.
+func (s *Service) Sync(ctx context.Context, ref, hostRef string) (*Operation, error) {
+	if s.hosts == nil {
+		return nil, errors.New("sandbox synchronization is unavailable")
+	}
+	h, err := s.hosts.Host(hostRef)
+	if err != nil {
+		return nil, errors.New("host not found")
+	}
+	if h.Readiness != "ready" {
+		return nil, fmt.Errorf("host %s is not ready", h.Name)
+	}
+	tx, err := s.DB.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx)
+	var name, identifier, user, public, currentFP, hostFP, state string
+	previousPublic := public
+	var currentCipher, connectCipher []byte
+	err = tx.QueryRow(ctx, `SELECT s.name,s.identifier,s.user_name,s.public_key,s.key_fingerprint,s.private_key_ciphertext,h.key_fingerprint,h.state FROM sandboxes s JOIN sandbox_hosts h ON h.sandbox_name=s.name WHERE (s.name=$1 OR s.identifier=$1) AND h.host_name=$2 FOR UPDATE`, ref, h.ID).Scan(&name, &identifier, &user, &public, &currentFP, &currentCipher, &hostFP, &state)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, errors.New("sandbox is not installed on this host")
+		}
+		return nil, err
+	}
+	if state == "installing" {
+		return nil, errors.New("sandbox operation is already running")
+	}
+	connectCipher = currentCipher
+	if hostFP != currentFP {
+		if err = tx.QueryRow(ctx, `SELECT private_key_ciphertext,public_key FROM sandbox_retired_keys WHERE sandbox_identifier=$1 AND key_fingerprint=$2`, identifier, hostFP).Scan(&connectCipher, &previousPublic); err != nil {
+			return nil, errors.New("sandbox can no longer be reached on this host with its own key; install it again to recover")
+		}
+	} else {
+		previousPublic = public
+	}
+	id, err := installationID()
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now().UTC()
+	o := &Operation{ID: id, Sandbox: name, Host: h.ID, Type: "sync", Status: "running", StartedAt: now.Format(time.RFC3339Nano), Lines: []string{"sandbox sync started", "connecting with sandbox key"}}
+	if _, err = tx.Exec(ctx, `UPDATE sandbox_hosts SET state='installing',reason='' WHERE sandbox_name=$1 AND host_name=$2`, name, h.ID); err != nil {
+		return nil, err
+	}
+	if _, err = tx.Exec(ctx, `INSERT INTO sandbox_operations(id,sandbox_name,host_name,operation_type,status,started_at,key_fingerprint) VALUES($1,$2,$3,'sync','running',$4,$5)`, id, name, h.ID, now, currentFP); err != nil {
+		return nil, err
+	}
+	for _, line := range o.Lines {
+		if _, err = tx.Exec(ctx, `INSERT INTO sandbox_operation_logs(operation_id,line) VALUES($1,$2)`, id, line); err != nil {
+			return nil, err
+		}
+		if _, err = tx.Exec(ctx, `INSERT INTO sandbox_logs(sandbox_name,host_name,line) VALUES($1,$2,$3)`, name, h.ID, line); err != nil {
+			return nil, err
+		}
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	go s.runSync(id, name, user, public, previousPublic, currentFP, hostFP, connectCipher, currentCipher, *h)
+	return o, nil
+}
+
+func (s *Service) runSync(id, name, user, public, previousPublic, targetFP, previousFP string, connectCipher, currentCipher []byte, host operations.Host) {
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	s.log(id, name, host.ID, "re-applying sandbox key with sandbox identity")
+	err := s.applySandboxKey(ctx, host, user, connectCipher, public, previousPublic)
+	// An interruption can happen after the remote key replacement but before
+	// the association advances. In that case the current credential proves the
+	// remote state and completes the idempotent retry.
+	if err != nil && previousFP != targetFP {
+		err = s.applySandboxKey(ctx, host, user, currentCipher, public, previousPublic)
+	}
+	if err == nil {
+		s.log(id, name, host.ID, "verifying sandbox connection with current key")
+		err = s.verifySandbox(ctx, host, user, currentCipher)
+	}
+	if err != nil {
+		s.finishSync(id, name, host.ID, targetFP, "failed", err.Error())
+		return
+	}
+	s.finishSync(id, name, host.ID, targetFP, "succeeded", "")
+}
+
+func (s *Service) applySandboxKey(ctx context.Context, h operations.Host, user string, encrypted []byte, public, previousPublic string) error {
+	client, e := s.sandboxClient(ctx, h, user, encrypted)
+	if e != nil {
+		return e
+	}
+	defer client.Close()
+	session, e := client.NewSession()
+	if e != nil {
+		return errors.New("sandbox connection verification failed")
+	}
+	defer session.Close()
+	// Do not rewrite an unchanged file: that preserves both inode and mtime.
+	// A rotated managed key is removed exactly, while all unrelated keys remain.
+	command := "mkdir -p ~/.ssh && chmod 700 ~/.ssh && if grep -qxF " + shellQuote(public) + " ~/.ssh/authorized_keys 2>/dev/null; then :; else { grep -vxF " + shellQuote(previousPublic) + " ~/.ssh/authorized_keys 2>/dev/null || true; printf '%s\\n' " + shellQuote(public) + "; } > ~/.ssh/authorized_keys.clawrium && mv ~/.ssh/authorized_keys.clawrium ~/.ssh/authorized_keys; fi && chmod 600 ~/.ssh/authorized_keys"
+	if e = session.Run(command); e != nil {
+		return errors.New("sandbox can no longer be reached on this host with its own key")
+	}
+	return nil
+}
+func shellQuote(v string) string { return "'" + strings.ReplaceAll(v, "'", "'\\''") + "'" }
+
+func (s *Service) finishSync(id, name, host, targetFP, status, reason string) {
+	now := time.Now().UTC()
+	tx, err := s.DB.Begin(context.Background())
+	if err != nil {
+		return
+	}
+	defer tx.Rollback(context.Background())
+	line := "sandbox sync failed"
+	if status == "succeeded" {
+		line = "sandbox sync succeeded"
+	}
+	if _, err = tx.Exec(context.Background(), `INSERT INTO sandbox_operation_logs(operation_id,line) VALUES($1,$2)`, id, line); err != nil {
+		return
+	}
+	if _, err = tx.Exec(context.Background(), `INSERT INTO sandbox_logs(sandbox_name,host_name,line) SELECT sandbox_name,host_name,$2 FROM sandbox_operations WHERE id=$1`, id, line); err != nil {
+		return
+	}
+	if _, err = tx.Exec(context.Background(), `UPDATE sandbox_operations SET status=$2,reason=$3,finished_at=$4 WHERE id=$1`, id, status, reason, now); err != nil {
+		return
+	}
+	if status == "succeeded" {
+		_, err = tx.Exec(context.Background(), `UPDATE sandbox_hosts h SET state=CASE WHEN s.key_fingerprint=o.key_fingerprint THEN 'installed' ELSE 'configured' END,key_fingerprint=o.key_fingerprint,reason=CASE WHEN s.key_fingerprint=o.key_fingerprint THEN '' ELSE 'sandbox key changed during synchronization' END,installed_at=CASE WHEN s.key_fingerprint=o.key_fingerprint THEN $2 ELSE h.installed_at END FROM sandbox_operations o JOIN sandboxes s ON s.name=o.sandbox_name WHERE o.id=$1 AND h.sandbox_name=o.sandbox_name AND h.host_name=o.host_name`, id, now)
+		if err == nil {
+			_, err = tx.Exec(context.Background(), `DELETE FROM sandbox_retired_keys r WHERE r.sandbox_identifier=(SELECT s.identifier FROM sandbox_operations o JOIN sandboxes s ON s.name=o.sandbox_name WHERE o.id=$1) AND NOT EXISTS (SELECT 1 FROM sandbox_hosts h JOIN sandbox_operations o ON o.id=$1 WHERE h.sandbox_name=o.sandbox_name AND h.key_fingerprint=r.key_fingerprint)`, id)
+		}
+	} else {
+		_, err = tx.Exec(context.Background(), `UPDATE sandbox_hosts h SET state='failed',reason=$2 FROM sandbox_operations o WHERE o.id=$1 AND h.sandbox_name=o.sandbox_name AND h.host_name=o.host_name`, id, reason)
+	}
+	if err == nil {
+		_ = tx.Commit(context.Background())
+	}
+}
+
 func (s *Service) installPlaybook(ctx context.Context, h operations.Host, user, public, identifier string) error {
 	if h.User == "" || h.IdentityPath == "" || h.KnownHostsPath == "" || h.Port < 1 {
 		return errors.New("host connection is not enrolled")
@@ -214,22 +358,41 @@ func (s *Service) installPlaybook(ctx context.Context, h operations.Host, user, 
 }
 
 func (s *Service) verifySandbox(ctx context.Context, h operations.Host, user string, encrypted []byte) error {
+	client, e := s.sandboxClient(ctx, h, user, encrypted)
+	if e != nil {
+		return e
+	}
+	defer client.Close()
+	session, e := client.NewSession()
+	if e != nil {
+		return errors.New("sandbox connection verification failed")
+	}
+	defer session.Close()
+	if e = session.Run("id -un"); e != nil {
+		return errors.New("sandbox connection verification failed")
+	}
+	return nil
+}
+
+// sandboxClient pins the private material in memory only. Sync must never
+// materialize a sandbox key into a reusable file or command argument.
+func (s *Service) sandboxClient(ctx context.Context, h operations.Host, user string, encrypted []byte) (*ssh.Client, error) {
 	plain, e := decrypt(s.key, encrypted)
 	if e != nil {
-		return errors.New("sandbox key could not be read")
+		return nil, errors.New("sandbox key could not be read")
 	}
 	defer clear(plain)
 	raw, e := base64.StdEncoding.DecodeString(string(plain))
 	if e != nil || len(raw) != ed25519.PrivateKeySize {
-		return errors.New("sandbox key is invalid")
+		return nil, errors.New("sandbox key is invalid")
 	}
 	signer, e := ssh.NewSignerFromKey(ed25519.PrivateKey(raw))
 	if e != nil {
-		return errors.New("sandbox key is invalid")
+		return nil, errors.New("sandbox key is invalid")
 	}
 	callback, e := knownhosts.New(h.KnownHostsPath)
 	if e != nil {
-		return errors.New("host identity verification is unavailable")
+		return nil, errors.New("host identity verification is unavailable")
 	}
 	target := h.Address
 	if target == "" {
@@ -241,27 +404,17 @@ func (s *Service) verifySandbox(ctx context.Context, h operations.Host, user str
 	dialer := net.Dialer{}
 	conn, e := dialer.DialContext(ctx, "tcp", target)
 	if e != nil {
-		return errors.New("sandbox connection verification failed")
+		return nil, errors.New("sandbox connection verification failed")
 	}
-	defer conn.Close()
 	if deadline, ok := ctx.Deadline(); ok {
 		_ = conn.SetDeadline(deadline)
 	}
 	c, chans, reqs, e := ssh.NewClientConn(conn, target, &ssh.ClientConfig{User: user, Auth: []ssh.AuthMethod{ssh.PublicKeys(signer)}, HostKeyCallback: callback, Timeout: 20 * time.Second})
 	if e != nil {
-		return errors.New("sandbox connection verification failed")
+		_ = conn.Close()
+		return nil, errors.New("sandbox connection verification failed")
 	}
-	client := ssh.NewClient(c, chans, reqs)
-	defer client.Close()
-	session, e := client.NewSession()
-	if e != nil {
-		return errors.New("sandbox connection verification failed")
-	}
-	defer session.Close()
-	if e = session.Run("id -un"); e != nil {
-		return errors.New("sandbox connection verification failed")
-	}
-	return nil
+	return ssh.NewClient(c, chans, reqs), nil
 }
 
 func (s *Service) log(id, name, host, line string) {
