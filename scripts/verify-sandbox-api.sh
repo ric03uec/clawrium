@@ -96,6 +96,13 @@ for _ in $(seq 1 20); do
   sleep 1
 done
 jq -e '.host.readiness=="ready"' "$tmp/host-ready-check" >/dev/null
+# Platform is a pre-mutation refusal and names the observed unsupported fact.
+api -X POST -H 'Content-Type: application/json' --data '{"id":"sandbox-unsupported","platform":"ubuntu/arm64"}' "$base/api/hosts/enroll" >/dev/null
+api -X POST -H 'Content-Type: application/json' --data '{"name":"unsupported refusal"}' "$base/api/sandboxes" >"$tmp/unsupported-sandbox"
+unsupported=$(jq -r .sandbox.identifier "$tmp/unsupported-sandbox")
+test "$(code -X POST -H 'Content-Type: application/json' --data '{"host":"sandbox-unsupported"}' "$base/api/sandboxes/$unsupported/install")" = 422
+grep -Fq 'unsupported platform found ubuntu/arm64' "$tmp/body"
+api "$base/api/sandboxes/$unsupported" | jq -e '.sandbox.hosts==[]' >/dev/null
 api -X POST -H 'Content-Type: application/json' --data '{"name":"install api","max_install_count":1}' "$base/api/sandboxes" >"$tmp/install-sandbox"
 install_id=$(jq -r .sandbox.identifier "$tmp/install-sandbox")
 test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' --data "{\"host\":\"$install_host\"}" "$base/api/sandboxes/$install_id/install")" = 401

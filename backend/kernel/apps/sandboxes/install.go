@@ -85,11 +85,11 @@ func (s *Service) Install(ctx context.Context, ref, hostRef string) (*Operation,
 	if err != nil {
 		return nil, errors.New("host not found")
 	}
-	if h.Readiness != "ready" {
-		return nil, fmt.Errorf("host %s is not ready", h.Name)
-	}
 	if h.Platform != "ubuntu/x86_64" {
 		return nil, fmt.Errorf("unsupported platform found %s; supported platforms: ubuntu/x86_64", h.Platform)
+	}
+	if h.Readiness != "ready" {
+		return nil, fmt.Errorf("host %s is not ready", h.Name)
 	}
 	tx, err := s.DB.Begin(ctx)
 	if err != nil {
