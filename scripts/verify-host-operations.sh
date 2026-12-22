@@ -9,7 +9,7 @@ case "$mode" in
   *) echo "unknown host operations verifier mode: $mode" >&2; exit 2 ;;
 esac
 id="ops1120-$(od -An -N6 -tx1 /dev/urandom | tr -d ' ')"
-tmp=$(mktemp -d); project="clawrium-${id}"
+tmp=$(mktemp -d); project="clawrium-${id}"; sandbox_tests_pid=
 compose_files=(-f "$root/build/docker-compose.yml" -f "$root/build/docker-compose.test.yml" -f "$root/build/docker-compose.host-operations.yml")
 if test -n "${CLAWRIUM_VERIFIER_IMAGE:-}"; then compose_files+=(-f "$root/build/docker-compose.verifier.yml"); fi
 if test -n "${CLAWRIUM_HOSTOPS_COMPOSE_OVERRIDE:-}"; then
@@ -19,7 +19,7 @@ fi
 dc(){ docker compose -p "$project" "${compose_files[@]}" --env-file /dev/null "$@"; }
 free_port() { local port; while :; do port=$(shuf -i 20000-50000 -n 1); ss -ltn "sport = :$port" | grep -q LISTEN || { printf '%s\n' "$port"; return; }; done; }
 port=$(free_port); ssh_port=$(free_port)
-cleanup(){ test "${CLAWRIUM_KEEP_HOSTOPS:-0}" = 1 || dc down -v --remove-orphans >/dev/null 2>&1 || true; test "${CLAWRIUM_KEEP_HOSTOPS:-0}" = 1 || rm -rf "$tmp"; }; trap cleanup EXIT
+cleanup(){ test -z "$sandbox_tests_pid" || wait "$sandbox_tests_pid" >/dev/null 2>&1 || true; test "${CLAWRIUM_KEEP_HOSTOPS:-0}" = 1 || dc down -v --remove-orphans >/dev/null 2>&1 || true; test "${CLAWRIUM_KEEP_HOSTOPS:-0}" = 1 || rm -rf "$tmp"; }; trap cleanup EXIT
 ssh-keygen -q -t ed25519 -N '' -f "$tmp/id_ed25519"
 export CLAWRIUM_TEST_SSH_AUTHORIZED_KEY CLAWRIUM_TEST_SSH_KEY_PATH CLAWRIUM_TEST_SSH_KNOWN_HOSTS
 CLAWRIUM_TEST_SSH_AUTHORIZED_KEY=$(<"$tmp/id_ed25519.pub"); CLAWRIUM_TEST_SSH_KEY_PATH="$tmp/id_ed25519"; CLAWRIUM_TEST_SSH_KNOWN_HOSTS="$tmp/known_hosts"; : >"$tmp/known_hosts"
@@ -39,21 +39,43 @@ if assert_probe_absent probe-positive "$tmp/probe-positive"; then
   exit 1
 fi
 if test -n "${CLAWRIUM_VERIFIER_IMAGE:-}"; then build_flag=(); else build_flag=(--build); fi
-dc up -d "${build_flag[@]}" --wait
+fixture_services=()
+ssh_targets=(ssh-target ssh-target-2)
+if test "$mode" = browser && test "${CLAWRIUM_SANDBOX_BROWSER_ONLY:-0}" = 1; then
+  fixture_services=(server db ssh-target)
+  ssh_targets=(ssh-target)
+elif test "$mode" = api-operations || test "$mode" = api-rotation; then
+  # The rejection and identity-change machines belong to enrollment. These
+  # two projects exercise both primary SSH targets, including the delete flow.
+  fixture_services=(server db "${ssh_targets[@]}")
+fi
+dc up -d "${build_flag[@]}" --wait "${fixture_services[@]}"
+if test -z "$mode" || test "$mode" = api-operations; then
+  # Reuse this binary in the independent sandbox core verifier below.
+  sandbox_tests="$tmp/sandbox-kernel-tests"
+  CGO_ENABLED=0 go test -c -o "$sandbox_tests" ./backend/kernel/apps/sandboxes & sandbox_tests_pid=$!
+fi
 for _ in $(seq 1 20); do
-  if dc exec -T server sh -c 'ssh-keyscan -p 2222 ssh-target; ssh-keyscan -p 2222 ssh-target-2' >"$tmp/known_hosts" 2>/dev/null && test -s "$tmp/known_hosts"; then break; fi
+  if dc exec -T server sh -ec 'for host do ssh-keyscan -p 2222 "$host"; done' sh "${ssh_targets[@]}" >"$tmp/known_hosts" 2>/dev/null && test -s "$tmp/known_hosts"; then break; fi
   sleep 1
 done
 test -s "$tmp/known_hosts" || { echo 'STAGE=pin-internal-ssh-target failed' >&2; exit 1; }
 base=http://127.0.0.1:$port; cookie="$tmp/cookie"
 curl -fsS -c "$cookie" -H 'Content-Type: application/json' --data '{"username":"admin","password":"isolated-operations-password"}' "$base/api/auth/sign-in" >/dev/null
 test "$(curl -s -o /dev/null -w '%{http_code}' "$base/api/hosts/ssh-target/logs")" = 401
-curl -fsS -b "$cookie" -H 'Content-Type: application/json' --data '{"id":"ssh-target","platform":"ubuntu/x86_64"}' "$base/api/hosts/enroll" >/dev/null
-curl -fsS -b "$cookie" -H 'Content-Type: application/json' --data '{"id":"ssh-target-2","platform":"ubuntu/x86_64"}' "$base/api/hosts/enroll" >/dev/null
+for target in "${ssh_targets[@]}"; do
+  curl -fsS -b "$cookie" -H 'Content-Type: application/json' --data "$(jq -nc --arg id "$target" '{id:$id,platform:"ubuntu/x86_64"}')" "$base/api/hosts/enroll" >/dev/null
+done
+run_sandbox_core() {
+  wait "$sandbox_tests_pid"
+  sandbox_tests_pid=
+  CLAWRIUM_HOSTOPS_URL="$base" CLAWRIUM_HOSTOPS_PROJECT="$project" CLAWRIUM_SANDBOX_TEST_BINARY="$sandbox_tests" "$root/scripts/verify-sandbox-api-core.sh"
+}
 if test "$mode" = api-delete; then
   (source "$root/scripts/verify-host-delete-api.sh")
   exit 0
 fi
+if test -z "$mode"; then run_sandbox_core; fi
 if test -z "$mode" || test "$mode" = api-enrollment-update; then
   CLAWRIUM_HOSTOPS_URL="$base" CLAWRIUM_HOSTOPS_PROJECT="$project" "$root/scripts/verify-host-enrollment-api.sh"
 	CLAWRIUM_HOSTOPS_URL="$base" CLAWRIUM_HOSTOPS_PROJECT="$project" "$root/scripts/verify-sandbox-api.sh"
@@ -95,6 +117,9 @@ if test "$mode" = browser; then
   if test -n "${CLAWRIUM_HOSTOPS_BROWSER_GREP_INVERT:-}"; then browser_args+=(--grep-invert "$CLAWRIUM_HOSTOPS_BROWSER_GREP_INVERT"); fi
   PLAYWRIGHT_OUTPUT_DIR="$tmp/playwright-results" CLAWRIUM_LIVE_BASE_URL="$base" CLAWRIUM_HOSTOPS_PASSWORD='isolated-operations-password' CLAWRIUM_HOSTOPS_CLAWCTL="$tmp/clawctl" CLAWRIUM_HOSTOPS_CONFIG_DIR="$tmp/clawctl-config" CLAWRIUM_HOSTOPS_PROJECT="$project" npx playwright test "${browser_args[@]}"
   exit $?
+fi
+if test "$mode" = api-operations; then
+  run_sandbox_core
 fi
 curl -fsS -b "$cookie" -X POST "$base/api/hosts/ssh-target/operations" >"$tmp/op1" & p1=$!
 curl -fsS -b "$cookie" -X POST "$base/api/hosts/ssh-target-2/operations" >"$tmp/op2" & p2=$!

@@ -273,11 +273,15 @@ export default function SandboxesPage() {
         }
         throw Error(reason);
       }
+      const result = await response.json() as { deleted?: boolean; name?: string };
+      if (result.deleted !== true || result.name !== sandbox.name) {
+        throw Error("The server did not confirm sandbox deletion.");
+      }
       setSelected(null);
       setOperations([]);
       setSelectedOperation(null);
       setRemoval(null);
-      setNotice(`Deleted ${sandbox.name}.`);
+      setNotice(`Deleted ${result.name}.`);
       await refresh();
     } catch (error) {
       setRemovalError(error instanceof Error ? error.message : "Unable to delete sandbox.");
