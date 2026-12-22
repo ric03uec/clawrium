@@ -8,16 +8,45 @@ const base = process.env.CLAWRIUM_LIVE_BASE_URL;
 const password = process.env.CLAWRIUM_HOSTOPS_PASSWORD;
 const clawctl = process.env.CLAWRIUM_HOSTOPS_CLAWCTL;
 const project = process.env.CLAWRIUM_HOSTOPS_PROJECT;
-const env = { ...process.env, CLAWRIUM_CONFIG_DIR: process.env.CLAWRIUM_HOSTOPS_CONFIG_DIR };
+const env = {
+  ...process.env,
+  CLAWRIUM_CONFIG_DIR: process.env.CLAWRIUM_HOSTOPS_CONFIG_DIR,
+};
 const host = "sandbox-browser-host";
 const tags = "@sandbox-1145 @sandbox-1148 @sandbox-1150";
 const guiID = "gui-browser-sandbox";
 const httpID = "http-browser-sandbox";
 const cliID = "cli-browser-sandbox";
-test.skip(!base || !password || !clawctl || !project || !env.CLAWRIUM_CONFIG_DIR, "requires the owned authenticated browser fixture");
+test.skip(
+  !base || !password || !clawctl || !project || !env.CLAWRIUM_CONFIG_DIR,
+  "requires the owned authenticated browser fixture",
+);
 
 function cli(...args: string[]) {
   return execFileSync(clawctl!, args, { env, encoding: "utf8" });
+}
+function assertPublicPayload(value: unknown) {
+  const privateFields: string[] = [];
+  function inspect(item: unknown, path: string) {
+    if (
+      typeof item === "string" &&
+      /-----BEGIN [^-]*PRIVATE KEY-----/.test(item)
+    )
+      privateFields.push(path);
+    if (!item || typeof item !== "object") return;
+    for (const [key, child] of Object.entries(item)) {
+      const field = `${path}.${key}`;
+      if (
+        /private[_-]?key|ciphertext|identity[_-]?path|encryption[_-]?key/i.test(
+          key,
+        )
+      )
+        privateFields.push(field);
+      else inspect(child, field);
+    }
+  }
+  inspect(value, "response");
+  expect(privateFields).toEqual([]);
 }
 async function signIn(page: Page) {
   await page.goto(`${base}/sign-in`);
@@ -26,35 +55,55 @@ async function signIn(page: Page) {
   await expect(page).toHaveURL(/\/hosts$/, { timeout: 15_000 });
 }
 async function record(page: Page, id: string) {
-  const response = await page.request.get(`${base}/api/sandboxes/${encodeURIComponent(id)}`);
+  const response = await page.request.get(
+    `${base}/api/sandboxes/${encodeURIComponent(id)}`,
+  );
   expect(response.ok()).toBe(true);
-  return (await response.json()).sandbox;
+  const body = await response.json();
+  assertPublicPayload(body);
+  return body.sandbox;
 }
 async function detail(page: Page, id: string, tab: string) {
   await page.goto(`${base}/sandboxes/${encodeURIComponent(id)}/${tab}/`);
-  await expect(page.locator(`[data-i7n-name="sandboxes.tab.${tab}"]`)).toHaveAttribute("aria-current", "page");
+  await expect(
+    page.locator(`[data-i7n-name="sandboxes.tab.${tab}"]`),
+  ).toHaveAttribute("aria-current", "page");
 }
 async function capture(page: Page, name: string, subject?: Locator) {
   const directory = process.env.CLAWRIUM_SANDBOX_EVIDENCE_DIR;
   if (!directory) return;
   mkdirSync(directory, { recursive: true });
   const original = page.viewportSize();
-  for (const viewport of [{ width: 1440, height: 960 }, { width: 390, height: 844 }]) {
+  for (const viewport of [
+    { width: 1440, height: 960 },
+    { width: 390, height: 844 },
+  ]) {
     await page.setViewportSize(viewport);
     if (subject) await subject.scrollIntoViewIfNeeded();
     await page.evaluate(() => document.fonts.ready);
-    await page.screenshot({ path: join(directory, `${name}-${viewport.width === 390 ? "narrow" : "desktop"}.png`), animations: "disabled" });
+    await page.screenshot({
+      path: join(
+        directory,
+        `${name}-${viewport.width === 390 ? "narrow" : "desktop"}.png`,
+      ),
+      animations: "disabled",
+    });
   }
   if (original) await page.setViewportSize(original);
 }
 function hostRow(page: Page) {
-  return page.locator('[data-i7n-name="sandboxes.hosts.table"]').getByRole("row").filter({ hasText: host });
+  return page
+    .locator('[data-i7n-name="sandboxes.hosts.table"]')
+    .getByRole("row")
+    .filter({ hasText: host });
 }
 async function showDetails(page: Page) {
   await hostRow(page).getByRole("button", { name: "Show details" }).click();
 }
 async function picker(page: Page) {
-  await page.getByRole("button", { name: "Install on the host", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Install on the host", exact: true })
+    .click();
   const dialog = page.getByRole("dialog");
   await expect(dialog).toBeVisible();
   return dialog;
@@ -69,209 +118,463 @@ async function installWithPicker(page: Page, id: string) {
   await expect(option).toHaveCount(1);
   await option.click();
   await capture(page, "picker", dialog);
-  const accepted = page.waitForResponse((res) => res.request().method() === "POST" && res.url().endsWith(`/api/sandboxes/${id}/install`));
+  const accepted = page.waitForResponse(
+    (res) =>
+      res.request().method() === "POST" &&
+      res.url().endsWith(`/api/sandboxes/${id}/install`),
+  );
   await dialog.getByRole("button", { name: "Install", exact: true }).click();
   const response = await accepted;
   expect(response.status()).toBe(202);
   return (await response.json()).operation.id as string;
 }
 
-test(`Create and inspect sandboxes on their own pages ${tags}`, async ({ page }) => {
+test(`Create and inspect sandboxes on their own pages ${tags}`, async ({
+  page,
+}) => {
   await signIn(page);
   cli("server", "set", base!);
-  execFileSync(clawctl!, ["sign-in", "--password-stdin"], { env, input: password!, encoding: "utf8" });
+  execFileSync(clawctl!, ["sign-in", "--password-stdin"], {
+    env,
+    input: password!,
+    encoding: "utf8",
+  });
+  const listLoaded = page.waitForResponse(
+    (r) => r.url().endsWith("/api/sandboxes") && r.ok(),
+  );
   await page.goto(`${base}/sandboxes`);
+  assertPublicPayload(await (await listLoaded).json());
   const table = page.locator('[data-i7n-name="sandboxes.list.table"]');
   await expect(table).toBeVisible();
-  const created = await page.request.post(`${base}/api/sandboxes`, { data: {
-    name: httpID, description: "HTTP origin", labels: { origin: "http" }, max_install_count: 2,
-  } });
+  const created = await page.request.post(`${base}/api/sandboxes`, {
+    data: {
+      name: httpID,
+      description: "HTTP origin",
+      labels: { origin: "http" },
+      max_install_count: 2,
+    },
+  });
   expect(created.status()).toBe(201);
-  expect(cli("sandbox", "create", cliID, "--description", "CLI origin", "--label", "origin=cli", "--max-install-count", "4")).toContain(`Name: ${cliID}`);
-  await expect(table.getByRole("row").filter({hasText: cliID})).toBeVisible();
-  await page.getByRole("button", {name:"Create sandbox",exact:true}).click();
+  expect(
+    cli(
+      "sandbox",
+      "create",
+      cliID,
+      "--description",
+      "CLI origin",
+      "--label",
+      "origin=cli",
+      "--max-install-count",
+      "4",
+    ),
+  ).toContain(`Name: ${cliID}`);
+  await expect(table.getByRole("row").filter({ hasText: cliID })).toBeVisible();
+  await page
+    .getByRole("button", { name: "Create sandbox", exact: true })
+    .click();
   await expect(page).toHaveURL(/\/sandboxes\/new\/?$/);
-  await expect(page.getByLabel("Max install count", { exact: true })).toHaveAttribute("placeholder", /3/);
-  await capture(page, "create", page.getByLabel("Name", {exact:true}));
-  await page.getByLabel("Name", {exact:true}).fill(guiID);
+  await expect(
+    page.getByLabel("Max install count", { exact: true }),
+  ).toHaveAttribute("placeholder", /3/);
+  await capture(page, "create", page.getByLabel("Name", { exact: true }));
+  await page.getByLabel("Name", { exact: true }).fill(guiID);
   await page.getByLabel(/^Description/).fill("GUI origin");
   await page.getByLabel(/Labels/).fill('{"origin":"gui"}');
-  await page.getByLabel("Max install count", {exact:true}).fill("0");
-  await page.getByRole("button", {name:"Create sandbox",exact:true}).click();
-  expect((await page.request.get(`${base}/api/sandboxes/${guiID}`)).status()).toBe(404);
-  await page.getByLabel("Max install count", {exact:true}).fill("5");
-  await page.getByRole("button", {name:"Create sandbox",exact:true}).click();
-  await expect(page).toHaveURL(new RegExp("/sandboxes/"+guiID+"/overview/?$"));
-  for (const [id, description, origin, maximum] of [[guiID,"GUI origin","gui",5],[cliID,"CLI origin","cli",4],[httpID,"HTTP origin","http",2]] as const) {
+  await page.getByLabel("Max install count", { exact: true }).fill("0");
+  await page
+    .getByRole("button", { name: "Create sandbox", exact: true })
+    .click();
+  expect(
+    await page
+      .getByLabel("Max install count", { exact: true })
+      .evaluate((input: HTMLInputElement) => input.validationMessage),
+  ).not.toBe("");
+  expect(
+    (await page.request.get(`${base}/api/sandboxes/${guiID}`)).status(),
+  ).toBe(404);
+  await page.getByLabel("Max install count", { exact: true }).fill("5");
+  await page
+    .getByRole("button", { name: "Create sandbox", exact: true })
+    .click();
+  await expect(page).toHaveURL(
+    new RegExp("/sandboxes/" + guiID + "/overview/?$"),
+  );
+  for (const [id, description, origin, maximum] of [
+    [guiID, "GUI origin", "gui", 5],
+    [cliID, "CLI origin", "cli", 4],
+    [httpID, "HTTP origin", "http", 2],
+  ] as const) {
     await page.goto(`${base}/sandboxes`);
-    const item = table.getByRole("row").filter({hasText:id});
+    const item = table.getByRole("row").filter({ hasText: id });
     await expect(item).toContainText(String(maximum));
     await item.click();
-    await expect(page).toHaveURL(new RegExp("/sandboxes/"+id+"/overview/?$"));
-    const saved = await record(page,id);
-    expect(saved).toMatchObject({name:id,identifier:id,description,labels:{origin},max_install_count:maximum});
+    await expect(page).toHaveURL(
+      new RegExp("/sandboxes/" + id + "/overview/?$"),
+    );
+    const saved = await record(page, id);
+    expect(saved).toMatchObject({
+      name: id,
+      identifier: id,
+      description,
+      labels: { origin },
+      max_install_count: maximum,
+    });
     expect(saved.key_generated_at).toBe(saved.created_at);
     await expect(page.locator("main")).toContainText(description);
-    await expect(page.locator('[data-i7n-name="sandboxes.details"]')).toContainText(saved.key_fingerprint);
-    await expect(page.locator('[data-i7n-name="sandboxes.details"]')).toContainText(saved.user);
-    const printed = cli("sandbox","describe",id);
-    for (const expected of [id,description,"origin="+origin,`Max install count: ${maximum}`,saved.key_fingerprint]) expect(printed).toContain(expected);
+    await expect(
+      page.locator('[data-i7n-name="sandboxes.key-value-list.details"]'),
+    ).toContainText(saved.key_fingerprint);
+    await expect(
+      page.locator('[data-i7n-name="sandboxes.key-value-list.details"]'),
+    ).toContainText(saved.user);
+    const printed = cli("sandbox", "describe", id);
+    for (const expected of [
+      id,
+      description,
+      "origin=" + origin,
+      `Max install count: ${maximum}`,
+      saved.key_fingerprint,
+    ])
+      expect(printed).toContain(expected);
   }
-  await capture(page,"overview",page.locator('[data-i7n-name="sandboxes.detail.header"]'));
-  await page.goto(`${base}/sandboxes`); await expect(table.getByRole("row").filter({hasText:httpID})).toBeVisible();
-  await capture(page,"list",table);
+  await capture(
+    page,
+    "overview",
+    page.locator('[data-i7n-name="sandboxes.detail.header"]'),
+  );
+  await page.goto(`${base}/sandboxes`);
+  await expect(
+    table.getByRole("row").filter({ hasText: httpID }),
+  ).toBeVisible();
+  await capture(page, "list", table);
+  cli("sandbox", "create", "new");
+  await detail(page, "new", "overview");
+  await expect(
+    page.locator('[data-i7n-name="sandboxes.key-value-list.details"]'),
+  ).toContainText("claw-new");
+  await page.getByRole("link", { name: "All sandboxes" }).click();
+  await page.goBack();
+  await expect(page).toHaveURL(/\/sandboxes\/new\/overview\/?$/);
+  await page.goto(`${base}/sandboxes/missing-fixture-sandbox/overview/`);
+  await expect(page.locator("main").getByRole("alert")).toContainText(
+    "Sandbox not found",
+  );
+  for (const route of ["agents", "providers", "integrations"]) {
+    await page.goto(`${base}/${route}/`);
+    await expect(page.locator("main")).toContainText("Not available yet");
+  }
 });
 
-test(`Install with the searchable picker and follow all three client origins ${tags}`, async ({page}) => {
+test(`Install with the searchable picker and follow all three client origins ${tags}`, async ({
+  page,
+}) => {
   await signIn(page);
-  const setup = await page.request.post(`${base}/api/hosts/setup`,{data:{name:host,address:"ssh-target:2222",user:"clawrium",labels:{fixture:"sandbox-browser"}}});
+  const setup = await page.request.post(`${base}/api/hosts/setup`, {
+    data: {
+      name: host,
+      address: "ssh-target:2222",
+      user: "clawrium",
+      labels: { fixture: "sandbox-browser" },
+    },
+  });
   expect(setup.ok()).toBe(true);
-  const enrollment=await setup.json();
-  execFileSync("docker",[...composeArgs(project!),"exec","-T","ssh-target","sh","-s"],{input:enrollment.setup,encoding:"utf8"});
-  const hostURL=`${base}/api/hosts/${host}`;
-  const input={data:{enrollment_id:enrollment.enrollment_id}};
-  expect((await page.request.post(hostURL+"/validate",input)).ok()).toBe(true);
-  const initialization=await page.request.post(hostURL+"/initialize",input);
+  const enrollment = await setup.json();
+  execFileSync(
+    "docker",
+    [...composeArgs(project!), "exec", "-T", "ssh-target", "sh", "-s"],
+    { input: enrollment.setup, encoding: "utf8" },
+  );
+  const hostURL = `${base}/api/hosts/${host}`;
+  const input = { data: { enrollment_id: enrollment.enrollment_id } };
+  expect((await page.request.post(hostURL + "/validate", input)).ok()).toBe(
+    true,
+  );
+  const initialization = await page.request.post(
+    hostURL + "/initialize",
+    input,
+  );
   expect(initialization.status()).toBe(202);
-  const initialized=(await initialization.json()).operation;
-  expect(await (await page.request.get(`${hostURL}/logs/${initialized.id}/follow`)).text()).toContain("event: complete");
-  expect((await (await page.request.get(hostURL)).json()).host.readiness).toBe("ready");
+  const initialized = (await initialization.json()).operation;
+  expect(
+    await (
+      await page.request.get(`${hostURL}/logs/${initialized.id}/follow`)
+    ).text(),
+  ).toContain("event: complete");
+  expect((await (await page.request.get(hostURL)).json()).host.readiness).toBe(
+    "ready",
+  );
 
-  await detail(page,httpID,"hosts");
-  await page.setViewportSize({width:390,height:844});
-  const operationID=await installWithPicker(page,httpID);
-  const guiOperation=page.locator(`[data-operation-id="${operationID}"]`);
-  await expect(guiOperation).toContainText("running",{timeout:15_000});
-  await expect(guiOperation).toContainText("succeeded",{timeout:30_000});
-  await expect(page.getByText("sandbox install succeeded",{exact:true}).first()).toBeVisible();
-  expect(cli("sandbox","logs",httpID,"--host",host)).toContain(`${operationID} succeeded`);
-  const result=await page.request.get(`${base}/api/sandboxes/${httpID}/logs`,{params:{host}});
-  expect((await result.json()).operations).toContainEqual(expect.objectContaining({id:operationID,status:"succeeded",host,lines:expect.arrayContaining(["sandbox install succeeded"])}));
+  await detail(page, httpID, "hosts");
+  await page.setViewportSize({ width: 390, height: 844 });
+  const operationID = await installWithPicker(page, httpID);
+  const guiOperation = page.locator(`[data-operation-id="${operationID}"]`);
+  await expect(guiOperation).toContainText("running", { timeout: 15_000 });
+  await expect(guiOperation).toContainText("succeeded", { timeout: 30_000 });
+  await expect(
+    page.getByText("sandbox install succeeded", { exact: true }).first(),
+  ).toBeVisible();
+  expect(cli("sandbox", "logs", httpID, "--host", host)).toContain(
+    `${operationID} succeeded`,
+  );
+  const result = await page.request.get(
+    `${base}/api/sandboxes/${httpID}/logs`,
+    { params: { host } },
+  );
+  expect((await result.json()).operations).toContainEqual(
+    expect.objectContaining({
+      id: operationID,
+      status: "succeeded",
+      host,
+      lines: expect.arrayContaining(["sandbox install succeeded"]),
+    }),
+  );
   await expect(hostRow(page)).toContainText("installed");
   await expect(hostRow(page)).toContainText("ssh-target:2222");
-  await capture(page,"hosts",hostRow(page));
-  const candidates=await picker(page);
-  await expect(candidates.getByRole("listitem").filter({hasText:host})).toHaveCount(0);
-  await candidates.getByRole("button",{name:"Cancel"}).click();
-  cli("sandbox","edit",httpID,"--max-install-count","1");
-  const atLimit=await picker(page);
+  await capture(page, "hosts", hostRow(page));
+  const candidates = await picker(page);
+  await expect(
+    candidates.getByRole("listitem").filter({ hasText: host }),
+  ).toHaveCount(0);
+  await candidates.getByRole("button", { name: "Cancel" }).click();
+  cli("sandbox", "edit", httpID, "--max-install-count", "1");
+  const atLimit = await picker(page);
   await expect(atLimit).toContainText(/max install count|limit/i);
   await expect(atLimit.getByRole("listitem")).toHaveCount(0);
-  await atLimit.getByRole("button",{name:"Cancel"}).click();
-  cli("sandbox","edit",httpID,"--max-install-count","2");
+  await atLimit.getByRole("button", { name: "Cancel" }).click();
+  cli("sandbox", "edit", httpID, "--max-install-count", "2");
 
-  const accepted=await page.request.post(`${base}/api/sandboxes/${guiID}/install`,{data:{host}});
+  const accepted = await page.request.post(
+    `${base}/api/sandboxes/${guiID}/install`,
+    { data: { host } },
+  );
   expect(accepted.status()).toBe(202);
-  const httpOp=(await accepted.json()).operation.id;
-  await detail(page,guiID,"hosts"); await showDetails(page);
-  await expect(page.locator(`[data-operation-id="${httpOp}"]`)).toContainText("succeeded",{timeout:30_000});
-  expect(cli("sandbox","logs",guiID,"--host",host)).toContain(`${httpOp} succeeded`);
+  const httpOp = (await accepted.json()).operation.id;
+  await detail(page, guiID, "hosts");
+  await showDetails(page);
+  await expect(page.locator(`[data-operation-id="${httpOp}"]`)).toContainText(
+    "succeeded",
+    { timeout: 30_000 },
+  );
+  expect(cli("sandbox", "logs", guiID, "--host", host)).toContain(
+    `${httpOp} succeeded`,
+  );
 
-  const sandbox=await record(page,cliID);
-  execFileSync("docker",[...composeArgs(project!),"exec","-T","ssh-target","useradd","--create-home",sandbox.user]);
-  const failed=spawnSync(clawctl!,["sandbox","install",cliID,"--host",host],{env,encoding:"utf8",timeout:30_000});
-  expect(failed.error).toBeUndefined(); expect(failed.status).not.toBeNull(); expect(failed.status).not.toBe(0);
+  const sandbox = await record(page, cliID);
+  execFileSync("docker", [
+    ...composeArgs(project!),
+    "exec",
+    "-T",
+    "ssh-target",
+    "useradd",
+    "--create-home",
+    sandbox.user,
+  ]);
+  const failed = spawnSync(
+    clawctl!,
+    ["sandbox", "install", cliID, "--host", host],
+    { env, encoding: "utf8", timeout: 30_000 },
+  );
+  expect(failed.error).toBeUndefined();
+  expect(failed.status).not.toBeNull();
+  expect(failed.status).not.toBe(0);
   expect(failed.stderr).toContain("sandbox user already exists");
-  const failedID=/^Operation: (\S+)$/m.exec(failed.stdout)?.[1];
+  const failedID = /^Operation: (\S+)$/m.exec(failed.stdout)?.[1];
   expect(failedID).toBeTruthy();
-  const logs=await page.request.get(`${base}/api/sandboxes/${cliID}/logs`,{params:{host}});
-  expect((await logs.json()).operations).toContainEqual(expect.objectContaining({id:failedID,status:"failed",host,reason:"sandbox user already exists",lines:expect.arrayContaining(["sandbox install failed"])}));
-  await detail(page,cliID,"hosts"); await showDetails(page);
-  await expect(page.locator(`[data-operation-id="${failedID}"]`)).toContainText("failed");
-  await expect(page.getByText(/sandbox user already exists/).first()).toBeVisible();
-  await capture(page,"details",page.locator(`[data-operation-id="${failedID}"]`));
+  const logs = await page.request.get(`${base}/api/sandboxes/${cliID}/logs`, {
+    params: { host },
+  });
+  expect((await logs.json()).operations).toContainEqual(
+    expect.objectContaining({
+      id: failedID,
+      status: "failed",
+      host,
+      reason: "sandbox user already exists",
+      lines: expect.arrayContaining(["sandbox install failed"]),
+    }),
+  );
+  await detail(page, cliID, "hosts");
+  await showDetails(page);
+  await expect(page.locator(`[data-operation-id="${failedID}"]`)).toContainText(
+    "failed",
+  );
+  await expect(
+    page.getByText(/sandbox user already exists/).first(),
+  ).toBeVisible();
+  await capture(
+    page,
+    "details",
+    page.locator(`[data-operation-id="${failedID}"]`),
+  );
 
-  await page.goto(`${base}/hosts`); await openHostDetail(page,host);
-  const hostView=page.getByLabel("Host sandboxes");
+  await page.goto(`${base}/sandboxes/`);
+  const table = page.locator('[data-i7n-name="sandboxes.list.table"]');
+  await expect(table.getByRole("row").filter({ hasText: cliID })).toContainText(
+    "1 failed",
+  );
+  await capture(page, "list", table);
+  await detail(page, httpID, "overview");
+  await capture(
+    page,
+    "overview",
+    page.locator('[data-i7n-name="sandboxes.detail.header"]'),
+  );
+  await page.goto(`${base}/hosts`);
+  await openHostDetail(page, host);
+  const hostView = page.getByLabel("Host sandboxes");
   await expect(hostView).toContainText(httpID);
-  await hostView.locator(`[data-operation-id="${operationID}"]`).getByRole("button").click();
+  await hostView
+    .locator(`[data-operation-id="${operationID}"]`)
+    .getByRole("button")
+    .click();
   await expect(hostView).toContainText("sandbox install succeeded");
 });
 
-test(`Edit sandbox settings, keep its address, and update defaults ${tags}`, async ({page}) => {
+test(`Edit sandbox settings, keep its address, and update defaults ${tags}`, async ({
+  page,
+}) => {
   await signIn(page);
-  await detail(page,guiID,"overview");
-  await page.getByRole("button",{name:"Edit description",exact:true}).click();
+  await detail(page, guiID, "overview");
+  await page
+    .getByRole("button", { name: "Edit description", exact: true })
+    .click();
   let dialog = page.getByRole("dialog");
-  await capture(page,"description",dialog);
-  await dialog.getByLabel("Description",{exact:true}).fill("GUI edited");
+  await capture(page, "description", dialog);
+  await dialog.getByLabel("Description", { exact: true }).fill("GUI edited");
   await dialog.getByLabel(/Labels/).fill('{"origin":"gui-edit"}');
-  await dialog.getByRole("button",{name:"Save",exact:true}).click();
+  await dialog.getByRole("button", { name: "Save", exact: true }).click();
   await expect(dialog).toBeHidden();
   await expect(page.locator("main")).toContainText("GUI edited");
   await page.locator('[data-i7n-name="sandboxes.tab.settings"]').click();
-  await capture(page,"settings",page.locator('[data-i7n-name="sandboxes.settings.actions"]'));
-  await page.getByRole("button",{name:"Rename",exact:true}).click();
-  dialog = page.getByRole("dialog",{name:"Rename sandbox"});
-  await capture(page,"rename",dialog);
-  await dialog.getByLabel("Name",{exact:true}).fill("gui-browser-renamed");
-  await dialog.getByRole("button",{name:"Save",exact:true}).click();
+  await capture(
+    page,
+    "settings",
+    page.locator('[data-i7n-name="sandboxes.settings.actions"]'),
+  );
+  await page.getByRole("button", { name: "Rename", exact: true }).click();
+  dialog = page.getByRole("dialog", { name: "Rename sandbox" });
+  await capture(page, "rename", dialog);
+  await dialog.getByLabel("Name", { exact: true }).fill("gui-browser-renamed");
+  await dialog.getByRole("button", { name: "Save", exact: true }).click();
   await expect(dialog).toBeHidden();
-  await expect(page).toHaveURL(new RegExp("/sandboxes/"+guiID+"/settings/?$"));
+  await expect(page).toHaveURL(
+    new RegExp("/sandboxes/" + guiID + "/settings/?$"),
+  );
   await page.reload();
-  await expect(page.getByRole("heading",{name:"gui-browser-renamed",exact:true}).first()).toBeVisible();
-  await page.getByRole("button",{name:"Change max install count",exact:true}).click();
-  dialog = page.getByRole("dialog",{name:"Change max install count"});
-  await capture(page,"count",dialog);
+  await expect(
+    page
+      .getByRole("heading", { name: "gui-browser-renamed", exact: true })
+      .first(),
+  ).toBeVisible();
+  await page
+    .getByRole("button", { name: "Change max install count", exact: true })
+    .click();
+  dialog = page.getByRole("dialog", { name: "Change max install count" });
+  await capture(page, "count", dialog);
   await dialog.getByLabel(/Max install count/).fill("6");
-  await dialog.getByRole("button",{name:"Save",exact:true}).click();
+  await dialog.getByRole("button", { name: "Save", exact: true }).click();
   await expect(dialog).toBeHidden();
-  const edited=await record(page,guiID);
-  expect(edited).toMatchObject({name:"gui-browser-renamed",identifier:guiID,user:"claw-gui-browser-sandbox",description:"GUI edited",labels:{origin:"gui-edit"},max_install_count:6});
-  expect(cli("sandbox","describe",guiID)).toContain("Name: gui-browser-renamed");
-  await page.getByRole("button",{name:"Replace keys",exact:true}).click();
-  dialog=page.getByRole("dialog");
-  await capture(page,"key-replace",dialog);
-  await dialog.getByRole("button",{name:"Replace keys",exact:true}).click();
+  const edited = await record(page, guiID);
+  expect(edited).toMatchObject({
+    name: "gui-browser-renamed",
+    identifier: guiID,
+    user: "claw-gui-browser-sandbox",
+    description: "GUI edited",
+    labels: { origin: "gui-edit" },
+    max_install_count: 6,
+  });
+  expect(cli("sandbox", "describe", guiID)).toContain(
+    "Name: gui-browser-renamed",
+  );
+  await page.getByRole("button", { name: "Replace keys", exact: true }).click();
+  dialog = page.getByRole("dialog");
+  await capture(page, "key-replace", dialog);
+  await dialog
+    .getByRole("button", { name: "Replace keys", exact: true })
+    .click();
   await expect(dialog).toBeHidden();
-  const rotated=await record(page,guiID);
+  const rotated = await record(page, guiID);
   expect(rotated.key_fingerprint).not.toBe(edited.key_fingerprint);
   expect(rotated.key_generated_at).toBe(rotated.key_replaced_at);
-  expect(rotated.hosts).toContainEqual(expect.objectContaining({name:host,state:"configured"}));
-  await page.getByRole("button",{name:"Delete sandbox",exact:true}).click();
-  dialog=page.getByRole("dialog");
+  expect(rotated.hosts).toContainEqual(
+    expect.objectContaining({ name: host, state: "configured" }),
+  );
+  await page
+    .getByRole("button", { name: "Delete sandbox", exact: true })
+    .click();
+  dialog = page.getByRole("dialog");
   await expect(dialog).toContainText(host);
-  await capture(page,"delete",dialog);
-  await dialog.getByRole("button",{name:"Cancel"}).click();
-  await detail(page,guiID,"hosts");
-  await hostRow(page).getByRole("button",{name:"Uninstall",exact:true}).click();
-  dialog=page.getByRole("dialog");
+  await capture(page, "delete", dialog);
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await detail(page, guiID, "hosts");
+  await hostRow(page)
+    .getByRole("button", { name: "Uninstall", exact: true })
+    .click();
+  dialog = page.getByRole("dialog");
   await expect(dialog).toContainText(host);
-  await capture(page,"uninstall",dialog);
-  await dialog.getByRole("button",{name:"Cancel"}).click();
+  await capture(page, "uninstall", dialog);
+  await dialog.getByRole("button", { name: "Cancel" }).click();
 
   await page.goto(`${base}/settings`);
-  const defaultCount = page.getByLabel("Default sandbox max install count", {exact:true});
+  const defaultCount = page.getByLabel("Default sandbox max install count", {
+    exact: true,
+  });
   await expect(defaultCount).toHaveValue("3");
-  await capture(page,"system-settings",defaultCount);
+  await capture(page, "system-settings", defaultCount);
   await defaultCount.fill("0");
-  expect(await defaultCount.evaluate((input: HTMLInputElement) => input.validity.valid)).toBe(false);
-  expect(await defaultCount.evaluate((input: HTMLInputElement) => input.validationMessage)).not.toBe("");
+  expect(
+    await defaultCount.evaluate(
+      (input: HTMLInputElement) => input.validity.valid,
+    ),
+  ).toBe(false);
+  expect(
+    await defaultCount.evaluate(
+      (input: HTMLInputElement) => input.validationMessage,
+    ),
+  ).not.toBe("");
   await defaultCount.fill("6");
-  await page.getByRole("button",{name:"Save sandbox default",exact:true}).click();
-  await expect(page.getByText("Sandbox default saved.").or(page.getByText("Default sandbox max install count saved."))).toBeVisible();
+  await page
+    .getByRole("button", { name: "Save sandbox default", exact: true })
+    .click();
+  await expect(
+    page.getByText("Default max install count saved.", { exact: true }),
+  ).toBeVisible();
   await page.goto(`${base}/sandboxes/new/`);
-  await expect(page.getByLabel("Max install count",{exact:true})).toHaveAttribute("placeholder",/6/);
-  await page.getByLabel("Name",{exact:true}).fill("gui-default-sandbox");
-  await page.getByRole("button",{name:"Create sandbox",exact:true}).click();
-  await expect(page).toHaveURL(/\/sandboxes\/gui-default-sandbox\/overview\/?$/);
-  expect((await record(page,"gui-default-sandbox")).max_install_count).toBe(6);
-  expect((await record(page,httpID)).max_install_count).toBe(2);
+  await expect(
+    page.getByLabel("Max install count", { exact: true }),
+  ).toHaveAttribute("placeholder", /6/);
+  await page.getByLabel("Name", { exact: true }).fill("gui-default-sandbox");
+  await page
+    .getByRole("button", { name: "Create sandbox", exact: true })
+    .click();
+  await expect(page).toHaveURL(
+    /\/sandboxes\/gui-default-sandbox\/overview\/?$/,
+  );
+  expect((await record(page, "gui-default-sandbox")).max_install_count).toBe(6);
+  expect((await record(page, httpID)).max_install_count).toBe(2);
   await page.goto(`${base}/sandboxes/new/`);
-  await page.getByLabel("Name",{exact:true}).fill(guiID);
-  await page.getByRole("button",{name:"Create sandbox",exact:true}).click();
-  await expect(page.getByRole("alert").filter({hasText:/already|taken/i})).toBeVisible();
+  await page.getByLabel("Name", { exact: true }).fill(httpID);
+  await page
+    .getByRole("button", { name: "Create sandbox", exact: true })
+    .click();
+  await expect(
+    page.getByRole("alert").filter({ hasText: /already|taken/i }),
+  ).toBeVisible();
   await expect(page).toHaveURL(/\/sandboxes\/new\/?$/);
 });
 
-test("a signed-in browser syncs the rotated key and recovers lost access @sandbox-1148 @sandbox-1150", async ({ page }) => {
+test("a signed-in browser syncs the rotated key and recovers lost access @sandbox-1148 @sandbox-1150", async ({
+  page,
+}) => {
   const evidenceDirectory = process.env.CLAWRIUM_SANDBOX_EVIDENCE_DIR;
   if (evidenceDirectory) mkdirSync(evidenceDirectory, { recursive: true });
   const password = process.env.CLAWRIUM_HOSTOPS_PASSWORD;
   const clawctl = process.env.CLAWRIUM_HOSTOPS_CLAWCTL;
   const config = process.env.CLAWRIUM_HOSTOPS_CONFIG_DIR;
   const project = process.env.CLAWRIUM_HOSTOPS_PROJECT;
-  test.skip(!password || !clawctl || !config || !project, "requires the owned sandbox browser fixture");
+  test.skip(
+    !password || !clawctl || !config || !project,
+    "requires the owned sandbox browser fixture",
+  );
   const host = "sandbox-browser-host";
   const env = { ...process.env, CLAWRIUM_CONFIG_DIR: config! };
   await page.setViewportSize({ width: 390, height: 844 });
@@ -279,22 +582,51 @@ test("a signed-in browser syncs the rotated key and recovers lost access @sandbo
   await page.getByLabel("Password").fill(password!);
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page).toHaveURL(/\/hosts$/, { timeout: 15_000 });
-  const handoff = await page.request.get(`${base}/api/sandboxes/gui-browser-sandbox`);
+  const handoff = await page.request.get(
+    `${base}/api/sandboxes/gui-browser-sandbox`,
+  );
   expect(handoff.ok()).toBe(true);
   const { sandbox: rotated } = await handoff.json();
-  expect(rotated.hosts).toContainEqual(expect.objectContaining({ name: host, state: "configured" }));
-  await detail(page,rotated.identifier,"hosts");
+  expect(rotated.hosts).toContainEqual(
+    expect.objectContaining({ name: host, state: "configured" }),
+  );
+  await detail(page, rotated.identifier, "hosts");
   const path = `/api/sandboxes/${encodeURIComponent(rotated.identifier)}`;
   const state = hostRow(page);
   const row = (id: string) => page.locator(`[data-operation-id="${id}"]`);
-  const fixture = (...args: string[]) => execFileSync("docker", [
-    ...composeArgs(project!), "exec", "-T", "--user", rotated.user, "ssh-target", ...args,
-  ], { encoding: "utf8" });
-  const logs = () => execFileSync(clawctl!, ["sandbox", "logs", rotated.identifier, "--host", host], { env, encoding: "utf8" });
+  const fixture = (...args: string[]) =>
+    execFileSync(
+      "docker",
+      [
+        ...composeArgs(project!),
+        "exec",
+        "-T",
+        "--user",
+        rotated.user,
+        "ssh-target",
+        ...args,
+      ],
+      { encoding: "utf8" },
+    );
+  const logs = () =>
+    execFileSync(
+      clawctl!,
+      ["sandbox", "logs", rotated.identifier, "--host", host],
+      { env, encoding: "utf8" },
+    );
   const operation = async (id: string) => {
-    const response = await page.request.get(`${base}${path}/logs`, { params: { host } });
+    const response = await page.request.get(`${base}${path}/logs`, {
+      params: { host },
+    });
     expect(response.ok()).toBe(true);
-    const body = await response.json() as { operations: { id: string; status: string; lines: string[]; reason?: string }[] };
+    const body = (await response.json()) as {
+      operations: {
+        id: string;
+        status: string;
+        lines: string[];
+        reason?: string;
+      }[];
+    };
     return body.operations.find((item) => item.id === id);
   };
   const keyPath = `/home/${rotated.user}/.ssh/authorized_keys`;
@@ -302,15 +634,53 @@ test("a signed-in browser syncs the rotated key and recovers lost access @sandbo
   expect(beforeRotate).toMatch(/^SHA256:/);
   expect(beforeRotate).not.toBe(rotated.key_fingerprint);
   const userFile = `/home/${rotated.user}/sync-acceptance.txt`;
-  fixture("sh", "-ceu", 'printf "%s" "existing sandbox data" > "$1"', "sh", userFile);
+  fixture(
+    "sh",
+    "-ceu",
+    'printf "%s" "existing sandbox data" > "$1"',
+    "sh",
+    userFile,
+  );
   await expect(state).toContainText("configured");
-  const started = page.waitForResponse((r) => r.url().endsWith(`${path}/sync`) && r.request().method() === "POST");
-  await state.getByRole("button", { name: "Sync", exact: true }).click();
-  const accepted = await started;
-  expect(accepted.status()).toBe(202);
-  const guiID = (await accepted.json()).operation.id;
+  // Pause the owned SSH fixture immediately after the managed key is written.
+  // The browser can then observe this operation's running log at either viewport.
+  const targetShell = (script: string) =>
+    execFileSync(
+      "docker",
+      [...composeArgs(project!), "exec", "-T", "ssh-target", "sh", "-se"],
+      { input: script, encoding: "utf8" },
+    );
+  targetShell(`test ! -e /usr/local/bin/mv
+cat >/usr/local/bin/mv <<'WRAPPER'
+#!/bin/sh
+/bin/mv "$@" || exit 1
+case "$*" in
+  *.ssh/authorized_keys)
+    for attempt in $(seq 1 200); do
+      test ! -e /tmp/gui-sync-release || exit 0
+      sleep .1
+    done
+    exit 1 ;;
+esac
+WRAPPER
+chmod 755 /usr/local/bin/mv`);
+  let guiID: string;
+  try {
+    const started = page.waitForResponse(
+      (r) =>
+        r.url().endsWith(`${path}/sync`) && r.request().method() === "POST",
+    );
+    await state.getByRole("button", { name: "Sync", exact: true }).click();
+    const accepted = await started;
+    expect(accepted.status()).toBe(202);
+    guiID = (await accepted.json()).operation.id;
+    await expect(row(guiID)).toContainText("running");
+    await expect(row(guiID)).toContainText("sandbox sync started");
+    await capture(page, "sync-log", row(guiID));
+  } finally {
+    targetShell("touch /tmp/gui-sync-release\nrm -f /usr/local/bin/mv");
+  }
   await expect(row(guiID)).toContainText("succeeded");
-  await capture(page,"sync-log",row(guiID));
   await expect(state).toContainText("installed");
   const guiRecord = await operation(guiID);
   expect(guiRecord).toMatchObject({ id: guiID, status: "succeeded" });
@@ -323,9 +693,12 @@ test("a signed-in browser syncs the rotated key and recovers lost access @sandbo
   expect(installedKeys).not.toContain(beforeRotate);
 
   const beforeSync = fixture("stat", "-c", "%i %y", keyPath);
-  const reapplied = await page.request.post(`${base}${path}/sync`, { data: { host } });
+  const reapplied = await page.request.post(`${base}${path}/sync`, {
+    data: { host },
+  });
   expect(reapplied.status()).toBe(202);
   const httpID = (await reapplied.json()).operation.id;
+  await showDetails(page);
   await expect(row(httpID)).toContainText("succeeded");
   expect(logs()).toContain(`${httpID} succeeded`);
   expect(fixture("stat", "-c", "%i %y", keyPath)).toBe(beforeSync);
@@ -333,12 +706,19 @@ test("a signed-in browser syncs the rotated key and recovers lost access @sandbo
   // The disposable sandbox loses its public authorization. Sync must report
   // the failure, then normal Install must restore access and preserve its data.
   fixture("mv", keyPath, `${keyPath}.fixture-backup`);
-  const replacement = await page.request.put(`${base}${path}`, { data: { replace_keys: true } });
+  const replacement = await page.request.put(`${base}${path}`, {
+    data: { replace_keys: true },
+  });
   expect(replacement.ok()).toBe(true);
-  const recoveryFingerprint = (await replacement.json()).sandbox.key_fingerprint;
+  const recoveryFingerprint = (await replacement.json()).sandbox
+    .key_fingerprint;
   expect(recoveryFingerprint).not.toBe(rotated.key_fingerprint);
   await expect(state).toContainText("configured");
-  const rejected = spawnSync(clawctl!, ["sandbox", "sync", rotated.identifier, "--host", host], { env, encoding: "utf8", timeout: 30_000 });
+  const rejected = spawnSync(
+    clawctl!,
+    ["sandbox", "sync", rotated.identifier, "--host", host],
+    { env, encoding: "utf8", timeout: 30_000 },
+  );
   expect(rejected.error).toBeUndefined();
   expect(rejected.status).not.toBeNull();
   expect(rejected.status).not.toBe(0);
@@ -353,15 +733,26 @@ test("a signed-in browser syncs the rotated key and recovers lost access @sandbo
   await row(cliID!).getByRole("button").click();
   await expect(row(cliID!)).toContainText("sandbox sync failed");
   await expect(state).toContainText("failed");
-  const other = await page.request.get(`${base}/api/sandboxes/http-browser-sandbox`);
+  const other = await page.request.get(
+    `${base}/api/sandboxes/http-browser-sandbox`,
+  );
   expect(other.ok()).toBe(true);
-  expect((await other.json()).sandbox.hosts).toContainEqual(expect.objectContaining({ name: host, state: "installed" }));
+  expect((await other.json()).sandbox.hosts).toContainEqual(
+    expect.objectContaining({ name: host, state: "installed" }),
+  );
   if (evidenceDirectory) {
     await row(cliID!).scrollIntoViewIfNeeded();
-    await page.screenshot({ path: join(evidenceDirectory, "1148-sync-failure-narrow.png") });
+    await page.screenshot({
+      path: join(evidenceDirectory, "1148-sync-failure-narrow.png"),
+    });
   }
-  const recovering = page.waitForResponse((r) => r.url().endsWith(`${path}/install`) && r.request().method() === "POST");
-  await page.getByRole("button", { name: "Reinstall on host", exact: true }).click();
+  const recovering = page.waitForResponse(
+    (r) =>
+      r.url().endsWith(`${path}/install`) && r.request().method() === "POST",
+  );
+  await page
+    .getByRole("button", { name: "Reinstall on host", exact: true })
+    .click();
   const recovered = await recovering;
   expect(recovered.status()).toBe(202);
   const recoveryID = (await recovered.json()).operation.id;
@@ -372,6 +763,8 @@ test("a signed-in browser syncs the rotated key and recovers lost access @sandbo
   if (evidenceDirectory) {
     await page.setViewportSize({ width: 1440, height: 960 });
     await row(recoveryID).scrollIntoViewIfNeeded();
-    await page.screenshot({ path: join(evidenceDirectory, "1148-sync-recovery-desktop.png") });
+    await page.screenshot({
+      path: join(evidenceDirectory, "1148-sync-recovery-desktop.png"),
+    });
   }
 });

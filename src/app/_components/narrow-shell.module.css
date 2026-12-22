@@ -3,7 +3,11 @@
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .shell :global(.ds-app-sidebar) {
+  .shell:global(.ds-app-shell)[data-nav-style="plain"][data-nav="collapsed"] {
+    grid-template-columns: 54px minmax(0, 1fr);
+  }
+
+  .shell[data-nav="expanded"] :global(.ds-app-sidebar) {
     position: static;
     width: 100%;
     height: auto;
@@ -15,16 +19,16 @@
     border-bottom: 1px solid var(--border);
   }
 
-  .shell :global(.ds-app-sidebar-header) {
+  .shell[data-nav="expanded"] :global(.ds-app-sidebar-header) {
     margin: 0;
     padding: 0;
   }
 
-  .shell :global(.ds-app-nav) {
+  .shell[data-nav="expanded"] :global(.ds-app-nav) {
     flex: none;
   }
 
-  .shell :global(.ds-app-sidebar-footer) {
+  .shell[data-nav="expanded"] :global(.ds-app-sidebar-footer) {
     margin: 0;
     padding: 10px 0 0;
   }

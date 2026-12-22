@@ -266,7 +266,7 @@ test("a signed-in browser removes sandboxes and deletes reachable and unreachabl
     await expect(link).toBeVisible();
     await link.click();
     await expect(page).toHaveURL(new RegExp(`/sandboxes/${encodeURIComponent(identifier)}/`));
-    await page.locator('[data-i7n-name="sandboxes.tabs"]').getByRole("link", { name: new RegExp(`^${tab}`) }).click();
+    await page.locator('[data-i7n-name="sandboxes.tab-nav.sections"]').getByRole("link", { name: new RegExp(`^${tab}`) }).click();
     await expect(page).toHaveURL(new RegExp(`/sandboxes/${encodeURIComponent(identifier)}/${tab.toLowerCase()}/`));
   };
   const sandboxHostRow = (host: string) => page.locator('[data-i7n-name="sandboxes.hosts.table"] tbody tr').filter({ hasText: host });

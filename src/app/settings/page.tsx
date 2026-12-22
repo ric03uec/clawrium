@@ -7,6 +7,7 @@ import { PageHeader } from "@/design-system/page-header";
 import { Field } from "@/design-system/field";
 import { Input } from "@/design-system/input";
 import { Button } from "@/design-system/button";
+import styles from "@/app/_components/narrow-shell.module.css";
 import { PreviewShell } from "@/app/_components/preview-shell";
 type Health = { version: string; database: string };
 type Result = { kind: "success" | "error"; text: string } | null;
@@ -32,12 +33,12 @@ export default function Settings() {
     } catch (e) { setResult({ kind: "error", text: e instanceof Error ? e.message : "Password change failed." }); } finally { setPending(false); submitting.current = false; }
   }
   return (
-    <PreviewShell title="Settings" subtitle="Administration" active="/settings">
+    <PreviewShell className={styles.shell} title="Settings" subtitle="Administration" active="/settings">
       <PageHeader
         trackingId="settings.page-header.root"
         eyebrow="Server"
         title="Settings"
-        description="Manage the administrator password."
+        description="Manage sandbox defaults and the administrator password."
       />
       <Card trackingId="settings.card.status">{healthError ? <p role="alert">Server status is unavailable.</p> : <><p>Version: {health?.version ?? "Loading…"}</p><p>Database: {health?.database ?? "Loading…"}</p></>}</Card>
       <Card trackingId="settings.card.sandbox-default"><form onSubmit={saveDefaultMaximum}><Field trackingId="settings.field.default-max-install-count" label="Default sandbox max install count" htmlFor="default-max-install-count"><Input id="default-max-install-count" trackingId="settings.input.default-max-install-count" type="number" min="1" required value={defaultMaximum} onChange={e=>setDefaultMaximum(e.target.value)} /></Field>{settingsNotice&&<p role="alert">{settingsNotice}</p>}<Button trackingId="settings.button.default-max-install-count" type="submit">Save sandbox default</Button></form></Card>
