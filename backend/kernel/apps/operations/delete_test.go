@@ -43,7 +43,7 @@ func TestPurgeHostRemovesOriginalRotatedAndMovedControllerArtifacts(t *testing.T
 	write(host.KnownHostsPath, "fixture ssh-ed25519 MOVED\n")
 	external := filepath.Join(dir, "external-key")
 	write(external, "foreign")
-	if err := s.purgeHostLocked(host, "op-000000000000000000000001"); err != nil {
+	if err := s.purgeHostLocked(host, "op-000000000000000000000001", false); err != nil {
 		t.Fatal(err)
 	}
 	for _, path := range []string{filepath.Join(dir, "enr-original"), filepath.Join(dir, "enr-original.pub"), filepath.Join(dir, "enr-original.known_hosts"), filepath.Join(dir, host.ID), host.KnownHostsPath} {

@@ -44,3 +44,29 @@ cli sandbox logs "$install_id" --host "$install_host" >"$tmp/sync-logs"
 grep -Fq "$sync_op succeeded" "$tmp/sync-logs"; grep -Fq 'sandbox sync succeeded' "$tmp/sync-logs"
 if cli sandbox sync "$install_id" --host missing-host >"$tmp/sync-missing" 2>&1; then exit 1; fi
 grep -Fq 'host not found' "$tmp/sync-missing"
+# #1149: compiled clawctl follows uninstall by operation ID, frees the slot,
+# and submits the exact displayed inventory for destructive sandbox deletion.
+cli sandbox create cli-uninstall --max-install-count 1 >"$tmp/uninstall-create"
+uninstall_id=$(sed -n 's/^Identifier: //p' "$tmp/uninstall-create")
+cli sandbox install "$uninstall_id" --host "$install_host" >"$tmp/uninstall-install"
+cli sandbox uninstall "$uninstall_id" --host "$install_host" >"$tmp/uninstall"
+uninstall_op=$(sed -n 's/^Operation: //p' "$tmp/uninstall")
+test -n "$uninstall_op"; grep -Fq 'sandbox uninstall succeeded' "$tmp/uninstall"
+cli sandbox logs "$uninstall_id" --host "$install_host" >"$tmp/uninstall-logs"
+grep -Fq "$uninstall_op succeeded" "$tmp/uninstall-logs"
+cli sandbox install "$uninstall_id" --host "$install_host" >"$tmp/uninstall-reinstall"
+cli sandbox delete "$uninstall_id" --confirm-name cli-uninstall >"$tmp/uninstall-delete" 2>&1
+grep -Fq 'Uninstall from hosts:' "$tmp/uninstall-delete"; grep -Fq 'Deleted sandbox: cli-uninstall' "$tmp/uninstall-delete"
+cli sandbox create cli-zero-delete >"$tmp/zero-delete-create"
+zero_id=$(sed -n 's/^Identifier: //p' "$tmp/zero-delete-create")
+cli sandbox delete "$zero_id" --confirm-name cli-zero-delete >"$tmp/zero-delete"
+grep -Fq 'Deleted sandbox: cli-zero-delete' "$tmp/zero-delete"
+# The normal operator path prints the precise inventory then reads the typed
+# confirmation. A wrong answer must not issue a destructive request.
+cli sandbox create cli-interactive-delete >"$tmp/interactive-create"
+interactive_id=$(sed -n 's/^Identifier: //p' "$tmp/interactive-create")
+if printf '%s\n' wrong-name | cli sandbox delete "$interactive_id" >"$tmp/interactive-wrong" 2>&1; then exit 1; fi
+grep -Fq 'sandbox deletion declined' "$tmp/interactive-wrong"
+cli sandbox describe "$interactive_id" >"$tmp/interactive-still-there"
+printf '%s\n' cli-interactive-delete | cli sandbox delete "$interactive_id" >"$tmp/interactive-delete" 2>&1
+grep -Fq 'Type the sandbox name "cli-interactive-delete"' "$tmp/interactive-delete"; grep -Fq 'Deleted sandbox: cli-interactive-delete' "$tmp/interactive-delete"

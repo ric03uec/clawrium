@@ -250,8 +250,20 @@ func TestCLIHostDelete(t *testing.T) {
 			http.Error(w, `{"error":"session is invalid or expired"}`, http.StatusUnauthorized)
 			return
 		}
+		if r.Method == http.MethodGet && (r.URL.Path == "/api/hosts/host-a" || r.URL.Path == "/api/hosts/host-b") {
+			writeJSON := map[string]any{"host": map[string]any{"name": strings.TrimPrefix(r.URL.Path, "/api/hosts/"), "sandboxes": []map[string]string{{"identifier": "fixture-sandbox"}}}}
+			_ = json.NewEncoder(w).Encode(writeJSON)
+			return
+		}
 		if (r.URL.Path != "/api/hosts/host-a" && r.URL.Path != "/api/hosts/host-b") || r.Method != http.MethodDelete {
 			http.NotFound(w, r)
+			return
+		}
+		var confirmed struct {
+			Sandboxes []string `json:"sandboxes"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&confirmed); err != nil || len(confirmed.Sandboxes) != 1 || confirmed.Sandboxes[0] != "fixture-sandbox" {
+			http.Error(w, "incorrect confirmed inventory", http.StatusConflict)
 			return
 		}
 		deletes.Add(1)

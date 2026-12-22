@@ -25,7 +25,7 @@ import (
 	"github.com/ric03uec/clawrium/backend/system/version"
 )
 
-var schemaVersion = "14" // Set at image build time; a server never accepts a newer database schema.
+var schemaVersion = "15" // Set at image build time; a server never accepts a newer database schema.
 
 var errNewerSchema = errors.New("database schema is newer than this server")
 
@@ -107,6 +107,7 @@ var migrations = []string{
 	sandboxes.EditMigration(),
 	sandboxes.InstallMigration(),
 	sandboxes.SyncMigration(),
+	sandboxes.UninstallMigration(),
 }
 
 func targetSchema() (int, error) {
@@ -310,6 +311,9 @@ func main() {
 			log.Printf("sandbox persistence unavailable: %v", persistErr)
 		} else {
 			sandboxService = persisted
+			if hostOperations != nil {
+				hostOperations.SetSandboxCleanup(sandboxService.RemoveHost)
+			}
 		}
 	}
 	hostsHandler := func(w http.ResponseWriter, r *http.Request) {

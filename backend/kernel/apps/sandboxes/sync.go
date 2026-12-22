@@ -58,14 +58,22 @@ func (s *Service) Sync(ctx context.Context, ref, hostRef string) (*Operation, er
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
+	if err = lockHostAdmission(ctx, tx, h.ID, false); err != nil {
+		return nil, err
+	}
+
 	var name, identifier, user, public, currentFP, hostFP, state string
+	var deleting bool
 	var currentCipher []byte
-	err = tx.QueryRow(ctx, `SELECT s.name,s.identifier,s.user_name,s.public_key,s.key_fingerprint,s.private_key_ciphertext,h.key_fingerprint,h.state FROM sandboxes s JOIN sandbox_hosts h ON h.sandbox_name=s.name WHERE (s.name=$1 OR s.identifier=$1) AND h.host_name=$2 FOR UPDATE`, ref, h.ID).Scan(&name, &identifier, &user, &public, &currentFP, &currentCipher, &hostFP, &state)
+	err = tx.QueryRow(ctx, `SELECT s.name,s.identifier,s.user_name,s.public_key,s.key_fingerprint,s.private_key_ciphertext,h.key_fingerprint,h.state,s.deleting FROM sandboxes s JOIN sandbox_hosts h ON h.sandbox_name=s.name WHERE (s.name=$1 OR s.identifier=$1) AND h.host_name=$2 FOR UPDATE`, ref, h.ID).Scan(&name, &identifier, &user, &public, &currentFP, &currentCipher, &hostFP, &state, &deleting)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, errors.New("sandbox is not installed on this host")
 		}
 		return nil, err
+	}
+	if deleting {
+		return nil, errors.New("sandbox deletion is already running")
 	}
 	if state == "installing" {
 		return nil, errors.New("sandbox operation is already running")

@@ -99,10 +99,14 @@ require_text declined-state 'Name: normal-delete' "$(cli host describe normal-de
 snapshot_key "$normal_enrollment"
 assert_snapshot_works ssh-target
 delete_out="$tmp/normal-delete.out"
+cli sandbox create retirement-observer >/dev/null
 fixture install-retire-barrier
 delete_barrier=1
 (cli host delete normal-delete --confirm-name normal-delete >"$delete_out" 2>&1; echo $? >"$tmp/normal-delete.status") & delete_pid=$!
 fixture wait-retire-barrier
+# The confirmed inventory is fenced while retirement is waiting or running.
+must_fail pending-install 'host deletion is already pending' sandbox install retirement-observer --host normal-delete
+require_text pending-install-state 'Hosts: none' "$(cli sandbox describe retirement-observer)"
 if test "${CLAWRIUM_DELETE_CLI_TEST_FAIL_AFTER_BARRIER:-}" = 1; then
   fail induced-barrier 'intentional failure after delete reached the selected cleanup step'
 fi

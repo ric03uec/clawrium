@@ -78,6 +78,9 @@ func TestPostgresEditMigrationAndRetirement(t *testing.T) {
 	if _, err = pool.Exec(ctx, SyncMigration()); err != nil {
 		t.Fatal(err)
 	}
+	if _, err = pool.Exec(ctx, UninstallMigration()); err != nil {
+		t.Fatal(err)
+	}
 	service, err := New(pool, []byte("01234567890123456789012345678901"))
 	if err != nil {
 		t.Fatal(err)
@@ -120,6 +123,41 @@ func TestPostgresEditMigrationAndRetirement(t *testing.T) {
 	}
 }
 
+// TestPostgresUninstallReservationRecovery proves that an interrupted delete
+// never strands a catalogue row behind its controller-local reservation.
+func TestPostgresUninstallReservationRecovery(t *testing.T) {
+	dsn := os.Getenv("CLAWRIUM_SANDBOX_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("CLAWRIUM_SANDBOX_TEST_DATABASE_URL is not set")
+	}
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	for _, migration := range []string{Migration(), EditMigration(), InstallMigration(), SyncMigration(), UninstallMigration()} {
+		if _, err = pool.Exec(ctx, migration); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const name, id = "sandbox-uninstall-recovery", "sandbox-uninstall-recovery"
+	_, _ = pool.Exec(ctx, `DELETE FROM sandboxes WHERE identifier=$1`, id)
+	if _, err = pool.Exec(ctx, `INSERT INTO sandboxes(name,identifier,max_install_count,user_name,key_fingerprint,private_key_ciphertext,public_key,deleting) VALUES($1,$2,1,'claw-uninstall-recovery','fp','cipher','public',true)`, name, id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = New(pool, []byte("01234567890123456789012345678901")); err != nil {
+		t.Fatal(err)
+	}
+	var deleting bool
+	if err = pool.QueryRow(ctx, `SELECT deleting FROM sandboxes WHERE identifier=$1`, id).Scan(&deleting); err != nil {
+		t.Fatal(err)
+	}
+	if deleting {
+		t.Fatal("interrupted delete reservation remained set")
+	}
+}
+
 // TestPostgresInstallReservations invokes the same locked admission helper as
 // Install. It uses no machine: several durable host rows model capacity,
 // configured key rotation, and a failed pair retry independently of SSH.
@@ -134,7 +172,7 @@ func TestPostgresInstallReservations(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pool.Close()
-	for _, migration := range []string{"CREATE TABLE IF NOT EXISTS hosts (id text PRIMARY KEY)", Migration(), EditMigration(), InstallMigration(), SyncMigration()} {
+	for _, migration := range []string{"CREATE TABLE IF NOT EXISTS hosts (id text PRIMARY KEY)", Migration(), EditMigration(), InstallMigration(), SyncMigration(), UninstallMigration()} {
 		if _, err = pool.Exec(ctx, migration); err != nil {
 			t.Fatal(err)
 		}
@@ -217,7 +255,7 @@ func TestPostgresSyncGenerationRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pool.Close()
-	for _, migration := range []string{"CREATE TABLE IF NOT EXISTS hosts (id text PRIMARY KEY)", Migration(), EditMigration(), InstallMigration(), SyncMigration()} {
+	for _, migration := range []string{"CREATE TABLE IF NOT EXISTS hosts (id text PRIMARY KEY)", Migration(), EditMigration(), InstallMigration(), SyncMigration(), UninstallMigration()} {
 		if _, err = pool.Exec(ctx, migration); err != nil {
 			t.Fatal(err)
 		}

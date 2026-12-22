@@ -98,15 +98,23 @@ func (s *Service) Install(ctx context.Context, ref, hostRef string) (*Operation,
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
+	if err = lockHostAdmission(ctx, tx, h.ID, false); err != nil {
+		return nil, err
+	}
+
 	var name, identifier, user, public string
 	var encrypted []byte
 	var maximum int
-	err = tx.QueryRow(ctx, `SELECT name,identifier,user_name,public_key,private_key_ciphertext,max_install_count FROM sandboxes WHERE name=$1 OR identifier=$1 FOR UPDATE`, ref).Scan(&name, &identifier, &user, &public, &encrypted, &maximum)
+	var deleting bool
+	err = tx.QueryRow(ctx, `SELECT name,identifier,user_name,public_key,private_key_ciphertext,max_install_count,deleting FROM sandboxes WHERE name=$1 OR identifier=$1 FOR UPDATE`, ref).Scan(&name, &identifier, &user, &public, &encrypted, &maximum, &deleting)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, errors.New("sandbox not found")
 		}
 		return nil, err
+	}
+	if deleting {
+		return nil, errors.New("sandbox deletion is already running")
 	}
 	_, err = admitInstall(ctx, tx, name, h.ID, maximum)
 	if err != nil {
@@ -318,17 +326,23 @@ func (s *Service) finish(id, status, reason string) {
 		return
 	}
 	if status == "succeeded" {
-		state := "installed"
-		if desiredFP != verifiedFP {
-			state = "configured"
-			reason = "sandbox key changed during operation"
-		}
-		if _, err = tx.Exec(ctx, `UPDATE sandbox_hosts SET state=$3,reason=$4,key_fingerprint=$5,installed_at=$6
+		if kind == "uninstall" {
+			if _, err = tx.Exec(ctx, `DELETE FROM sandbox_hosts WHERE sandbox_name=$1 AND host_name=$2`, name, host); err != nil {
+				return
+			}
+		} else {
+			state := "installed"
+			if desiredFP != verifiedFP {
+				state = "configured"
+				reason = "sandbox key changed during operation"
+			}
+			if _, err = tx.Exec(ctx, `UPDATE sandbox_hosts SET state=$3,reason=$4,key_fingerprint=$5,installed_at=$6
         WHERE sandbox_name=$1 AND host_name=$2`, name, host, state, reason, verifiedFP, now); err != nil {
-			return
-		}
-		if _, err = tx.Exec(ctx, `UPDATE sandbox_operations SET key_pending=false WHERE sandbox_name=$1 AND host_name=$2 AND key_pending`, name, host); err != nil {
-			return
+				return
+			}
+			if _, err = tx.Exec(ctx, `UPDATE sandbox_operations SET key_pending=false WHERE sandbox_name=$1 AND host_name=$2 AND key_pending`, name, host); err != nil {
+				return
+			}
 		}
 		if _, err = tx.Exec(ctx, retireUnreferencedKeys, identifier); err != nil {
 			return

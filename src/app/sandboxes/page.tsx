@@ -10,6 +10,7 @@ import { Input } from "@/design-system/input";
 import { Textarea } from "@/design-system/textarea";
 import { StatusChip } from "@/design-system/status-chip";
 import { Terminal } from "@/design-system/terminal";
+import { ConfirmDialog } from "@/design-system/confirm-dialog";
 type Sandbox = {
   name: string;
   identifier: string;
@@ -29,6 +30,7 @@ type SaveRequest = {
 };
 type FormModel = { name: string; description: string; labels: string; maximum: string };
 type SandboxOperation = { id: string; host: string; type: string; status: string; reason?: string; started_at?: string; finished_at?: string; lines?: string[] };
+type Removal = { kind: "uninstall"; sandbox: Sandbox; host: string } | { kind: "delete"; sandbox: Sandbox };
 const emptyForm: FormModel = { name: "", description: "", labels: "", maximum: "" };
 async function message(r: Response) {
   return (
@@ -45,6 +47,8 @@ export default function SandboxesPage() {
     [installHost, setInstallHost] = useState(""),
     [operations, setOperations] = useState<SandboxOperation[]>([]),
     [selectedOperation, setSelectedOperation] = useState<string | null>(null),
+    [removal, setRemoval] = useState<Removal | null>(null),
+    [removalError, setRemovalError] = useState(""),
     [busy, setBusy] = useState(false),
     [state, setState] = useState<"loading" | "ready" | "failed">("loading");
   const selectedIdentifier = selected?.identifier;
@@ -64,7 +68,7 @@ export default function SandboxesPage() {
       if (!r.ok) throw Error();
       const sandboxes: Sandbox[] = (await r.json()).sandboxes || [];
       setItems(sandboxes);
-      setSelected((current) => current ? sandboxes.find((sandbox) => sandbox.identifier === current.identifier) || current : null);
+      setSelected((current) => current ? sandboxes.find((sandbox) => sandbox.identifier === current.identifier) ?? null : null);
       setState("ready");
     } catch {
       setState("failed");
@@ -90,7 +94,7 @@ export default function SandboxesPage() {
         if (listResponse.ok) {
           const sandboxes: Sandbox[] = (await listResponse.json()).sandboxes || [];
           setItems(sandboxes);
-          setSelected((current) => current?.identifier === selectedIdentifier ? sandboxes.find((sandbox) => sandbox.identifier === selectedIdentifier) || current : current);
+          setSelected((current) => current?.identifier === selectedIdentifier ? sandboxes.find((sandbox) => sandbox.identifier === selectedIdentifier) ?? null : current);
         }
       } catch { /* next poll recovers a restarted kernel */ }
     };
@@ -213,12 +217,12 @@ export default function SandboxesPage() {
       setBusy(false);
     }
   }
-  async function startOperation(kind: "install" | "sync", host: string) {
-    if (!selected || !host) return;
+  async function startOperation(kind: "install" | "sync" | "uninstall", host: string, sandbox = selected) {
+    if (!sandbox || !host) return;
     setBusy(true);
     setNotice("");
     try {
-      const response = await fetch(`/api/sandboxes/${encodeURIComponent(selected.identifier)}/${kind}`, {
+      const response = await fetch(`/api/sandboxes/${encodeURIComponent(sandbox.identifier)}/${kind}`, {
         method: "POST",
         credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
@@ -228,11 +232,55 @@ export default function SandboxesPage() {
       const { operation } = await response.json() as { operation: SandboxOperation };
       setOperations((current) => [operation, ...current.filter((item) => item.id !== operation.id)]);
       setSelectedOperation(operation.id);
-      const label = kind === "sync" ? "Sync" : "Install";
+      const label = { install: "Install", sync: "Sync", uninstall: "Uninstall" }[kind];
       setNotice(`${label} operation ${operation.id} started.`);
+      if (kind === "uninstall") setRemoval(null);
       await refresh();
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : `Unable to ${kind} sandbox.`);
+      const reason = error instanceof Error ? error.message : `Unable to ${kind} sandbox.`;
+      if (kind === "uninstall") setRemovalError(reason);
+      else setNotice(reason);
+    } finally {
+      setBusy(false);
+    }
+  }
+  function reviewRemoval(request: Removal) {
+    setRemovalError("");
+    setRemoval(request);
+  }
+  async function confirmRemoval() {
+    if (!removal || busy) return;
+    const { sandbox } = removal;
+    if (removal.kind === "uninstall") {
+      await startOperation("uninstall", removal.host, sandbox);
+      return;
+    }
+    setBusy(true);
+    setRemovalError("");
+    try {
+      const path = `/api/sandboxes/${encodeURIComponent(sandbox.identifier)}`;
+      const response = await fetch(path, {
+        method: "DELETE",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ confirm_name: sandbox.name, hosts: sandbox.hosts.map((host) => host.name).sort() }),
+      });
+      if (!response.ok) {
+        const reason = await message(response);
+        if (response.status === 409) {
+          const latest = await fetch(path, { credentials: "same-origin", cache: "no-store" });
+          if (latest.ok) setRemoval({ kind: "delete", sandbox: (await latest.json()).sandbox });
+        }
+        throw Error(reason);
+      }
+      setSelected(null);
+      setOperations([]);
+      setSelectedOperation(null);
+      setRemoval(null);
+      setNotice(`Deleted ${sandbox.name}.`);
+      await refresh();
+    } catch (error) {
+      setRemovalError(error instanceof Error ? error.message : "Unable to delete sandbox.");
     } finally {
       setBusy(false);
     }
@@ -321,6 +369,9 @@ export default function SandboxesPage() {
                 {host.installed_at && <time dateTime={host.installed_at}>Installed {host.installed_at}</time>}
                 {host.reason && <span>Reason: {host.reason}</span>}
                 <Button trackingId="sandboxes.sync.button" type="button" size="sm" disabled={busy || host.state === "installing"} onClick={() => void startOperation("sync", host.name)}>Sync</Button>
+                <Button trackingId="sandboxes.button.uninstall" type="button" variant="destructive" size="sm" disabled={busy} onClick={() => reviewRemoval({ kind: "uninstall", sandbox: selected, host: host.name })}>
+                  Uninstall
+                </Button>
               </div>
             )) : <p>No hosts have this sandbox.</p>}
           </section>
@@ -360,7 +411,28 @@ export default function SandboxesPage() {
               Replace keys
             </Button>
           </form>
+          <Button trackingId="sandboxes.button.delete" type="button" variant="destructive" disabled={busy} onClick={() => reviewRemoval({ kind: "delete", sandbox: selected })}>
+            Delete sandbox
+          </Button>
         </Card>
+      )}
+      {removal && (
+        <ConfirmDialog
+          open
+          trackingId="sandboxes.confirm-dialog.remove"
+          tone="destructive"
+          pending={busy}
+          error={removalError}
+          title={removal.kind === "delete" ? `Delete ${removal.sandbox.name}?` : `Uninstall ${removal.sandbox.name} from ${removal.host}?`}
+          description={removal.kind === "uninstall"
+            ? `Remove the ${removal.sandbox.user} account and its files from ${removal.host}. The sandbox stays in Clawrium.`
+            : removal.sandbox.hosts.length
+              ? `Remove this sandbox’s account and files from these hosts: ${removal.sandbox.hosts.map((host) => host.name).join(", ")}. Then delete the sandbox and its keys.`
+              : "This sandbox has no hosts. Delete its record and keys."}
+          confirmLabel={removal.kind === "delete" ? "Delete sandbox" : "Uninstall"}
+          onOpenChange={(open) => { if (!open) setRemoval(null); }}
+          onConfirm={() => void confirmRemoval()}
+        />
       )}
     </PreviewShell>
   );
