@@ -6,7 +6,15 @@ set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d)
-cleanup() { rm -rf "$tmp"; }
+delete_barrier=0
+fixture() { CLAWRIUM_HOSTOPS_PROJECT="$CLAWRIUM_HOSTOPS_PROJECT" "$root/scripts/host-enrollment-fixture.sh" "$@"; }
+cleanup() {
+  if test "$delete_barrier" = 1; then
+    fixture release-retire-barrier >/dev/null 2>&1 || true
+    fixture remove-retire-barrier >/dev/null 2>&1 || true
+  fi
+  rm -rf "$tmp"
+}
 trap cleanup EXIT
 
 : "${CLAWRIUM_HOSTOPS_URL:?CLAWRIUM_HOSTOPS_URL is required}"
@@ -80,13 +88,19 @@ require_text declined-state 'Name: normal-delete' "$(cli host describe normal-de
 snapshot_key "$normal_enrollment"
 assert_snapshot_works ssh-target
 delete_out="$tmp/normal-delete.out"
+fixture install-retire-barrier
+delete_barrier=1
 (cli host delete normal-delete --confirm-name normal-delete >"$delete_out" 2>&1; echo $? >"$tmp/normal-delete.status") & delete_pid=$!
+fixture wait-retire-barrier
 for _ in $(seq 1 30); do
   if cli host logs normal-delete 2>/dev/null | grep -Fq 'workflow delete started'; then break; fi
   sleep 0.2
 done
 cli host logs normal-delete | grep -Fq 'workflow delete started' || fail normal-delete 'CLI logs did not expose the running delete operation'
+fixture release-retire-barrier
 wait "$delete_pid"
+fixture remove-retire-barrier
+delete_barrier=0
 test "$(<"$tmp/normal-delete.status")" = 0 || fail normal-delete "delete command failed: $(<"$delete_out")"
 deleted=$(<"$delete_out")
 require_text normal-delete 'Deleted host: normal-delete' "$deleted"
