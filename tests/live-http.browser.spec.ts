@@ -73,11 +73,25 @@ test("a signed-in browser @sandbox-1145 creates sandboxes consistently across HT
   const password = process.env.CLAWRIUM_HOSTOPS_PASSWORD;
   const clawctl = process.env.CLAWRIUM_HOSTOPS_CLAWCTL;
   const config = process.env.CLAWRIUM_HOSTOPS_CONFIG_DIR;
-  test.skip(!password || !clawctl || !config, "requires isolated authenticated fixture and built clawctl");
+  const project = process.env.CLAWRIUM_HOSTOPS_PROJECT;
+  test.skip(!password || !clawctl || !config || !project, "requires isolated authenticated fixture and built clawctl");
   await page.goto(`${base}/sign-in`);
   await page.getByLabel("Password").fill(password!);
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page).toHaveURL(/\/hosts$/, { timeout: 15_000 });
+  // Install on the same normal enrollment identity that operators create,
+  // rather than the legacy transport alias supplied by the test container.
+  const host = "sandbox-browser-host";
+  const enrollment = await page.evaluate(async (name) => {
+    const response = await fetch("/api/hosts/setup", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name, address: "ssh-target:2222", user: "clawrium", labels: { fixture: "sandbox-browser" } }) });
+    return response.json();
+  }, host) as { enrollment_id: string; setup: string };
+  execFileSync("docker", [...composeArgs(project!), "exec", "-T", "ssh-target", "sh", "-s"], { input: enrollment.setup, encoding: "utf8" });
+  await page.evaluate(async ({ name, id }) => {
+    await fetch(`/api/hosts/${name}/validate`, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enrollment_id: id }) });
+    await fetch(`/api/hosts/${name}/initialize`, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enrollment_id: id }) });
+  }, { name: host, id: enrollment.enrollment_id });
+  await expect.poll(async () => page.evaluate(async (name) => (await (await fetch(`/api/hosts/${name}`, { credentials: "same-origin" })).json()).host.readiness, host)).toBe("ready");
   await page.goto(`${base}/sandboxes`);
   await expect(page.getByRole("button", { name: "Create sandbox", exact: true })).toBeVisible();
   const env = { ...process.env, CLAWRIUM_CONFIG_DIR: config! };
@@ -115,7 +129,7 @@ test("a signed-in browser @sandbox-1145 creates sandboxes consistently across HT
   // browser to paint that state before the same ID completes elsewhere.
   await page.getByRole("button", { name: "http-browser-sandbox", exact: true }).click();
   const sandboxDetail = page.locator('[data-i7n-name="sandboxes.card.detail"]');
-  await sandboxDetail.getByLabel("Ready host", { exact: true }).fill("ssh-target");
+  await sandboxDetail.getByLabel("Ready host", { exact: true }).fill(host);
   const installResponse = page.waitForResponse((response) => response.request().method() === "POST" && response.url().endsWith(`/api/sandboxes/${http.sandbox.identifier}/install`) && response.status() === 202);
   await sandboxDetail.getByRole("button", { name: "Install on host", exact: true }).click();
   const install = await (await installResponse).json() as { operation: { id: string } };
@@ -125,7 +139,7 @@ test("a signed-in browser @sandbox-1145 creates sandboxes consistently across HT
   await expect(installRow).toContainText("running", { timeout: 15_000 });
   await expect(installRow).toContainText("succeeded", { timeout: 30_000 });
   await expect(installRow).toContainText("sandbox install succeeded");
-  await expect(page.getByLabel("Sandbox host states")).toContainText("ssh-target");
+  await expect(page.getByLabel("Sandbox host states")).toContainText(host);
   await expect(page.getByLabel("Sandbox host states")).toContainText("installed");
   // The page keeps backend rejection text visible after the button is used a
   // second time; no separate API-only assertion stands in for this surface.
@@ -133,11 +147,11 @@ test("a signed-in browser @sandbox-1145 creates sandboxes consistently across HT
   await sandboxDetail.getByRole("button", { name: "Install on host", exact: true }).click();
   await refusedInstall;
   await expect(page.getByRole("alert")).toContainText(/already installed/i);
-  const installLogs = execFileSync(clawctl!, ["sandbox", "logs", http.sandbox.identifier, "--host", "ssh-target"], { env, encoding: "utf8" });
+  const installLogs = execFileSync(clawctl!, ["sandbox", "logs", http.sandbox.identifier, "--host", host], { env, encoding: "utf8" });
   expect(installLogs).toContain(`${installID} succeeded`);
   expect(installLogs).toContain("sandbox install succeeded");
   await page.goto(`${base}/hosts`);
-  await openHostDetail(page, "ssh-target");
+  await openHostDetail(page, host);
   const hostSandboxes = page.getByLabel("Host sandboxes");
   await expect(hostSandboxes).toContainText("http-browser-sandbox");
   await expect(hostSandboxes.locator(`[data-operation-id="${installID}"]`)).toContainText("succeeded");

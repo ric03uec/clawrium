@@ -23,10 +23,11 @@ grep -Fq 'whole number of 1 or more' $tmp/invalid
 # ID, and reads the retained operation under the sandbox afterwards.
 cli sandbox create cli-install --max-install-count 1 >"$tmp/install-create"
 install_id=$(sed -n 's/^Identifier: //p' "$tmp/install-create")
-cli sandbox install "$install_id" --host ssh-target >"$tmp/install"
+install_host=ready-host
+cli sandbox install "$install_id" --host "$install_host" >"$tmp/install"
 install_op=$(sed -n 's/^Operation: //p' "$tmp/install")
 test -n "$install_op"; grep -Fq 'sandbox install succeeded' "$tmp/install"
-cli sandbox logs "$install_id" --host ssh-target >"$tmp/install-logs"
+cli sandbox logs "$install_id" --host "$install_host" >"$tmp/install-logs"
 grep -Fq "$install_op succeeded" "$tmp/install-logs"; grep -Fq 'sandbox install succeeded' "$tmp/install-logs"
-if cli sandbox install "$install_id" --host ssh-target >"$tmp/install-duplicate" 2>&1; then exit 1; fi
+if cli sandbox install "$install_id" --host "$install_host" >"$tmp/install-duplicate" 2>&1; then exit 1; fi
 grep -Fq 'already installed' "$tmp/install-duplicate"
