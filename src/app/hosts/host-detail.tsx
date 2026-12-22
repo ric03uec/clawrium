@@ -1,4 +1,5 @@
 "use client";
+import { navigateHost, subscribeLocation } from "./host-location";
 
 import styles from "./hosts.module.css";
 import {
@@ -93,10 +94,6 @@ const status = (value?: string) =>
           : value || "unknown";
 const route = (id: string, tab = "overview") =>
   `/hosts/${encodeURIComponent(id)}/${tab}/`;
-function subscribeLocation(notify: () => void) {
-  window.addEventListener("popstate", notify);
-  return () => window.removeEventListener("popstate", notify);
-}
 async function errorMessage(response: Response) {
   const body = await response.json().catch(() => ({}));
   return body.error || body.message || `Request failed (${response.status}).`;
@@ -247,7 +244,8 @@ export function HostDetail({
           : `${action === "reinitialize" ? "Reinitialize" : action === "rotate-key" ? "SSH key rotation" : "Retry initialization"} operation started; following host logs.`,
       );
       if (action !== "check" && item.id) {
-        window.location.assign(
+        setSelectedOperationId(item.id);
+        navigateHost(
           route(hostId, "logs") + "?operation=" + encodeURIComponent(item.id),
         );
       } else await refresh();
@@ -303,7 +301,7 @@ export function HostDetail({
       setEditor(null);
       setNotice("Host updated.");
       const nextId = changed.id || hostId;
-      if (nextId !== hostId) window.location.assign(route(nextId, tab));
+      if (nextId !== hostId) navigateHost(route(nextId, tab));
     } catch (cause) {
       setError(
         cause instanceof Error ? cause.message : "Could not update the host.",
@@ -338,7 +336,7 @@ export function HostDetail({
       setEditor(null);
       setNotice("Host updated.");
       const nextId = changed.id || hostId;
-      if (nextId !== hostId) window.location.assign(route(nextId, tab));
+      if (nextId !== hostId) navigateHost(route(nextId, tab));
     } catch (cause) {
       setError(
         cause instanceof Error ? cause.message : "Could not update the host.",
@@ -424,8 +422,8 @@ export function HostDetail({
         return;
       }
       window.sessionStorage.setItem("clawrium.host-deleted", currentName);
-      // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- this static export requires a document navigation.
-      window.location.assign("/hosts/");
+
+      navigateHost("/hosts/");
     } catch {
       setError("Could not delete the host.");
     } finally {
@@ -737,8 +735,7 @@ export function HostDetail({
         open={deleting}
         onOpenChange={(open) => {
           if (!open && cleanup) {
-            // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- the kernel serves the exported inventory as a separate document.
-            location.assign("/hosts/");
+            navigateHost("/hosts/");
             return;
           }
           setDeleting(open);

@@ -1,4 +1,5 @@
 "use client";
+import { navigateHost, subscribeLocation } from "./host-location";
 
 import styles from "./hosts.module.css";
 
@@ -67,10 +68,6 @@ function chipStatus(status?: string) {
   if (status === "failed") return "error";
   if (status === "unreachable") return "offline";
   return status || "unknown";
-}
-function subscribeLocation(notify: () => void) {
-  window.addEventListener("popstate", notify);
-  return () => window.removeEventListener("popstate", notify);
 }
 function hostRoute(path: string) {
   const parts = path.split("/").filter(Boolean);
@@ -258,7 +255,7 @@ function HostInventory() {
       const id = body.operation?.id;
       if (typeof id !== "string" || !id)
         throw Error("Missing initialization operation");
-      window.location.assign(
+      navigateHost(
         overview(body.host || { name }) +
           "?operation=" +
           encodeURIComponent(id),
@@ -360,7 +357,7 @@ function HostInventory() {
         searchable={false}
         itemLabel={{ one: "host", other: "hosts" }}
         emptyMessage="No hosts enrolled yet."
-        onRowClick={(host) => window.location.assign(overview(host))}
+        onRowClick={(host) => navigateHost(overview(host))}
       />
       {deleted && (
         <Callout
