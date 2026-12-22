@@ -135,19 +135,25 @@ for _ in $(seq 1 45); do api "$base/api/sandboxes/$conflict/logs?host=$install_h
 cmp "$tmp/installed-identity-before" "$tmp/installed-identity-after-failure"
 # A selected server restart never leaves Installing behind. The recovered pair
 # is retryable and the fixed workflow's ownership marker makes the replay safe.
+"${compose[@]}" exec -T ssh-target sh -ceu 'mv /usr/local/libexec/clawrium-provision-sandbox /usr/local/libexec/clawrium-provision-sandbox.real; printf "%s\n" "#!/bin/sh" "set -eu" "if test \"\$2\" = restart-retry; then /usr/local/libexec/clawrium-provision-sandbox.real \"\$@\"; touch /tmp/clawrium-provision-ready; for n in \$(seq 1 100); do test -e /tmp/clawrium-provision-release && exec /usr/local/libexec/clawrium-provision-sandbox.real \"\$@\"; sleep .1; done; exit 75; fi" "exec /usr/local/libexec/clawrium-provision-sandbox.real \"\$@\"" > /usr/local/libexec/clawrium-provision-sandbox; chmod 755 /usr/local/libexec/clawrium-provision-sandbox'
 api -X POST -H 'Content-Type: application/json' --data '{"name":"restart retry","max_install_count":1}' "$base/api/sandboxes" >"$tmp/restart-sandbox"
 restart_id=$(jq -r .sandbox.identifier "$tmp/restart-sandbox")
 api -X POST -H 'Content-Type: application/json' --data "{\"host\":\"$install_host\"}" "$base/api/sandboxes/$restart_id/install" >"$tmp/restart-op"
 restart_op=$(jq -r .operation.id "$tmp/restart-op")
 for _ in $(seq 1 20); do api "$base/api/sandboxes/$restart_id/logs?host=$install_host" >"$tmp/restart-logs"; test "$(jq -r --arg id "$restart_op" '.operations[]|select(.id==$id)|.status' "$tmp/restart-logs")" = running && break; sleep .1; done
 test "$(jq -r --arg id "$restart_op" '.operations[]|select(.id==$id)|.status' "$tmp/restart-logs")" = running
+for _ in $(seq 1 50); do "${compose[@]}" exec -T ssh-target test -e /tmp/clawrium-provision-ready && break; sleep .1; done
+"${compose[@]}" exec -T ssh-target sh -ceu 'id -u claw-restart-retry; ssh-keygen -lf /home/claw-restart-retry/.ssh/authorized_keys; stat -c "%Y" /home/claw-restart-retry/.ssh/authorized_keys' >"$tmp/retry-provisioned-before"
 "${compose[@]}" restart server >/dev/null
+"${compose[@]}" exec -T ssh-target sh -ceu 'touch /tmp/clawrium-provision-release; mv /usr/local/libexec/clawrium-provision-sandbox.real /usr/local/libexec/clawrium-provision-sandbox'
 for _ in $(seq 1 30); do if api "$base/api/sandboxes/$restart_id/logs?host=$install_host" >"$tmp/restarted-logs"; then break; fi; sleep 1; done
 jq -e --arg id "$restart_op" '.operations[]|select(.id==$id and .status=="failed" and .reason=="workflow interrupted by kernel restart")' "$tmp/restarted-logs" >/dev/null
 api -X POST -H 'Content-Type: application/json' --data "{\"host\":\"$install_host\"}" "$base/api/sandboxes/$restart_id/install" >"$tmp/retry-op"
 retry_op=$(jq -r .operation.id "$tmp/retry-op")
 for _ in $(seq 1 45); do api "$base/api/sandboxes/$restart_id/logs?host=$install_host" >"$tmp/retry-logs"; test "$(jq -r --arg id "$retry_op" '.operations[]|select(.id==$id)|.status' "$tmp/retry-logs")" = succeeded && break; sleep 1; done
 jq -e --arg id "$retry_op" '.operations[]|select(.id==$id and .status=="succeeded")' "$tmp/retry-logs" >/dev/null
+"${compose[@]}" exec -T ssh-target sh -ceu 'id -u claw-restart-retry; ssh-keygen -lf /home/claw-restart-retry/.ssh/authorized_keys; stat -c "%Y" /home/claw-restart-retry/.ssh/authorized_keys' >"$tmp/retry-provisioned-after"
+cmp "$tmp/retry-provisioned-before" "$tmp/retry-provisioned-after"
 # A known-unready host is refused before a pair reservation or operation is
 # written. Restart the owned target afterwards for later verifier phases.
 "${compose[@]}" stop ssh-target >/dev/null
