@@ -134,7 +134,7 @@ test("a signed-in browser @sandbox-1145 creates sandboxes consistently across HT
   const beforeRotate = renamed.key_fingerprint;
   await editDetail.getByRole("button", { name: "Replace keys", exact: true }).click();
   await expect(page.getByText("Sandbox keys replaced.")).toBeVisible();
-  const rotated = await page.evaluate(async () => (await (await fetch(`/api/sandboxes/${gui.identifier}`, { credentials: "same-origin" })).json()).sandbox);
+  const rotated = await page.evaluate(async (identifier) => (await (await fetch(`/api/sandboxes/${identifier}`, { credentials: "same-origin" })).json()).sandbox, gui.identifier);
   expect(rotated.identifier).toBe(gui.identifier); expect(rotated.key_fingerprint).not.toBe(beforeRotate); expect(rotated.key_replaced_at).toBeTruthy();
   expect(execFileSync(clawctl!, ["sandbox", "describe", gui.identifier], { env, encoding: "utf8" })).toContain("Name: gui-browser-renamed");
   await page.setViewportSize({ width: 1440, height: 960 }); await page.screenshot({ path: evidenceDirectory ? join(evidenceDirectory, "1146-sandbox-edit-desktop.png") : test.info().outputPath("1146-sandbox-edit-desktop.png"), fullPage: true });
@@ -159,7 +159,7 @@ test("a signed-in browser @sandbox-1145 creates sandboxes consistently across HT
   await page.getByRole("button", { name: "Create sandbox" }).click();
   await expect(page.locator('[data-i7n-name="sandboxes.card.create"]').getByRole("alert")).toContainText("already exists");
   await page.setViewportSize({ width: 1440, height: 960 }); await page.screenshot({ path: evidenceDirectory ? join(evidenceDirectory, "1145-sandboxes-desktop.png") : test.info().outputPath("1145-sandboxes-desktop.png"), fullPage: true });
-  await page.getByRole("button", { name: "gui-browser-sandbox", exact: true }).click();
+  await page.getByRole("button", { name: "gui-browser-renamed", exact: true }).click();
   await expect(page.getByText("Key fingerprint:")).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 }); await page.screenshot({ path: evidenceDirectory ? join(evidenceDirectory, "1145-sandboxes-narrow-detail.png") : test.info().outputPath("1145-sandboxes-narrow-detail.png"), fullPage: false });
 });
