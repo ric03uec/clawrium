@@ -111,8 +111,11 @@ async function picker(page: Page) {
 async function installWithPicker(page: Page, id: string) {
   const dialog = await picker(page);
   const search = dialog.getByRole("searchbox");
-  await search.fill("waiting-browser-host");
-  await expect(dialog.getByRole("listitem")).toHaveCount(0);
+  await expect(
+    dialog
+      .getByRole("listitem")
+      .filter({ has: dialog.page().getByText("ssh-target", { exact: true }) }),
+  ).toHaveCount(0);
   await search.fill("not-a-fixture-host");
   await expect(dialog.getByRole("listitem")).toHaveCount(0);
   await search.fill(host);
@@ -306,17 +309,13 @@ test(`Install with the searchable picker and follow all three client origins ${t
     "ready",
   );
 
-  // The owned fixture's enrollment endpoint creates an inventory entry with
-  // unknown readiness. A pending setup alone is not part of host inventory.
-  const waiting = await page.request.post(`${base}/api/hosts/enroll`, {
-    data: { id: "waiting-browser-host", platform: "ubuntu/x86_64" },
-  });
-  expect(waiting.ok()).toBe(true);
-  const beforeEnrollment = await page.request.get(
-    `${base}/api/hosts/waiting-browser-host`,
+  // The verifier enrolls a separate inventory record for its SSH target.
+  // Only the host initialized through the operator flow is ready for installation.
+  const fixtureInventory = await page.request.get(`${base}/api/hosts`);
+  expect(fixtureInventory.ok()).toBe(true);
+  expect((await fixtureInventory.json()).hosts).toContainEqual(
+    expect.objectContaining({ name: "ssh-target", readiness: "unknown" }),
   );
-  expect(beforeEnrollment.ok()).toBe(true);
-  expect((await beforeEnrollment.json()).host.readiness).not.toBe("ready");
   await detail(page, httpID, "hosts");
   await page.setViewportSize({ width: 390, height: 844 });
   const operationID = await installWithPicker(page, httpID);
