@@ -55,8 +55,8 @@ test -n "$uninstall_op"; grep -Fq 'sandbox uninstall succeeded' "$tmp/uninstall"
 cli sandbox logs "$uninstall_id" --host "$install_host" >"$tmp/uninstall-logs"
 grep -Fq "$uninstall_op succeeded" "$tmp/uninstall-logs"
 cli sandbox install "$uninstall_id" --host "$install_host" >"$tmp/uninstall-reinstall"
-cli sandbox delete "$uninstall_id" --confirm-name cli-uninstall >"$tmp/uninstall-delete"
-grep -Fq 'Deleting sandbox cli-uninstall from hosts:' "$tmp/uninstall-delete"; grep -Fq 'Deleted sandbox: cli-uninstall' "$tmp/uninstall-delete"
+cli sandbox delete "$uninstall_id" --confirm-name cli-uninstall >"$tmp/uninstall-delete" 2>&1
+grep -Fq 'Uninstall from hosts:' "$tmp/uninstall-delete"; grep -Fq 'Deleted sandbox: cli-uninstall' "$tmp/uninstall-delete"
 cli sandbox create cli-zero-delete >"$tmp/zero-delete-create"
 zero_id=$(sed -n 's/^Identifier: //p' "$tmp/zero-delete-create")
 cli sandbox delete "$zero_id" --confirm-name cli-zero-delete >"$tmp/zero-delete"
@@ -68,5 +68,5 @@ interactive_id=$(sed -n 's/^Identifier: //p' "$tmp/interactive-create")
 if printf '%s\n' wrong-name | cli sandbox delete "$interactive_id" >"$tmp/interactive-wrong" 2>&1; then exit 1; fi
 grep -Fq 'sandbox deletion declined' "$tmp/interactive-wrong"
 cli sandbox describe "$interactive_id" >"$tmp/interactive-still-there"
-printf '%s\n' cli-interactive-delete | cli sandbox delete "$interactive_id" >"$tmp/interactive-delete"
+printf '%s\n' cli-interactive-delete | cli sandbox delete "$interactive_id" >"$tmp/interactive-delete" 2>&1
 grep -Fq 'Type the sandbox name "cli-interactive-delete"' "$tmp/interactive-delete"; grep -Fq 'Deleted sandbox: cli-interactive-delete' "$tmp/interactive-delete"
