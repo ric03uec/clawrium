@@ -48,6 +48,9 @@ func admitInstall(ctx context.Context, tx pgx.Tx, sandboxName, hostName string, 
 	if err == nil && state == "installed" {
 		return "", errors.New("sandbox is already installed on this host")
 	}
+	if err == nil && state == "configured" {
+		return "", errors.New("sandbox is already installed on this host")
+	}
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return "", err
 	}
@@ -163,6 +166,13 @@ func (s *Service) installPlaybook(ctx context.Context, h operations.Host, user, 
 	if target == "" {
 		target = h.ID
 	}
+	// Refuse a foreign account before the playbook can mutate anything. The
+	// only reusable account is one carrying our identifier marker from a prior
+	// interrupted accepted operation.
+	marker, err := exec.CommandContext(ctx, "ssh", "-i", h.IdentityPath, "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "UserKnownHostsFile="+h.KnownHostsPath, "-p", fmt.Sprint(h.Port), h.User+"@"+target, "getent passwd "+user+" | cut -d: -f5").Output()
+	if err == nil && strings.TrimSpace(string(marker)) != "" && strings.TrimSpace(string(marker)) != "clawrium-sandbox-"+identifier {
+		return errors.New("sandbox user already exists")
+	}
 	dir, e := os.MkdirTemp("", "clawrium-sandbox-install-")
 	if e != nil {
 		return e
@@ -262,7 +272,10 @@ func (s *Service) finish(id, name, host, status, reason string) {
 		return
 	}
 	if status == "succeeded" {
-		_, err = tx.Exec(context.Background(), `UPDATE sandbox_hosts h SET state='installed',reason='',installed_at=$2 FROM sandbox_operations o WHERE o.id=$1 AND h.sandbox_name=o.sandbox_name AND h.host_name=o.host_name`, id, now)
+		// A key rotation may race a running install. It must not be overwritten
+		// as Installed with an obsolete verified key; leave it Configured for the
+		// new generation while retaining the single host reservation.
+		_, err = tx.Exec(context.Background(), `UPDATE sandbox_hosts h SET state=CASE WHEN h.key_fingerprint=s.key_fingerprint THEN 'installed' ELSE 'configured' END,reason=CASE WHEN h.key_fingerprint=s.key_fingerprint THEN '' ELSE 'sandbox key changed during installation' END,installed_at=CASE WHEN h.key_fingerprint=s.key_fingerprint THEN $2 ELSE h.installed_at END FROM sandbox_operations o JOIN sandboxes s ON s.name=o.sandbox_name WHERE o.id=$1 AND h.sandbox_name=o.sandbox_name AND h.host_name=o.host_name`, id, now)
 	} else {
 		_, err = tx.Exec(context.Background(), `UPDATE sandbox_hosts h SET state='failed',reason=$2 FROM sandbox_operations o WHERE o.id=$1 AND h.sandbox_name=o.sandbox_name AND h.host_name=o.host_name`, id, reason)
 	}
