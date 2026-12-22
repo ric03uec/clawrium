@@ -151,6 +151,43 @@ test("a signed-in browser @sandbox-1145 creates sandboxes consistently across HT
   const installLogs = execFileSync(clawctl!, ["sandbox", "logs", http.sandbox.identifier, "--host", host], { env, encoding: "utf8" });
   expect(installLogs).toContain(`${installID} succeeded`);
   expect(installLogs).toContain("sandbox install succeeded");
+  const installedRecord = await page.request.get(`${base}/api/sandboxes/${http.sandbox.identifier}/logs`, { params: { host } });
+  expect(installedRecord.ok()).toBe(true);
+  expect((await installedRecord.json()).operations).toContainEqual(expect.objectContaining({
+    id: installID, host, status: "succeeded", lines: expect.arrayContaining(["sandbox install succeeded"]),
+  }));
+
+  // Read the HTTP-started operation from the painted detail and the CLI.
+  await page.getByRole("button", { name: gui.name, exact: true }).click();
+  const accepted = await page.request.post(`${base}/api/sandboxes/${gui.identifier}/install`, { data: { host } });
+  expect(accepted.status()).toBe(202);
+  const httpOperationID = (await accepted.json()).operation.id;
+  const httpOperation = sandboxDetail.locator(`[data-operation-id="${httpOperationID}"]`);
+  await expect(httpOperation).toContainText("succeeded", { timeout: 30_000 });
+  const httpInstallLogs = execFileSync(clawctl!, ["sandbox", "logs", gui.identifier, "--host", host], { env, encoding: "utf8" });
+  expect(httpInstallLogs).toContain(`${httpOperationID} succeeded`);
+  expect(httpInstallLogs).toContain("sandbox install succeeded");
+
+  // A CLI-initiated operation against an unrelated account must fail, and
+  // both other clients must display the same retained reason and operation.
+  execFileSync("docker", [...composeArgs(project!), "exec", "-T", "ssh-target", "useradd", "--create-home", cli.user]);
+  const cliInstall = spawnSync(clawctl!, ["sandbox", "install", cli.identifier, "--host", host], { env, encoding: "utf8", timeout: 30_000 });
+  expect(cliInstall.error).toBeUndefined();
+  expect(cliInstall.status).not.toBeNull();
+  expect(cliInstall.status).not.toBe(0);
+  expect(cliInstall.stderr).toContain("sandbox user already exists");
+  const cliOperationID = /^Operation: (\S+)$/m.exec(cliInstall.stdout)?.[1];
+  expect(cliOperationID).toBeTruthy();
+  const failedRecord = await page.request.get(`${base}/api/sandboxes/${cli.identifier}/logs`, { params: { host } });
+  expect(failedRecord.ok()).toBe(true);
+  expect((await failedRecord.json()).operations).toContainEqual(expect.objectContaining({
+    id: cliOperationID, host, status: "failed", reason: "sandbox user already exists",
+    lines: expect.arrayContaining(["sandbox install failed"]),
+  }));
+  await page.getByRole("button", { name: cli.name, exact: true }).click();
+  const failedOperation = sandboxDetail.locator(`[data-operation-id="${cliOperationID}"]`);
+  await expect(failedOperation).toContainText("failed");
+  await expect(failedOperation).toContainText("sandbox user already exists");
   await page.goto(`${base}/hosts`);
   await openHostDetail(page, host);
   const hostSandboxes = page.getByLabel("Host sandboxes");
