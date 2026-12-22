@@ -6,11 +6,11 @@ case "$ui_part" in all|frontend|hosts|hosts-initialize|hosts-update|hosts-delete
 frontend_part=0
 host_groups=()
 case "$ui_part" in
-  all) frontend_part=1; host_groups=(initialize update delete other) ;;
+  all) frontend_part=1; host_groups=(initialize update sandbox delete other) ;;
   frontend) frontend_part=1 ;;
-  hosts) host_groups=(initialize update delete other) ;;
+  hosts) host_groups=(initialize update sandbox delete other) ;;
   hosts-initialize) host_groups=(initialize) ;;
-  hosts-update) host_groups=(update) ;;
+  hosts-update) host_groups=(update sandbox) ;;
   hosts-delete) host_groups=(delete) ;;
   hosts-other) host_groups=(other) ;;
 esac
@@ -177,34 +177,37 @@ run_export_assertions() {
   if ! wait_stage 'exported Chromium assertion' "$browser"; then status=1; fi
   return "$status"
 }
-browser_selection='follows host history|host queue|@host-initialize|@host-status|@host-update|@host-delete|@catalogue-1144|@sandbox-1145|updates, repairs, and safely rotates'
+browser_selection='follows host history|host queue|@host-initialize|@host-status|@host-update|@host-delete|@catalogue-1144|@sandbox-1145|@sandbox-1148|updates, repairs, and safely rotates'
 browser_initialize_selection='@host-status|@host-initialize'
-# The sandbox lifecycle uses its own enrolled identity and can share the
-# lighter update fixture. Keep host history and queue recovery together.
-browser_update_selection='@host-update|@sandbox-1148'
+# These two flows use different enrolled hosts. Run them concurrently in
+# separate Compose projects under the same job and share the built images.
+browser_update_selection='@host-update'
+browser_sandbox_selection='@sandbox-1148'
 browser_delete_selection='@host-delete'
-browser_other_exclusion="$browser_initialize_selection|$browser_update_selection|$browser_delete_selection"
+browser_other_exclusion="$browser_initialize_selection|$browser_update_selection|$browser_sandbox_selection|$browser_delete_selection"
 list_browser_selection() {
   npx playwright test tests/live-http.browser.spec.ts --list --grep "$1" "${@:2}" | sed -n 's/^  .*› /› /p' | LC_ALL=C sort
 }
 verify_browser_selection_union() {
-  local all initialize update delete other raw_union all_count union_count
+  local all initialize update sandbox delete other raw_union all_count union_count
   all=$(list_browser_selection "$browser_selection")
   # Partition the one canonical Playwright list locally.  The fixture groups
   # use these same title expressions, so this avoids two extra Playwright
   # loader/config startups while still proving their exact union.
   initialize=$(printf '%s\n' "$all" | grep -E "$browser_initialize_selection" || true)
   update=$(printf '%s\n' "$all" | grep -E "$browser_update_selection" || true)
+  sandbox=$(printf '%s\n' "$all" | grep -E "$browser_sandbox_selection" || true)
   delete=$(printf '%s\n' "$all" | grep -E "$browser_delete_selection" || true)
   # Filter the canonical list, rather than asking Playwright for every test
   # outside these tags (which would add unrelated browser acceptance cases).
   other=$(printf '%s\n' "$all" | grep -Ev "$browser_other_exclusion" || true)
-  raw_union=$(printf '%s\n%s\n%s\n%s\n' "$initialize" "$update" "$delete" "$other" | sed '/^$/d' | LC_ALL=C sort)
+  raw_union=$(printf '%s\n' "$initialize" "$update" "$sandbox" "$delete" "$other" | sed '/^$/d' | LC_ALL=C sort)
   all_count=$(printf '%s\n' "$all" | sed '/^$/d' | wc -l | tr -d ' ')
   union_count=$(printf '%s\n' "$raw_union" | sed '/^$/d' | wc -l | tr -d ' ')
   test "$all_count" -gt 0
   test -n "$initialize"
   test -n "$update"
+  test -n "$sandbox"
   test -n "$delete"
   test -n "$other"
   test "$all" = "$raw_union"
@@ -221,6 +224,8 @@ run_fixture() {
     # does not assert queue/follower timing, so avoid the fixture-only delay
     # reserved for the initialize/history concurrency coverage.
     group_env=("CLAWRIUM_HOSTOPS_BROWSER_GREP=$browser_update_selection" "CLAWRIUM_TEST_OPERATION_DELAY=0")
+  elif test "$group" = sandbox; then
+    group_env=("CLAWRIUM_HOSTOPS_BROWSER_GREP=$browser_sandbox_selection" "CLAWRIUM_SANDBOX_BROWSER_ONLY=1" "CLAWRIUM_TEST_OPERATION_DELAY=0")
   elif test "$group" = delete; then
     group_env=("CLAWRIUM_HOSTOPS_BROWSER_GREP=$browser_delete_selection" "CLAWRIUM_TEST_OPERATION_DELAY=0")
   else
