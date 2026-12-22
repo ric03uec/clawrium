@@ -46,11 +46,6 @@ function humanBytes(bytes: number) {
 
 test.skip(!base, "requires the isolated GUI integration server");
 
-// Host-operation tests intentionally share the isolated fixture. Keeping the
-// file serial gives every case a clean, named-state handoff instead of timing
-// assumptions or a private test host. See #1143's sandbox contract.
-test.describe.configure({ mode: "serial" });
-
 test("a signed-in browser @host-status explicitly checks a host and shares its observation with HTTP and clawctl", async ({ page }) => {
   test.setTimeout(60_000);
   const password = process.env.CLAWRIUM_HOSTOPS_PASSWORD;

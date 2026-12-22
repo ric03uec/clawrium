@@ -37,7 +37,7 @@ for phrase in \
   'fixture(["release-operation", "ssh-target"])' \
   'initialize.*interrupted' \
   'initialize.*waiting' \
-  'test.describe.configure({ mode: "serial" });'; do
+  'same owned fixture'; do
   grep -Fq -- "$phrase" "$browser"
 done
 
