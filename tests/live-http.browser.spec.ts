@@ -218,6 +218,7 @@ test("a signed-in browser @host-status explicitly checks a host and shares its o
     execFileSync("docker", [...compose, "stop", "ssh-target"], { stdio: "ignore" });
     await page.locator('[data-i7n-name="hosts.button.check"]').click();
     await expect(page.getByRole("status")).toContainText("host unreachable");
+    await page.locator('[data-i7n-name="hosts.tab.overview"]').click();
     await expect(page.getByText("Last known state")).toBeVisible();
     const failed = spawnSync(clawctl!, ["host", "check", name], { env, encoding: "utf8" });
     expect(failed.status).not.toBe(0);
@@ -635,7 +636,7 @@ test("a signed-in browser follows host history across navigation", async ({ brow
   await interruptAndRetryAtSelectedStep({
     interrupt: restartKernel,
     waitForReady: waitForKernel,
-    reopen: async () => { await openHostDetail(page, "ssh-target", "settings"); },
+    reopen: async () => { await openHostDetail(page, "ssh-target", "logs"); },
     assertInterrupted: async () => { await expect(apiRow).toContainText(/initialize.*interrupted/, { timeout: 15_000 }); await assertRecord(apiID, "interrupted"); },
     release: () => fixture(["release-operation", "ssh-target"]),
     retry: retryFromBrowser,
