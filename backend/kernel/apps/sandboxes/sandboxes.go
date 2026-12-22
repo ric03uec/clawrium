@@ -81,11 +81,11 @@ CREATE TABLE IF NOT EXISTS sandboxes (
 );
 CREATE TABLE IF NOT EXISTS sandbox_hosts (
  sandbox_name text NOT NULL REFERENCES sandboxes(name) ON DELETE CASCADE,
- host_name text NOT NULL,
+ host_name text NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
  state text NOT NULL CHECK (state IN ('configured','installing','installed','failed')),
  PRIMARY KEY(sandbox_name,host_name)
 );
-CREATE TABLE IF NOT EXISTS sandbox_logs (id bigserial PRIMARY KEY, sandbox_name text NOT NULL REFERENCES sandboxes(name) ON DELETE CASCADE, host_name text, created_at timestamptz NOT NULL DEFAULT now(), line text NOT NULL);
+CREATE TABLE IF NOT EXISTS sandbox_logs (id bigserial PRIMARY KEY, sandbox_name text NOT NULL REFERENCES sandboxes(name) ON DELETE CASCADE, host_name text REFERENCES hosts(id) ON DELETE CASCADE, created_at timestamptz NOT NULL DEFAULT now(), line text NOT NULL);
 `
 }
 
@@ -103,6 +103,17 @@ func identifier(name string) (string, error) {
 		return "", errors.New("sandbox name must produce an identifier of 1 to 63 lowercase letters, numbers, or hyphens")
 	}
 	return n, nil
+}
+
+// linuxUser projects a public identifier into Ubuntu useradd's 32-character
+// namespace. The hash suffix makes long shared prefixes unambiguous.
+func linuxUser(id string) string {
+	user := "claw-" + id
+	if len(user) <= 32 {
+		return user
+	}
+	sum := sha256.Sum256([]byte(id))
+	return "claw-" + id[:20] + "-" + hex.EncodeToString(sum[:])[:6]
 }
 func validName(name string) error {
 	if strings.TrimSpace(name) == "" || len(name) > 120 {
@@ -132,6 +143,20 @@ func encrypt(key, plaintext []byte) ([]byte, error) {
 		return nil, err
 	}
 	return g.Seal(nonce, nonce, plaintext, nil), nil
+}
+func decrypt(key, ciphertext []byte) ([]byte, error) {
+	b, err := aes.NewCipher(key)
+	if err != nil {
+		return nil, err
+	}
+	g, err := cipher.NewGCM(b)
+	if err != nil {
+		return nil, err
+	}
+	if len(ciphertext) < g.NonceSize() {
+		return nil, errors.New("sandbox ciphertext is invalid")
+	}
+	return g.Open(nil, ciphertext[:g.NonceSize()], ciphertext[g.NonceSize():], nil)
 }
 
 func (s *Service) defaultCount(ctx context.Context, q interface {
@@ -198,7 +223,7 @@ func (s *Service) Create(ctx context.Context, req createRequest) (*Sandbox, erro
 	if err != nil {
 		return nil, err
 	}
-	user := "claw-" + id
+	user := linuxUser(id)
 	keyFP := fingerprint(sshPub)
 	public := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(sshPub)))
 	_, err = tx.Exec(ctx, "INSERT INTO sandboxes(name,identifier,description,labels,max_install_count,user_name,key_fingerprint,private_key_ciphertext,public_key) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)", strings.TrimSpace(req.Name), id, req.Description, data, n, user, keyFP, ciphertext, public)
