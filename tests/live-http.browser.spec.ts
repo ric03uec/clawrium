@@ -606,11 +606,19 @@ test("a signed-in browser removes sandboxes and deletes reachable and unreachabl
   expect(accountExists("ssh-target", peerUser)).toBe(true);
   expect((await sandboxRecord(peer)).hosts).toContainEqual(expect.objectContaining({ name: normal, state: "installed" }));
 
-  expect(cli("sandbox", "install", removable, "--host", normal)).toContain("sandbox install succeeded");
-  await expect(sandboxDetail.getByLabel("Sandbox host states")).toContainText(normal);
+  await expect(sandboxDetail.getByLabel("Sandbox host states")).toContainText("No hosts");
   await sandboxDetail.getByRole("button", { name: "Delete sandbox", exact: true }).click();
   const deleteSandbox = page.getByRole("dialog", { name: `Delete ${removable}?` });
+  await expect(deleteSandbox).toContainText("no hosts");
+  // A separate client adds the association after this dialog was opened.
+  // The first click confirms only the original empty inventory.
+  expect(cli("sandbox", "install", removable, "--host", normal)).toContain("sandbox install succeeded");
+  const stale = page.waitForResponse((r) => r.request().method() === "DELETE" && r.url().endsWith(`/api/sandboxes/${removable}`));
+  await deleteSandbox.getByRole("button", { name: "Delete sandbox", exact: true }).click();
+  expect((await stale).status()).toBe(409);
+  await expect(deleteSandbox.getByRole("alert")).toBeVisible();
   await expect(deleteSandbox).toContainText(normal);
+  expect(accountExists("ssh-target", removableUser)).toBe(true);
   await capture("1149-sandbox-delete-confirmation.png");
   const deletedSandbox = page.waitForResponse((r) => r.request().method() === "DELETE" && r.url().endsWith(`/api/sandboxes/${removable}`));
   await deleteSandbox.getByRole("button", { name: "Delete sandbox", exact: true }).click();
