@@ -281,7 +281,12 @@ test("a signed-in browser removes sandboxes and deletes reachable and unreachabl
     }, host))).toBe(404);
     expect(spawnSync(clawctl!, ["host", "describe", host, "--json"], { env, encoding: "utf8" }).status).not.toBe(0);
     expect(spawnSync(clawctl!, ["host", "logs", host], { env, encoding: "utf8" }).status).not.toBe(0);
-    await expect(page.getByText(host, { exact: true })).toHaveCount(0);
+    await page.goto(`${base}/hosts/`);
+    const inventory = page.locator('[data-i7n-name="hosts.table.list"]');
+    await expect(inventory).toBeVisible();
+    await expect(inventory.getByRole("link", {name:host, exact:true})).toHaveCount(0);
+    await page.goto(`${base}/hosts/${encodeURIComponent(host)}/logs/`);
+    await expect(page.getByRole("heading", {name:"Host not found"})).toBeVisible();
     await expect(page.locator("[data-operation-id]")).toHaveCount(0);
   };
 
@@ -961,7 +966,7 @@ test("a signed-in browser @host-initialize recovers a real preparation failure",
   expect(response.status()).toBe(202);
   const failedID = (await response.json()).operation.id;
   await expectHostTab(page, "overview", failedID);
-  await expect(page.getByRole("alert")).toContainText(/initialize failed: .+/, {timeout:20_000});
+  await expect(page.locator('[data-i7n-name="hosts.callout.operation-failure"]')).toContainText(/initialize failed: .+/, {timeout:20_000});
   await page.getByRole("link",{name:"View operation log"}).click();
   await expectFocusedOperationLog(page, failedID, "initialize");
   await expect(page.locator(`[data-operation-id="${failedID}"]`)).toContainText("failed");
