@@ -1,6 +1,7 @@
 "use client";
 import { FormEvent, useEffect, useState } from "react";
 import { PreviewShell } from "@/app/_components/preview-shell";
+import styles from "@/app/_components/narrow-shell.module.css";
 import { PageHeader } from "@/design-system/page-header";
 import { Card } from "@/design-system/card";
 import { Button } from "@/design-system/button";
@@ -227,6 +228,7 @@ export default function SandboxesPage() {
   }
   return (
     <PreviewShell
+      className={styles.shell}
       title="Sandboxes"
       subtitle="Configuration"
       active="/sandboxes"
@@ -276,7 +278,7 @@ export default function SandboxesPage() {
         )}
       </Card>
       {selected && (
-        <Card trackingId="sandboxes.card.detail">
+        <Card trackingId="sandboxes.card.detail" className="min-w-0 [overflow-wrap:anywhere]">
           <h2>{selected.name}</h2>
           <p>{selected.description || "No description."}</p>
           <p>Identifier: {selected.identifier}</p>

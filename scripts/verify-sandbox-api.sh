@@ -216,5 +216,16 @@ test "$(code -X POST -H 'Content-Type: application/json' --data "{\"host\":\"$in
 grep -Fq 'not ready' "$tmp/body"
 api "$base/api/sandboxes/$not_ready" | jq -e '.sandbox.hosts==[]' >/dev/null
 api "$base/api/sandboxes/$not_ready/logs" | jq -e '.operations==[]' >/dev/null
-"${compose[@]}" up -d --wait ssh-target >/dev/null
+# Start the same container so its enrolled account, SSH keys and hostname
+# aliases survive. Recreating it would leave the following update case with
+# a different machine at the same address.
+"${compose[@]}" start --wait ssh-target >/dev/null
+for _ in $(seq 1 20); do
+  if api -X POST "$base/api/hosts/$install_host/check" >"$tmp/host-restored" &&
+     jq -e '.host.readiness=="ready"' "$tmp/host-restored" >/dev/null; then
+    break
+  fi
+  sleep 1
+done
+jq -e '.host.readiness=="ready"' "$tmp/host-restored" >/dev/null
 printf 'sandbox HTTP acceptance passed\n'

@@ -56,7 +56,7 @@ import { TabNav, TabNavItem } from "@/design-system/tab-nav";
 import { Terminal } from "@/design-system/terminal";
 import { Textarea } from "@/design-system/textarea";
 import { PreviewShell } from "@/app/_components/preview-shell";
-import styles from "./catalogue.module.css";
+import styles from "@/app/_components/narrow-shell.module.css";
 const rows = [
   { name: "Atlas", state: "Ready" },
   { name: "Nova", state: "Draft" },

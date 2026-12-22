@@ -1,5 +1,5 @@
 @media (max-width: 640px) {
-  .shell {
+  .shell:global(.ds-app-shell)[data-nav-style="plain"][data-nav] {
     grid-template-columns: minmax(0, 1fr);
   }
 

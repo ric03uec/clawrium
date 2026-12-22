@@ -129,7 +129,18 @@ test("a signed-in browser @sandbox-1145 creates sandboxes consistently across HT
   // browser to paint that state before the same ID completes elsewhere.
   await page.getByRole("button", { name: "http-browser-sandbox", exact: true }).click();
   const sandboxDetail = page.locator('[data-i7n-name="sandboxes.card.detail"]');
-  await sandboxDetail.getByLabel("Ready host", { exact: true }).fill(host);
+  await page.setViewportSize({ width: 390, height: 844 });
+  const hostInput = sandboxDetail.getByLabel("Ready host", { exact: true });
+  const installButton = sandboxDetail.getByRole("button", { name: "Install on host", exact: true });
+  for (const control of [hostInput, installButton]) {
+    await control.scrollIntoViewIfNeeded();
+    const bounds = await control.boundingBox();
+    expect(bounds).not.toBeNull();
+    expect(bounds!.x).toBeGreaterThanOrEqual(0);
+    expect(bounds!.width).toBeGreaterThan(90);
+    expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(390);
+  }
+  await hostInput.fill(host);
   const installResponse = page.waitForResponse((response) => response.request().method() === "POST" && response.url().endsWith(`/api/sandboxes/${http.sandbox.identifier}/install`) && response.status() === 202);
   await sandboxDetail.getByRole("button", { name: "Install on host", exact: true }).click();
   const install = await (await installResponse).json() as { operation: { id: string } };
@@ -206,6 +217,7 @@ test("a signed-in browser @sandbox-1145 creates sandboxes consistently across HT
   await page.setViewportSize({ width: 1440, height: 960 });
   await page.screenshot({ path: evidenceDirectory ? join(evidenceDirectory, "1147-sandbox-install-desktop.png") : test.info().outputPath("1147-sandbox-install-desktop.png"), fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });
+  await installButton.scrollIntoViewIfNeeded();
   await page.screenshot({ path: evidenceDirectory ? join(evidenceDirectory, "1147-sandbox-install-narrow.png") : test.info().outputPath("1147-sandbox-install-narrow.png"), fullPage: false });
   expect(cliOutput).toContain("Name: cli-browser-sandbox");
   expect(gui).toMatchObject({ name: "gui-browser-sandbox", description: "GUI origin", labels: { origin: "gui" }, max_install_count: 5 });
