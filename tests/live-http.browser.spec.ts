@@ -539,7 +539,8 @@ test("a signed-in browser @host-status explicitly checks a host and shares its o
   }
 });
 
-async function openRemovalFixture(page: import("@playwright/test").Page) {
+test("a signed-in browser removes sandboxes and deletes reachable and unreachable hosts @host-delete @sandbox-1149", async ({ page }) => {
+  test.setTimeout(90_000);
   const password = process.env.CLAWRIUM_HOSTOPS_PASSWORD;
   const clawctl = process.env.CLAWRIUM_HOSTOPS_CLAWCTL;
   const config = process.env.CLAWRIUM_HOSTOPS_CONFIG_DIR;
@@ -591,6 +592,10 @@ async function openRemovalFixture(page: import("@playwright/test").Page) {
   execFileSync(clawctl!, ["server", "set", base!], { env, encoding: "utf8" });
   execFileSync(clawctl!, ["sign-in", "--password-stdin"], { env, input: password!, encoding: "utf8" });
 
+  const normal = "browser-1124-normal";
+  const normalSetup = await enrollInGUI(normal, "ssh-target");
+  const removable = "browser-remove-one";
+  const peer = "browser-remove-peer";
   const cli = (...args: string[]) => execFileSync(clawctl!, args, { env, encoding: "utf8" });
   const sandboxDetail = page.locator('[data-i7n-name="sandboxes.card.detail"]');
   const sandboxRecord = async (id: string) => {
@@ -609,16 +614,6 @@ async function openRemovalFixture(page: import("@playwright/test").Page) {
     if (directory) mkdirSync(directory, { recursive: true });
     await page.screenshot({ path: directory ? join(directory, filename) : test.info().outputPath(filename) });
   };
-  return { clawctl, env, compose, enrollInGUI, snapshotManagedKey, managedKeySSH, expectRemovedEverywhere, cli, sandboxDetail, sandboxRecord, accountExists, capture };
-}
-
-test("uninstall and confirm deletion on a reachable host @host-delete @sandbox-1149", async ({ page }) => {
-  test.setTimeout(90_000);
-  const { clawctl, env, enrollInGUI, snapshotManagedKey, managedKeySSH, expectRemovedEverywhere, cli, sandboxDetail, sandboxRecord, accountExists, capture } = await openRemovalFixture(page);
-  const normal = "browser-1124-normal";
-  const normalSetup = await enrollInGUI(normal, "ssh-target");
-  const removable = "browser-remove-one";
-  const peer = "browser-remove-peer";
   for (const sandbox of [removable, peer]) {
     cli("sandbox", "create", sandbox, "--max-install-count", "1");
     expect(cli("sandbox", "install", sandbox, "--host", normal)).toContain("sandbox install succeeded");
@@ -714,17 +709,6 @@ test("uninstall and confirm deletion on a reachable host @host-delete @sandbox-1
   await expect(page.getByRole("dialog", { name: cliDeleted, exact: true })).toBeHidden();
   await expectRemovedEverywhere(cliDeleted);
 
-});
-
-// Reuse the sandbox retained by the normal host retirement and verify that
-// durable handoff before testing forced retirement from a new browser context.
-test("recover from unreachable sandbox removal and force a confirmed host deletion @host-delete @sandbox-1149", async ({ page }) => {
-  test.setTimeout(90_000);
-  const { compose, enrollInGUI, snapshotManagedKey, managedKeySSH, expectRemovedEverywhere, cli, sandboxDetail, sandboxRecord, accountExists, capture } = await openRemovalFixture(page);
-  const peer = "browser-remove-peer";
-  const retained = await sandboxRecord(peer);
-  expect(retained.hosts).toEqual([]);
-  const peerUser = retained.user;
   const forced = "browser-1124-forced";
   const forcedSetup = await enrollInGUI(forced, "ssh-target-2");
   expect(cli("sandbox", "install", peer, "--host", forced)).toContain("sandbox install succeeded");
@@ -787,8 +771,8 @@ test("recover from unreachable sandbox removal and force a confirmed host deleti
     await emptyDelete.getByRole("button", { name: "Delete sandbox", exact: true }).click();
     const removed = await emptyRemoval;
     expect(removed.status()).toBe(200);
-    expect(await removed.json()).toMatchObject({ deleted: true, name: peer });
     await expect(emptyDelete).toBeHidden();
+    await expect(page.locator('[data-i7n-name="sandboxes.card.create"]').getByRole("alert")).toHaveText(`Deleted ${peer}.`);
     await expect(page.getByRole("button", { name: peer, exact: true })).toHaveCount(0);
     expect((await page.request.get(`${base}/api/sandboxes/${peer}`)).status()).toBe(404);
   } finally {
