@@ -1,6 +1,16 @@
 services:
+  db:
+    healthcheck:
+      interval: 1s
+      retries: 40
   server:
+    healthcheck:
+      interval: 1s
+      retries: 30
     environment:
+      # Stream the shipped Ansible modules over the pinned fixture SSH
+      # connection, as the host-retirement workflow already does.
+      ANSIBLE_PIPELINING: "True"
       CLAWRIUM_HOST_CONNECTIONS: '{"ssh-target":{"user":"clawtest","identity_path":"/run/clawrium-test/id_ed25519","known_hosts_path":"/run/clawrium-test/known_hosts","port":2222},"ssh-target-2":{"user":"clawtest","identity_path":"/run/clawrium-test/id_ed25519","known_hosts_path":"/run/clawrium-test/known_hosts","port":2222}}'
     volumes:
       - ${CLAWRIUM_TEST_SSH_KEY_PATH:?set by the host-operation harness}:/run/clawrium-test/id_ed25519:ro

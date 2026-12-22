@@ -44,6 +44,10 @@ ssh_targets=(ssh-target ssh-target-2)
 if test "$mode" = browser && test "${CLAWRIUM_SANDBOX_BROWSER_ONLY:-0}" = 1; then
   fixture_services=(server db ssh-target)
   ssh_targets=(ssh-target)
+elif test "$mode" = api-operations || test "$mode" = api-rotation; then
+  # The rejection and identity-change machines belong to enrollment. These
+  # two projects exercise both primary SSH targets, including the delete flow.
+  fixture_services=(server db "${ssh_targets[@]}")
 fi
 dc up -d "${build_flag[@]}" --wait "${fixture_services[@]}"
 if test -z "$mode" || test "$mode" = api-operations; then

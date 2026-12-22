@@ -82,16 +82,23 @@ test("a signed-in browser creates, installs and rotates sandboxes across clients
   // Install on the same normal enrollment identity that operators create,
   // rather than the legacy transport alias supplied by the test container.
   const host = "sandbox-browser-host";
-  const enrollment = await page.evaluate(async (name) => {
-    const response = await fetch("/api/hosts/setup", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name, address: "ssh-target:2222", user: "clawrium", labels: { fixture: "sandbox-browser" } }) });
-    return response.json();
-  }, host) as { enrollment_id: string; setup: string };
+  const setup = await page.request.post(`${base}/api/hosts/setup`, {
+    data: { name: host, address: "ssh-target:2222", user: "clawrium", labels: { fixture: "sandbox-browser" } },
+  });
+  expect(setup.ok()).toBe(true);
+  const enrollment = await setup.json() as { enrollment_id: string; setup: string };
   execFileSync("docker", [...composeArgs(project!), "exec", "-T", "ssh-target", "sh", "-s"], { input: enrollment.setup, encoding: "utf8" });
-  await page.evaluate(async ({ name, id }) => {
-    await fetch(`/api/hosts/${name}/validate`, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enrollment_id: id }) });
-    await fetch(`/api/hosts/${name}/initialize`, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enrollment_id: id }) });
-  }, { name: host, id: enrollment.enrollment_id });
-  await expect.poll(async () => page.evaluate(async (name) => (await (await fetch(`/api/hosts/${name}`, { credentials: "same-origin" })).json()).host.readiness, host)).toBe("ready");
+  const hostURL = `${base}/api/hosts/${host}`;
+  const request = { data: { enrollment_id: enrollment.enrollment_id } };
+  expect((await page.request.post(`${hostURL}/validate`, request)).ok()).toBe(true);
+  const initialization = await page.request.post(`${hostURL}/initialize`, request);
+  expect(initialization.status()).toBe(202);
+  const { operation } = await initialization.json();
+  const follow = await page.request.get(`${hostURL}/logs/${operation.id}/follow`);
+  expect(follow.ok()).toBe(true);
+  expect(await follow.text()).toContain("event: complete");
+  const ready = await page.request.get(hostURL);
+  expect((await ready.json()).host).toMatchObject({ name: host, readiness: "ready" });
   await page.goto(`${base}/sandboxes`);
   await expect(page.getByRole("button", { name: "Create sandbox", exact: true })).toBeVisible();
   const env = { ...process.env, CLAWRIUM_CONFIG_DIR: config! };
