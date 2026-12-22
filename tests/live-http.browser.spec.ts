@@ -252,12 +252,24 @@ test("a signed-in browser removes sandboxes and deletes reachable and unreachabl
   const removable = "browser-remove-one";
   const peer = "browser-remove-peer";
   const cli = (...args: string[]) => execFileSync(clawctl!, args, { env, encoding: "utf8" });
-  const sandboxDetail = page.locator('[data-i7n-name="sandboxes.card.detail"]');
   const sandboxRecord = async (id: string) => {
     const response = await page.request.get(`${base}/api/sandboxes/${id}`);
     expect(response.ok()).toBe(true);
     return (await response.json()).sandbox;
   };
+  // The sandbox UI is identifier-addressed. Enter through the painted list,
+  // then use the literal tab that an operator would use rather than turning a
+  // direct API read into a substitute for the new detail surface.
+  const openSandboxTab = async (name: string, identifier: string, tab: "Hosts" | "Settings") => {
+    await page.goto(`${base}/sandboxes`);
+    const link = page.getByRole("link", { name, exact: true });
+    await expect(link).toBeVisible();
+    await link.click();
+    await expect(page).toHaveURL(new RegExp(`/sandboxes/${encodeURIComponent(identifier)}/`));
+    await page.locator('[data-i7n-name="sandboxes.tabs"]').getByRole("link", { name: new RegExp(`^${tab}`) }).click();
+    await expect(page).toHaveURL(new RegExp(`/sandboxes/${encodeURIComponent(identifier)}/${tab.toLowerCase()}/`));
+  };
+  const sandboxHostRow = (host: string) => page.locator('[data-i7n-name="sandboxes.hosts.table"] tbody tr').filter({ hasText: host });
   const accountExists = (service: string, account: string) => {
     const probe = spawnSync("docker", [...compose, "exec", "-T", service, "getent", "passwd", account], { encoding: "utf8" });
     expect(probe.error).toBeUndefined();
@@ -273,48 +285,59 @@ test("a signed-in browser removes sandboxes and deletes reachable and unreachabl
     cli("sandbox", "create", sandbox, "--max-install-count", "1");
     expect(cli("sandbox", "install", sandbox, "--host", normal)).toContain("sandbox install succeeded");
   }
-  const removableUser = (await sandboxRecord(removable)).user;
-  const peerUser = (await sandboxRecord(peer)).user;
-  await page.goto(`${base}/sandboxes`);
-  await page.getByRole("button", { name: removable, exact: true }).click();
-  await sandboxDetail.getByRole("button", { name: "Uninstall", exact: true }).click();
+  const removableSandbox = await sandboxRecord(removable);
+  const peerSandbox = await sandboxRecord(peer);
+  const removableID = removableSandbox.identifier;
+  const peerID = peerSandbox.identifier;
+  const removableUser = removableSandbox.user;
+  const peerUser = peerSandbox.user;
+  await openSandboxTab(removable, removableID, "Hosts");
+  await sandboxHostRow(normal).getByRole("button", { name: "Uninstall", exact: true }).click();
   const uninstallDialog = page.getByRole("dialog", { name: `Uninstall ${removable} from ${normal}?` });
   await expect(uninstallDialog).toContainText(removableUser);
   await uninstallDialog.getByRole("button", { name: "Cancel" }).click();
   expect(accountExists("ssh-target", removableUser)).toBe(true);
-  await sandboxDetail.getByRole("button", { name: "Uninstall", exact: true }).click();
-  const uninstall = page.waitForResponse((r) => r.request().method() === "POST" && r.url().endsWith(`/api/sandboxes/${removable}/uninstall`));
+  await sandboxHostRow(normal).getByRole("button", { name: "Uninstall", exact: true }).click();
+  const uninstall = page.waitForResponse((r) => r.request().method() === "POST" && r.url().endsWith(`/api/sandboxes/${removableID}/uninstall`));
   await uninstallDialog.getByRole("button", { name: "Uninstall", exact: true }).click();
   const accepted = await uninstall;
   expect(accepted.status()).toBe(202);
   const uninstallID = (await accepted.json()).operation.id;
-  await expect(sandboxDetail.locator(`[data-operation-id="${uninstallID}"]`)).toContainText("succeeded", { timeout: 30_000 });
-  expect((await sandboxRecord(removable)).hosts).toEqual([]);
-  expect(cli("sandbox", "logs", removable, "--host", normal)).toContain(`${uninstallID} succeeded`);
+  await expect(page.getByRole("status")).toContainText(`Uninstall operation ${uninstallID} started.`);
+  await expect.poll(async () => (await sandboxRecord(removableID)).hosts, { timeout: 30_000 }).toEqual([]);
+  expect(cli("sandbox", "logs", removableID, "--host", normal)).toContain(`${uninstallID} succeeded`);
   expect(accountExists("ssh-target", removableUser)).toBe(false);
   expect(accountExists("ssh-target", peerUser)).toBe(true);
-  expect((await sandboxRecord(peer)).hosts).toContainEqual(expect.objectContaining({ name: normal, state: "installed" }));
+  expect((await sandboxRecord(peerID)).hosts).toContainEqual(expect.objectContaining({ name: normal, state: "installed" }));
 
-  await expect(sandboxDetail.getByLabel("Sandbox host states")).toContainText("No hosts");
-  await sandboxDetail.getByRole("button", { name: "Delete sandbox", exact: true }).click();
+  await expect(page.locator('[data-i7n-name="sandboxes.hosts.table"]')).toContainText("Not installed on any host yet.");
+  await openSandboxTab(removable, removableID, "Settings");
+  await page.getByRole("button", { name: "Delete sandbox", exact: true }).click();
   const deleteSandbox = page.getByRole("dialog", { name: `Delete ${removable}?` });
   await expect(deleteSandbox).toContainText("no hosts");
   // A separate client adds the association after this dialog was opened.
-  // The first click confirms only the original empty inventory.
-  expect(cli("sandbox", "install", removable, "--host", normal)).toContain("sandbox install succeeded");
-  const stale = page.waitForResponse((r) => r.request().method() === "DELETE" && r.url().endsWith(`/api/sandboxes/${removable}`));
+  // Keep the already-painted confirmation inventory while it does so. Once
+  // released, the real DELETE must reject that stale snapshot and the dialog
+  // must repaint the live host list before a retry is allowed.
+  const inventoryPath = `**/api/sandboxes/${removableID}`;
+  const holdInventory = (route: import("@playwright/test").Route) =>
+    route.request().method() === "GET" ? route.abort() : route.continue();
+  await page.route(inventoryPath, holdInventory);
+  expect(cli("sandbox", "install", removableID, "--host", normal)).toContain("sandbox install succeeded");
+  await page.unroute(inventoryPath, holdInventory);
+  const stale = page.waitForResponse((r) => r.request().method() === "DELETE" && r.url().endsWith(`/api/sandboxes/${removableID}`));
   await deleteSandbox.getByRole("button", { name: "Delete sandbox", exact: true }).click();
   expect((await stale).status()).toBe(409);
   await expect(deleteSandbox.getByRole("alert")).toBeVisible();
   await expect(deleteSandbox).toContainText(normal);
   expect(accountExists("ssh-target", removableUser)).toBe(true);
   await capture("1149-sandbox-delete-confirmation.png");
-  const deletedSandbox = page.waitForResponse((r) => r.request().method() === "DELETE" && r.url().endsWith(`/api/sandboxes/${removable}`));
+  const deletedSandbox = page.waitForResponse((r) => r.request().method() === "DELETE" && r.url().endsWith(`/api/sandboxes/${removableID}`));
   await deleteSandbox.getByRole("button", { name: "Delete sandbox", exact: true }).click();
   expect((await deletedSandbox).status()).toBe(200);
-  await expect(page.getByRole("button", { name: removable, exact: true })).toHaveCount(0);
-  expect((await page.request.get(`${base}/api/sandboxes/${removable}`)).status()).toBe(404);
-  expect(spawnSync(clawctl!, ["sandbox", "describe", removable], { env }).status).not.toBe(0);
+  await expect(page.getByRole("link", { name: removable, exact: true })).toHaveCount(0);
+  expect((await page.request.get(`${base}/api/sandboxes/${removableID}`)).status()).toBe(404);
+  expect(spawnSync(clawctl!, ["sandbox", "describe", removableID], { env }).status).not.toBe(0);
   expect(accountExists("ssh-target", removableUser)).toBe(false);
   await page.goto(`${base}/hosts`);
   await openHostDetail(page, normal);
@@ -342,8 +365,8 @@ test("a signed-in browser removes sandboxes and deletes reachable and unreachabl
   expect(await normalResponse.json()).toMatchObject({ deleted: true, name: normal });
   await expect(page.getByRole("status")).toHaveText(`${normal} was deleted.`);
   await expectRemovedEverywhere(normal);
-  expect((await sandboxRecord(peer)).hosts).toEqual([]);
-  expect(cli("sandbox", "describe", peer)).toContain("Hosts: none");
+  expect((await sandboxRecord(peerID)).hosts).toEqual([]);
+  expect(cli("sandbox", "describe", peerID)).toContain("Hosts: none");
   expect(accountExists("ssh-target", peerUser)).toBe(false);
   const revoked = managedKeySSH("browser-1124-retired-key", "ssh-target");
   expect(revoked.status).not.toBe(0);
@@ -366,23 +389,23 @@ test("a signed-in browser removes sandboxes and deletes reachable and unreachabl
 
   const forced = "browser-1124-forced";
   const forcedSetup = await enrollInGUI(forced, "ssh-target-2");
-  expect(cli("sandbox", "install", peer, "--host", forced)).toContain("sandbox install succeeded");
+  expect(cli("sandbox", "install", peerID, "--host", forced)).toContain("sandbox install succeeded");
   await expect(page.getByLabel("Host sandboxes")).toContainText(peer);
   snapshotManagedKey(forcedSetup.enrollment_id, "browser-1124-forced-key");
   execFileSync("docker", [...compose, "stop", "ssh-target-2"], { stdio: "ignore" });
   try {
-    await page.goto(`${base}/sandboxes`);
-    await page.getByRole("button", { name: peer, exact: true }).click();
-    await sandboxDetail.getByRole("button", { name: "Delete sandbox", exact: true }).click();
+    await openSandboxTab(peer, peerID, "Settings");
+    await page.getByRole("button", { name: "Delete sandbox", exact: true }).click();
     const blockedDelete = page.getByRole("dialog", { name: `Delete ${peer}?` });
     await expect(blockedDelete).toContainText(forced);
     await blockedDelete.getByRole("button", { name: "Delete sandbox", exact: true }).click();
     await expect(blockedDelete.getByRole("alert")).toContainText(forced, { timeout: 25_000 });
-    expect((await sandboxRecord(peer)).hosts).toContainEqual(expect.objectContaining({ name: forced, state: "failed" }));
-    await expect(sandboxDetail.getByLabel("Sandbox host states")).toContainText("failed");
+    expect((await sandboxRecord(peerID)).hosts).toContainEqual(expect.objectContaining({ name: forced, state: "failed" }));
     await page.setViewportSize({ width: 390, height: 844 });
     await capture("1149-sandbox-delete-failed-narrow.png");
     await blockedDelete.getByRole("button", { name: "Cancel" }).click();
+    await openSandboxTab(peer, peerID, "Hosts");
+    await expect(page.locator('[data-i7n-name="sandboxes.hosts.table"]')).toContainText("failed");
     await page.goto(`${base}/hosts`);
     await openHostDetail(page, forced);
     await expect(page.getByLabel("Host sandboxes")).toContainText(peer);
@@ -400,7 +423,7 @@ test("a signed-in browser removes sandboxes and deletes reachable and unreachabl
     expect(forcedResponse.status()).toBe(200);
     const forcedBody = await forcedResponse.json();
     expect(forcedBody).toMatchObject({ deleted: true, name: forced, cleanupCommand: expect.any(String) });
-    expect((await sandboxRecord(peer)).hosts).toEqual([]);
+    expect((await sandboxRecord(peerID)).hosts).toEqual([]);
     expect(forcedBody.cleanupCommand).toContain(peerUser);
     await expect(page.getByTestId("host-cleanup-command").locator(".ds-terminal-entry")).toContainText(forcedBody.cleanupCommand);
     await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: base });
@@ -417,19 +440,17 @@ test("a signed-in browser removes sandboxes and deletes reachable and unreachabl
     const forcedRevoked = managedKeySSH("browser-1124-forced-key", "ssh-target-2");
     expect(forcedRevoked.status).not.toBe(0);
     expect(forcedRevoked.output.join("")).toContain("Permission denied");
-    await page.goto(`${base}/sandboxes`);
-    await page.getByRole("button", { name: peer, exact: true }).click();
-    await sandboxDetail.getByRole("button", { name: "Delete sandbox", exact: true }).click();
+    await openSandboxTab(peer, peerID, "Settings");
+    await page.getByRole("button", { name: "Delete sandbox", exact: true }).click();
     const emptyDelete = page.getByRole("dialog", { name: `Delete ${peer}?` });
     await expect(emptyDelete).toContainText("no hosts");
-    const emptyRemoval = page.waitForResponse((r) => r.request().method() === "DELETE" && r.url().endsWith(`/api/sandboxes/${peer}`));
+    const emptyRemoval = page.waitForResponse((r) => r.request().method() === "DELETE" && r.url().endsWith(`/api/sandboxes/${peerID}`));
     await emptyDelete.getByRole("button", { name: "Delete sandbox", exact: true }).click();
     const removed = await emptyRemoval;
     expect(removed.status()).toBe(200);
     await expect(emptyDelete).toBeHidden();
-    await expect(page.locator('[data-i7n-name="sandboxes.card.create"]').getByRole("alert")).toHaveText(`Deleted ${peer}.`);
-    await expect(page.getByRole("button", { name: peer, exact: true })).toHaveCount(0);
-    expect((await page.request.get(`${base}/api/sandboxes/${peer}`)).status()).toBe(404);
+    await expect(page.getByRole("link", { name: peer, exact: true })).toHaveCount(0);
+    expect((await page.request.get(`${base}/api/sandboxes/${peerID}`)).status()).toBe(404);
   } finally {
     execFileSync("docker", [...compose, "up", "-d", "--wait", "ssh-target-2"], { stdio: "ignore" });
   }
