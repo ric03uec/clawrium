@@ -59,6 +59,9 @@ type Operation = {
   reason?: string;
   lines?: string[];
 };
+type Removal =
+  | { kind: "uninstall"; host: Host }
+  | { kind: "delete"; identifier: string; name: string; hosts: string[] };
 const blank: Form = { name: "", description: "", maximum: "", labels: "" };
 function routeFromLocation() {
   if (typeof window === "undefined")
@@ -102,7 +105,14 @@ export default function SandboxesPage() {
     [route, setRoute] = useState(routeFromLocation),
     [form, setForm] = useState<Form>(blank),
     [defaultMax, setDefaultMax] = useState<number | null>(null),
-    [hosts, setHosts] = useState<{ name: string; address?: string }[]>([]),
+    [hosts, setHosts] = useState<
+      {
+        name: string;
+        display_name?: string;
+        address?: string;
+        readiness?: string;
+      }[]
+    >([]),
     [picker, setPicker] = useState(false),
     [operations, setOperations] = useState<Operation[]>([]),
     [expanded, setExpanded] = useState<string | null>(null),
@@ -110,9 +120,7 @@ export default function SandboxesPage() {
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
     [loading, setLoading] = useState(true),
-    [remove, setRemove] = useState<
-      { kind: "uninstall"; host: Host } | { kind: "delete" } | null
-    >(null),
+    [remove, setRemove] = useState<Removal | null>(null),
     [removeError, setRemoveError] = useState("");
   const [editor, setEditor] = useState<"rename" | "count" | "metadata" | null>(
     null,
@@ -122,34 +130,50 @@ export default function SandboxesPage() {
   const [editorError, setEditorError] = useState("");
   const [confirmKeys, setConfirmKeys] = useState(false);
   const parse = useCallback(() => setRoute(routeFromLocation()), []);
-  const refresh = useCallback(async () => {
-    try {
-      const r = await fetch("/api/sandboxes", {
-        credentials: "same-origin",
-        cache: "no-store",
-      });
-      if (!r.ok) throw Error();
-      const xs = (await r.json()).sandboxes || [];
-      setItems(xs);
-      if (route.id)
-        setSelected(xs.find((x: Sandbox) => x.identifier === route.id) || null);
-    } catch {
-      setError("Unable to load sandboxes. Please retry.");
-    } finally {
-      setLoading(false);
-    }
-  }, [route.id]);
+  const refresh = useCallback(
+    async (signal?: AbortSignal) => {
+      try {
+        const r = await fetch("/api/sandboxes", {
+          credentials: "same-origin",
+          cache: "no-store",
+          signal,
+        });
+        if (!r.ok) throw Error();
+        const xs = (await r.json()).sandboxes || [];
+        if (signal?.aborted) return;
+        setItems(xs);
+        if (route.id) {
+          const match =
+            xs.find((x: Sandbox) => x.identifier === route.id) || null;
+          setSelected(match);
+          if (!match) setError("Sandbox not found. It may have been deleted.");
+        }
+      } catch {
+        setError("Unable to load sandboxes. Please retry.");
+      } finally {
+        setLoading(false);
+      }
+    },
+    [route.id],
+  );
   useEffect(() => {
     addEventListener("popstate", parse);
     return () => removeEventListener("popstate", parse);
   }, [parse]);
   useEffect(() => {
-    const timer = window.setTimeout(() => void refresh(), 0);
+    const controller = new AbortController();
+    const load = () => void refresh(controller.signal);
+    const timer = window.setTimeout(load, 0);
+    const interval = window.setInterval(load, 1000);
     void fetch("/api/settings", { credentials: "same-origin" })
       .then((r) => (r.ok ? r.json() : null))
       .then((x) => x && setDefaultMax(x.default_max_install_count))
       .catch(() => {});
-    return () => window.clearTimeout(timer);
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+      window.clearInterval(interval);
+    };
   }, [refresh]);
   useEffect(() => {
     if (!route.id) return;
@@ -172,9 +196,19 @@ export default function SandboxesPage() {
                 signal: c.signal,
               },
             );
+          if (c.signal.aborted) return;
           if (a.ok) setSelected((await a.json()).sandbox);
-          if (b.ok) setOperations((await b.json()).operations || []);
-        } catch {}
+          else if (a.status === 404) {
+            setSelected(null);
+            setOperations([]);
+            setError("Sandbox not found. It may have been deleted.");
+          } else setError("Unable to load sandbox details. Please retry.");
+          if (b.ok && !c.signal.aborted)
+            setOperations((await b.json()).operations || []);
+        } catch {
+          if (!c.signal.aborted)
+            setError("Unable to load sandbox details. Please retry.");
+        }
       };
     void get();
     const t = setInterval(() => void get(), 1000);
@@ -388,27 +422,50 @@ export default function SandboxesPage() {
     }
   };
   const confirm = async () => {
-    if (!selected || !remove) return;
+    if (!remove) return;
     setRemoveError("");
     if (remove.kind === "uninstall") {
       await run("uninstall", remove.host.name);
       return;
     }
+    if (remove.kind !== "delete") return;
     setBusy(true);
     try {
       const r = await fetch(
-        "/api/sandboxes/" + encodeURIComponent(selected.identifier),
+        "/api/sandboxes/" + encodeURIComponent(remove.identifier),
         {
           method: "DELETE",
           credentials: "same-origin",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            confirm_name: selected.name,
-            hosts: selected.hosts.map((x) => x.name).sort(),
+            confirm_name: remove.name,
+            hosts: remove.hosts,
           }),
         },
       );
-      if (!r.ok) throw Error(await message(r));
+      if (!r.ok) {
+        const reason = await message(r);
+        if (r.status === 409) {
+          const latest = await fetch(
+            "/api/sandboxes/" + encodeURIComponent(remove.identifier),
+            { credentials: "same-origin", cache: "no-store" },
+          );
+          if (latest.ok) {
+            const sandbox = (await latest.json()).sandbox as Sandbox;
+            setSelected(sandbox);
+            setRemove({
+              kind: "delete",
+              identifier: sandbox.identifier,
+              name: sandbox.name,
+              hosts: sandbox.hosts.map((host) => host.name).sort(),
+            });
+          }
+        }
+        throw Error(reason);
+      }
+      const result = await r.json();
+      if (result.deleted !== true || result.name !== remove.name)
+        throw Error("The server did not confirm sandbox deletion.");
       go("/sandboxes/");
     } catch (x) {
       setRemoveError(
@@ -606,7 +663,10 @@ export default function SandboxesPage() {
       )}
     </>
   );
-  const available = hosts.filter(
+  const atLimit = Boolean(
+    selected && selected.hosts.length >= selected.max_install_count,
+  );
+  const available = (atLimit ? [] : hosts).filter(
     (h) => h.name && !selected?.hosts.some((x) => x.name === h.name),
   );
   const header = (
@@ -626,11 +686,19 @@ export default function SandboxesPage() {
       open={picker}
       onOpenChange={setPicker}
       title="Install on host"
-      description="Choose a host that does not already have this sandbox."
+      description={
+        atLimit
+          ? "Max install count reached: " +
+            selected.hosts.length +
+            " of " +
+            selected.max_install_count +
+            "."
+          : "Choose a ready host that does not already have this sandbox."
+      }
       items={available.map((h) => ({
         id: h.name,
-        label: h.name,
-        detail: h.address,
+        label: h.display_name || h.name,
+        detail: [h.address, h.readiness].filter(Boolean).join(" · "),
       }))}
       onPick={(id) => {
         setPicker(false);
@@ -638,8 +706,12 @@ export default function SandboxesPage() {
       }}
       confirmLabel="Install"
       emptyMessage={
-        selected.hosts.length >= selected.max_install_count
-          ? "Max install count has been reached."
+        atLimit
+          ? "Max install count reached: " +
+            selected.hosts.length +
+            " of " +
+            selected.max_install_count +
+            "."
           : "All available hosts already have this sandbox."
       }
       pending={busy}
@@ -885,7 +957,14 @@ export default function SandboxesPage() {
             <Button
               trackingId="sandboxes.delete"
               variant="destructive"
-              onClick={() => setRemove({ kind: "delete" })}
+              onClick={() =>
+                setRemove({
+                  kind: "delete",
+                  identifier: selected.identifier,
+                  name: selected.name,
+                  hosts: selected.hosts.map((host) => host.name).sort(),
+                })
+              }
             >
               Delete sandbox
             </Button>
@@ -913,15 +992,34 @@ export default function SandboxesPage() {
       {loading ? (
         <p>Loading sandboxes…</p>
       ) : (
-        <DataTable
-          trackingId="sandboxes.list.table"
-          title="Sandboxes"
-          data={items}
-          columns={cols}
-          onRowClick={(x) => go(href(x.identifier))}
-          emptyMessage="No sandboxes yet."
-          itemLabel={{ one: "sandbox", other: "sandboxes" }}
-        />
+        <>
+          {error && (
+            <Callout
+              trackingId="sandboxes.list.error"
+              tone="danger"
+              title={error}
+              role="alert"
+              action={
+                <Button
+                  trackingId="sandboxes.list.retry"
+                  size="sm"
+                  onClick={() => void refresh()}
+                >
+                  Retry
+                </Button>
+              }
+            />
+          )}
+          <DataTable
+            trackingId="sandboxes.list.table"
+            title="Sandboxes"
+            data={items}
+            columns={cols}
+            onRowClick={(x) => go(href(x.identifier))}
+            emptyMessage="No sandboxes yet."
+            itemLabel={{ one: "sandbox", other: "sandboxes" }}
+          />
+        </>
       )}
     </>
   );
@@ -971,7 +1069,7 @@ export default function SandboxesPage() {
       ) : (
         listPage
       )}
-      {remove && selected && (
+      {remove && (selected || remove.kind === "delete") && (
         <ConfirmDialog
           open
           onOpenChange={(x) => {
@@ -983,24 +1081,20 @@ export default function SandboxesPage() {
           error={removeError}
           title={
             remove.kind === "delete"
-              ? "Delete " + selected.name + "?"
+              ? "Delete " + remove.name + "?"
               : "Uninstall " +
-                selected.name +
+                (selected?.name || "sandbox") +
                 " from " +
                 (remove.host.display_name || remove.host.name) +
                 "?"
           }
           description={
             remove.kind === "delete"
-              ? selected.hosts.length
-                ? "Remove this sandbox from: " +
-                  selected.hosts
-                    .map((h) => h.display_name || h.name)
-                    .join(", ") +
-                  "."
+              ? remove.hosts.length
+                ? "Remove this sandbox from: " + remove.hosts.join(", ") + "."
                 : "This sandbox has no hosts."
               : "Remove the " +
-                selected.user +
+                (selected?.user || "sandbox") +
                 " account and its files from " +
                 (remove.host.display_name || remove.host.name) +
                 "."
