@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # #1145 HTTP acceptance, run only against the caller's owned Compose project.
 set -euo pipefail
+# Keep failure evidence useful without exposing fixture values or command text.
+trap 'status=$?; printf "VERIFY_SANDBOX_API_ERROR script=%s stage=%s line=%s status=%s\\n" "${BASH_SOURCE[0]##*/}" "${stage:-setup}" "$LINENO" "$status" >&2' ERR
 root=$(cd "$(dirname "$0")/.." && pwd)
 : "${CLAWRIUM_HOSTOPS_URL:?}" "${CLAWRIUM_HOSTOPS_PROJECT:?}"
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
@@ -84,29 +86,35 @@ test -s "$tmp/installation.key" && test -s "$tmp/ciphertext"
 CLAWRIUM_SANDBOX_TEST_KEY_FILE="$tmp/installation.key" CLAWRIUM_SANDBOX_TEST_CIPHER_FILE="$tmp/ciphertext" CLAWRIUM_SANDBOX_TEST_DUMP_FILE="$tmp/backup" CLAWRIUM_SANDBOX_TEST_FINGERPRINT="$second_rotated_fingerprint" go test ./backend/kernel/apps/sandboxes -run '^TestRuntimeStoredSandboxKey$' -count=1
 # #1147 uses the owned Ubuntu SSH fixture.  The operation creates the account
 # with the enrolled host key, then proves access using only the sandbox key.
-host_ready_op=$(api -X POST "$base/api/hosts/ssh-target/operations" | jq -r .id)
-for _ in $(seq 1 45); do api "$base/api/hosts/ssh-target/logs" >"$tmp/host-ready-logs"; test "$(jq -r --arg id "$host_ready_op" '.operations[]|select(.id==$id)|.status' "$tmp/host-ready-logs")" = succeeded && break; sleep 1; done
+install_host=http-ready
+host_ready_op=$(api -X POST "$base/api/hosts/$install_host/operations" | jq -r .id)
+for _ in $(seq 1 45); do api "$base/api/hosts/$install_host/logs" >"$tmp/host-ready-logs"; test "$(jq -r --arg id "$host_ready_op" '.operations[]|select(.id==$id)|.status' "$tmp/host-ready-logs")" = succeeded && break; sleep 1; done
 test "$(jq -r --arg id "$host_ready_op" '.operations[]|select(.id==$id)|.status' "$tmp/host-ready-logs")" = succeeded
-api -X POST "$base/api/hosts/ssh-target/check" | jq -e '.host.readiness=="ready"' >/dev/null
+for _ in $(seq 1 20); do
+  api -X POST "$base/api/hosts/$install_host/check" >"$tmp/host-ready-check"
+  jq -e '.host.readiness=="ready"' "$tmp/host-ready-check" >/dev/null && break
+  sleep 1
+done
+jq -e '.host.readiness=="ready"' "$tmp/host-ready-check" >/dev/null
 api -X POST -H 'Content-Type: application/json' --data '{"name":"install api","max_install_count":1}' "$base/api/sandboxes" >"$tmp/install-sandbox"
 install_id=$(jq -r .sandbox.identifier "$tmp/install-sandbox")
-test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' --data '{"host":"ssh-target"}' "$base/api/sandboxes/$install_id/install")" = 401
-api -X POST -H 'Content-Type: application/json' --data '{"host":"ssh-target"}' "$base/api/sandboxes/$install_id/install" >"$tmp/install-op"
+test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' --data "{\"host\":\"$install_host\"}" "$base/api/sandboxes/$install_id/install")" = 401
+api -X POST -H 'Content-Type: application/json' --data "{\"host\":\"$install_host\"}" "$base/api/sandboxes/$install_id/install" >"$tmp/install-op"
 op=$(jq -r .operation.id "$tmp/install-op"); test -n "$op"
-for _ in $(seq 1 45); do api "$base/api/sandboxes/$install_id/logs?host=ssh-target" >"$tmp/install-logs"; test "$(jq -r --arg id "$op" '.operations[]|select(.id==$id)|.status' "$tmp/install-logs")" = succeeded && break; sleep 1; done
+for _ in $(seq 1 45); do api "$base/api/sandboxes/$install_id/logs?host=$install_host" >"$tmp/install-logs"; test "$(jq -r --arg id "$op" '.operations[]|select(.id==$id)|.status' "$tmp/install-logs")" = succeeded && break; sleep 1; done
 jq -e --arg id "$op" '.operations[]|select(.id==$id and .status=="succeeded")|(.lines|index("sandbox install succeeded"))' "$tmp/install-logs" >/dev/null
-api "$base/api/sandboxes/$install_id" | jq -e '.sandbox.hosts[]|select(.name=="ssh-target" and .state=="installed" and (.installed_at|length>0))' >/dev/null
+api "$base/api/sandboxes/$install_id" | jq -e --arg host "$install_host" '.sandbox.hosts[]|select(.name==$host and .state=="installed" and (.installed_at|length>0))' >/dev/null
 "${compose[@]}" exec -T ssh-target sh -ceu 'test "$(id -Gn claw-install-api)" = claw-install-api; ! su -s /bin/sh claw-install-api -c "sudo -n true"'
-test "$(code -X POST -H 'Content-Type: application/json' --data '{"host":"ssh-target"}' "$base/api/sandboxes/$install_id/install")" = 409
+test "$(code -X POST -H 'Content-Type: application/json' --data "{\"host\":\"$install_host\"}" "$base/api/sandboxes/$install_id/install")" = 409
 grep -Fq 'already installed' "$tmp/body"
 # A foreign account is refused before the playbook changes its key or groups.
 "${compose[@]}" exec -T ssh-target sh -ceu 'useradd -m -s /bin/bash claw-account-conflict'
 "${compose[@]}" exec -T ssh-target sh -ceu 'install -d -m 700 -o claw-account-conflict -g claw-account-conflict /home/claw-account-conflict/.ssh; printf "%s\n" foreign-key > /home/claw-account-conflict/.ssh/authorized_keys; chown claw-account-conflict:claw-account-conflict /home/claw-account-conflict/.ssh/authorized_keys; chmod 600 /home/claw-account-conflict/.ssh/authorized_keys; sha256sum /home/claw-account-conflict/.ssh/authorized_keys' >"$tmp/conflict-key-before"
 api -X POST -H 'Content-Type: application/json' --data '{"name":"account conflict"}' "$base/api/sandboxes" >"$tmp/conflict-sandbox"
 conflict=$(jq -r .sandbox.identifier "$tmp/conflict-sandbox")
-api -X POST -H 'Content-Type: application/json' --data '{"host":"ssh-target"}' "$base/api/sandboxes/$conflict/install" >"$tmp/conflict-op"
+api -X POST -H 'Content-Type: application/json' --data "{\"host\":\"$install_host\"}" "$base/api/sandboxes/$conflict/install" >"$tmp/conflict-op"
 conflict_op=$(jq -r .operation.id "$tmp/conflict-op")
-for _ in $(seq 1 45); do api "$base/api/sandboxes/$conflict/logs?host=ssh-target" >"$tmp/conflict-logs"; test "$(jq -r --arg id "$conflict_op" '.operations[]|select(.id==$id)|.status' "$tmp/conflict-logs")" = failed && break; sleep 1; done
+for _ in $(seq 1 45); do api "$base/api/sandboxes/$conflict/logs?host=$install_host" >"$tmp/conflict-logs"; test "$(jq -r --arg id "$conflict_op" '.operations[]|select(.id==$id)|.status' "$tmp/conflict-logs")" = failed && break; sleep 1; done
   jq -e --arg id "$conflict_op" '.operations[]|select(.id==$id and .status=="failed" and .reason=="sandbox user already exists")' "$tmp/conflict-logs" >/dev/null
 "${compose[@]}" exec -T ssh-target sh -ceu 'test "$(id -Gn claw-account-conflict)" = claw-account-conflict'
 "${compose[@]}" exec -T ssh-target sh -ceu 'sha256sum /home/claw-account-conflict/.ssh/authorized_keys' >"$tmp/conflict-key-after"; cmp "$tmp/conflict-key-before" "$tmp/conflict-key-after"
@@ -114,24 +122,24 @@ for _ in $(seq 1 45); do api "$base/api/sandboxes/$conflict/logs?host=ssh-target
 # is retryable and the fixed workflow's ownership marker makes the replay safe.
 api -X POST -H 'Content-Type: application/json' --data '{"name":"restart retry","max_install_count":1}' "$base/api/sandboxes" >"$tmp/restart-sandbox"
 restart_id=$(jq -r .sandbox.identifier "$tmp/restart-sandbox")
-api -X POST -H 'Content-Type: application/json' --data '{"host":"ssh-target"}' "$base/api/sandboxes/$restart_id/install" >"$tmp/restart-op"
+api -X POST -H 'Content-Type: application/json' --data "{\"host\":\"$install_host\"}" "$base/api/sandboxes/$restart_id/install" >"$tmp/restart-op"
 restart_op=$(jq -r .operation.id "$tmp/restart-op")
-for _ in $(seq 1 20); do api "$base/api/sandboxes/$restart_id/logs?host=ssh-target" >"$tmp/restart-logs"; test "$(jq -r --arg id "$restart_op" '.operations[]|select(.id==$id)|.status' "$tmp/restart-logs")" = running && break; sleep .1; done
+for _ in $(seq 1 20); do api "$base/api/sandboxes/$restart_id/logs?host=$install_host" >"$tmp/restart-logs"; test "$(jq -r --arg id "$restart_op" '.operations[]|select(.id==$id)|.status' "$tmp/restart-logs")" = running && break; sleep .1; done
 test "$(jq -r --arg id "$restart_op" '.operations[]|select(.id==$id)|.status' "$tmp/restart-logs")" = running
 "${compose[@]}" restart server >/dev/null
-for _ in $(seq 1 30); do if api "$base/api/sandboxes/$restart_id/logs?host=ssh-target" >"$tmp/restarted-logs"; then break; fi; sleep 1; done
+for _ in $(seq 1 30); do if api "$base/api/sandboxes/$restart_id/logs?host=$install_host" >"$tmp/restarted-logs"; then break; fi; sleep 1; done
 jq -e --arg id "$restart_op" '.operations[]|select(.id==$id and .status=="failed" and .reason=="workflow interrupted by kernel restart")' "$tmp/restarted-logs" >/dev/null
-api -X POST -H 'Content-Type: application/json' --data '{"host":"ssh-target"}' "$base/api/sandboxes/$restart_id/install" >"$tmp/retry-op"
+api -X POST -H 'Content-Type: application/json' --data "{\"host\":\"$install_host\"}" "$base/api/sandboxes/$restart_id/install" >"$tmp/retry-op"
 retry_op=$(jq -r .operation.id "$tmp/retry-op")
-for _ in $(seq 1 45); do api "$base/api/sandboxes/$restart_id/logs?host=ssh-target" >"$tmp/retry-logs"; test "$(jq -r --arg id "$retry_op" '.operations[]|select(.id==$id)|.status' "$tmp/retry-logs")" = succeeded && break; sleep 1; done
+for _ in $(seq 1 45); do api "$base/api/sandboxes/$restart_id/logs?host=$install_host" >"$tmp/retry-logs"; test "$(jq -r --arg id "$retry_op" '.operations[]|select(.id==$id)|.status' "$tmp/retry-logs")" = succeeded && break; sleep 1; done
 jq -e --arg id "$retry_op" '.operations[]|select(.id==$id and .status=="succeeded")' "$tmp/retry-logs" >/dev/null
 # A known-unready host is refused before a pair reservation or operation is
 # written. Restart the owned target afterwards for later verifier phases.
 "${compose[@]}" stop ssh-target >/dev/null
-api -X POST "$base/api/hosts/ssh-target/check" | jq -e '.host.readiness=="unreachable"' >/dev/null
+api -X POST "$base/api/hosts/$install_host/check" | jq -e '.host.readiness=="unreachable"' >/dev/null
 api -X POST -H 'Content-Type: application/json' --data '{"name":"not ready refusal"}' "$base/api/sandboxes" >"$tmp/not-ready-sandbox"
 not_ready=$(jq -r .sandbox.identifier "$tmp/not-ready-sandbox")
-test "$(code -X POST -H 'Content-Type: application/json' --data '{"host":"ssh-target"}' "$base/api/sandboxes/$not_ready/install")" = 422
+test "$(code -X POST -H 'Content-Type: application/json' --data "{\"host\":\"$install_host\"}" "$base/api/sandboxes/$not_ready/install")" = 422
 grep -Fq 'not ready' "$tmp/body"
 api "$base/api/sandboxes/$not_ready" | jq -e '.sandbox.hosts==[]' >/dev/null
 api "$base/api/sandboxes/$not_ready/logs" | jq -e '.operations==[]' >/dev/null
