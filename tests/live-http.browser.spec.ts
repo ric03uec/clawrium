@@ -255,7 +255,7 @@ test("a signed-in browser creates and syncs sandboxes across HTTP, clawctl, and 
     const operation = async (id: string) => {
       const response = await page.request.get(`${base}${path}/logs`, { params: { host } });
       expect(response.ok()).toBe(true);
-      const body = await response.json() as { operations: { id: string; status: string; reason?: string }[] };
+      const body = await response.json() as { operations: { id: string; status: string; lines: string[]; reason?: string }[] };
       return body.operations.find((item) => item.id === id);
     };
     const keyPath = `/home/${rotated.user}/.ssh/authorized_keys`;
@@ -263,14 +263,18 @@ test("a signed-in browser creates and syncs sandboxes across HTTP, clawctl, and 
     fixture("sh", "-ceu", 'printf "%s" "existing sandbox data" > "$1"', "sh", userFile);
     await expect(state).toContainText("configured");
     const started = page.waitForResponse((r) => r.url().endsWith(`${path}/sync`) && r.request().method() === "POST");
-    await editDetail.getByRole("button", { name: /^sync\b/i }).click();
+    await state.getByRole("button", { name: "Sync", exact: true }).click();
     const accepted = await started;
     expect(accepted.status()).toBe(202);
     const guiID = (await accepted.json()).operation.id;
     await expect(row(guiID)).toContainText("succeeded");
     await expect(state).toContainText("installed");
-    expect(logs()).toContain(`${guiID} succeeded`);
-    expect(await operation(guiID)).toMatchObject({ id: guiID, status: "succeeded" });
+    const guiRecord = await operation(guiID);
+    expect(guiRecord).toMatchObject({ id: guiID, status: "succeeded" });
+    const guiLogs = logs();
+    expect(guiLogs).toContain(`${guiID} succeeded`);
+    expect(guiRecord?.lines.length).toBeGreaterThan(1);
+    for (const line of guiRecord!.lines) expect(guiLogs).toContain(line);
     const installedKeys = fixture("ssh-keygen", "-lf", keyPath);
     expect(installedKeys).toContain(rotated.key_fingerprint);
     expect(installedKeys).not.toContain(beforeRotate);
@@ -298,6 +302,13 @@ test("a signed-in browser creates and syncs sandboxes across HTTP, clawctl, and 
     expect(rejected.stderr).toContain(failed!.reason!);
     await expect(row(cliID!)).toContainText(failed!.reason!);
     await expect(state).toContainText("failed");
+    const other = await page.request.get(`${base}/api/sandboxes/${http.sandbox.identifier}`);
+    expect(other.ok()).toBe(true);
+    expect((await other.json()).sandbox.hosts).toContainEqual(expect.objectContaining({ name: host, state: "installed" }));
+    if (evidenceDirectory) {
+      await row(cliID!).scrollIntoViewIfNeeded();
+      await page.screenshot({ path: join(evidenceDirectory, "1148-sync-failure-narrow.png") });
+    }
     await editDetail.getByLabel("Ready host", { exact: true }).fill(host);
     const recovering = page.waitForResponse((r) => r.url().endsWith(`${path}/install`) && r.request().method() === "POST");
     await editDetail.getByRole("button", { name: "Install on host", exact: true }).click();
@@ -308,6 +319,11 @@ test("a signed-in browser creates and syncs sandboxes across HTTP, clawctl, and 
     await expect(state).toContainText("installed");
     expect(fixture("cat", userFile)).toBe("existing sandbox data");
     expect(fixture("ssh-keygen", "-lf", keyPath)).toContain(rotated.key_fingerprint);
+    if (evidenceDirectory) {
+      await page.setViewportSize({ width: 1440, height: 960 });
+      await row(recoveryID).scrollIntoViewIfNeeded();
+      await page.screenshot({ path: join(evidenceDirectory, "1148-sync-recovery-desktop.png") });
+    }
   });
   await page.goto(`${base}/settings`);
   const defaultCount = page.getByLabel("Default sandbox max install count", { exact: true });
