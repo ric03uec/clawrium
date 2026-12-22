@@ -105,6 +105,7 @@ export function PreviewShell({
             active={active === "/hosts"}
             trackingId="preview.nav.hosts"
           />
+          <AppNavItem href="/sandboxes" icon={<Icon name="layers" trackingId="preview.icon.sandboxes" />} title="Sandboxes" active={active === "/sandboxes"} trackingId="preview.nav.sandboxes" />
           <AppNavItem
             href="/providers"
             icon={<Icon name="cpu" trackingId="preview.icon.providers" />}

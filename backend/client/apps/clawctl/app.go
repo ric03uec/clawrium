@@ -44,6 +44,80 @@ type health struct {
 	Version  string `json:"version"`
 	Database string `json:"database"`
 }
+type sandbox struct {
+	Name            string            `json:"name"`
+	Identifier      string            `json:"identifier"`
+	Description     string            `json:"description"`
+	Labels          map[string]string `json:"labels"`
+	MaxInstallCount int               `json:"max_install_count"`
+	User            string            `json:"user"`
+	KeyFingerprint  string            `json:"key_fingerprint"`
+	Hosts           []struct {
+		Name  string `json:"name"`
+		State string `json:"state"`
+	} `json:"hosts"`
+}
+
+func printSandbox(s sandbox) {
+	fmt.Printf("Name: %s\nIdentifier: %s\nDescription: %s\nUser: %s\nKey fingerprint: %s\nMax install count: %d\n", s.Name, s.Identifier, valueOr(s.Description, "none"), s.User, s.KeyFingerprint, s.MaxInstallCount)
+	labels := make([]string, 0, len(s.Labels))
+	for k, v := range s.Labels {
+		labels = append(labels, k+"="+v)
+	}
+	sort.Strings(labels)
+	if len(labels) > 0 {
+		fmt.Printf("Labels: %s\n", strings.Join(labels, ", "))
+	}
+	if len(s.Hosts) == 0 {
+		fmt.Println("Hosts: none")
+	} else {
+		for _, h := range s.Hosts {
+			fmt.Printf("Host: %s (%s)\n", h.Name, h.State)
+		}
+	}
+}
+func sandboxCreateArgs(args []string) (string, string, map[string]string, *int, error) {
+	if len(args) == 0 {
+		return "", "", nil, nil, errors.New("name is required")
+	}
+	name := args[0]
+	description := ""
+	labels := map[string]string{}
+	var max *int
+	for i := 1; i < len(args); i++ {
+		switch args[i] {
+		case "--description":
+			i++
+			if i >= len(args) {
+				return "", "", nil, nil, errors.New("--description requires a value")
+			}
+			description = args[i]
+		case "--label":
+			i++
+			if i >= len(args) {
+				return "", "", nil, nil, errors.New("--label requires KEY=VALUE")
+			}
+			p := strings.SplitN(args[i], "=", 2)
+			if len(p) != 2 || p[0] == "" || p[1] == "" {
+				return "", "", nil, nil, errors.New("--label requires KEY=VALUE")
+			}
+			labels[p[0]] = p[1]
+		case "--max-install-count":
+			i++
+			if i >= len(args) {
+				return "", "", nil, nil, errors.New("--max-install-count requires a whole number")
+			}
+			n, e := strconv.Atoi(args[i])
+			if e != nil || n < 1 {
+				return "", "", nil, nil, errors.New("max install count must be a whole number of 1 or more")
+			}
+			max = &n
+		default:
+			return "", "", nil, nil, fmt.Errorf("unknown option %s", args[i])
+		}
+	}
+	return name, description, labels, max, nil
+}
 
 type host struct {
 	ID                    string            `json:"id"`
@@ -483,6 +557,11 @@ Commands:
   hosts [--json]             list hosts with readiness and observation time
   host describe <name> [--json] show one host and its observation
   host check <name>          explicitly check a host now
+  sandbox get                list sandboxes
+  sandbox describe <sandbox> show a sandbox by name or identifier
+  sandbox create <name> [--description TEXT] [--label KEY=VALUE] [--max-install-count N]
+  settings get
+  settings set default-max-install-count <n>
   providers|agents unavailable in this release
   version
 
@@ -760,6 +839,89 @@ func Run() {
 	}
 	if s.Token == "" {
 		fail("not signed in; run 'clawctl sign-in' after selecting a server")
+	}
+	if len(args) == 2 && args[0] == "sandbox" && args[1] == "get" {
+		r := mustReach(c, http.MethodGet, "/api/sandboxes", nil, true)
+		if r.StatusCode != 200 {
+			fail("sandbox get failed: %s", message(r))
+		}
+		var v struct {
+			Sandboxes []sandbox `json:"sandboxes"`
+		}
+		if e := json.NewDecoder(r.Body).Decode(&v); e != nil {
+			r.Body.Close()
+			fail("read sandboxes: %v", e)
+		}
+		r.Body.Close()
+		for _, x := range v.Sandboxes {
+			fmt.Printf("%s %s hosts=%d max-install-count=%d\n", x.Name, x.Identifier, len(x.Hosts), x.MaxInstallCount)
+		}
+		return
+	}
+	if len(args) == 3 && args[0] == "sandbox" && args[1] == "describe" {
+		r := mustReach(c, http.MethodGet, "/api/sandboxes/"+url.PathEscape(args[2]), nil, true)
+		if r.StatusCode != 200 {
+			fail("sandbox describe failed: %s", message(r))
+		}
+		var v struct {
+			Sandbox sandbox `json:"sandbox"`
+		}
+		if e := json.NewDecoder(r.Body).Decode(&v); e != nil {
+			r.Body.Close()
+			fail("read sandbox: %v", e)
+		}
+		r.Body.Close()
+		printSandbox(v.Sandbox)
+		return
+	}
+	if len(args) >= 3 && args[0] == "sandbox" && args[1] == "create" {
+		name, description, labels, max, e := sandboxCreateArgs(args[2:])
+		if e != nil {
+			fail("sandbox create: %v", e)
+		}
+		r := mustReach(c, http.MethodPost, "/api/sandboxes", map[string]any{"name": name, "description": description, "labels": labels, "max_install_count": max}, true)
+		if r.StatusCode != http.StatusCreated {
+			fail("sandbox create failed: %s", message(r))
+		}
+		var v struct {
+			Sandbox sandbox `json:"sandbox"`
+		}
+		if e := json.NewDecoder(r.Body).Decode(&v); e != nil {
+			r.Body.Close()
+			fail("read sandbox create: %v", e)
+		}
+		r.Body.Close()
+		printSandbox(v.Sandbox)
+		return
+	}
+	if len(args) == 2 && args[0] == "settings" && args[1] == "get" {
+		r := mustReach(c, http.MethodGet, "/api/settings", nil, true)
+		if r.StatusCode != 200 {
+			fail("settings get failed: %s", message(r))
+		}
+		var v struct {
+			DefaultMaxInstallCount int `json:"default_max_install_count"`
+		}
+		if e := json.NewDecoder(r.Body).Decode(&v); e != nil {
+			r.Body.Close()
+			fail("read settings: %v", e)
+		}
+		r.Body.Close()
+		fmt.Printf("Default max install count: %d\n", v.DefaultMaxInstallCount)
+		return
+	}
+	if len(args) == 4 && args[0] == "settings" && args[1] == "set" && args[2] == "default-max-install-count" {
+		n, e := strconv.Atoi(args[3])
+		if e != nil || n < 1 {
+			fail("settings set: default max install count must be a whole number of 1 or more")
+		}
+		r := mustReach(c, http.MethodPut, "/api/settings", map[string]int{"default_max_install_count": n}, true)
+		if r.StatusCode != 200 {
+			fail("settings set failed: %s", message(r))
+		}
+		r.Body.Close()
+		fmt.Printf("Default max install count: %d\n", n)
+		return
 	}
 	if len(args) == 4 && args[0] == "host" && args[1] == "enroll" && args[3] == "ubuntu/x86_64" {
 		r := mustReach(c, http.MethodPost, "/api/hosts/enroll", map[string]string{"id": args[2], "platform": args[3]}, true)

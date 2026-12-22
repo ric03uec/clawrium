@@ -1,5 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
 import { expectOperationAcrossClients, interruptAndRetryAtSelectedStep } from "./host-operation-tracking";
 
 const base = process.env.CLAWRIUM_LIVE_BASE_URL;
@@ -64,6 +66,80 @@ function humanBytes(bytes: number) {
 }
 
 test.skip(!base, "requires the isolated GUI integration server");
+
+test("a signed-in browser @sandbox-1145 creates sandboxes consistently across HTTP, clawctl, and GUI", async ({ page }) => {
+  const evidenceDirectory = process.env.CLAWRIUM_SANDBOX_EVIDENCE_DIR;
+  if (evidenceDirectory) mkdirSync(evidenceDirectory, { recursive: true });
+  const password = process.env.CLAWRIUM_HOSTOPS_PASSWORD;
+  const clawctl = process.env.CLAWRIUM_HOSTOPS_CLAWCTL;
+  const config = process.env.CLAWRIUM_HOSTOPS_CONFIG_DIR;
+  test.skip(!password || !clawctl || !config, "requires isolated authenticated fixture and built clawctl");
+  await page.goto(`${base}/sign-in`);
+  await page.getByLabel("Password").fill(password!);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page).toHaveURL(/\/hosts$/, { timeout: 15_000 });
+  await page.goto(`${base}/sandboxes`);
+  await expect(page.getByRole("button", { name: "Create sandbox", exact: true })).toBeVisible();
+  const env = { ...process.env, CLAWRIUM_CONFIG_DIR: config! };
+  execFileSync(clawctl!, ["server", "set", base!], { env, encoding: "utf8" });
+  execFileSync(clawctl!, ["sign-in", "--password-stdin"], { env, input: password!, encoding: "utf8" });
+  const http = await page.evaluate(async () => {
+    const response = await fetch("/api/sandboxes", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "http-browser-sandbox", description: "HTTP origin", labels: { origin: "http" }, max_install_count: 2 }) });
+    return response.json();
+  });
+  const cliOutput = execFileSync(clawctl!, ["sandbox", "create", "cli-browser-sandbox", "--description", "CLI origin", "--label", "origin=cli", "--max-install-count", "4"], { env, encoding: "utf8" });
+  await page.getByLabel("Name", { exact: true }).fill("gui-browser-sandbox");
+  await page.getByLabel("Description", { exact: true }).fill("GUI origin");
+  await page.getByLabel("Labels (JSON object)", { exact: true }).fill('{"origin":"gui"}');
+  await page.getByLabel("Max install count", { exact: true }).fill("5");
+  await page.getByRole("button", { name: "Create sandbox" }).click();
+  await expect(page.getByText("Sandbox created.")).toBeVisible();
+  const gui = await page.evaluate(async () => (await (await fetch("/api/sandboxes/gui-browser-sandbox", { credentials: "same-origin" })).json()).sandbox);
+  const cli = await page.evaluate(async () => (await (await fetch("/api/sandboxes/cli-browser-sandbox", { credentials: "same-origin" })).json()).sandbox);
+  for (const sandbox of [http.sandbox, gui, cli]) {
+    const output = execFileSync(clawctl!, ["sandbox", "describe", sandbox.identifier], { env, encoding: "utf8" });
+    expect(output).toContain(`Name: ${sandbox.name}`); expect(output).toContain(`Identifier: ${sandbox.identifier}`); expect(output).toContain(`Description: ${sandbox.description}`); expect(output).toContain(`Max install count: ${sandbox.max_install_count}`); expect(output).toContain(`Key fingerprint: ${sandbox.key_fingerprint}`);
+    expect(output).toContain(`Labels: origin=${sandbox.labels.origin}`);
+    const record = await page.evaluate(async (id) => (await (await fetch(`/api/sandboxes/${id}`, { credentials: "same-origin" })).json()).sandbox, sandbox.identifier);
+    expect(record).toMatchObject({ name: sandbox.name, identifier: sandbox.identifier, description: sandbox.description, labels: sandbox.labels, max_install_count: sandbox.max_install_count, key_fingerprint: sandbox.key_fingerprint });
+    await page.getByRole("button", { name: sandbox.name, exact: true }).click();
+    const detail = page.locator('[data-i7n-name="sandboxes.card.detail"]');
+    await expect(detail).toContainText(`Identifier: ${sandbox.identifier}`);
+    await expect(detail).toContainText(`Max install count: ${sandbox.max_install_count}`);
+    await expect(detail).toContainText(`Labels: origin=${sandbox.labels.origin}`);
+    await expect(detail).toContainText(sandbox.description);
+    await expect(detail).toContainText(sandbox.key_fingerprint);
+  }
+  await page.reload();
+  await expect(page.getByRole("button", { name: "http-browser-sandbox", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "http-browser-sandbox", exact: true }).click();
+  await expect(page.getByText("HTTP origin")).toBeVisible();
+  expect(cliOutput).toContain("Name: cli-browser-sandbox");
+  expect(gui).toMatchObject({ name: "gui-browser-sandbox", description: "GUI origin", labels: { origin: "gui" }, max_install_count: 5 });
+  await page.goto(`${base}/settings`);
+  const defaultCount = page.getByLabel("Default sandbox max install count", { exact: true });
+  await expect(defaultCount).toHaveValue("3");
+  await defaultCount.fill("0");
+  expect(await defaultCount.evaluate((input: HTMLInputElement) => input.validity.valid)).toBe(false);
+  expect(await defaultCount.evaluate((input: HTMLInputElement) => input.validationMessage)).not.toBe("");
+  await defaultCount.fill("6");
+  await page.getByRole("button", { name: "Save sandbox default", exact: true }).click();
+  await expect(page.getByText("Default max install count saved.")).toBeVisible();
+  await page.goto(`${base}/sandboxes`);
+  await page.getByLabel("Name", { exact: true }).fill("gui-default-sandbox");
+  await page.getByRole("button", { name: "Create sandbox", exact: true }).click();
+  await expect(page.getByText("Sandbox created.")).toBeVisible();
+  const inherited = await page.evaluate(async () => (await (await fetch("/api/sandboxes/gui-default-sandbox", { credentials: "same-origin" })).json()).sandbox);
+  expect(inherited.max_install_count).toBe(6);
+  expect((await page.evaluate(async () => (await (await fetch("/api/sandboxes/http-browser-sandbox", { credentials: "same-origin" })).json()).sandbox)).max_install_count).toBe(2);
+  await page.getByLabel("Name", { exact: true }).fill("gui-browser-sandbox");
+  await page.getByRole("button", { name: "Create sandbox" }).click();
+  await expect(page.locator('[data-i7n-name="sandboxes.card.create"]').getByRole("alert")).toContainText("already exists");
+  await page.setViewportSize({ width: 1440, height: 960 }); await page.screenshot({ path: evidenceDirectory ? join(evidenceDirectory, "1145-sandboxes-desktop.png") : test.info().outputPath("1145-sandboxes-desktop.png"), fullPage: true });
+  await page.getByRole("button", { name: "gui-browser-sandbox", exact: true }).click();
+  await expect(page.getByText("Key fingerprint:")).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 }); await page.screenshot({ path: evidenceDirectory ? join(evidenceDirectory, "1145-sandboxes-narrow-detail.png") : test.info().outputPath("1145-sandboxes-narrow-detail.png"), fullPage: false });
+});
 
 test("a signed-in browser @catalogue-1144 renders the action list and searchable picker", async ({ page }) => {
   const password = process.env.CLAWRIUM_HOSTOPS_PASSWORD;
