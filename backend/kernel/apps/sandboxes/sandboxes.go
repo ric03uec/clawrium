@@ -17,6 +17,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -35,6 +36,7 @@ type Sandbox struct {
 	MaxInstallCount int               `json:"max_install_count"`
 	User            string            `json:"user"`
 	KeyFingerprint  string            `json:"key_fingerprint"`
+	KeyReplacedAt   string            `json:"key_replaced_at,omitempty"`
 	Hosts           []Host            `json:"hosts"`
 }
 type Host struct {
@@ -46,6 +48,13 @@ type createRequest struct {
 	Description     string            `json:"description"`
 	Labels          map[string]string `json:"labels"`
 	MaxInstallCount *int              `json:"max_install_count"`
+}
+type editRequest struct {
+	Name            *string            `json:"name"`
+	Description     *string            `json:"description"`
+	Labels          *map[string]string `json:"labels"`
+	MaxInstallCount *int               `json:"max_install_count"`
+	ReplaceKeys     bool               `json:"replace_keys"`
 }
 type settingRequest struct {
 	DefaultMaxInstallCount *int `json:"default_max_install_count"`
@@ -86,6 +95,28 @@ CREATE TABLE IF NOT EXISTS sandbox_hosts (
  PRIMARY KEY(sandbox_name,host_name)
 );
 CREATE TABLE IF NOT EXISTS sandbox_logs (id bigserial PRIMARY KEY, sandbox_name text NOT NULL REFERENCES sandboxes(name) ON DELETE CASCADE, host_name text REFERENCES hosts(id) ON DELETE CASCADE, created_at timestamptz NOT NULL DEFAULT now(), line text NOT NULL);
+`
+}
+
+// EditMigration is deliberately separate from the create migration. Existing
+// installations have recorded migration 11 and must receive this upgrade.
+func EditMigration() string {
+	return `
+CREATE TABLE IF NOT EXISTS sandbox_retired_keys (sandbox_identifier text NOT NULL REFERENCES sandboxes(identifier) ON DELETE CASCADE, private_key_ciphertext bytea NOT NULL, public_key text NOT NULL, key_fingerprint text NOT NULL, retired_at timestamptz NOT NULL DEFAULT now());
+ALTER TABLE sandboxes ADD COLUMN IF NOT EXISTS key_replaced_at timestamptz;
+ALTER TABLE sandbox_hosts ADD COLUMN IF NOT EXISTS key_fingerprint text;
+UPDATE sandbox_hosts h SET key_fingerprint=s.key_fingerprint FROM sandboxes s WHERE h.sandbox_name=s.name AND h.key_fingerprint IS NULL;
+ALTER TABLE sandbox_hosts ALTER COLUMN key_fingerprint SET NOT NULL;
+DO $$ BEGIN
+ IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname='sandbox_hosts_sandbox_name_fkey' AND confupdtype <> 'c') THEN
+   ALTER TABLE sandbox_hosts DROP CONSTRAINT sandbox_hosts_sandbox_name_fkey;
+   ALTER TABLE sandbox_hosts ADD CONSTRAINT sandbox_hosts_sandbox_name_fkey FOREIGN KEY (sandbox_name) REFERENCES sandboxes(name) ON DELETE CASCADE ON UPDATE CASCADE;
+ END IF;
+ IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname='sandbox_logs_sandbox_name_fkey' AND confupdtype <> 'c') THEN
+   ALTER TABLE sandbox_logs DROP CONSTRAINT sandbox_logs_sandbox_name_fkey;
+   ALTER TABLE sandbox_logs ADD CONSTRAINT sandbox_logs_sandbox_name_fkey FOREIGN KEY (sandbox_name) REFERENCES sandboxes(name) ON DELETE CASCADE ON UPDATE CASCADE;
+ END IF;
+END $$;
 `
 }
 
@@ -177,6 +208,34 @@ func fingerprint(pub ssh.PublicKey) string {
 	return "SHA256:" + base64.RawStdEncoding.EncodeToString(sum[:])
 }
 
+// lockNamespace serializes changes to both spellings in the shared public
+// namespace. PostgreSQL unique constraints cover each column independently;
+// this closes the cross-column create/rename race without exposing a mutable
+// alias.
+func lockNamespace(ctx context.Context, tx pgx.Tx, values ...string) error {
+	seen := map[string]bool{}
+	keys := make([]string, 0, len(values))
+	for _, value := range values {
+		if !seen[value] {
+			seen[value] = true
+			keys = append(keys, value)
+		}
+	}
+	sort.Strings(keys)
+	for _, value := range keys {
+		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtext($1))", value); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func namespaceConflict(ctx context.Context, tx pgx.Tx, first, second, selfID string) (bool, error) {
+	var exists bool
+	err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM sandboxes WHERE (name=$1 OR identifier=$1 OR name=$2 OR identifier=$2) AND identifier<>$3)", first, second, selfID).Scan(&exists)
+	return exists, err
+}
+
 func (s *Service) Create(ctx context.Context, req createRequest) (*Sandbox, error) {
 	if err := validName(req.Name); err != nil {
 		return nil, err
@@ -193,6 +252,15 @@ func (s *Service) Create(ctx context.Context, req createRequest) (*Sandbox, erro
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
+	name := strings.TrimSpace(req.Name)
+	if err = lockNamespace(ctx, tx, name, id); err != nil {
+		return nil, err
+	}
+	if conflict, lockErr := namespaceConflict(ctx, tx, name, id, ""); lockErr != nil {
+		return nil, lockErr
+	} else if conflict {
+		return nil, errors.New("sandbox name or derived identifier already exists")
+	}
 	n := 0
 	if req.MaxInstallCount != nil {
 		n = *req.MaxInstallCount
@@ -226,7 +294,7 @@ func (s *Service) Create(ctx context.Context, req createRequest) (*Sandbox, erro
 	user := linuxUser(id)
 	keyFP := fingerprint(sshPub)
 	public := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(sshPub)))
-	_, err = tx.Exec(ctx, "INSERT INTO sandboxes(name,identifier,description,labels,max_install_count,user_name,key_fingerprint,private_key_ciphertext,public_key) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)", strings.TrimSpace(req.Name), id, req.Description, data, n, user, keyFP, ciphertext, public)
+	_, err = tx.Exec(ctx, "INSERT INTO sandboxes(name,identifier,description,labels,max_install_count,user_name,key_fingerprint,private_key_ciphertext,public_key) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)", name, id, req.Description, data, n, user, keyFP, ciphertext, public)
 	if err != nil {
 		if strings.Contains(err.Error(), "duplicate key") {
 			return nil, errors.New("sandbox name or derived identifier already exists")
@@ -236,22 +304,152 @@ func (s *Service) Create(ctx context.Context, req createRequest) (*Sandbox, erro
 	if err = tx.Commit(ctx); err != nil {
 		return nil, err
 	}
-	return &Sandbox{Name: strings.TrimSpace(req.Name), Identifier: id, Description: req.Description, Labels: labels, MaxInstallCount: n, User: user, KeyFingerprint: keyFP, Hosts: []Host{}}, nil
+	return &Sandbox{Name: name, Identifier: id, Description: req.Description, Labels: labels, MaxInstallCount: n, User: user, KeyFingerprint: keyFP, Hosts: []Host{}}, nil
+}
+
+// Edit changes the catalogue record only. A rename deliberately retains the
+// immutable identifier and Linux user; the database cascades its references
+// to installed-host and log records in the same transaction.
+func (s *Service) Edit(ctx context.Context, ref string, req editRequest) (*Sandbox, error) {
+	if req.Name == nil && req.Description == nil && req.Labels == nil && req.MaxInstallCount == nil && !req.ReplaceKeys {
+		return nil, errors.New("sandbox edit requires at least one change")
+	}
+	if req.Name != nil && validName(*req.Name) != nil {
+		return nil, validName(*req.Name)
+	}
+	if req.Labels != nil && validLabels(*req.Labels) != nil {
+		return nil, validLabels(*req.Labels)
+	}
+	if req.MaxInstallCount != nil && validCount(*req.MaxInstallCount) != nil {
+		return nil, validCount(*req.MaxInstallCount)
+	}
+	tx, err := s.DB.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx)
+	var name, id, description, user, oldFP string
+	var labelsBytes, oldCipher []byte
+	var max int
+	var oldPublic string
+	if err = tx.QueryRow(ctx, "SELECT name,identifier,description,labels,max_install_count,user_name,key_fingerprint,private_key_ciphertext,public_key FROM sandboxes WHERE name=$1 OR identifier=$1 FOR UPDATE", ref).Scan(&name, &id, &description, &labelsBytes, &max, &user, &oldFP, &oldCipher, &oldPublic); err != nil {
+		return nil, err
+	}
+	persistedName := name
+	if req.Name != nil {
+		if err = lockNamespace(ctx, tx, persistedName, id, strings.TrimSpace(*req.Name)); err != nil {
+			return nil, err
+		}
+	}
+	var labels map[string]string
+	if err = json.Unmarshal(labelsBytes, &labels); err != nil {
+		return nil, err
+	}
+	if req.MaxInstallCount != nil {
+		var hosts int
+		if err = tx.QueryRow(ctx, "SELECT count(*) FROM sandbox_hosts WHERE sandbox_name=$1", persistedName).Scan(&hosts); err != nil {
+			return nil, err
+		}
+		if *req.MaxInstallCount < hosts {
+			return nil, fmt.Errorf("max install count cannot be below the %d hosts this sandbox is on", hosts)
+		}
+		max = *req.MaxInstallCount
+	}
+	if req.Name != nil {
+		clashes, lockErr := namespaceConflict(ctx, tx, strings.TrimSpace(*req.Name), id, id)
+		if lockErr != nil {
+			return nil, lockErr
+		}
+		if clashes {
+			return nil, errors.New("sandbox name already exists or conflicts with an identifier")
+		}
+		name = strings.TrimSpace(*req.Name)
+	}
+	if req.Description != nil {
+		description = *req.Description
+	}
+	if req.Labels != nil {
+		labels = *req.Labels
+	}
+	labelsJSON, err := json.Marshal(labels)
+	if err != nil {
+		return nil, err
+	}
+	newFP, newCipher, newPublic := oldFP, oldCipher, oldPublic
+	rotated := false
+	if req.ReplaceKeys {
+		pub, priv, keyErr := ed25519.GenerateKey(rand.Reader)
+		if keyErr != nil {
+			return nil, fmt.Errorf("generate sandbox SSH key: %w", keyErr)
+		}
+		sshPub, keyErr := ssh.NewPublicKey(pub)
+		if keyErr != nil {
+			return nil, keyErr
+		}
+		newCipher, keyErr = encrypt(s.key, []byte(base64.StdEncoding.EncodeToString(priv)))
+		if keyErr != nil {
+			return nil, keyErr
+		}
+		newFP, newPublic, rotated = fingerprint(sshPub), strings.TrimSpace(string(ssh.MarshalAuthorizedKey(sshPub))), true
+		var usingOld int
+		if err = tx.QueryRow(ctx, "SELECT count(*) FROM sandbox_hosts WHERE sandbox_name=$1 AND key_fingerprint=$2", persistedName, oldFP).Scan(&usingOld); err != nil {
+			return nil, err
+		}
+		if usingOld > 0 {
+			if _, err = tx.Exec(ctx, "INSERT INTO sandbox_retired_keys(sandbox_identifier,private_key_ciphertext,public_key,key_fingerprint) VALUES($1,$2,$3,$4)", id, oldCipher, oldPublic, oldFP); err != nil {
+				return nil, err
+			}
+			if _, err = tx.Exec(ctx, "UPDATE sandbox_hosts SET state='configured' WHERE sandbox_name=$1 AND key_fingerprint=$2", persistedName, oldFP); err != nil {
+				return nil, err
+			}
+		}
+		if _, err = tx.Exec(ctx, "DELETE FROM sandbox_retired_keys r WHERE r.sandbox_identifier=$1 AND NOT EXISTS (SELECT 1 FROM sandbox_hosts h WHERE h.sandbox_name=$2 AND h.key_fingerprint=r.key_fingerprint)", id, persistedName); err != nil {
+			return nil, err
+		}
+	}
+	if rotated {
+		_, err = tx.Exec(ctx, "UPDATE sandboxes SET name=$1,description=$2,labels=$3,max_install_count=$4,key_fingerprint=$5,private_key_ciphertext=$6,public_key=$7,key_replaced_at=now() WHERE identifier=$8", name, description, labelsJSON, max, newFP, newCipher, newPublic, id)
+	} else {
+		_, err = tx.Exec(ctx, "UPDATE sandboxes SET name=$1,description=$2,labels=$3,max_install_count=$4 WHERE identifier=$5", name, description, labelsJSON, max, id)
+	}
+	if err != nil {
+		if strings.Contains(err.Error(), "duplicate key") {
+			return nil, errors.New("sandbox name already exists")
+		}
+		return nil, err
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	return s.Get(ctx, id)
+}
+
+// RetireUnusedKeys is called by the host sync lifecycle once all configured
+// hosts use the current key. It never exposes private key material.
+func (s *Service) RetireUnusedKeys(ctx context.Context, ref string) error {
+	_, err := s.DB.Exec(ctx, `DELETE FROM sandbox_retired_keys r
+WHERE r.sandbox_identifier=(SELECT identifier FROM sandboxes WHERE name=$1 OR identifier=$1)
+AND NOT EXISTS (SELECT 1 FROM sandbox_hosts h JOIN sandboxes s ON s.name=h.sandbox_name WHERE s.identifier=r.sandbox_identifier AND h.key_fingerprint=r.key_fingerprint)`, ref)
+	return err
 }
 func scan(row pgx.Row) (*Sandbox, error) {
 	var x Sandbox
 	var labels []byte
-	if err := row.Scan(&x.Name, &x.Identifier, &x.Description, &labels, &x.MaxInstallCount, &x.User, &x.KeyFingerprint); err != nil {
+	var replacedAt *time.Time
+	if err := row.Scan(&x.Name, &x.Identifier, &x.Description, &labels, &x.MaxInstallCount, &x.User, &x.KeyFingerprint, &replacedAt); err != nil {
 		return nil, err
 	}
 	if err := json.Unmarshal(labels, &x.Labels); err != nil {
 		return nil, err
 	}
 	x.Hosts = []Host{}
+	if replacedAt != nil {
+		x.KeyReplacedAt = replacedAt.UTC().Format(time.RFC3339Nano)
+	}
 	return &x, nil
 }
 func (s *Service) Get(ctx context.Context, ref string) (*Sandbox, error) {
-	x, err := scan(s.DB.QueryRow(ctx, "SELECT name,identifier,description,labels,max_install_count,user_name,key_fingerprint FROM sandboxes WHERE name=$1 OR identifier=$1", ref))
+	x, err := scan(s.DB.QueryRow(ctx, "SELECT name,identifier,description,labels,max_install_count,user_name,key_fingerprint,key_replaced_at FROM sandboxes WHERE name=$1 OR identifier=$1", ref))
 	if err != nil {
 		return nil, err
 	}
@@ -270,7 +468,7 @@ func (s *Service) Get(ctx context.Context, ref string) (*Sandbox, error) {
 	return x, rows.Err()
 }
 func (s *Service) List(ctx context.Context) ([]Sandbox, error) {
-	rows, err := s.DB.Query(ctx, `SELECT s.name,s.identifier,s.description,s.labels,s.max_install_count,s.user_name,s.key_fingerprint,COALESCE((SELECT jsonb_agg(jsonb_build_object('name',h.host_name,'state',h.state) ORDER BY h.host_name) FROM sandbox_hosts h WHERE h.sandbox_name=s.name),'[]'::jsonb) FROM sandboxes s ORDER BY s.name`)
+	rows, err := s.DB.Query(ctx, `SELECT s.name,s.identifier,s.description,s.labels,s.max_install_count,s.user_name,s.key_fingerprint,s.key_replaced_at,COALESCE((SELECT jsonb_agg(jsonb_build_object('name',h.host_name,'state',h.state) ORDER BY h.host_name) FROM sandbox_hosts h WHERE h.sandbox_name=s.name),'[]'::jsonb) FROM sandboxes s ORDER BY s.name`)
 	if err != nil {
 		return nil, err
 	}
@@ -279,7 +477,8 @@ func (s *Service) List(ctx context.Context) ([]Sandbox, error) {
 	for rows.Next() {
 		var x Sandbox
 		var labels, hosts []byte
-		if err := rows.Scan(&x.Name, &x.Identifier, &x.Description, &labels, &x.MaxInstallCount, &x.User, &x.KeyFingerprint, &hosts); err != nil {
+		var replacedAt *time.Time
+		if err := rows.Scan(&x.Name, &x.Identifier, &x.Description, &labels, &x.MaxInstallCount, &x.User, &x.KeyFingerprint, &replacedAt, &hosts); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal(labels, &x.Labels); err != nil {
@@ -287,6 +486,9 @@ func (s *Service) List(ctx context.Context) ([]Sandbox, error) {
 		}
 		if err := json.Unmarshal(hosts, &x.Hosts); err != nil {
 			return nil, err
+		}
+		if replacedAt != nil {
+			x.KeyReplacedAt = replacedAt.UTC().Format(time.RFC3339Nano)
 		}
 		out = append(out, x)
 	}
@@ -328,6 +530,32 @@ func (s *Service) Handler(w http.ResponseWriter, r *http.Request) {
 		}
 		if e != nil {
 			write(w, 500, map[string]string{"error": "read sandbox"})
+			return
+		}
+		write(w, 200, map[string]any{"sandbox": x})
+	case p != "" && r.Method == http.MethodPut:
+		var raw map[string]json.RawMessage
+		if json.NewDecoder(r.Body).Decode(&raw) != nil {
+			write(w, 400, map[string]string{"error": "invalid sandbox edit request"})
+			return
+		}
+		if maximum, ok := raw["max_install_count"]; ok && string(maximum) == "null" {
+			write(w, 400, map[string]string{"error": "max install count cannot be removed"})
+			return
+		}
+		var q editRequest
+		body, _ := json.Marshal(raw)
+		if json.Unmarshal(body, &q) != nil {
+			write(w, 400, map[string]string{"error": "invalid sandbox edit request"})
+			return
+		}
+		x, e := s.Edit(r.Context(), p, q)
+		if errors.Is(e, pgx.ErrNoRows) {
+			write(w, 404, map[string]string{"error": "sandbox not found"})
+			return
+		}
+		if e != nil {
+			write(w, 400, map[string]string{"error": e.Error()})
 			return
 		}
 		write(w, 200, map[string]any{"sandbox": x})

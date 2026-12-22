@@ -346,6 +346,13 @@ docker run --rm --name "$integration_container" --label "com.clawrium.verify.lea
   -e GOMODCACHE=/gomodcache -e GOCACHE=/tmp/go-build -e GOPROXY=off \
   -v "$PWD:/src:ro" -v "$(go env GOMODCACHE):/gomodcache:ro" -v "$integration_dsn_file:/run/secrets/integration-dsn:ro" -w /src golang:1.26-bookworm \
   go test -count=1 -run '^TestPostgresAccountSerialization$' -v ./backend/kernel/apps/access
+docker exec "${project}-db-1" createdb -U clawrium clawrium_sandbox_migration
+printf '%s' 'postgres://clawrium:clawrium@db:5432/clawrium_sandbox_migration?sslmode=disable' > "$integration_dsn_file"
+docker run --rm --name "${integration_container}-sandbox" --label "com.clawrium.verify.lease=${lease_token}" --network "${project}_database" \
+  -e CLAWRIUM_SANDBOX_TEST_DATABASE_URL_FILE=/run/secrets/integration-dsn \
+  -e GOMODCACHE=/gomodcache -e GOCACHE=/tmp/go-build -e GOPROXY=off \
+  -v "$PWD:/src:ro" -v "$(go env GOMODCACHE):/gomodcache:ro" -v "$integration_dsn_file:/run/secrets/integration-dsn:ro" -w /src golang:1.26-bookworm \
+  sh -ceu 'CLAWRIUM_SANDBOX_TEST_DATABASE_URL="$(cat /run/secrets/integration-dsn)" go test -count=1 -run "^TestPostgresEditMigrationAndRetirement$" -v ./backend/kernel/apps/sandboxes'
 "${compose[@]}" start server
 wait_for_healthy
 echo 'PASS: mandatory real-Postgres access serialization integration suite'

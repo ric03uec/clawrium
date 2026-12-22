@@ -52,6 +52,7 @@ type sandbox struct {
 	MaxInstallCount int               `json:"max_install_count"`
 	User            string            `json:"user"`
 	KeyFingerprint  string            `json:"key_fingerprint"`
+	KeyReplacedAt   string            `json:"key_replaced_at"`
 	Hosts           []struct {
 		Name  string `json:"name"`
 		State string `json:"state"`
@@ -60,6 +61,9 @@ type sandbox struct {
 
 func printSandbox(s sandbox) {
 	fmt.Printf("Name: %s\nIdentifier: %s\nDescription: %s\nUser: %s\nKey fingerprint: %s\nMax install count: %d\n", s.Name, s.Identifier, valueOr(s.Description, "none"), s.User, s.KeyFingerprint, s.MaxInstallCount)
+	if s.KeyReplacedAt != "" {
+		fmt.Printf("Key replaced at: %s\n", s.KeyReplacedAt)
+	}
 	labels := make([]string, 0, len(s.Labels))
 	for k, v := range s.Labels {
 		labels = append(labels, k+"="+v)
@@ -75,6 +79,58 @@ func printSandbox(s sandbox) {
 			fmt.Printf("Host: %s (%s)\n", h.Name, h.State)
 		}
 	}
+}
+func sandboxEditArgs(args []string) (string, map[string]any, error) {
+	if len(args) == 0 {
+		return "", nil, errors.New("sandbox is required")
+	}
+	ref := args[0]
+	body := map[string]any{}
+	labels := map[string]string{}
+	labelsSet := false
+	for i := 1; i < len(args); i++ {
+		switch args[i] {
+		case "--name", "--description", "--max-install-count":
+			flag := args[i]
+			i++
+			if i >= len(args) {
+				return "", nil, fmt.Errorf("%s requires a value", flag)
+			}
+			if flag == "--name" {
+				body["name"] = args[i]
+			} else if flag == "--description" {
+				body["description"] = args[i]
+			} else {
+				n, e := strconv.Atoi(args[i])
+				if e != nil || n < 1 {
+					return "", nil, errors.New("max install count must be a whole number of 1 or more")
+				}
+				body["max_install_count"] = n
+			}
+		case "--label":
+			i++
+			if i >= len(args) {
+				return "", nil, errors.New("--label requires KEY=VALUE")
+			}
+			p := strings.SplitN(args[i], "=", 2)
+			if len(p) != 2 || p[0] == "" || p[1] == "" {
+				return "", nil, errors.New("--label requires KEY=VALUE")
+			}
+			labels[p[0]] = p[1]
+			labelsSet = true
+		case "--replace-keys":
+			body["replace_keys"] = true
+		default:
+			return "", nil, fmt.Errorf("unknown option %s", args[i])
+		}
+	}
+	if labelsSet {
+		body["labels"] = labels
+	}
+	if len(body) == 0 {
+		return "", nil, errors.New("provide an edit option")
+	}
+	return ref, body, nil
 }
 func sandboxCreateArgs(args []string) (string, string, map[string]string, *int, error) {
 	if len(args) == 0 {
@@ -560,6 +616,7 @@ Commands:
   sandbox get                list sandboxes
   sandbox describe <sandbox> show a sandbox by name or identifier
   sandbox create <name> [--description TEXT] [--label KEY=VALUE] [--max-install-count N]
+  sandbox edit <sandbox> [--name TEXT] [--description TEXT] [--label KEY=VALUE] [--max-install-count N] [--replace-keys]
   settings get
   settings set default-max-install-count <n>
   providers|agents unavailable in this release
@@ -889,6 +946,26 @@ func Run() {
 		if e := json.NewDecoder(r.Body).Decode(&v); e != nil {
 			r.Body.Close()
 			fail("read sandbox create: %v", e)
+		}
+		r.Body.Close()
+		printSandbox(v.Sandbox)
+		return
+	}
+	if len(args) >= 3 && args[0] == "sandbox" && args[1] == "edit" {
+		ref, body, e := sandboxEditArgs(args[2:])
+		if e != nil {
+			fail("sandbox edit: %v", e)
+		}
+		r := mustReach(c, http.MethodPut, "/api/sandboxes/"+url.PathEscape(ref), body, true)
+		if r.StatusCode != http.StatusOK {
+			fail("sandbox edit failed: %s", message(r))
+		}
+		var v struct {
+			Sandbox sandbox `json:"sandbox"`
+		}
+		if e = json.NewDecoder(r.Body).Decode(&v); e != nil {
+			r.Body.Close()
+			fail("read sandbox edit: %v", e)
 		}
 		r.Body.Close()
 		printSandbox(v.Sandbox)

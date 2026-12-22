@@ -32,6 +32,16 @@ func TestSandboxCreateArguments(t *testing.T) {
 	}
 }
 
+func TestSandboxEditArguments(t *testing.T) {
+	ref, body, err := sandboxEditArgs([]string{"stable-id", "--name", "new name", "--description", "", "--label", "team=platform", "--max-install-count", "4", "--replace-keys"})
+	if err != nil || ref != "stable-id" || body["name"] != "new name" || body["description"] != "" || body["max_install_count"] != 4 || !body["replace_keys"].(bool) || body["labels"].(map[string]string)["team"] != "platform" {
+		t.Fatalf("edit arguments = %q %#v %v", ref, body, err)
+	}
+	if _, _, err := sandboxEditArgs([]string{"stable-id", "--max-install-count", "0"}); err == nil {
+		t.Fatal("accepted non-positive sandbox edit limit")
+	}
+}
+
 func TestCompatibleVersions(t *testing.T) {
 	for _, test := range []struct {
 		client, server string

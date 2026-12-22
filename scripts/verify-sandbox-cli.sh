@@ -9,6 +9,12 @@ cli settings get >"$tmp/settings-initial"; grep -Fq 'Default max install count: 
 cli sandbox create cli-explicit --description 'CLI fixture' --label origin=cli --max-install-count 2 >$tmp/create
 id=$(sed -n 's/^Identifier: //p' "$tmp/create"); grep -Fq 'Description: CLI fixture' "$tmp/create"; cli sandbox describe "$id" >"$tmp/describe-id"; grep -Fq 'Max install count: 2' "$tmp/describe-id"; cli sandbox get >"$tmp/list"; grep -Fq "cli-explicit $id" "$tmp/list"
 cli settings set default-max-install-count 5 >"$tmp/settings-updated"; grep -Fq 'Default max install count: 5' "$tmp/settings-updated"; cli sandbox create cli-default >"$tmp/default"; grep -Fq 'Max install count: 5' "$tmp/default"; cli sandbox describe cli-explicit >"$tmp/describe-explicit"; grep -Fq 'Max install count: 2' "$tmp/describe-explicit"
+original_id=$id; original_fp=$(sed -n 's/^Key fingerprint: //p' "$tmp/create")
+cli sandbox edit cli-explicit --name cli-renamed --description 'CLI edited' --label origin=edited --max-install-count 3 >"$tmp/edit"
+grep -Fq "Identifier: $original_id" "$tmp/edit"; grep -Fq 'Name: cli-renamed' "$tmp/edit"; grep -Fq 'Description: CLI edited' "$tmp/edit"; grep -Fq 'Labels: origin=edited' "$tmp/edit"
+cli sandbox edit "$original_id" --replace-keys >"$tmp/rotate"; grep -Fq 'Key replaced at:' "$tmp/rotate"; test "$original_fp" != "$(sed -n 's/^Key fingerprint: //p' "$tmp/rotate")"
+if cli sandbox edit cli-renamed --max-install-count 0 >"$tmp/edit-invalid" 2>&1; then exit 1; fi
+grep -Fq 'whole number of 1 or more' "$tmp/edit-invalid"
 if cli sandbox create cli-explicit >$tmp/duplicate 2>&1; then exit 1; fi
 grep -Fq 'already exists' $tmp/duplicate
 if cli sandbox create bad --max-install-count 0 >$tmp/invalid 2>&1; then exit 1; fi
