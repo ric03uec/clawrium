@@ -186,7 +186,7 @@ browser_sandbox_selection='@sandbox-1148'
 browser_delete_selection='@host-delete'
 browser_other_exclusion="$browser_initialize_selection|$browser_update_selection|$browser_sandbox_selection|$browser_delete_selection"
 list_browser_selection() {
-  npx playwright test tests/live-http.browser.spec.ts --list --grep "$1" "${@:2}" | sed -n 's/^  .*› /› /p' | LC_ALL=C sort
+  npx playwright test tests/live-http.browser.spec.ts tests/sandboxes.browser.spec.ts --list --grep "$1" "${@:2}" | sed -n 's/^  .*› /› /p' | LC_ALL=C sort
 }
 verify_browser_selection_union() {
   local all initialize update sandbox delete other raw_union all_count union_count

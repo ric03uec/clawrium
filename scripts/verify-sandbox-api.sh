@@ -82,7 +82,10 @@ awk -v controller="$controller_fp" -v sandbox="$sandbox_fp" '
     }
   }
 ' "$tmp/ssh-logins"
-api "$base/api/sandboxes/$install_id" | jq -e --arg host "$install_host" '.sandbox.hosts[]|select(.name==$host and .state=="installed" and (.installed_at|length>0))' >/dev/null
+api "$base/api/sandboxes/$install_id" | jq -e --slurpfile machine "$tmp/host-ready-check" '
+  .sandbox.hosts[] | select(.name == $machine[0].host.id and .display_name == $machine[0].host.name
+    and .address == $machine[0].host.address and .state == "installed" and (.installed_at | length > 0))
+' >/dev/null
 "${compose[@]}" exec -T ssh-target sh -ceu 'test "$(id -Gn claw-install-api)" = claw-install-api; ! su -s /bin/sh claw-install-api -c "sudo -n true"'
 "${compose[@]}" exec -T ssh-target sh -ceu 'id -u claw-install-api; ssh-keygen -lf /home/claw-install-api/.ssh/authorized_keys; stat -c "%Y" /home/claw-install-api/.ssh/authorized_keys; sha256sum /home/claw-install-api/.ssh/authorized_keys' >"$tmp/installed-identity-before"
 test "$(code -X POST -H 'Content-Type: application/json' --data "{\"host\":\"$install_host\"}" "$base/api/sandboxes/$install_id/install")" = 409

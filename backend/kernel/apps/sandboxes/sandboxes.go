@@ -37,10 +37,14 @@ type Sandbox struct {
 	MaxInstallCount int               `json:"max_install_count"`
 	User            string            `json:"user"`
 	KeyFingerprint  string            `json:"key_fingerprint"`
+	CreatedAt       string            `json:"created_at"`
+	KeyGeneratedAt  string            `json:"key_generated_at"`
 	KeyReplacedAt   string            `json:"key_replaced_at,omitempty"`
 	Hosts           []Host            `json:"hosts"`
 }
 type Host struct {
+	DisplayName string `json:"display_name"`
+	Address     string `json:"address"`
 	Name        string `json:"name"`
 	State       string `json:"state"`
 	Reason      string `json:"reason,omitempty"`
@@ -369,7 +373,8 @@ func (s *Service) Create(ctx context.Context, req createRequest) (*Sandbox, erro
 	user := linuxUser(id)
 	keyFP := fingerprint(sshPub)
 	public := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(sshPub)))
-	_, err = tx.Exec(ctx, "INSERT INTO sandboxes(name,identifier,description,labels,max_install_count,user_name,key_fingerprint,private_key_ciphertext,public_key) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)", name, id, req.Description, data, n, user, keyFP, ciphertext, public)
+	var createdAt time.Time
+	err = tx.QueryRow(ctx, "INSERT INTO sandboxes(name,identifier,description,labels,max_install_count,user_name,key_fingerprint,private_key_ciphertext,public_key) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING created_at", name, id, req.Description, data, n, user, keyFP, ciphertext, public).Scan(&createdAt)
 	if err != nil {
 		if strings.Contains(err.Error(), "duplicate key") {
 			return nil, errors.New("sandbox name or derived identifier already exists")
@@ -379,7 +384,7 @@ func (s *Service) Create(ctx context.Context, req createRequest) (*Sandbox, erro
 	if err = tx.Commit(ctx); err != nil {
 		return nil, err
 	}
-	return &Sandbox{Name: name, Identifier: id, Description: req.Description, Labels: labels, MaxInstallCount: n, User: user, KeyFingerprint: keyFP, Hosts: []Host{}}, nil
+	return &Sandbox{Name: name, Identifier: id, Description: req.Description, Labels: labels, MaxInstallCount: n, User: user, KeyFingerprint: keyFP, CreatedAt: createdAt.UTC().Format(time.RFC3339Nano), KeyGeneratedAt: createdAt.UTC().Format(time.RFC3339Nano), Hosts: []Host{}}, nil
 }
 
 // Edit changes the catalogue record only. A rename deliberately retains the
@@ -522,71 +527,63 @@ func (s *Service) RetireUnusedKeys(ctx context.Context, ref string) error {
 	_, err := s.DB.Exec(ctx, retireUnreferencedKeys, ref)
 	return err
 }
-func scan(row pgx.Row) (*Sandbox, error) {
+
+// Both operator views read a consistent, public projection of the catalogue
+// and its host associations. The database supplies the original creation time
+// for older records whose key has never been replaced.
+const sandboxProjection = `SELECT s.name, s.identifier, s.description, s.labels,
+ s.max_install_count, s.user_name, s.key_fingerprint, s.created_at, s.key_replaced_at,
+ COALESCE((
+   SELECT jsonb_agg(jsonb_build_object(
+     'name', h.host_name, 'display_name', coalesce(nullif(machine.name,''), h.host_name),
+     'address', machine.address, 'state', h.state, 'reason', h.reason,
+     'installed_at', h.installed_at
+   ) ORDER BY h.host_name)
+   FROM sandbox_hosts h JOIN hosts machine ON machine.id=h.host_name
+   WHERE h.sandbox_name=s.name
+ ), '[]'::jsonb)
+ FROM sandboxes s`
+
+func scanSandbox(row pgx.CollectableRow) (Sandbox, error) {
 	var x Sandbox
-	var labels []byte
+	var labels, hosts []byte
+	var createdAt time.Time
 	var replacedAt *time.Time
-	if err := row.Scan(&x.Name, &x.Identifier, &x.Description, &labels, &x.MaxInstallCount, &x.User, &x.KeyFingerprint, &replacedAt); err != nil {
-		return nil, err
+	if err := row.Scan(&x.Name, &x.Identifier, &x.Description, &labels, &x.MaxInstallCount, &x.User, &x.KeyFingerprint, &createdAt, &replacedAt, &hosts); err != nil {
+		return x, err
 	}
 	if err := json.Unmarshal(labels, &x.Labels); err != nil {
-		return nil, err
+		return x, err
 	}
-	x.Hosts = []Host{}
+	if err := json.Unmarshal(hosts, &x.Hosts); err != nil {
+		return x, err
+	}
+	x.CreatedAt = createdAt.UTC().Format(time.RFC3339Nano)
+	x.KeyGeneratedAt = x.CreatedAt
 	if replacedAt != nil {
 		x.KeyReplacedAt = replacedAt.UTC().Format(time.RFC3339Nano)
+		x.KeyGeneratedAt = x.KeyReplacedAt
+	}
+	return x, nil
+}
+
+func (s *Service) Get(ctx context.Context, ref string) (*Sandbox, error) {
+	rows, err := s.DB.Query(ctx, sandboxProjection+" WHERE s.name=$1 OR s.identifier=$1", ref)
+	if err != nil {
+		return nil, err
+	}
+	x, err := pgx.CollectExactlyOneRow(rows, scanSandbox)
+	if err != nil {
+		return nil, err
 	}
 	return &x, nil
 }
-func (s *Service) Get(ctx context.Context, ref string) (*Sandbox, error) {
-	x, err := scan(s.DB.QueryRow(ctx, "SELECT name,identifier,description,labels,max_install_count,user_name,key_fingerprint,key_replaced_at FROM sandboxes WHERE name=$1 OR identifier=$1", ref))
-	if err != nil {
-		return nil, err
-	}
-	rows, err := s.DB.Query(ctx, "SELECT host_name,state,reason,installed_at FROM sandbox_hosts WHERE sandbox_name=$1 ORDER BY host_name", x.Name)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var h Host
-		var installed *time.Time
-		if err := rows.Scan(&h.Name, &h.State, &h.Reason, &installed); err != nil {
-			return nil, err
-		}
-		if installed != nil {
-			h.InstalledAt = installed.UTC().Format(time.RFC3339Nano)
-		}
-		x.Hosts = append(x.Hosts, h)
-	}
-	return x, rows.Err()
-}
 func (s *Service) List(ctx context.Context) ([]Sandbox, error) {
-	rows, err := s.DB.Query(ctx, `SELECT s.name,s.identifier,s.description,s.labels,s.max_install_count,s.user_name,s.key_fingerprint,s.key_replaced_at,COALESCE((SELECT jsonb_agg(jsonb_build_object('name',h.host_name,'state',h.state,'reason',h.reason,'installed_at',h.installed_at) ORDER BY h.host_name) FROM sandbox_hosts h WHERE h.sandbox_name=s.name),'[]'::jsonb) FROM sandboxes s ORDER BY s.name`)
+	rows, err := s.DB.Query(ctx, sandboxProjection+" ORDER BY s.name")
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	out := []Sandbox{}
-	for rows.Next() {
-		var x Sandbox
-		var labels, hosts []byte
-		var replacedAt *time.Time
-		if err := rows.Scan(&x.Name, &x.Identifier, &x.Description, &labels, &x.MaxInstallCount, &x.User, &x.KeyFingerprint, &replacedAt, &hosts); err != nil {
-			return nil, err
-		}
-		if err := json.Unmarshal(labels, &x.Labels); err != nil {
-			return nil, err
-		}
-		if err := json.Unmarshal(hosts, &x.Hosts); err != nil {
-			return nil, err
-		}
-		if replacedAt != nil {
-			x.KeyReplacedAt = replacedAt.UTC().Format(time.RFC3339Nano)
-		}
-		out = append(out, x)
-	}
-	return out, rows.Err()
+	return pgx.CollectRows(rows, scanSandbox)
 }
 func write(w http.ResponseWriter, status int, body any) {
 	w.Header().Set("Content-Type", "application/json")

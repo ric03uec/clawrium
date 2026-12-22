@@ -26,6 +26,7 @@ test "$(code -X POST -H 'Content-Type: application/json' --data '{"name":"bad","
 test "$(code -X PUT -H 'Content-Type: application/json' --data '{"default_max_install_count":0}' "$base/api/settings")" = 400
 api -X POST -H 'Content-Type: application/json' --data '{"name":"api alpha","description":"created through HTTP","labels":{"surface":"api"}}' "$base/api/sandboxes" >"$tmp/first"
 jq -e '(.sandbox.identifier=="api-alpha") and (.sandbox.max_install_count==3) and (.sandbox.key_fingerprint|startswith("SHA256:"))' "$tmp/first" >/dev/null
+created_at=$(jq -er '.sandbox | select(.key_generated_at == .created_at) | .created_at | select(test("Z$"))' "$tmp/first")
 fingerprint=$(jq -r .sandbox.key_fingerprint "$tmp/first")
 api -X POST -H 'Content-Type: application/json' --data '{"name":"api beta","max_install_count":4}' "$base/api/sandboxes" >"$tmp/second"; test "$fingerprint" != "$(jq -r .sandbox.key_fingerprint "$tmp/second")"
 test "$(code -X POST -H 'Content-Type: application/json' --data '{"name":"api alpha"}' "$base/api/sandboxes")" = 400; grep -Fq 'already exists' "$tmp/body"
@@ -41,6 +42,8 @@ test "$(code -X PUT -H 'Content-Type: application/json' --data '{"max_install_co
 test "$(code -X PUT -H 'Content-Type: application/json' --data '{"name":"api beta"}' "$base/api/sandboxes/api-alpha")" = 400; grep -Fq 'already exists' "$tmp/body"
 api -X PUT -H 'Content-Type: application/json' --data '{"replace_keys":true}' "$base/api/sandboxes/api-alpha" >"$tmp/rotated"; jq -e --arg fp "$fingerprint" '.sandbox.identifier=="api-alpha" and .sandbox.key_fingerprint!=$fp and (.sandbox.key_replaced_at|length>0)' "$tmp/rotated" >/dev/null
 api -X PUT -H 'Content-Type: application/json' --data '{"replace_keys":true}' "$base/api/sandboxes/api-alpha" >"$tmp/rotated-twice"
+jq -e --arg created "$created_at" '.sandbox | .created_at == $created and .key_generated_at == .key_replaced_at and .key_generated_at != $created' "$tmp/rotated-twice" >/dev/null
+api "$base/api/sandboxes" | jq -e --slurpfile detail "$tmp/rotated-twice" 'any(.sandboxes[]; . == $detail[0].sandbox)' >/dev/null
 second_rotated_fingerprint=$(jq -r .sandbox.key_fingerprint "$tmp/rotated-twice")
 "${compose[@]}" exec -T db sh -ceu "test \"\$(psql -U clawrium -d clawrium -Atc \"select count(*) from sandbox_retired_keys where sandbox_identifier='api-alpha' and key_fingerprint='$fingerprint'\")\" = 1; test \"\$(psql -U clawrium -d clawrium -Atc \"select count(*) from sandbox_hosts where sandbox_name='api alpha renamed' and state='configured' and key_fingerprint='$fingerprint'\")\" = 2"
 test "$(code -X PUT -H 'Content-Type: application/json' --data '{"max_install_count":0}' "$base/api/sandboxes/api-alpha")" = 400; grep -Fq 'whole number of 1 or more' "$tmp/body"

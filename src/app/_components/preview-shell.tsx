@@ -2,7 +2,7 @@
 /* eslint-disable @next/next/no-img-element */
 
 import type { ReactNode } from "react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   AppFooter,
   AppMain,
@@ -22,6 +22,16 @@ import { Brand } from "@/design-system/brand";
 import { Icon } from "@/design-system/icon";
 import { releaseVersion } from "@/lib/release";
 
+const narrowScreen = "(max-width: 640px)";
+function subscribeToWidth(notify: () => void) {
+  const media = window.matchMedia?.(narrowScreen);
+  media?.addEventListener("change", notify);
+  return () => media?.removeEventListener("change", notify);
+}
+function readCompactPreference() {
+  const preference = window.localStorage.getItem("clawrium.sidebar.collapsed");
+  return preference === null ? undefined : preference === "true";
+}
 export function PreviewShell({
   title,
   subtitle,
@@ -37,9 +47,10 @@ export function PreviewShell({
 }) {
   const [signingOut, setSigningOut] = useState(false);
   const [signOutError, setSignOutError] = useState("");
-  const [collapsed, setCollapsed] = useState(
-    () => typeof window !== "undefined" && window.localStorage.getItem("clawrium.sidebar.collapsed") === "true",
-  );
+  const narrow = useSyncExternalStore(subscribeToWidth, () => window.matchMedia?.(narrowScreen).matches ?? false, () => false);
+  const stored = useSyncExternalStore(subscribeToWidth, readCompactPreference, () => undefined);
+  const [preference, setPreference] = useState<boolean>();
+  const collapsed = preference ?? stored ?? (narrow && (active === "/sandboxes" || active === "/settings"));
   const signingOutRef = useRef(false);
   useEffect(() => {
     const verifySession = () => {
@@ -52,11 +63,9 @@ export function PreviewShell({
     return () => window.removeEventListener("pageshow", verifySession);
   }, []);
   function toggleSidebar() {
-    setCollapsed((current) => {
-      const next = !current;
-      window.localStorage.setItem("clawrium.sidebar.collapsed", String(next));
-      return next;
-    });
+    const next = !collapsed;
+    setPreference(next);
+    window.localStorage.setItem("clawrium.sidebar.collapsed", String(next));
   }
   async function signOut() {
     if (signingOutRef.current) return;
