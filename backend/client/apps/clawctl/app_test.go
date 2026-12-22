@@ -22,6 +22,16 @@ import (
 	"github.com/ric03uec/clawrium/backend/client/system/config"
 )
 
+func TestSandboxCreateArguments(t *testing.T) {
+	name, description, labels, maximum, err := sandboxCreateArgs([]string{"blue team", "--description", "owned", "--label", "team=platform", "--max-install-count", "4"})
+	if err != nil || name != "blue team" || description != "owned" || labels["team"] != "platform" || maximum == nil || *maximum != 4 {
+		t.Fatalf("sandbox arguments = %q %q %#v %#v %v", name, description, labels, maximum, err)
+	}
+	if _, _, _, _, err := sandboxCreateArgs([]string{"bad", "--max-install-count", "0"}); err == nil {
+		t.Fatal("accepted non-positive sandbox limit")
+	}
+}
+
 func TestCompatibleVersions(t *testing.T) {
 	for _, test := range []struct {
 		client, server string
