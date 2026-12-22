@@ -30,14 +30,20 @@ api "$base/api/sandboxes/api-alpha" >"$tmp/detail"
 jq -e --arg fp "$fingerprint" '.sandbox.description=="created through HTTP" and .sandbox.labels.surface=="api" and .sandbox.hosts==[] and .sandbox.key_fingerprint==$fp' "$tmp/detail" >/dev/null
 # #1146: edits retain the immutable host user/identifier; key replacement
 # changes only key material and reports its replacement time.
+"${compose[@]}" exec -T db sh -ceu "psql -U clawrium -d clawrium -c \"INSERT INTO sandbox_hosts(sandbox_name,host_name,state,key_fingerprint) SELECT name,'ssh-target','installed',key_fingerprint FROM sandboxes WHERE identifier='api-alpha'; INSERT INTO sandbox_logs(sandbox_name,host_name,line) VALUES('api alpha','ssh-target','rename fixture');\"" >/dev/null
 api -X PUT -H 'Content-Type: application/json' --data '{"name":"api alpha renamed","description":"edited through HTTP","labels":{"surface":"edited"},"max_install_count":2}' "$base/api/sandboxes/api-alpha" >"$tmp/edited"
 jq -e --arg fp "$fingerprint" '.sandbox.name=="api alpha renamed" and .sandbox.identifier=="api-alpha" and .sandbox.user=="claw-api-alpha" and .sandbox.description=="edited through HTTP" and .sandbox.labels.surface=="edited" and .sandbox.key_fingerprint==$fp' "$tmp/edited" >/dev/null
+"${compose[@]}" exec -T db sh -ceu "test \"\$(psql -U clawrium -d clawrium -Atc \"select count(*) from sandbox_hosts where sandbox_name='api alpha renamed'\")\" = 1; test \"\$(psql -U clawrium -d clawrium -Atc \"select count(*) from sandbox_logs where sandbox_name='api alpha renamed'\")\" = 1"
 test "$(code -X PUT -H 'Content-Type: application/json' --data '{"name":"api beta"}' "$base/api/sandboxes/api-alpha")" = 400
 grep -Fq 'already exists' "$tmp/body"
 api -X PUT -H 'Content-Type: application/json' --data '{"replace_keys":true}' "$base/api/sandboxes/api-alpha" >"$tmp/rotated"
 jq -e --arg fp "$fingerprint" '.sandbox.identifier=="api-alpha" and .sandbox.key_fingerprint!=$fp and (.sandbox.key_replaced_at|length>0)' "$tmp/rotated" >/dev/null
+api -X PUT -H 'Content-Type: application/json' --data '{"replace_keys":true}' "$base/api/sandboxes/api-alpha" >"$tmp/rotated-twice"
+"${compose[@]}" exec -T db sh -ceu "test \"\$(psql -U clawrium -d clawrium -Atc \"select count(*) from sandbox_retired_keys where sandbox_identifier='api-alpha'\")\" = 1"
 test "$(code -X PUT -H 'Content-Type: application/json' --data '{"max_install_count":0}' "$base/api/sandboxes/api-alpha")" = 400
 grep -Fq 'whole number of 1 or more' "$tmp/body"
+test "$(code -X PUT -H 'Content-Type: application/json' --data '{"max_install_count":null}' "$base/api/sandboxes/api-alpha")" = 400
+grep -Fq 'cannot be removed' "$tmp/body"
 api "$base/api/sandboxes" | jq -e '.sandboxes|length==3' >/dev/null
 stage=hosts-after
 api "$base/api/hosts" | jq -S '[.hosts[]|{id,name,address,labels,platform,desired_state,actual_state,readiness}]|sort_by(.id)' >"$tmp/hosts-after"

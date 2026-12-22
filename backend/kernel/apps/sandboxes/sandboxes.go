@@ -84,21 +84,29 @@ CREATE TABLE IF NOT EXISTS sandboxes (
  max_install_count integer NOT NULL CHECK (max_install_count >= 1),
  user_name text NOT NULL UNIQUE,
  key_fingerprint text NOT NULL,
-
- key_replaced_at timestamptz,
  private_key_ciphertext bytea NOT NULL,
  public_key text NOT NULL,
  created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE TABLE IF NOT EXISTS sandbox_hosts (
- sandbox_name text NOT NULL REFERENCES sandboxes(name) ON DELETE CASCADE ON UPDATE CASCADE,
+ sandbox_name text NOT NULL REFERENCES sandboxes(name) ON DELETE CASCADE,
  host_name text NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
  state text NOT NULL CHECK (state IN ('configured','installing','installed','failed')),
  PRIMARY KEY(sandbox_name,host_name)
 );
-CREATE TABLE IF NOT EXISTS sandbox_logs (id bigserial PRIMARY KEY, sandbox_name text NOT NULL REFERENCES sandboxes(name) ON DELETE CASCADE ON UPDATE CASCADE, host_name text REFERENCES hosts(id) ON DELETE CASCADE, created_at timestamptz NOT NULL DEFAULT now(), line text NOT NULL);
+CREATE TABLE IF NOT EXISTS sandbox_logs (id bigserial PRIMARY KEY, sandbox_name text NOT NULL REFERENCES sandboxes(name) ON DELETE CASCADE, host_name text REFERENCES hosts(id) ON DELETE CASCADE, created_at timestamptz NOT NULL DEFAULT now(), line text NOT NULL);
+`
+}
+
+// EditMigration is deliberately separate from the create migration. Existing
+// installations have recorded migration 11 and must receive this upgrade.
+func EditMigration() string {
+	return `
 CREATE TABLE IF NOT EXISTS sandbox_retired_keys (sandbox_identifier text NOT NULL REFERENCES sandboxes(identifier) ON DELETE CASCADE, private_key_ciphertext bytea NOT NULL, public_key text NOT NULL, key_fingerprint text NOT NULL, retired_at timestamptz NOT NULL DEFAULT now());
 ALTER TABLE sandboxes ADD COLUMN IF NOT EXISTS key_replaced_at timestamptz;
+ALTER TABLE sandbox_hosts ADD COLUMN IF NOT EXISTS key_fingerprint text;
+UPDATE sandbox_hosts h SET key_fingerprint=s.key_fingerprint FROM sandboxes s WHERE h.sandbox_name=s.name AND h.key_fingerprint IS NULL;
+ALTER TABLE sandbox_hosts ALTER COLUMN key_fingerprint SET NOT NULL;
 DO $$ BEGIN
  IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname='sandbox_hosts_sandbox_name_fkey' AND confupdtype <> 'c') THEN
    ALTER TABLE sandbox_hosts DROP CONSTRAINT sandbox_hosts_sandbox_name_fkey;
@@ -290,13 +298,14 @@ func (s *Service) Edit(ctx context.Context, ref string, req editRequest) (*Sandb
 	if err = tx.QueryRow(ctx, "SELECT name,identifier,description,labels,max_install_count,user_name,key_fingerprint,private_key_ciphertext,public_key FROM sandboxes WHERE name=$1 OR identifier=$1 FOR UPDATE", ref).Scan(&name, &id, &description, &labelsBytes, &max, &user, &oldFP, &oldCipher, &oldPublic); err != nil {
 		return nil, err
 	}
+	persistedName := name
 	var labels map[string]string
 	if err = json.Unmarshal(labelsBytes, &labels); err != nil {
 		return nil, err
 	}
 	if req.MaxInstallCount != nil {
 		var hosts int
-		if err = tx.QueryRow(ctx, "SELECT count(*) FROM sandbox_hosts WHERE sandbox_name=$1", name).Scan(&hosts); err != nil {
+		if err = tx.QueryRow(ctx, "SELECT count(*) FROM sandbox_hosts WHERE sandbox_name=$1", persistedName).Scan(&hosts); err != nil {
 			return nil, err
 		}
 		if *req.MaxInstallCount < hosts {
@@ -340,17 +349,20 @@ func (s *Service) Edit(ctx context.Context, ref string, req editRequest) (*Sandb
 			return nil, keyErr
 		}
 		newFP, newPublic, rotated = fingerprint(sshPub), strings.TrimSpace(string(ssh.MarshalAuthorizedKey(sshPub))), true
-		var installed int
-		if err = tx.QueryRow(ctx, "SELECT count(*) FROM sandbox_hosts WHERE sandbox_name=$1 AND state='installed'", name).Scan(&installed); err != nil {
+		var usingOld int
+		if err = tx.QueryRow(ctx, "SELECT count(*) FROM sandbox_hosts WHERE sandbox_name=$1 AND key_fingerprint=$2", persistedName, oldFP).Scan(&usingOld); err != nil {
 			return nil, err
 		}
-		if installed > 0 {
+		if usingOld > 0 {
 			if _, err = tx.Exec(ctx, "INSERT INTO sandbox_retired_keys(sandbox_identifier,private_key_ciphertext,public_key,key_fingerprint) VALUES($1,$2,$3,$4)", id, oldCipher, oldPublic, oldFP); err != nil {
 				return nil, err
 			}
-			if _, err = tx.Exec(ctx, "UPDATE sandbox_hosts SET state='configured' WHERE sandbox_name=$1 AND state='installed'", name); err != nil {
+			if _, err = tx.Exec(ctx, "UPDATE sandbox_hosts SET state='configured' WHERE sandbox_name=$1 AND key_fingerprint=$2", persistedName, oldFP); err != nil {
 				return nil, err
 			}
+		}
+		if _, err = tx.Exec(ctx, "DELETE FROM sandbox_retired_keys r WHERE r.sandbox_identifier=$1 AND NOT EXISTS (SELECT 1 FROM sandbox_hosts h WHERE h.sandbox_name=$2 AND h.key_fingerprint=r.key_fingerprint)", id, persistedName); err != nil {
+			return nil, err
 		}
 	}
 	if rotated {
@@ -373,16 +385,11 @@ func (s *Service) Edit(ctx context.Context, ref string, req editRequest) (*Sandb
 // RetireUnusedKeys is called by the host sync lifecycle once all configured
 // hosts use the current key. It never exposes private key material.
 func (s *Service) RetireUnusedKeys(ctx context.Context, ref string) error {
-	x, err := s.Get(ctx, ref)
-	if err != nil {
+	var id, name string
+	if err := s.DB.QueryRow(ctx, "SELECT identifier,name FROM sandboxes WHERE name=$1 OR identifier=$1", ref).Scan(&id, &name); err != nil {
 		return err
 	}
-	for _, host := range x.Hosts {
-		if host.State == "configured" || host.State == "installing" || host.State == "installed" {
-			return nil
-		}
-	}
-	_, err = s.DB.Exec(ctx, "DELETE FROM sandbox_retired_keys WHERE sandbox_identifier=$1", x.Identifier)
+	_, err := s.DB.Exec(ctx, "DELETE FROM sandbox_retired_keys r WHERE r.sandbox_identifier=$1 AND NOT EXISTS (SELECT 1 FROM sandbox_hosts h WHERE h.sandbox_name=$2 AND h.key_fingerprint=r.key_fingerprint)", id, name)
 	return err
 }
 func scan(row pgx.Row) (*Sandbox, error) {
@@ -487,8 +494,18 @@ func (s *Service) Handler(w http.ResponseWriter, r *http.Request) {
 		}
 		write(w, 200, map[string]any{"sandbox": x})
 	case p != "" && r.Method == http.MethodPut:
+		var raw map[string]json.RawMessage
+		if json.NewDecoder(r.Body).Decode(&raw) != nil {
+			write(w, 400, map[string]string{"error": "invalid sandbox edit request"})
+			return
+		}
+		if maximum, ok := raw["max_install_count"]; ok && string(maximum) == "null" {
+			write(w, 400, map[string]string{"error": "max install count cannot be removed"})
+			return
+		}
 		var q editRequest
-		if json.NewDecoder(r.Body).Decode(&q) != nil {
+		body, _ := json.Marshal(raw)
+		if json.Unmarshal(body, &q) != nil {
 			write(w, 400, map[string]string{"error": "invalid sandbox edit request"})
 			return
 		}
