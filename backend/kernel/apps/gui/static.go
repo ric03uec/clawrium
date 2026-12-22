@@ -3,15 +3,29 @@ package gui
 
 import (
 	"embed"
+	"errors"
 	"io/fs"
 	"mime"
 	"net/http"
 	"path"
+	"regexp"
 	"strings"
 )
 
 //go:embed all:web
 var web embed.FS
+
+var sandboxID = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
+
+func sandboxDocument(route string) bool {
+	ref, ok := strings.CutPrefix(route, "sandboxes/")
+	if !ok || ref == "new" {
+		return false
+	}
+	id, tab, hasTab := strings.Cut(ref, "/")
+	return len(id) <= 63 && sandboxID.MatchString(id) &&
+		(!hasTab || tab == "overview" || tab == "hosts" || tab == "settings")
+}
 
 func Handler() http.Handler {
 	files, err := fs.Sub(web, "web")
@@ -35,12 +49,17 @@ func handler(files fs.FS) http.Handler {
 			return
 		}
 		name := strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")
+		route := name
 		if name == "" {
 			name = "index.html"
 		} else if !strings.Contains(path.Base(name), ".") {
 			name = path.Join(name, "index.html")
 		}
 		data, err := fs.ReadFile(files, name)
+		if errors.Is(err, fs.ErrNotExist) && sandboxDocument(route) {
+			name = "sandboxes/index.html"
+			data, err = fs.ReadFile(files, name)
+		}
 		if err != nil {
 			if name == "index.html" {
 				http.Error(w, "GUI assets are not built; run make build", http.StatusServiceUnavailable)

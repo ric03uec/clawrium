@@ -42,7 +42,9 @@ func TestStaticHandlerRoutesAndHead(t *testing.T) {
 	} {
 		w := request(t, h, http.MethodGet, target)
 		matches := false
-		for _, want := range wants { matches = matches || strings.HasPrefix(w.Header().Get("Content-Type"), want) }
+		for _, want := range wants {
+			matches = matches || strings.HasPrefix(w.Header().Get("Content-Type"), want)
+		}
 		if w.Code != http.StatusOK || !matches {
 			t.Fatalf("%s: status=%d content-type=%q", target, w.Code, w.Header().Get("Content-Type"))
 		}
@@ -80,5 +82,29 @@ func TestEmbeddedProductionExportContainsRealClientAssets(t *testing.T) {
 	css, err := fs.Glob(files, "_next/static/chunks/*.css")
 	if err != nil || len(css) == 0 {
 		t.Fatalf("production CSS assets missing: %v", err)
+	}
+}
+
+func TestSandboxDocumentsUseCatalogueExport(t *testing.T) {
+	h := handler(fstest.MapFS{
+		"sandboxes/index.html":     {Data: []byte("catalogue")},
+		"sandboxes/new/index.html": {Data: []byte("create")},
+	})
+	for _, route := range []string{"/sandboxes/alpha", "/sandboxes/alpha-2/overview", "/sandboxes/new/hosts/", "/sandboxes/alpha/settings"} {
+		w := request(t, h, http.MethodGet, route)
+		if w.Code != 200 || w.Body.String() != "catalogue" || w.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("GET %s: %d %q", route, w.Code, w.Body.String())
+		}
+		if head := request(t, h, http.MethodHead, route); head.Code != 200 || head.Body.Len() != 0 {
+			t.Fatalf("HEAD %s: %d", route, head.Code)
+		}
+	}
+	if w := request(t, h, http.MethodGet, "/sandboxes/new/"); w.Body.String() != "create" {
+		t.Fatalf("create route: %q", w.Body.String())
+	}
+	for _, route := range []string{"/sandboxes/alpha/missing.js", "/sandboxes/alpha/typo", "/sandboxes/alpha/hosts/extra", "/api/sandboxes/alpha", "/sandboxes/" + strings.Repeat("a", 64)} {
+		if w := request(t, h, http.MethodGet, route); w.Code != 404 {
+			t.Fatalf("GET %s: %d", route, w.Code)
+		}
 	}
 }
