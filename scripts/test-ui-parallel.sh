@@ -2,7 +2,7 @@
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 ui_part=${CLAWRIUM_UI_PART:-all}
-case "$ui_part" in all|frontend|hosts) ;; *) echo "unknown CLAWRIUM_UI_PART: $ui_part" >&2; exit 2;; esac
+case "$ui_part" in all|frontend|hosts|hosts-initialize|hosts-update|hosts-other) ;; *) echo "unknown CLAWRIUM_UI_PART: $ui_part" >&2; exit 2;; esac
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/clawrium-ui-parallel.XXXXXX")
 deps_status="$tmp/frontend-deps.status"
 runtime_status="$tmp/runtime-dependencies.status"
@@ -354,9 +354,9 @@ fi
   # Initialization retains source order. Update and delete exercise generated
   # enrollments, leaving the legacy queue and history targets in their own stack.
   if test "$ui_part" != frontend; then
-    run_fixture "$image" initialize & fixture_initialize=$!
-    run_fixture "$image" update & fixture_update=$!
-    run_fixture "$image" other & fixture_other=$!
+    if test "$ui_part" = all || test "$ui_part" = hosts || test "$ui_part" = hosts-initialize; then run_fixture "$image" initialize & fixture_initialize=$!; fi
+    if test "$ui_part" = all || test "$ui_part" = hosts || test "$ui_part" = hosts-update; then run_fixture "$image" update & fixture_update=$!; fi
+    if test "$ui_part" = all || test "$ui_part" = hosts || test "$ui_part" = hosts-other; then run_fixture "$image" other & fixture_other=$!; fi
   fi
   if test "$ui_part" != hosts; then run_export_assertions & export_assertions=$!; fi
   # These checks have no dependency on a running host fixture.  Deliberately
@@ -364,9 +364,9 @@ fi
   # the real browser surface.
   reap_frontend_checks
   if test "$ui_part" != frontend; then
-    if ! wait_stage 'host operations initialize fixture' "$fixture_initialize"; then status=1; fi
-    if ! wait_stage 'host operations update fixture' "$fixture_update"; then status=1; fi
-    if ! wait_stage 'host operations other fixture' "$fixture_other"; then status=1; fi
+    if test "$ui_part" = all || test "$ui_part" = hosts || test "$ui_part" = hosts-initialize; then if ! wait_stage 'host operations initialize fixture' "$fixture_initialize"; then status=1; fi; fi
+    if test "$ui_part" = all || test "$ui_part" = hosts || test "$ui_part" = hosts-update; then if ! wait_stage 'host operations update fixture' "$fixture_update"; then status=1; fi; fi
+    if test "$ui_part" = all || test "$ui_part" = hosts || test "$ui_part" = hosts-other; then if ! wait_stage 'host operations other fixture' "$fixture_other"; then status=1; fi; fi
   fi
   if test "$ui_part" != hosts; then
     if ! wait_stage 'export assertions' "$export_assertions"; then status=1; fi

@@ -9,7 +9,9 @@ full='{"jobs":[
  {"name":"test-api","started_at":"2030-01-01T00:00:00Z","completed_at":"2030-01-01T00:00:01Z","conclusion":"success"},
  {"name":"test-cli","started_at":"2030-01-01T00:00:00Z","completed_at":"2030-01-01T00:00:01Z","conclusion":"success"},
  {"name":"test-ui-frontend","started_at":"2030-01-01T00:00:00Z","completed_at":"2030-01-01T00:00:01Z","conclusion":"success"},
- {"name":"test-ui-hosts","started_at":"2030-01-01T00:00:00Z","completed_at":"2030-01-01T00:00:01Z","conclusion":"success"},
+ {"name":"test-ui-hosts-initialize","started_at":"2030-01-01T00:00:00Z","completed_at":"2030-01-01T00:00:01Z","conclusion":"success"},
+ {"name":"test-ui-hosts-update","started_at":"2030-01-01T00:00:00Z","completed_at":"2030-01-01T00:00:01Z","conclusion":"success"},
+ {"name":"test-ui-hosts-other","started_at":"2030-01-01T00:00:00Z","completed_at":"2030-01-01T00:00:01Z","conclusion":"success"},
  {"name":"test-ui","started_at":"2030-01-01T00:00:01Z","completed_at":"2030-01-01T00:00:02Z","conclusion":"success"}]}'
 printf '%s' "$full" | "$checker" >/dev/null
 if printf '%s' "$full" | jq 'del(.jobs[0])' | "$checker" >/dev/null 2>&1; then echo 'accepted missing test job' >&2; exit 1; fi

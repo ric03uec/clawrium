@@ -64,6 +64,15 @@ test-ui-frontend:
 test-ui-hosts:
 	CLAWRIUM_UI_PART=hosts ./scripts/test-ui-parallel.sh
 
+test-ui-hosts-initialize:
+	CLAWRIUM_UI_PART=hosts-initialize ./scripts/test-ui-parallel.sh
+
+test-ui-hosts-update:
+	CLAWRIUM_UI_PART=hosts-update ./scripts/test-ui-parallel.sh
+
+test-ui-hosts-other:
+	CLAWRIUM_UI_PART=hosts-other ./scripts/test-ui-parallel.sh
+
 # Checks that protect tag publication but are not a pull-request product tier.
 test-release:
 	./scripts/run-test-tier.sh release ./scripts/test-verify-release-artifacts.sh
