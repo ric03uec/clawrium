@@ -444,6 +444,11 @@ test("a signed-in browser follows host history across navigation", async ({ brow
     expect(operationBodies.join("\n")).not.toContain(probe);
     await expect(page.locator("body")).not.toContainText(probe);
   }
+  // This named terminal handoff is the precondition for the next serial case
+  // using this same owned fixture and the same ssh-target host.
+  await expect.poll(async () => page.evaluate(async () =>
+    (await (await fetch("/api/hosts/ssh-target", { credentials: "same-origin" })).json()).host.actual_state,
+  ), { timeout: 15_000 }).toBe("ready");
   } finally {
     // Covers acquisition, every intermediate assertion, and later client
     // checks so the shared host is handed back without a fixture hold.
