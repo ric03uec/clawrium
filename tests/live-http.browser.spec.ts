@@ -436,12 +436,17 @@ test("a signed-in browser follows host history across navigation", async ({ brow
   await expect(cliRow).toContainText(/initialize.*succeeded/);
   await assertRecord(cliID, "succeeded");
   await cliRow.getByRole("button").click();
-  await expect(page.getByRole("dialog", { name: "initialize operation log" })).toContainText("workflow initialize succeeded");
-  await page.keyboard.press("Escape");
-  const beforeUI = await page.locator("[data-operation-id]").evaluateAll((rows) => rows.map((row) => row.getAttribute("data-operation-id")));
+  const cliLog = page.getByRole("dialog", { name: "initialize operation log" });
+  await expect(cliLog).toContainText("workflow initialize succeeded");
+  // Close only the nested operation-log dialog. Escape can race the dialog
+  // stack and close the host detail that owns the retry action.
+  await cliLog.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(cliLog).toBeHidden();
+  await expect(page.getByRole("dialog", { name: "ssh-target", exact: true })).toBeVisible();
+  const uiStarted = page.waitForResponse((response) => response.request().method() === "POST" && response.url().endsWith("/api/hosts/ssh-target/operations") && response.status() === 202);
   await page.getByRole("button", { name: "Retry initialization" }).click();
-  await expect(page.locator("[data-operation-id]")).toHaveCount(beforeUI.length + 1, { timeout: 15000 });
-  const uiID = await page.locator("[data-operation-id]").evaluateAll((rows, known) => rows.map((row) => row.getAttribute("data-operation-id")).find((id) => !known.includes(id))!, beforeUI);
+  const uiID = ((await (await uiStarted).json()) as { id: string }).id;
+  await expect(page.locator(`[data-operation-id="${uiID}"]`)).toBeVisible({ timeout: 15_000 });
   const uiRow = page.locator(`[data-operation-id="${uiID}"]`);
   await expect(uiRow).toContainText(/initialize.*running/);
   await assertRecord(uiID, "running");
