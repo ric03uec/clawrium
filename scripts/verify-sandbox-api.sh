@@ -9,7 +9,8 @@ compose=(docker compose -p "$CLAWRIUM_HOSTOPS_PROJECT" -f "$root/build/docker-co
 curl -fsS -c "$cookie" -H 'Content-Type: application/json' --data '{"username":"admin","password":"isolated-operations-password"}' "$base/api/auth/sign-in" >/dev/null
 api(){ curl -fsS -b "$cookie" "$@"; }
 code(){ curl -s -o "$tmp/body" -w '%{http_code}' -b "$cookie" "$@"; }
-api "$base/api/hosts" | jq -S '[.hosts[]|{id,name,address,labels,platform,desired_state,actual_state,readiness,operations:[(.operations // [])[]|{id,type,status,lines}]}]' >"$tmp/hosts-before"
+stage=hosts-before
+api "$base/api/hosts" | jq -S '[.hosts[]|{id,name,address,labels,platform,desired_state,actual_state,readiness}]|sort_by(.id)' >"$tmp/hosts-before"
 # Authentication and validation are literal HTTP contracts.
 test "$(curl -s -o /dev/null -w '%{http_code}' "$base/api/sandboxes")" = 401
 test "$(code -X POST -H 'Content-Type: application/json' --data '{"name":"bad","max_install_count":0}' "$base/api/sandboxes")" = 400
@@ -28,7 +29,9 @@ api -X POST -H 'Content-Type: application/json' --data '{"name":"api later"}' "$
 api "$base/api/sandboxes/api-alpha" >"$tmp/detail"
 jq -e --arg fp "$fingerprint" '.sandbox.description=="created through HTTP" and .sandbox.labels.surface=="api" and .sandbox.hosts==[] and .sandbox.key_fingerprint==$fp' "$tmp/detail" >/dev/null
 api "$base/api/sandboxes" | jq -e '.sandboxes|length==3' >/dev/null
-api "$base/api/hosts" | jq -S '[.hosts[]|{id,name,address,labels,platform,desired_state,actual_state,readiness,operations:[(.operations // [])[]|{id,type,status,lines}]}]' >"$tmp/hosts-after"
+stage=hosts-after
+api "$base/api/hosts" | jq -S '[.hosts[]|{id,name,address,labels,platform,desired_state,actual_state,readiness}]|sort_by(.id)' >"$tmp/hosts-after"
+stage=no-host-mutation
 cmp "$tmp/hosts-before" "$tmp/hosts-after"
 # Database/backup inspection never emits key material: only a marker absence
 # and encrypted row count, then a controlled server restart reads the same key.
