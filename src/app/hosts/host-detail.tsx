@@ -430,6 +430,9 @@ export function HostDetail({
       setBusy(false);
     }
   };
+  const followedOperation = host?.operations?.find(
+    (item) => item.id === requestedOperation,
+  );
   const logRows = useMemo(
     () => (logs.length ? logs : host?.operations || []),
     [host?.operations, logs],
@@ -544,6 +547,20 @@ export function HostDetail({
         >
           Operation: <code>{requestedOperation}</code>
         </Callout>
+      )}
+      {tab === "overview" && followedOperation?.status === "failed" && (
+        <Callout
+          role="alert"
+          tone="danger"
+          trackingId="hosts.callout.operation-failure"
+          title={
+            followedOperation.type +
+            " failed: " +
+            (followedOperation.lines
+              ?.filter((line) => !line.startsWith("workflow "))
+              .at(-1) || "See the operation log for details.")
+          }
+        />
       )}
       {tab === "overview" && <HostOverview host={host} />}
       {tab === "sandboxes" && (

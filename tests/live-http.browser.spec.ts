@@ -7,6 +7,10 @@ import { expectOperationAcrossClients, interruptAndRetryAtSelectedStep } from ".
 
 const base = process.env.CLAWRIUM_LIVE_BASE_URL;
 async function openAddHost(page: import("@playwright/test").Page) {
+  if (new URL(page.url()).pathname === "/sign-in") await expect(page).toHaveURL(/\/hosts\/?$/);
+  if (!/^\/hosts\/?$/.test(new URL(page.url()).pathname)) {
+    await page.goto(new URL("/hosts/", page.url()).href);
+  }
   const dialog = page.getByRole("dialog", { name: "Add host" });
   if (!(await dialog.isVisible().catch(() => false)))
     await page.getByRole("button", { name: "Add host", exact: true }).first().click();
@@ -939,9 +943,16 @@ test("a signed-in browser @host-initialize recovers a real preparation failure",
   const setup = await setupBlock(page);
   execFileSync("docker", [...compose, "exec", "-T", "ssh-failing", "sh", "-s"], { input: setup!, encoding: "utf8" });
   await page.getByRole("button", { name: "Validate host" }).click(); fixture(["block-prepare", "ssh-failing", "clawrium"]);
+  const submitted = page.waitForResponse(response => response.request().method() === "POST" && response.url().endsWith("/initialize"));
   await page.getByRole("button", { name: "Initialize host", exact: true }).click();
-  await expect(page.locator("[data-operation-id]").filter({ hasText: /initialize.*failed/ })).toBeVisible({ timeout: 20_000 });
-  await expect(page.getByRole("alert")).toContainText(/initialize failed: .+/);
+  const response = await submitted;
+  expect(response.status()).toBe(202);
+  const failedID = (await response.json()).operation.id;
+  await expectHostTab(page, "overview", failedID);
+  await expect(page.getByRole("alert")).toContainText(/initialize failed: .+/, {timeout:20_000});
+  await page.getByRole("link",{name:"View operation log"}).click();
+  await expectFocusedOperationLog(page, failedID, "initialize");
+  await expect(page.locator(`[data-operation-id="${failedID}"]`)).toContainText("failed");
   fixture(["clear-prepare-block", "ssh-failing", "clawrium"]);
   await openHostDetail(page, "browser-1121-failing", "settings");
   const retried = page.waitForResponse((response) => response.request().method() === "POST" && response.url().endsWith("/api/hosts/browser-1121-failing/operations") && response.status() === 202);
@@ -949,6 +960,7 @@ test("a signed-in browser @host-initialize recovers a real preparation failure",
   const retryID = ((await (await retried).json()) as { id: string }).id;
   await expectHostTab(page, "logs", retryID);
   await expectFocusedOperationLog(page, retryID, "initialize");
+  await page.locator('[data-i7n-name="hosts.tab.overview"]').click();
   await expect(page.locator(".ds-kv-item").filter({ has: page.locator("dt", { hasText: /^Actual state$/ }) }).locator("dd")).toHaveText("ready", { timeout: 20_000 });
 });
 
