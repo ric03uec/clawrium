@@ -199,6 +199,7 @@ export default function HostsPage() {
   } | null>(null);
   const [identityName, setIdentityName] = useState("");
   const [deleteConfirmation, setDeleteConfirmation] = useState("");
+  const [deleteSandboxes, setDeleteSandboxes] = useState<string[]>([]);
   const [deleteFailure, setDeleteFailure] = useState<DeleteFailure | null>(
     null,
   );
@@ -713,7 +714,12 @@ export default function HostsPage() {
       const query = force ? "?force=true" : "";
       const response = await fetch(
         `/api/hosts/${encodeURIComponent(target)}${query}`,
-        { method: "DELETE", credentials: "same-origin" },
+        {
+          method: "DELETE",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ sandboxes: deleteSandboxes }),
+        },
       );
       const body = await response.json().catch(() => ({}));
       if (request !== deleteRequest.current) return;
@@ -721,6 +727,12 @@ export default function HostsPage() {
         const reason =
           body.error || body.message || `Request failed (${response.status}).`;
         setNotice(reason);
+        if (response.status === 409 && Array.isArray(body.sandboxes) && body.sandboxes.every((id: unknown) => typeof id === "string")) {
+          setDeleteSandboxes([...body.sandboxes].sort());
+          setDeleteConfirmation("");
+          setDeleteFailure(null);
+          return;
+        }
         if (!force)
           setDeleteFailure({
             host: target,
@@ -1223,6 +1235,7 @@ export default function HostsPage() {
                     type="button"
                     variant="destructive"
                     onClick={() => {
+                      setDeleteSandboxes((displayedHost.sandboxes || []).map((sandbox) => sandbox.identifier).sort());
                       setDeleteConfirmation("");
                       setDeleteFailure(null);
                       setCleanupCommand("");
@@ -1322,7 +1335,7 @@ export default function HostsPage() {
               {cleanupCommand
                 ? "Clean up the unreachable machine"
                 : deleteFailure
-                  ? "Delete failed, nothing was removed"
+                  ? (deleteSandboxes.length ? "Host deletion failed" : "Delete failed, nothing was removed")
                   : `Delete ${deleteName}`}
             </DialogTitle>
             <DialogDescription>
@@ -1333,6 +1346,14 @@ export default function HostsPage() {
                   : `This removes ${deleteName}, its host record, and every recorded operation.`}
             </DialogDescription>
           </DialogHeader>
+          {!cleanupCommand && deleteSandboxes.length > 0 && (
+            <section aria-label="Affected sandboxes">
+              <p>{deleteFailure?.forceEligible
+                ? "Forced deletion removes these sandbox associations from Clawrium. The accounts and files remain on the machine."
+                : "Delete will uninstall these sandboxes from this host first, including their accounts and files. The sandboxes stay in Clawrium."}</p>
+              <ul>{deleteSandboxes.map((identifier) => <li key={identifier}>{identifier}</li>)}</ul>
+            </section>
+          )}
           {deleteNotice && <p role="status">{deleteNotice}</p>}
           {!cleanupCommand && !deleteFailure && (
             <>
