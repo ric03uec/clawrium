@@ -1,6 +1,18 @@
 #!/usr/bin/env bash
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
+ui_part=${CLAWRIUM_UI_PART:-all}
+case "$ui_part" in all|frontend|hosts|hosts-initialize|hosts-update|hosts-other) ;; *) echo "unknown CLAWRIUM_UI_PART: $ui_part" >&2; exit 2;; esac
+frontend_part=0
+host_groups=()
+case "$ui_part" in
+  all) frontend_part=1; host_groups=(initialize update other) ;;
+  frontend) frontend_part=1 ;;
+  hosts) host_groups=(initialize update other) ;;
+  hosts-initialize) host_groups=(initialize) ;;
+  hosts-update) host_groups=(update) ;;
+  hosts-other) host_groups=(other) ;;
+esac
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/clawrium-ui-parallel.XXXXXX")
 deps_status="$tmp/frontend-deps.status"
 runtime_status="$tmp/runtime-dependencies.status"
@@ -216,9 +228,9 @@ prepare_frontend() {
   fi
 }
 
-# The image pull and fixture build share no inputs with Node setup.  Starting
-# them here keeps Compose from placing either on the browser fixture's path.
-(
+# The host shard needs these owned Docker resources; frontend/export coverage
+# does not. Avoiding them there keeps the two hosted jobs genuinely independent.
+if ((${#host_groups[@]})); then (
   if docker pull pgvector/pgvector:pg17 >/dev/null; then
     publish_background_status "$postgres_status" 0
   else
@@ -248,6 +260,7 @@ prepare_frontend() {
     exit "$runtime_failure"
   fi
 ) & runtime_dependencies=$!
+fi
 (
   status=0
   frontend_checks=
@@ -274,7 +287,7 @@ prepare_frontend() {
   # Keep this child inside the pipeline which owns the runtime context and can
   # reap it on every early-exit path; build_native_verifier is a background
   # grandchild and cannot reliably wait for an outer-shell child.
-  build_native_admin_warm & native_admin_warm=$!
+  if ((${#host_groups[@]})); then build_native_admin_warm & native_admin_warm=$!; fi
   if prepare_frontend; then
     publish_deps_status ready
     verify_browser_selection_union & selection_validation=$!
@@ -287,11 +300,11 @@ prepare_frontend() {
   fi
 
   # Lint and DOM tests read the installed tree only; build writes the export.
-  run_frontend_checks & frontend_checks=$!
+  if test "$frontend_part" = 1; then run_frontend_checks & frontend_checks=$!; fi
   run_export & export_build=$!
   if wait_stage 'frontend export build' "$export_build"; then
     if copy_generated_export; then
-      build_native_verifier & native_verifier=$!
+      if ((${#host_groups[@]})); then build_native_verifier & native_verifier=$!; fi
     else
       export_copy_failure=$?
       record_failure 'generated export handoff' "$export_copy_failure"
@@ -306,28 +319,32 @@ prepare_frontend() {
     # export failed before the native verifier could start.
     native_verifier=''
   fi
-  if wait_runtime_dependencies; then :; else
-    runtime_failure=$?
-    record_failure 'verifier runtime dependencies' "$runtime_failure"
-    status=1
-  fi
-  if test -n "$native_verifier"; then
-    if ! wait_stage 'native verifier builds' "$native_verifier"; then status=1; fi
-  else
-    printf 'SKIP: native verifier builds (frontend export unavailable)\n' >&2
-    status=1
+  if ((${#host_groups[@]})); then
+    if wait_runtime_dependencies; then :; else
+      runtime_failure=$?
+      record_failure 'verifier runtime dependencies' "$runtime_failure"
+      status=1
+    fi
+    if test -n "$native_verifier"; then
+      if ! wait_stage 'native verifier builds' "$native_verifier"; then status=1; fi
+    else
+      printf 'SKIP: native verifier builds (frontend export unavailable)\n' >&2
+      status=1
+    fi
   fi
   reap_native_admin_warm
   reap_selection_validation
-  if ! wait_background_status 'shared SSH fixture image build' "$ssh_fixture_status" "$ssh_fixture_build"; then status=1; fi
-  if ! wait_background_status 'Postgres image pull' "$postgres_status" "$postgres_pull"; then status=1; fi
-  if test -f "$ssh_image_file"; then
+  if ((${#host_groups[@]})); then
+    if ! wait_background_status 'shared SSH fixture image build' "$ssh_fixture_status" "$ssh_fixture_build"; then status=1; fi
+    if ! wait_background_status 'Postgres image pull' "$postgres_status" "$postgres_pull"; then status=1; fi
+  fi
+  if ((${#host_groups[@]})) && test -f "$ssh_image_file"; then
     if write_ssh_compose_override "$(<"$ssh_image_file")"; then :; else
       override_failure=$?
       record_failure 'SSH fixture override' "$override_failure"
       status=1
     fi
-  else
+  elif ((${#host_groups[@]})); then
     printf 'SKIP: SSH fixture override (fixture image unavailable)\n' >&2
     status=1
   fi
@@ -335,27 +352,30 @@ prepare_frontend() {
     reap_frontend_checks
     exit "$status"
   fi
-  if image=$(build_verifier_image); then :; else
-    image_failure=$?
-    record_failure 'verifier image build' "$image_failure"
-    reap_frontend_checks
-    exit "$image_failure"
+  if ((${#host_groups[@]})); then
+    if image=$(build_verifier_image); then :; else
+      image_failure=$?
+      record_failure 'verifier image build' "$image_failure"
+      reap_frontend_checks
+      exit "$image_failure"
+    fi
   fi
 
   # Initialization retains source order. Update and delete exercise generated
   # enrollments, leaving the legacy queue and history targets in their own stack.
-  run_fixture "$image" initialize & fixture_initialize=$!
-  run_fixture "$image" update & fixture_update=$!
-  run_fixture "$image" other & fixture_other=$!
-  run_export_assertions & export_assertions=$!
+  fixture_pids=()
+  for group in "${host_groups[@]}"; do run_fixture "$image" "$group" & fixture_pids+=("$!"); done
+  if test "$frontend_part" = 1; then run_export_assertions & export_assertions=$!; fi
   # These checks have no dependency on a running host fixture.  Deliberately
   # wait only after the fixture has begun so a lint or DOM tail cannot delay
   # the real browser surface.
   reap_frontend_checks
-  if ! wait_stage 'host operations initialize fixture' "$fixture_initialize"; then status=1; fi
-  if ! wait_stage 'host operations update fixture' "$fixture_update"; then status=1; fi
-  if ! wait_stage 'host operations other fixture' "$fixture_other"; then status=1; fi
-  if ! wait_stage 'export assertions' "$export_assertions"; then status=1; fi
+  for index in "${!host_groups[@]}"; do
+    if ! wait_stage "host operations ${host_groups[$index]} fixture" "${fixture_pids[$index]}"; then status=1; fi
+  done
+  if test "$frontend_part" = 1; then
+    if ! wait_stage 'export assertions' "$export_assertions"; then status=1; fi
+  fi
   exit "$status"
 ) & pipeline=$!
 
@@ -363,7 +383,9 @@ status=0
 if ! wait_stage 'UI pipeline' "$pipeline"; then status=1; fi
 # A dependency failure before the frontend reaches its wait point must still be
 # reported after every independent branch has finished.
-if ! wait_stage 'verifier runtime dependency branch' "$runtime_dependencies"; then status=1; fi
-if ! wait_stage 'shared SSH fixture image build' "$ssh_fixture_build"; then status=1; fi
-if ! wait_stage 'Postgres image pull' "$postgres_pull"; then status=1; fi
+if ((${#host_groups[@]})); then
+  if ! wait_stage 'verifier runtime dependency branch' "$runtime_dependencies"; then status=1; fi
+  if ! wait_stage 'shared SSH fixture image build' "$ssh_fixture_build"; then status=1; fi
+  if ! wait_stage 'Postgres image pull' "$postgres_pull"; then status=1; fi
+fi
 exit "$status"

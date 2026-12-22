@@ -29,14 +29,101 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        tier: [unit, api, cli, ui]
+        tier: [unit, api, cli]
 
-  suite-budget:
-    name: suite-budget
-    needs: test
+  test-ui-frontend:
+    name: test-ui-frontend
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.0'
+          check-latest: true
+      - name: Run UI frontend and export shard (180 second budget per step)
+        run: make test-ui-frontend
+
+  test-ui-hosts-initialize:
+    name: test-ui-hosts-initialize
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.0'
+          check-latest: true
+      - name: Run UI initialize host-fixture shard (180 second budget per step)
+        run: make test-ui-hosts-initialize
+
+  test-ui-hosts-update:
+    name: test-ui-hosts-update
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.0'
+          check-latest: true
+      - name: Run UI update host-fixture shard (180 second budget per step)
+        run: make test-ui-hosts-update
+
+  test-ui-hosts-other:
+    name: test-ui-hosts-other
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.0'
+          check-latest: true
+      - name: Run UI history host-fixture shard (180 second budget per step)
+        run: make test-ui-hosts-other
+
+  test-ui:
+    name: test-ui
+    needs: [test-ui-frontend, test-ui-hosts-initialize, test-ui-hosts-update, test-ui-hosts-other]
     if: always()
     runs-on: ubuntu-24.04
     steps:
+      - name: Aggregate UI shards
+        env:
+          FRONTEND: ${{ needs.test-ui-frontend.result }}
+          INITIALIZE: ${{ needs.test-ui-hosts-initialize.result }}
+          UPDATE: ${{ needs.test-ui-hosts-update.result }}
+          OTHER: ${{ needs.test-ui-hosts-other.result }}
+        run: |
+          test "$FRONTEND" = success
+          test "$INITIALIZE" = success
+          test "$UPDATE" = success
+          test "$OTHER" = success
+
+  suite-budget:
+    name: suite-budget
+    needs: [test, test-ui]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
       - name: Report and enforce total PR wall clock budget
         env:
           GH_TOKEN: ${{ github.token }}
@@ -44,8 +131,7 @@ jobs:
         run: |
           set -euo pipefail
           jobs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs" --paginate)
-          selected=$(jq '[.jobs[] | select(.name | startswith("test-")) | {name, started_at, completed_at, conclusion}]' <<<"$jobs")
-          test "$(jq length <<<"$selected")" -eq 4
+          selected=$(printf '%s' "$jobs" | ./scripts/check-ci-suite-jobs.sh)
           earliest=$(jq -r '[.[].started_at | fromdateiso8601] | min' <<<"$selected")
           latest=$(jq -r '[.[].completed_at | fromdateiso8601] | max' <<<"$selected")
           elapsed=$((latest - earliest))

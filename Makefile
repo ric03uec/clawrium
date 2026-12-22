@@ -45,6 +45,7 @@ test-unit:
 	# Kernel GUI embed contracts require the generated production export.
 	./scripts/run-test-tier.sh unit $(MAKE) gui-build
 	./scripts/run-test-tier.sh unit ./scripts/test-learning-contract.sh
+	./scripts/run-test-tier.sh unit ./scripts/test-ci-workflow.sh
 	./scripts/run-test-tier.sh unit go vet ./backend/kernel/...
 	./scripts/run-test-tier.sh unit go test ./backend/kernel/...
 
@@ -55,7 +56,22 @@ test-cli:
 	./scripts/test-cli-parallel.sh
 
 test-ui:
-	./scripts/test-ui-parallel.sh
+	CLAWRIUM_UI_PART=all ./scripts/test-ui-parallel.sh
+
+test-ui-frontend:
+	CLAWRIUM_UI_PART=frontend ./scripts/test-ui-parallel.sh
+
+test-ui-hosts:
+	CLAWRIUM_UI_PART=hosts ./scripts/test-ui-parallel.sh
+
+test-ui-hosts-initialize:
+	CLAWRIUM_UI_PART=hosts-initialize ./scripts/test-ui-parallel.sh
+
+test-ui-hosts-update:
+	CLAWRIUM_UI_PART=hosts-update ./scripts/test-ui-parallel.sh
+
+test-ui-hosts-other:
+	CLAWRIUM_UI_PART=hosts-other ./scripts/test-ui-parallel.sh
 
 # Checks that protect tag publication but are not a pull-request product tier.
 test-release:
