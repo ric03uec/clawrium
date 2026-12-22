@@ -149,13 +149,13 @@ test("a signed-in browser @sandbox-1145 creates sandboxes consistently across HT
   await page.getByRole("button", { name: "Save sandbox default", exact: true }).click();
   await expect(page.getByText("Default max install count saved.")).toBeVisible();
   await page.goto(`${base}/sandboxes`);
-  await page.getByLabel("Name", { exact: true }).fill("gui-default-sandbox");
+  await createCard.getByLabel("Name", { exact: true }).fill("gui-default-sandbox");
   await page.getByRole("button", { name: "Create sandbox", exact: true }).click();
   await expect(page.getByText("Sandbox created.")).toBeVisible();
   const inherited = await page.evaluate(async () => (await (await fetch("/api/sandboxes/gui-default-sandbox", { credentials: "same-origin" })).json()).sandbox);
   expect(inherited.max_install_count).toBe(6);
   expect((await page.evaluate(async () => (await (await fetch("/api/sandboxes/http-browser-sandbox", { credentials: "same-origin" })).json()).sandbox)).max_install_count).toBe(2);
-  await page.getByLabel("Name", { exact: true }).fill("gui-browser-sandbox");
+  await createCard.getByLabel("Name", { exact: true }).fill("gui-browser-sandbox");
   await page.getByRole("button", { name: "Create sandbox" }).click();
   await expect(page.locator('[data-i7n-name="sandboxes.card.create"]').getByRole("alert")).toContainText("already exists");
   await page.setViewportSize({ width: 1440, height: 960 }); await page.screenshot({ path: evidenceDirectory ? join(evidenceDirectory, "1145-sandboxes-desktop.png") : test.info().outputPath("1145-sandboxes-desktop.png"), fullPage: true });
