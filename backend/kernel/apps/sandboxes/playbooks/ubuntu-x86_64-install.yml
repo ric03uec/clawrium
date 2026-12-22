@@ -2,7 +2,6 @@
 - name: install a Clawrium sandbox user on Ubuntu x86_64
   hosts: all
   gather_facts: true
-  become: true
   vars:
     sandbox_user: ""
     sandbox_identifier: ""
@@ -12,42 +11,12 @@
       ansible.builtin.assert:
         that: [ansible_distribution == 'Ubuntu', ansible_architecture == 'x86_64']
         fail_msg: "unsupported platform"
-    - name: inspect requested account
-      ansible.builtin.command: "getent passwd {{ sandbox_user }}"
-      register: existing_user
-      changed_when: false
-      failed_when: false
-    - name: inspect an existing account owner marker
-      ansible.builtin.shell: "getent passwd {{ sandbox_user }} | cut -d: -f5"
-      register: existing_owner
-      changed_when: false
-      failed_when: false
-      when: existing_user.rc == 0
-    - name: refuse an existing unrelated account
-      ansible.builtin.fail:
-        msg: "sandbox user already exists"
-      when: existing_user.rc == 0 and existing_owner.stdout != 'clawrium-sandbox-' ~ sandbox_identifier
-    - name: create a non-administrative sandbox account
-      ansible.builtin.user:
-        name: "{{ sandbox_user }}"
-        create_home: true
-        shell: /bin/bash
-        comment: "clawrium-sandbox-{{ sandbox_identifier }}"
-        groups: ""
-        append: false
-      when: existing_user.rc != 0
-    - name: create the sandbox SSH directory
-      ansible.builtin.file:
-        path: "/home/{{ sandbox_user }}/.ssh"
-        state: directory
-        owner: "{{ sandbox_user }}"
-        group: "{{ sandbox_user }}"
-        mode: "0700"
-    - name: install the sandbox public key
-      ansible.builtin.lineinfile:
-        path: "/home/{{ sandbox_user }}/.ssh/authorized_keys"
-        line: "{{ sandbox_public_key }}"
-        create: true
-        owner: "{{ sandbox_user }}"
-        group: "{{ sandbox_user }}"
-        mode: "0600"
+    - name: provision sandbox through the enrolled controller helper
+      ansible.builtin.command:
+        argv:
+          - sudo
+          - -n
+          - /usr/local/libexec/clawrium-provision-sandbox
+          - "{{ sandbox_user }}"
+          - "{{ sandbox_identifier }}"
+          - "{{ sandbox_public_key }}"

@@ -879,9 +879,46 @@ func (s *Service) Setup(name, address, user string, labels map[string]string) (s
 	}
 	return id, setupBlock(user, e.PublicKey), nil
 }
+
+const sandboxProvisioner = `#!/bin/sh
+set -eu
+test "$#" = 3 || { echo 'invalid sandbox provisioning request' >&2; exit 64; }
+user=$1 identifier=$2 key=$3
+case "$identifier" in ''|*[!a-z0-9-]*) echo 'invalid sandbox provisioning request' >&2; exit 64;; esac
+test "$user" = "claw-$identifier" || { echo 'invalid sandbox provisioning request' >&2; exit 64; }
+case "$key" in 'ssh-ed25519 '* ) ;; *) echo 'invalid sandbox public key' >&2; exit 64;; esac
+case "${key#ssh-ed25519 }" in *' '*|*'\t'*|'') echo 'invalid sandbox public key' >&2; exit 64;; esac
+printf '%s\n' "$key" | ssh-keygen -lf - >/dev/null 2>&1 || { echo 'invalid sandbox public key' >&2; exit 64; }
+install -d -m 700 -o root -g root /var/lib/clawrium/sandbox-owners
+owner="/var/lib/clawrium/sandbox-owners/$identifier"
+if entry=$(getent passwd "$user"); then
+  oldifs=$IFS; IFS=:; set -- $entry; IFS=$oldifs
+  test "$1" = "$user" && test "$6" = "/home/$user" || { echo 'sandbox account is unsafe' >&2; exit 65; }
+  test -f "$owner" && test ! -L "$owner" && test "$(cat "$owner")" = "$user" || { echo 'sandbox user already exists' >&2; exit 65; }
+else
+  test "$?" = 2 || { echo 'sandbox account lookup failed' >&2; exit 65; }
+  useradd --create-home --shell /bin/bash --comment "clawrium-sandbox-$identifier" --groups '' "$user"
+  umask 077; printf '%s\n' "$user" >"$owner"
+fi
+home="/home/$user"
+test ! -L "$home" && test -d "$home" || { echo 'sandbox account is unsafe' >&2; exit 65; }
+exec runuser -u "$user" -- env HOME="$home" SANDBOX_KEY="$key" sh -ceu '
+  install -d -m 700 "$HOME/.ssh"
+  test ! -L "$HOME/.ssh" && test -d "$HOME/.ssh"
+  authorized="$HOME/.ssh/authorized_keys"
+  if test -e "$authorized"; then test ! -L "$authorized" && test -f "$authorized"; fi
+  grep -qxF "$SANDBOX_KEY" "$authorized" 2>/dev/null && exit 0
+  tmp=$(mktemp "$HOME/.ssh/.authorized_keys.XXXXXX")
+  trap "rm -f \"$tmp\"" EXIT
+  test ! -e "$authorized" || cat "$authorized" >"$tmp"
+  printf "%s\\n" "$SANDBOX_KEY" >>"$tmp"
+  chmod 600 "$tmp"; mv -f "$tmp" "$authorized"
+'
+`
+
 func setupBlock(user, publicKey string) string {
 	// The public key is intentionally the only credential in the operator block.
-	return fmt.Sprintf("run() { if [ \"$(id -u)\" -eq 0 ]; then \"$@\"; else sudo \"$@\"; fi; }\nuser=%s\nif ! id -u \"$user\" >/dev/null 2>&1; then run useradd --create-home --shell /bin/bash \"$user\"; fi\nhome=$(getent passwd \"$user\" | cut -d: -f6)\ngroup=$(id -gn \"$user\")\nrun install -d -m 700 -o \"$user\" -g \"$group\" \"$home/.ssh\"\nkey=%s\nrun touch \"$home/.ssh/authorized_keys\"\nif ! run grep -qxF \"$key\" \"$home/.ssh/authorized_keys\"; then printf '%%s\\n' \"$key\" | run tee -a \"$home/.ssh/authorized_keys\" >/dev/null; fi\nrun chown \"$user:$group\" \"$home/.ssh/authorized_keys\"\nrun chmod 600 \"$home/.ssh/authorized_keys\"", shellQuote(user), shellQuote(publicKey))
+	return fmt.Sprintf("run() { if [ \"$(id -u)\" -eq 0 ]; then \"$@\"; else sudo \"$@\"; fi; }\nuser=%s\nif ! id -u \"$user\" >/dev/null 2>&1; then run useradd --create-home --shell /bin/bash \"$user\"; fi\nhome=$(getent passwd \"$user\" | cut -d: -f6)\ngroup=$(id -gn \"$user\")\nrun install -d -m 700 -o \"$user\" -g \"$group\" \"$home/.ssh\"\nkey=%s\nrun touch \"$home/.ssh/authorized_keys\"\nif ! run grep -qxF \"$key\" \"$home/.ssh/authorized_keys\"; then printf '%%s\\n' \"$key\" | run tee -a \"$home/.ssh/authorized_keys\" >/dev/null; fi\nrun chown \"$user:$group\" \"$home/.ssh/authorized_keys\"\nrun chmod 600 \"$home/.ssh/authorized_keys\"\nrun install -d -m 755 /usr/local/libexec\nrun tee /usr/local/libexec/clawrium-provision-sandbox >/dev/null <<'CLAWRIUM_PROVISIONER'\n%s\nCLAWRIUM_PROVISIONER\nrun chown root:root /usr/local/libexec/clawrium-provision-sandbox\nrun chmod 755 /usr/local/libexec/clawrium-provision-sandbox\nprintf '%%s\\n' \"$user ALL=(root) NOPASSWD: /usr/local/libexec/clawrium-provision-sandbox\" | run tee /etc/sudoers.d/clawrium-sandbox-provisioner >/dev/null\nrun chmod 440 /etc/sudoers.d/clawrium-sandbox-provisioner", shellQuote(user), shellQuote(publicKey), sandboxProvisioner)
 }
 func shellQuote(v string) string { return "'" + strings.ReplaceAll(v, "'", "'\\''") + "'" }
 func (s *Service) Validate(id string) (*Host, error) {
