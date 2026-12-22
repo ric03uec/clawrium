@@ -3,11 +3,47 @@ package sandboxes
 import (
 	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/base64"
+	"os"
 	"strings"
 	"testing"
 
 	"golang.org/x/crypto/ssh"
 )
+
+// TestRuntimeStoredSandboxKey is enabled only by the owned API fixture. It
+// deliberately has no production API: fixture paths carry key/ciphertext data.
+func TestRuntimeStoredSandboxKey(t *testing.T) {
+	keyPath := os.Getenv("CLAWRIUM_SANDBOX_TEST_KEY_FILE")
+	cipherPath := os.Getenv("CLAWRIUM_SANDBOX_TEST_CIPHER_FILE")
+	if keyPath == "" && cipherPath == "" {
+		t.Skip("requires owned sandbox fixture")
+	}
+	if keyPath == "" || cipherPath == "" {
+		t.Fatal("owned sandbox fixture inputs are incomplete")
+	}
+	key, err := os.ReadFile(keyPath)
+	if err != nil || len(key) != 32 {
+		t.Fatal("read fixture installation key")
+	}
+	ciphertext, err := os.ReadFile(cipherPath)
+	if err != nil {
+		t.Fatal("read fixture ciphertext")
+	}
+	plain, err := decrypt(key, ciphertext)
+	if err != nil {
+		t.Fatal("decrypt fixture sandbox key")
+	}
+	private, err := base64.StdEncoding.DecodeString(string(plain))
+	if err != nil || len(private) != ed25519.PrivateKeySize {
+		t.Fatal("decode fixture sandbox key")
+	}
+	message := []byte("clawrium sandbox fixture challenge")
+	signature := ed25519.Sign(ed25519.PrivateKey(private), message)
+	if !ed25519.Verify(ed25519.PrivateKey(private).Public().(ed25519.PublicKey), message, signature) {
+		t.Fatal("sandbox key signature verification failed")
+	}
+}
 
 func TestIdentifierIsStableLinuxSafeDerivative(t *testing.T) {
 	got, err := identifier("  Production / Blue Team  ")
