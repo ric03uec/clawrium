@@ -28,6 +28,16 @@ api "$base/api/sandboxes/api-alpha" | jq -e '.sandbox.max_install_count==3' >/de
 api -X POST -H 'Content-Type: application/json' --data '{"name":"api later"}' "$base/api/sandboxes" | jq -e '.sandbox.max_install_count==5' >/dev/null
 api "$base/api/sandboxes/api-alpha" >"$tmp/detail"
 jq -e --arg fp "$fingerprint" '.sandbox.description=="created through HTTP" and .sandbox.labels.surface=="api" and .sandbox.hosts==[] and .sandbox.key_fingerprint==$fp' "$tmp/detail" >/dev/null
+# #1146: edits retain the immutable host user/identifier; key replacement
+# changes only key material and reports its replacement time.
+api -X PUT -H 'Content-Type: application/json' --data '{"name":"api alpha renamed","description":"edited through HTTP","labels":{"surface":"edited"},"max_install_count":2}' "$base/api/sandboxes/api-alpha" >"$tmp/edited"
+jq -e --arg fp "$fingerprint" '.sandbox.name=="api alpha renamed" and .sandbox.identifier=="api-alpha" and .sandbox.user=="claw-api-alpha" and .sandbox.description=="edited through HTTP" and .sandbox.labels.surface=="edited" and .sandbox.key_fingerprint==$fp' "$tmp/edited" >/dev/null
+test "$(code -X PUT -H 'Content-Type: application/json' --data '{"name":"api beta"}' "$base/api/sandboxes/api-alpha")" = 400
+grep -Fq 'already exists' "$tmp/body"
+api -X PUT -H 'Content-Type: application/json' --data '{"replace_keys":true}' "$base/api/sandboxes/api-alpha" >"$tmp/rotated"
+jq -e --arg fp "$fingerprint" '.sandbox.identifier=="api-alpha" and .sandbox.key_fingerprint!=$fp and (.sandbox.key_replaced_at|length>0)' "$tmp/rotated" >/dev/null
+test "$(code -X PUT -H 'Content-Type: application/json' --data '{"max_install_count":0}' "$base/api/sandboxes/api-alpha")" = 400
+grep -Fq 'whole number of 1 or more' "$tmp/body"
 api "$base/api/sandboxes" | jq -e '.sandboxes|length==3' >/dev/null
 stage=hosts-after
 api "$base/api/hosts" | jq -S '[.hosts[]|{id,name,address,labels,platform,desired_state,actual_state,readiness}]|sort_by(.id)' >"$tmp/hosts-after"
@@ -39,11 +49,12 @@ cmp "$tmp/hosts-before" "$tmp/hosts-after"
 # The private material has no API projection. It must also be absent from the
 # durable backup in its raw SSH form; do not print either operand on failure.
 "${compose[@]}" restart server >/dev/null
+rotated_fingerprint=$(jq -r .sandbox.key_fingerprint "$tmp/rotated")
 for _ in $(seq 1 30); do if curl -fsS -b "$cookie" "$base/api/sandboxes/api-alpha" >"$tmp/restarted"; then break; fi; sleep 1; done
-jq -e --arg fp "$fingerprint" '.sandbox.key_fingerprint==$fp' "$tmp/restarted" >/dev/null
+jq -e --arg fp "$rotated_fingerprint" '.sandbox.key_fingerprint==$fp' "$tmp/restarted" >/dev/null
 umask 077
 "${compose[@]}" exec -T server sh -ceu 'cat /var/lib/clawrium/key/encryption.key' >"$tmp/installation.key"
-"${compose[@]}" exec -T db sh -ceu "psql -U clawrium -d clawrium -Atc \"select encode(private_key_ciphertext,'base64') from sandboxes where name='api alpha'\"" | base64 -d >"$tmp/ciphertext"
+"${compose[@]}" exec -T db sh -ceu "psql -U clawrium -d clawrium -Atc \"select encode(private_key_ciphertext,'base64') from sandboxes where identifier='api-alpha'\"" | base64 -d >"$tmp/ciphertext"
 test -s "$tmp/installation.key" && test -s "$tmp/ciphertext"
-CLAWRIUM_SANDBOX_TEST_KEY_FILE="$tmp/installation.key" CLAWRIUM_SANDBOX_TEST_CIPHER_FILE="$tmp/ciphertext" CLAWRIUM_SANDBOX_TEST_DUMP_FILE="$tmp/backup" CLAWRIUM_SANDBOX_TEST_FINGERPRINT="$fingerprint" go test ./backend/kernel/apps/sandboxes -run '^TestRuntimeStoredSandboxKey$' -count=1
+CLAWRIUM_SANDBOX_TEST_KEY_FILE="$tmp/installation.key" CLAWRIUM_SANDBOX_TEST_CIPHER_FILE="$tmp/ciphertext" CLAWRIUM_SANDBOX_TEST_DUMP_FILE="$tmp/backup" CLAWRIUM_SANDBOX_TEST_FINGERPRINT="$rotated_fingerprint" go test ./backend/kernel/apps/sandboxes -run '^TestRuntimeStoredSandboxKey$' -count=1
 printf 'sandbox HTTP acceptance passed\n'

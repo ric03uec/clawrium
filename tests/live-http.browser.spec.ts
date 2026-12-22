@@ -116,6 +116,24 @@ test("a signed-in browser @sandbox-1145 creates sandboxes consistently across HT
   await expect(page.getByText("HTTP origin")).toBeVisible();
   expect(cliOutput).toContain("Name: cli-browser-sandbox");
   expect(gui).toMatchObject({ name: "gui-browser-sandbox", description: "GUI origin", labels: { origin: "gui" }, max_install_count: 5 });
+  // #1146 browser editing is a literal painted interaction. It preserves the
+  // immutable identity and is visible through the HTTP and CLI clients.
+  await page.getByRole("button", { name: "gui-browser-sandbox", exact: true }).click();
+  const editDetail = page.locator('[data-i7n-name="sandboxes.card.detail"]');
+  await editDetail.getByLabel("Name", { exact: true }).fill("gui-browser-renamed");
+  await editDetail.getByLabel("Description", { exact: true }).fill("GUI edited");
+  await editDetail.getByLabel("Labels (JSON object)", { exact: true }).fill('{"origin":"gui-edit"}');
+  await editDetail.getByLabel("Max install count", { exact: true }).fill("6");
+  await editDetail.getByRole("button", { name: "Save sandbox", exact: true }).click();
+  await expect(page.getByText("Sandbox updated.")).toBeVisible();
+  const renamed = await page.evaluate(async () => (await (await fetch("/api/sandboxes/gui-browser-sandbox", { credentials: "same-origin" })).json()).sandbox);
+  expect(renamed).toMatchObject({ name: "gui-browser-renamed", identifier: gui.identifier, user: gui.user, description: "GUI edited", labels: { origin: "gui-edit" }, max_install_count: 6 });
+  const beforeRotate = renamed.key_fingerprint;
+  await editDetail.getByRole("button", { name: "Replace keys", exact: true }).click();
+  await expect(page.getByText("Sandbox keys replaced.")).toBeVisible();
+  const rotated = await page.evaluate(async () => (await (await fetch(`/api/sandboxes/${gui.identifier}`, { credentials: "same-origin" })).json()).sandbox);
+  expect(rotated.identifier).toBe(gui.identifier); expect(rotated.key_fingerprint).not.toBe(beforeRotate); expect(rotated.key_replaced_at).toBeTruthy();
+  expect(execFileSync(clawctl!, ["sandbox", "describe", gui.identifier], { env, encoding: "utf8" })).toContain("Name: gui-browser-renamed");
   await page.goto(`${base}/settings`);
   const defaultCount = page.getByLabel("Default sandbox max install count", { exact: true });
   await expect(defaultCount).toHaveValue("3");
