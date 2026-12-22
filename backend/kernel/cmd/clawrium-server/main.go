@@ -20,11 +20,12 @@ import (
 	"github.com/ric03uec/clawrium/backend/kernel/apps/gui"
 	"github.com/ric03uec/clawrium/backend/kernel/apps/health"
 	"github.com/ric03uec/clawrium/backend/kernel/apps/operations"
+	"github.com/ric03uec/clawrium/backend/kernel/apps/sandboxes"
 	kernelcrypto "github.com/ric03uec/clawrium/backend/kernel/system/crypto"
 	"github.com/ric03uec/clawrium/backend/system/version"
 )
 
-var schemaVersion = "10" // Set at image build time; a server never accepts a newer database schema.
+var schemaVersion = "11" // Set at image build time; a server never accepts a newer database schema.
 
 var errNewerSchema = errors.New("database schema is newer than this server")
 
@@ -102,6 +103,7 @@ var migrations = []string{
 	operations.UpdateMigration(),
 	operations.DeleteMigration(),
 	operations.SynchronousActionMigration(),
+	sandboxes.Migration(),
 }
 
 func targetSchema() (int, error) {
@@ -293,12 +295,18 @@ func main() {
 	// Host work remains in the kernel boundary.  The authenticated client and
 	// browser only request the fixed workflow; neither receives a shell.
 	var hostOperations *operations.Service
+	var sandboxService *sandboxes.Service
 	if accessService != nil {
 		persisted, persistErr := operations.NewPersistent(operationLimit, operations.PlaybookRunner{}, accessService.DB)
 		if persistErr != nil {
 			log.Printf("operations persistence unavailable: %v", persistErr)
 		} else {
 			hostOperations = persisted
+		}
+		if persisted, persistErr := sandboxes.New(accessService.DB, accessService.InstallationKey); persistErr != nil {
+			log.Printf("sandbox persistence unavailable: %v", persistErr)
+		} else {
+			sandboxService = persisted
 		}
 	}
 	hostsHandler := func(w http.ResponseWriter, r *http.Request) {
@@ -312,6 +320,27 @@ func main() {
 	}
 	mux.HandleFunc("/api/hosts", hostsHandler)
 	mux.HandleFunc("/api/hosts/", hostsHandler)
+	sandboxHandler := func(w http.ResponseWriter, r *http.Request) {
+		if sandboxService == nil {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"error":"sandboxes temporarily unavailable"}`))
+			return
+		}
+		sandboxService.Handler(w, r)
+	}
+	settingsHandler := func(w http.ResponseWriter, r *http.Request) {
+		if sandboxService == nil {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"error":"settings temporarily unavailable"}`))
+			return
+		}
+		sandboxService.SettingsHandler(w, r)
+	}
+	mux.HandleFunc("/api/sandboxes", sandboxHandler)
+	mux.HandleFunc("/api/sandboxes/", sandboxHandler)
+	mux.HandleFunc("/api/settings", settingsHandler)
 	mux.Handle("/", gui.Handler())
 	mux.Handle("/healthz", health.Handler(func() health.Snapshot {
 		k.mu.RLock()
