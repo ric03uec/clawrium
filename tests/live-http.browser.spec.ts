@@ -89,10 +89,15 @@ test("a signed-in browser @sandbox-1145 creates sandboxes consistently across HT
   await page.getByRole("button", { name: "Create sandbox" }).click();
   await expect(page.getByText("Sandbox created.")).toBeVisible();
   const gui = await page.evaluate(async () => (await (await fetch("/api/sandboxes/gui-browser-sandbox", { credentials: "same-origin" })).json()).sandbox);
-  for (const sandbox of [http.sandbox, gui]) {
+  const cli = await page.evaluate(async () => (await (await fetch("/api/sandboxes/cli-browser-sandbox", { credentials: "same-origin" })).json()).sandbox);
+  for (const sandbox of [http.sandbox, gui, cli]) {
     const output = execFileSync(clawctl!, ["sandbox", "describe", sandbox.identifier], { env, encoding: "utf8" });
     expect(output).toContain(`Name: ${sandbox.name}`); expect(output).toContain(`Identifier: ${sandbox.identifier}`); expect(output).toContain(`Key fingerprint: ${sandbox.key_fingerprint}`);
   }
+  await page.reload();
+  await expect(page.getByRole("button", { name: "http-browser-sandbox", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "http-browser-sandbox", exact: true }).click();
+  await expect(page.getByText("HTTP origin")).toBeVisible();
   expect(cliOutput).toContain("Name: cli-browser-sandbox");
   expect(gui).toMatchObject({ name: "gui-browser-sandbox", description: "GUI origin", labels: { origin: "gui" }, max_install_count: 5 });
   await page.getByLabel("Name").fill("gui-browser-sandbox");
