@@ -15,6 +15,8 @@ import (
 //go:embed all:web
 var web embed.FS
 
+var hostDocument = regexp.MustCompile(`^hosts/[A-Za-z0-9][A-Za-z0-9.-]{0,252}(/(overview|sandboxes|logs|settings))?$`)
+
 var sandboxID = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 
 func sandboxDocument(route string) bool {
@@ -56,9 +58,15 @@ func handler(files fs.FS) http.Handler {
 			name = path.Join(name, "index.html")
 		}
 		data, err := fs.ReadFile(files, name)
-		if errors.Is(err, fs.ErrNotExist) && sandboxDocument(route) {
-			name = "sandboxes/index.html"
-			data, err = fs.ReadFile(files, name)
+		if errors.Is(err, fs.ErrNotExist) {
+			switch {
+			case sandboxDocument(route):
+				name = "sandboxes/index.html"
+				data, err = fs.ReadFile(files, name)
+			case hostDocument.MatchString(route):
+				name = "hosts/index.html"
+				data, err = fs.ReadFile(files, name)
+			}
 		}
 		if err != nil {
 			if name == "index.html" {

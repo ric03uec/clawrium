@@ -108,3 +108,24 @@ func TestSandboxDocumentsUseCatalogueExport(t *testing.T) {
 		}
 	}
 }
+
+func TestHostDocumentsUseHostsExport(t *testing.T) {
+	h := handler(fstest.MapFS{
+		"hosts/index.html": {Data: []byte("hosts")},
+		"hosts/index.txt":  {Data: []byte("route payload")},
+	})
+	for _, route := range []string{"/hosts/Node-1.example.org", "/hosts/worker-2/overview/", "/hosts/unknown/sandboxes", "/hosts/test/logs", "/hosts/test/settings"} {
+		w := request(t, h, http.MethodGet, route)
+		if w.Code != 200 || w.Body.String() != "hosts" || w.Header().Get("Cache-Control") != "no-store" {
+			t.Errorf("%s: got %d %q", route, w.Code, w.Body.String())
+		}
+	}
+	for _, route := range []string{"/hosts/-invalid/logs", "/hosts/node/other", "/hosts/node/logs/asset.js", "/api/hosts/node", "/hosts/" + strings.Repeat("a", 254) + "/overview"} {
+		if w := request(t, h, http.MethodGet, route); w.Code != 404 {
+			t.Errorf("%s: got %d", route, w.Code)
+		}
+	}
+	if w := request(t, h, http.MethodGet, "/hosts/index.txt"); w.Body.String() != "route payload" {
+		t.Fatal("static asset shadowed by host route")
+	}
+}
