@@ -973,7 +973,7 @@ test("a signed-in browser @host-initialize renders a clawctl-created host", asyn
   const env = { ...process.env, CLAWRIUM_CONFIG_DIR: config! };
   execFileSync(clawctl!, ["server", "set", base!], { env, encoding: "utf8" }); execFileSync(clawctl!, ["sign-in", "--password-stdin"], { env, input: password!, encoding: "utf8" });
   const created = execFileSync(clawctl!, ["host", "create", "cli-1121-host", "ssh-target-2:2222", "--user", "clawrium", "--label", "origin=cli"], { env, encoding: "utf8" });
-  const enrollment = created.match(/^Enrollment ID: (.+)$/m)?.[1]; const setup = created.split(/^Run this setup block on .+$/m)[1]?.trim().split(/\n\s*\n/)[0];
+  const enrollment = created.match(/^Enrollment ID: (.+)$/m)?.[1]; const setup = created.split(/^Run this setup block on .+$/m)[1]?.split(/^Enrollment ID: /m)[0]?.trim();
   expect(enrollment).toBeTruthy(); expect(setup).toBeTruthy();
   const compose = composeArgs(project!);
   execFileSync("docker", [...compose, "exec", "-T", "ssh-target-2", "sh", "-s"], { input: setup!, encoding: "utf8" });
