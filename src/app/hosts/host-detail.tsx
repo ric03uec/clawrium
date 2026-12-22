@@ -530,6 +530,7 @@ export function HostDetail({
       {tab === "overview" && requestedOperation && (
         <Callout
           trackingId="hosts.initialization.following"
+          role="status"
           tone="info"
           title="Initialize operation started; following host readiness."
           action={
