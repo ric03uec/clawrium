@@ -44,6 +44,7 @@ https-verify-fixtures:
 test-unit:
 	# Kernel GUI embed contracts require the generated production export.
 	./scripts/run-test-tier.sh unit $(MAKE) gui-build
+	./scripts/run-test-tier.sh unit ./scripts/test-learning-contract.sh
 	./scripts/run-test-tier.sh unit go vet ./backend/kernel/...
 	./scripts/run-test-tier.sh unit go test ./backend/kernel/...
 

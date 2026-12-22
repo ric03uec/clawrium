@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { expectOperationAcrossClients, interruptAndRetryAtSelectedStep } from "./host-operation-tracking";
 
 const base = process.env.CLAWRIUM_LIVE_BASE_URL;
 const composeArgs = (project: string) => [
@@ -319,40 +320,36 @@ test("a signed-in browser follows host history across navigation", async ({ brow
   test.skip(!password, "requires isolated host-operation fixture");
   test.skip(!clawctl || !config || !project, "requires built clawctl fixture");
   const operationBodies: string[] = [];
+  let tolerateInterruptionReadFailure = false;
   // Capture authenticated host JSON before it reaches page lifecycle. Reading
   // a Response after a later navigation can lose the underlying resource.
   await page.route("**/api/hosts/**", async (route) => {
     if (route.request().method() !== "GET") return route.continue();
-    const upstream = await route.fetch();
-    const body = await upstream.body();
-    operationBodies.push(body.toString("utf8"));
-    await route.fulfill({ response: upstream, body });
+    // The selected-step interruption intentionally tears down the connection.
+    // Let the browser retry that transient read; only completed responses are
+    // captured for the raw-fixture-leak assertion.
+    try {
+      const upstream = await route.fetch();
+      const body = await upstream.body();
+      operationBodies.push(body.toString("utf8"));
+      await route.fulfill({ response: upstream, body });
+    } catch {
+      if (!tolerateInterruptionReadFailure) throw new Error("unexpected host-history route failure");
+      await route.continue();
+    }
   });
   await page.goto(`${base}/sign-in`);
   await page.getByLabel("Password").fill(password!);
   await page.getByRole("button", { name: "Sign in" }).click();
   await page.getByRole("button", { name: "ssh-target", exact: true }).click();
   const cli = (args: string[], input?: string) => execFileSync(clawctl!, args, { env: { ...process.env, CLAWRIUM_CONFIG_DIR: config! }, input, encoding: "utf8" });
-  const assertRecord = async (id: string, status: string) => {
-    const record = await page.evaluate(async (operationID) => {
-      const body = await (await fetch("/api/hosts/ssh-target/logs", { credentials: "same-origin" })).json();
-      return body.operations.find((operation: { id: string }) => operation.id === operationID);
-    }, id);
-    expect(record).toMatchObject({ id, status });
-    expect(record.lines).toContain("workflow initialize started");
-    expect(record.started_at).toBeTruthy();
-    if (status === "succeeded") { expect(record.duration_ms).toBeGreaterThan(0); expect(record.lines).toContain("workflow initialize succeeded"); }
-    const row = page.locator(`[data-operation-id="${id}"]`);
-    await expect(row.getByRole("button")).toContainText("initialize");
-    await expect(row).toContainText(status);
-    const logs = cli(["host", "logs", "ssh-target"]);
-    expect(logs).toContain(`${id} initialize ${status}`);
-    expect(logs).toContain("workflow initialize started");
-    if (status === "succeeded") expect(logs).toContain("workflow initialize succeeded");
-  };
+  const clients = [{ name: "clawctl", logs: (host: string) => cli(["host", "logs", host]) }];
+  const tracked = (id: string) => ({ host: "ssh-target", id, type: "initialize", startedLine: "workflow initialize started", succeededLine: "workflow initialize succeeded" });
+  const assertRecord = (id: string, status: string) => expectOperationAcrossClients(page, clients, tracked(id), status);
   cli(["server", "set", base!]); cli(["sign-in", "--password-stdin"], password!);
   const fixture = (args: string[]) => execFileSync("./scripts/host-enrollment-fixture.sh", args, { env: { ...process.env, CLAWRIUM_HOSTOPS_PROJECT: project! }, encoding: "utf8" });
   fixture(["hold-operation", "ssh-target"]);
+  try {
   const apiID = await page.evaluate(async () => (await (await fetch("/api/hosts/ssh-target/operations", { method: "POST", credentials: "same-origin" })).json()).id);
   const apiRow = page.locator(`[data-operation-id="${apiID}"]`);
   await expect(apiRow).toContainText(/initialize.*running/);
@@ -377,15 +374,43 @@ test("a signed-in browser follows host history across navigation", async ({ brow
   const liveLog = page.getByRole("dialog", { name: "initialize operation log" });
   await expect(liveLog).toContainText(apiID);
   await expect(liveLog).toContainText("workflow initialize started");
-  fixture(["release-operation", "ssh-target"]);
-  await expect(liveLog).toContainText("workflow initialize succeeded", { timeout: 15_000 });
+  // Interrupt at the fixture's named hold point, then retry from the painted
+  // browser. The shared ID assertion observes HTTP, clawctl, and the UI both
+  // before and after the recovery instead of relying on operation order.
+  const compose = composeArgs(project!);
+  const restartKernel = () => {
+    tolerateInterruptionReadFailure = true;
+    execFileSync("docker", [...compose, "kill", "server"], { stdio: "ignore" });
+    execFileSync("docker", [...compose, "up", "-d", "server"], { stdio: "ignore" });
+  };
+  const waitForKernel = async () => {
+    await expect.poll(async () => page.evaluate(async () => {
+      try { return (await (await fetch("/healthz")).json()).status; } catch { return "unavailable"; }
+    }), { timeout: 15_000 }).toBe("healthy");
+    tolerateInterruptionReadFailure = false;
+  };
+  const retryFromBrowser = async () => {
+    const response = page.waitForResponse((r) => r.request().method() === "POST" && r.url().endsWith("/api/hosts/ssh-target/operations") && r.status() === 202);
+    await page.getByRole("button", { name: "Retry initialization" }).click();
+    const retryID = ((await response).json() as Promise<{ id: string }>).then((body) => body.id);
+    await expect(page.locator(`[data-operation-id="${await retryID}"]`)).toContainText(/initialize.*succeeded/, { timeout: 15_000 });
+    await assertRecord(await retryID, "succeeded");
+  };
+  await interruptAndRetryAtSelectedStep({
+    interrupt: restartKernel,
+    waitForReady: waitForKernel,
+    reopen: async () => { await page.goto(`${base}/hosts`); await openHostDetail(page, "ssh-target"); },
+    assertInterrupted: async () => { await expect(apiRow).toContainText(/initialize.*interrupted/, { timeout: 15_000 }); await assertRecord(apiID, "interrupted"); },
+    release: () => fixture(["release-operation", "ssh-target"]),
+    retry: retryFromBrowser,
+  });
   await page.keyboard.press("Escape");
   await page.goto(`${base}/settings`);
   await page.goto(`${base}/hosts`);
   await page.getByRole("button", { name: "ssh-target", exact: true }).click();
   await expect(page.locator(`[data-operation-id="${apiID}"]`)).toBeVisible();
-  await expect(apiRow).toContainText(/initialize.*succeeded/, { timeout: 15000 });
-  await assertRecord(apiID, "succeeded");
+  await expect(apiRow).toContainText(/initialize.*interrupted/);
+  await assertRecord(apiID, "interrupted");
   const beforeCLI = await page.locator("[data-operation-id]").evaluateAll((rows) => rows.map((row) => row.getAttribute("data-operation-id")));
   const child = spawn(clawctl!, ["host", "initialize", "ssh-target"], { env: { ...process.env, CLAWRIUM_CONFIG_DIR: config! } });
   const childDone = new Promise<void>((resolve, reject) => child.on("exit", (code) => code === 0 ? resolve() : reject(new Error(`clawctl exited ${code}`))));
@@ -397,6 +422,9 @@ test("a signed-in browser follows host history across navigation", async ({ brow
   await childDone;
   await expect(cliRow).toContainText(/initialize.*succeeded/);
   await assertRecord(cliID, "succeeded");
+  await cliRow.getByRole("button").click();
+  await expect(page.getByRole("dialog", { name: "initialize operation log" })).toContainText("workflow initialize succeeded");
+  await page.keyboard.press("Escape");
   const beforeUI = await page.locator("[data-operation-id]").evaluateAll((rows) => rows.map((row) => row.getAttribute("data-operation-id")));
   await page.getByRole("button", { name: "Retry initialization" }).click();
   await expect(page.locator("[data-operation-id]")).toHaveCount(beforeUI.length + 1, { timeout: 15000 });
@@ -410,6 +438,16 @@ test("a signed-in browser follows host history across navigation", async ({ brow
     expect(operationBodies.length).toBeGreaterThan(0);
     expect(operationBodies.join("\n")).not.toContain(probe);
     await expect(page.locator("body")).not.toContainText(probe);
+  }
+  // This named terminal handoff is the precondition for the next serial case
+  // using this same owned fixture and the same ssh-target host.
+  await expect.poll(async () => page.evaluate(async () =>
+    (await (await fetch("/api/hosts/ssh-target", { credentials: "same-origin" })).json()).host.actual_state,
+  ), { timeout: 15_000 }).toBe("ready");
+  } finally {
+    // Covers acquisition, every intermediate assertion, and later client
+    // checks so the shared host is handed back without a fixture hold.
+    fixture(["release-operation", "ssh-target"]);
   }
 });
 
