@@ -26,6 +26,19 @@ async function openHostDetail(page: import("@playwright/test").Page, name: strin
   await expect(page.getByRole("dialog", { name })).toBeVisible();
 }
 
+// The list can paint a newly-created host before the detail poll has received
+// its complete record. Wait for that named record, then assert the literal
+// address in the painted dialog; do not use an arbitrary UI delay.
+async function expectConnectivityAddress(page: import("@playwright/test").Page, name: string, address: string) {
+  await expect.poll(async () => page.evaluate(async (host) => {
+    const response = await fetch(`/api/hosts/${encodeURIComponent(host)}`, { credentials: "same-origin" });
+    return response.ok ? (await response.json()).host.address : "";
+  }, name), { timeout: 15_000 }).toBe(address);
+  const dialog = page.getByRole("dialog", { name, exact: true });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByLabel("Connectivity").getByText(address, { exact: true })).toBeVisible({ timeout: 15_000 });
+}
+
 async function setupBlock(page: import("@playwright/test").Page) {
   // Terminal chrome is deliberately not part of the shell input. Read the
   // painted command entry itself, then remove its visual prompt.
@@ -698,7 +711,7 @@ test("a signed-in browser @host-initialize reads a GUI-created host consistently
   test.skip(!password || !clawctl || !config || !base, "requires isolated host-initialize fixture and built clawctl");
   await page.goto(`${base}/sign-in`); await page.getByLabel("Password").fill(password!); await page.getByRole("button", { name: "Sign in" }).click();
   await page.getByRole("button", { name: "browser-1121-host", exact: true }).click();
-  await expect(page.getByLabel("Connectivity").getByText("ssh-target:2222", { exact: true })).toBeVisible();
+  await expectConnectivityAddress(page, "browser-1121-host", "ssh-target:2222");
   const http = await page.evaluate(async () => (await (await fetch("/api/hosts/browser-1121-host", { credentials: "same-origin" })).json()).host);
   const env = { ...process.env, CLAWRIUM_CONFIG_DIR: config! };
   execFileSync(clawctl!, ["server", "set", base!], { env, encoding: "utf8" });
@@ -728,7 +741,7 @@ test("a signed-in browser @host-initialize renders an HTTP-created host", async 
   const described = execFileSync(clawctl!, ["host", "describe", "http-1121-host"], { env: { ...process.env, CLAWRIUM_CONFIG_DIR: config! }, encoding: "utf8" });
   expect(described).toContain("Address: ssh-target:2222"); expect(described).toContain("Platform: ubuntu/x86_64"); expect(described).toContain("Actual state: ready"); expect(described).toContain("Labels: origin=http");
   await page.getByRole("button", { name: "http-1121-host", exact: true }).click();
-  await expect(page.getByLabel("Connectivity").getByText("ssh-target:2222", { exact: true })).toBeVisible();
+  await expectConnectivityAddress(page, "http-1121-host", "ssh-target:2222");
 });
 
 test("a signed-in browser @host-initialize renders a clawctl-created host", async ({ page }) => {
@@ -745,7 +758,7 @@ test("a signed-in browser @host-initialize renders a clawctl-created host", asyn
   const described = execFileSync(clawctl!, ["host", "describe", "cli-1121-host"], { env, encoding: "utf8" });
   expect(described).toContain("Address: ssh-target-2:2222"); expect(described).toContain("Platform: ubuntu/x86_64"); expect(described).toContain("Actual state: ready");
   await page.goto(`${base}/sign-in`); await page.getByLabel("Password").fill(password!); await page.getByRole("button", { name: "Sign in" }).click(); await expect(page).toHaveURL(/\/hosts$/);
-  await page.getByRole("button", { name: "cli-1121-host", exact: true }).click(); await expect(page.getByLabel("Connectivity").getByText("ssh-target-2:2222", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "cli-1121-host", exact: true }).click(); await expectConnectivityAddress(page, "cli-1121-host", "ssh-target-2:2222");
   const http = await page.evaluate(async () => (await (await fetch("/api/hosts/cli-1121-host", { credentials: "same-origin" })).json()).host);
   expect(http).toMatchObject({ name: "cli-1121-host", address: "ssh-target-2:2222", platform: "ubuntu/x86_64", desired_state: "ready", actual_state: "ready", labels: { origin: "cli" } });
 });
