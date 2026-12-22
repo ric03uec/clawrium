@@ -1,9 +1,11 @@
 package sandboxes
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/hex"
 	"os"
 	"strings"
 	"testing"
@@ -16,10 +18,11 @@ import (
 func TestRuntimeStoredSandboxKey(t *testing.T) {
 	keyPath := os.Getenv("CLAWRIUM_SANDBOX_TEST_KEY_FILE")
 	cipherPath := os.Getenv("CLAWRIUM_SANDBOX_TEST_CIPHER_FILE")
+	dumpPath, expectedFingerprint := os.Getenv("CLAWRIUM_SANDBOX_TEST_DUMP_FILE"), os.Getenv("CLAWRIUM_SANDBOX_TEST_FINGERPRINT")
 	if keyPath == "" && cipherPath == "" {
 		t.Skip("requires owned sandbox fixture")
 	}
-	if keyPath == "" || cipherPath == "" {
+	if keyPath == "" || cipherPath == "" || dumpPath == "" || expectedFingerprint == "" {
 		t.Fatal("owned sandbox fixture inputs are incomplete")
 	}
 	key, err := os.ReadFile(keyPath)
@@ -42,6 +45,26 @@ func TestRuntimeStoredSandboxKey(t *testing.T) {
 	signature := ed25519.Sign(ed25519.PrivateKey(private), message)
 	if !ed25519.Verify(ed25519.PrivateKey(private).Public().(ed25519.PublicKey), message, signature) {
 		t.Fatal("sandbox key signature verification failed")
+	}
+	pub, _ := ssh.NewPublicKey(ed25519.PrivateKey(private).Public())
+	if expectedFingerprint != fingerprint(pub) {
+		t.Fatal("sandbox public fingerprint mismatch")
+	}
+	dump, err := os.ReadFile(dumpPath)
+	if err != nil {
+		t.Fatal("read fixture dump")
+	}
+	encoded, hexPlain := base64.StdEncoding.EncodeToString(private), hex.EncodeToString(private)
+	if !bytes.Contains(dump, []byte(base64.StdEncoding.EncodeToString(ciphertext))) {
+		t.Fatal("backup missing stored ciphertext")
+	}
+	for _, forbidden := range [][]byte{private, []byte(encoded), []byte(hexPlain)} {
+		if bytes.Contains(dump, forbidden) {
+			t.Fatal("backup contains plaintext key encoding")
+		}
+	}
+	if !bytes.Contains([]byte("sample "+encoded), []byte(encoded)) {
+		t.Fatal("leak detector positive control failed")
 	}
 }
 
