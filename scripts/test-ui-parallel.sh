@@ -342,11 +342,13 @@ fi
     reap_frontend_checks
     exit "$status"
   fi
-  if test "$ui_part" != frontend && image=$(build_verifier_image); then :; elif test "$ui_part" != frontend; then
-    image_failure=$?
-    record_failure 'verifier image build' "$image_failure"
-    reap_frontend_checks
-    exit "$image_failure"
+  if test "$ui_part" != frontend; then
+    if image=$(build_verifier_image); then :; else
+      image_failure=$?
+      record_failure 'verifier image build' "$image_failure"
+      reap_frontend_checks
+      exit "$image_failure"
+    fi
   fi
 
   # Initialization retains source order. Update and delete exercise generated

@@ -85,6 +85,7 @@ jobs:
     if: always()
     runs-on: ubuntu-24.04
     steps:
+      - uses: actions/checkout@v4
       - name: Report and enforce total PR wall clock budget
         env:
           GH_TOKEN: ${{ github.token }}
