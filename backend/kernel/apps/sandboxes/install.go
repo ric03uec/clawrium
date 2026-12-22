@@ -37,6 +37,32 @@ func installationID() (string, error) {
 	}
 	return "sbop-" + hex.EncodeToString(b), nil
 }
+
+// admitInstall is deliberately small and transactional: callers must hold the
+// sandbox row lock first. It preserves an existing pair for retry, while every
+// association (Configured, Installing, Installed, or Failed) reserves a host
+// slot against a new pair.
+func admitInstall(ctx context.Context, tx pgx.Tx, sandboxName, hostName string, maximum int) (string, error) {
+	var state string
+	err := tx.QueryRow(ctx, `SELECT state FROM sandbox_hosts WHERE sandbox_name=$1 AND host_name=$2 FOR UPDATE`, sandboxName, hostName).Scan(&state)
+	if err == nil && state == "installed" {
+		return "", errors.New("sandbox is already installed on this host")
+	}
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return "", err
+	}
+	var reservations int
+	if err = tx.QueryRow(ctx, `SELECT count(*) FROM sandbox_hosts WHERE sandbox_name=$1`, sandboxName).Scan(&reservations); err != nil {
+		return "", err
+	}
+	if state == "" && reservations >= maximum {
+		return "", fmt.Errorf("sandbox has reached its max install count of %d", maximum)
+	}
+	if state == "installing" {
+		return "", errors.New("sandbox installation is already running")
+	}
+	return state, nil
+}
 func installSafe(line string) string {
 	if strings.Contains(strings.ToLower(line), "private") || strings.Contains(line, "BEGIN") {
 		return "sandbox installation progress"
@@ -56,10 +82,7 @@ func (s *Service) Install(ctx context.Context, ref, hostRef string) (*Operation,
 	if err != nil {
 		return nil, errors.New("host not found")
 	}
-	// Legacy enrollment records have no freshness observation yet but their
-	// durable actual state is ready; an explicitly unreachable/failed host is
-	// never an install target.
-	if h.Actual != "ready" || h.Readiness == "unreachable" {
+	if h.Readiness != "ready" {
 		return nil, fmt.Errorf("host %s is not ready", h.Name)
 	}
 	if h.Platform != "ubuntu/x86_64" {
@@ -72,7 +95,7 @@ func (s *Service) Install(ctx context.Context, ref, hostRef string) (*Operation,
 	defer tx.Rollback(ctx)
 	var name, identifier, user, public string
 	var encrypted []byte
-	var maximum, count int
+	var maximum int
 	err = tx.QueryRow(ctx, `SELECT name,identifier,user_name,public_key,private_key_ciphertext,max_install_count FROM sandboxes WHERE name=$1 OR identifier=$1 FOR UPDATE`, ref).Scan(&name, &identifier, &user, &public, &encrypted, &maximum)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -80,27 +103,9 @@ func (s *Service) Install(ctx context.Context, ref, hostRef string) (*Operation,
 		}
 		return nil, err
 	}
-	var state string
-	err = tx.QueryRow(ctx, `SELECT state FROM sandbox_hosts WHERE sandbox_name=$1 AND host_name=$2 FOR UPDATE`, name, h.ID).Scan(&state)
-	if err == nil && state == "installed" {
-		return nil, errors.New("sandbox is already installed on this host")
-	}
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+	_, err = admitInstall(ctx, tx, name, h.ID, maximum)
+	if err != nil {
 		return nil, err
-	}
-	if err = tx.QueryRow(ctx, `SELECT count(*) FROM sandbox_hosts WHERE sandbox_name=$1 AND state IN ('installing','installed')`, name).Scan(&count); err != nil {
-		return nil, err
-	}
-	if err == pgx.ErrNoRows {
-		count = 0
-	}
-	if state == "" && count >= maximum {
-		return nil, fmt.Errorf("sandbox has reached its max install count of %d", maximum)
-	}
-	// A pair lock serializes duplicate requests.  A second request cannot turn
-	// an in-flight provisioning attempt into a second remote mutation.
-	if state == "installing" {
-		return nil, errors.New("sandbox installation is already running")
 	}
 	id, err := installationID()
 	if err != nil {

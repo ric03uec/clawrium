@@ -19,3 +19,14 @@ if cli sandbox create cli-explicit >$tmp/duplicate 2>&1; then exit 1; fi
 grep -Fq 'already exists' $tmp/duplicate
 if cli sandbox create bad --max-install-count 0 >$tmp/invalid 2>&1; then exit 1; fi
 grep -Fq 'whole number of 1 or more' $tmp/invalid
+# #1147: the compiled client starts one durable operation, follows its exact
+# ID, and reads the retained operation under the sandbox afterwards.
+cli sandbox create cli-install --max-install-count 1 >"$tmp/install-create"
+install_id=$(sed -n 's/^Identifier: //p' "$tmp/install-create")
+cli sandbox install "$install_id" --host ssh-target >"$tmp/install"
+install_op=$(sed -n 's/^Operation: //p' "$tmp/install")
+test -n "$install_op"; grep -Fq 'sandbox install succeeded' "$tmp/install"
+cli sandbox logs "$install_id" --host ssh-target >"$tmp/install-logs"
+grep -Fq "$install_op succeeded" "$tmp/install-logs"; grep -Fq 'sandbox install succeeded' "$tmp/install-logs"
+if cli sandbox install "$install_id" --host ssh-target >"$tmp/install-duplicate" 2>&1; then exit 1; fi
+grep -Fq 'already installed' "$tmp/install-duplicate"

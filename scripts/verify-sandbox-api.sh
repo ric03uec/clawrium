@@ -10,7 +10,7 @@ compose=(docker compose -p "$CLAWRIUM_HOSTOPS_PROJECT" -f "$root/build/docker-co
 # migration test cannot accidentally pass against the already-upgraded server.
 "${compose[@]}" exec -T db createdb -U clawrium clawrium_sandbox_migration
 db_ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "${CLAWRIUM_HOSTOPS_PROJECT}-db-1")
-CLAWRIUM_SANDBOX_TEST_DATABASE_URL="postgres://clawrium:clawrium@${db_ip}:5432/clawrium_sandbox_migration?sslmode=disable" go test ./backend/kernel/apps/sandboxes -run '^TestPostgresEditMigrationAndRetirement$' -count=1
+CLAWRIUM_SANDBOX_TEST_DATABASE_URL="postgres://clawrium:clawrium@${db_ip}:5432/clawrium_sandbox_migration?sslmode=disable" go test ./backend/kernel/apps/sandboxes -run '^TestPostgres(EditMigrationAndRetirement|InstallReservations)$' -count=1
 curl -fsS -c "$cookie" -H 'Content-Type: application/json' --data '{"username":"admin","password":"isolated-operations-password"}' "$base/api/auth/sign-in" >/dev/null
 api(){ curl -fsS -b "$cookie" "$@"; }
 code(){ curl -s -o "$tmp/body" -w '%{http_code}' -b "$cookie" "$@"; }
@@ -79,6 +79,10 @@ test -s "$tmp/installation.key" && test -s "$tmp/ciphertext"
 CLAWRIUM_SANDBOX_TEST_KEY_FILE="$tmp/installation.key" CLAWRIUM_SANDBOX_TEST_CIPHER_FILE="$tmp/ciphertext" CLAWRIUM_SANDBOX_TEST_DUMP_FILE="$tmp/backup" CLAWRIUM_SANDBOX_TEST_FINGERPRINT="$second_rotated_fingerprint" go test ./backend/kernel/apps/sandboxes -run '^TestRuntimeStoredSandboxKey$' -count=1
 # #1147 uses the owned Ubuntu SSH fixture.  The operation creates the account
 # with the enrolled host key, then proves access using only the sandbox key.
+host_ready_op=$(api -X POST "$base/api/hosts/ssh-target/operations" | jq -r .id)
+for _ in $(seq 1 45); do api "$base/api/hosts/ssh-target/logs" >"$tmp/host-ready-logs"; test "$(jq -r --arg id "$host_ready_op" '.operations[]|select(.id==$id)|.status' "$tmp/host-ready-logs")" = succeeded && break; sleep 1; done
+test "$(jq -r --arg id "$host_ready_op" '.operations[]|select(.id==$id)|.status' "$tmp/host-ready-logs")" = succeeded
+api -X POST "$base/api/hosts/ssh-target/check" | jq -e '.host.readiness=="ready"' >/dev/null
 api -X POST -H 'Content-Type: application/json' --data '{"name":"install api","max_install_count":1}' "$base/api/sandboxes" >"$tmp/install-sandbox"
 install_id=$(jq -r .sandbox.identifier "$tmp/install-sandbox")
 test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' --data '{"host":"ssh-target"}' "$base/api/sandboxes/$install_id/install")" = 401
@@ -98,4 +102,30 @@ conflict_op=$(jq -r .operation.id "$tmp/conflict-op")
 for _ in $(seq 1 45); do api "$base/api/sandboxes/$conflict/logs?host=ssh-target" >"$tmp/conflict-logs"; test "$(jq -r --arg id "$conflict_op" '.operations[]|select(.id==$id)|.status' "$tmp/conflict-logs")" = failed && break; sleep 1; done
 jq -e --arg id "$conflict_op" '.operations[]|select(.id==$id and .status=="failed" and .reason=="sandbox user could not be provisioned")' "$tmp/conflict-logs" >/dev/null
 "${compose[@]}" exec -T ssh-target sh -ceu 'test "$(id -Gn claw-account-conflict)" = claw-account-conflict'
+# A selected server restart never leaves Installing behind. The recovered pair
+# is retryable and the fixed workflow's ownership marker makes the replay safe.
+api -X POST -H 'Content-Type: application/json' --data '{"name":"restart retry","max_install_count":1}' "$base/api/sandboxes" >"$tmp/restart-sandbox"
+restart_id=$(jq -r .sandbox.identifier "$tmp/restart-sandbox")
+api -X POST -H 'Content-Type: application/json' --data '{"host":"ssh-target"}' "$base/api/sandboxes/$restart_id/install" >"$tmp/restart-op"
+restart_op=$(jq -r .operation.id "$tmp/restart-op")
+for _ in $(seq 1 20); do api "$base/api/sandboxes/$restart_id/logs?host=ssh-target" >"$tmp/restart-logs"; test "$(jq -r --arg id "$restart_op" '.operations[]|select(.id==$id)|.status' "$tmp/restart-logs")" = running && break; sleep .1; done
+test "$(jq -r --arg id "$restart_op" '.operations[]|select(.id==$id)|.status' "$tmp/restart-logs")" = running
+"${compose[@]}" restart server >/dev/null
+for _ in $(seq 1 30); do if api "$base/api/sandboxes/$restart_id/logs?host=ssh-target" >"$tmp/restarted-logs"; then break; fi; sleep 1; done
+jq -e --arg id "$restart_op" '.operations[]|select(.id==$id and .status=="failed" and .reason=="workflow interrupted by kernel restart")' "$tmp/restarted-logs" >/dev/null
+api -X POST -H 'Content-Type: application/json' --data '{"host":"ssh-target"}' "$base/api/sandboxes/$restart_id/install" >"$tmp/retry-op"
+retry_op=$(jq -r .operation.id "$tmp/retry-op")
+for _ in $(seq 1 45); do api "$base/api/sandboxes/$restart_id/logs?host=ssh-target" >"$tmp/retry-logs"; test "$(jq -r --arg id "$retry_op" '.operations[]|select(.id==$id)|.status' "$tmp/retry-logs")" = succeeded && break; sleep 1; done
+jq -e --arg id "$retry_op" '.operations[]|select(.id==$id and .status=="succeeded")' "$tmp/retry-logs" >/dev/null
+# A known-unready host is refused before a pair reservation or operation is
+# written. Restart the owned target afterwards for later verifier phases.
+"${compose[@]}" stop ssh-target >/dev/null
+api -X POST "$base/api/hosts/ssh-target/check" | jq -e '.host.readiness=="unreachable"' >/dev/null
+api -X POST -H 'Content-Type: application/json' --data '{"name":"not ready refusal"}' "$base/api/sandboxes" >"$tmp/not-ready-sandbox"
+not_ready=$(jq -r .sandbox.identifier "$tmp/not-ready-sandbox")
+test "$(code -X POST -H 'Content-Type: application/json' --data '{"host":"ssh-target"}' "$base/api/sandboxes/$not_ready/install")" = 422
+grep -Fq 'not ready' "$tmp/body"
+api "$base/api/sandboxes/$not_ready" | jq -e '.sandbox.hosts==[]' >/dev/null
+api "$base/api/sandboxes/$not_ready/logs" | jq -e '.operations==[]' >/dev/null
+"${compose[@]}" up -d --wait ssh-target >/dev/null
 printf 'sandbox HTTP acceptance passed\n'

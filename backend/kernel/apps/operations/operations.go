@@ -99,15 +99,27 @@ type Host struct {
 	Platform       string            `json:"platform"`
 	// Account and SSHKeyFingerprint are safe operator projections.  The
 	// controller-only paths and key material below must never cross HTTP.
-	Account           string       `json:"account,omitempty"`
-	SSHKeyFingerprint string       `json:"ssh_key_fingerprint,omitempty"`
-	User              string       `json:"-"`
-	IdentityPath      string       `json:"-"`
-	KnownHostsPath    string       `json:"-"`
-	Port              int          `json:"-"`
-	MachineIdentity   string       `json:"-"`
-	Operations        []*Operation `json:"operations"`
+	Account           string           `json:"account,omitempty"`
+	SSHKeyFingerprint string           `json:"ssh_key_fingerprint,omitempty"`
+	User              string           `json:"-"`
+	IdentityPath      string           `json:"-"`
+	KnownHostsPath    string           `json:"-"`
+	Port              int              `json:"-"`
+	MachineIdentity   string           `json:"-"`
+	Operations        []*Operation     `json:"operations"`
+	Sandboxes         []SandboxInstall `json:"sandboxes,omitempty"`
 	statusMu          *statusGate
+}
+
+// SandboxInstall is a read-only projection maintained by the sandbox
+// workflow. Keeping it on the host detail lets an operator see every sandbox
+// state without giving the host workflow access to sandbox credentials.
+type SandboxInstall struct {
+	Name        string `json:"name"`
+	Identifier  string `json:"identifier"`
+	State       string `json:"state"`
+	Reason      string `json:"reason,omitempty"`
+	InstalledAt string `json:"installed_at,omitempty"`
 }
 
 // setIdentityProjection records the only identity details the host HTTP
@@ -1516,6 +1528,22 @@ func (s *Service) Host(id string) (*Host, error) {
 		x.Operations[i] = clone(o)
 	}
 	setObservationAge(&x)
+	if s.db != nil {
+		rows, err := s.db.Query(context.Background(), `SELECT sb.name,sb.identifier,sh.state,sh.reason,sh.installed_at FROM sandbox_hosts sh JOIN sandboxes sb ON sb.name=sh.sandbox_name WHERE sh.host_name=$1 ORDER BY sb.name`, x.ID)
+		if err == nil {
+			defer rows.Close()
+			for rows.Next() {
+				var item SandboxInstall
+				var installed *time.Time
+				if rows.Scan(&item.Name, &item.Identifier, &item.State, &item.Reason, &installed) == nil {
+					if installed != nil {
+						item.InstalledAt = installed.UTC().Format(time.RFC3339Nano)
+					}
+					x.Sandboxes = append(x.Sandboxes, item)
+				}
+			}
+		}
+	}
 	return &x, nil
 }
 

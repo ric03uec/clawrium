@@ -54,8 +54,10 @@ type sandbox struct {
 	KeyFingerprint  string            `json:"key_fingerprint"`
 	KeyReplacedAt   string            `json:"key_replaced_at"`
 	Hosts           []struct {
-		Name  string `json:"name"`
-		State string `json:"state"`
+		Name        string `json:"name"`
+		State       string `json:"state"`
+		Reason      string `json:"reason"`
+		InstalledAt string `json:"installed_at"`
 	} `json:"hosts"`
 }
 type sandboxOperation struct {
@@ -82,7 +84,14 @@ func printSandbox(s sandbox) {
 		fmt.Println("Hosts: none")
 	} else {
 		for _, h := range s.Hosts {
-			fmt.Printf("Host: %s (%s)\n", h.Name, h.State)
+			suffix := ""
+			if h.Reason != "" {
+				suffix += ": " + h.Reason
+			}
+			if h.InstalledAt != "" {
+				suffix += " at " + h.InstalledAt
+			}
+			fmt.Printf("Host: %s (%s%s)\n", h.Name, h.State, suffix)
 		}
 	}
 }
@@ -196,6 +205,13 @@ type host struct {
 	ObservationAgeSeconds *int64            `json:"observation_age_seconds"`
 	Observation           observation       `json:"observation"`
 	LastKnownObservation  observation       `json:"last_known_observation"`
+	Sandboxes             []struct {
+		Name        string `json:"name"`
+		Identifier  string `json:"identifier"`
+		State       string `json:"state"`
+		Reason      string `json:"reason"`
+		InstalledAt string `json:"installed_at"`
+	} `json:"sandboxes"`
 }
 
 type observation struct {
@@ -243,6 +259,16 @@ func printHost(h host) {
 	printObservation(h.Observation, "Observation")
 	if h.LastKnownObservation.Reachable != nil && h.Observation.Reachable != nil && !*h.Observation.Reachable {
 		printObservation(h.LastKnownObservation, "Last known observation")
+	}
+	for _, sandbox := range h.Sandboxes {
+		suffix := ""
+		if sandbox.Reason != "" {
+			suffix += ": " + sandbox.Reason
+		}
+		if sandbox.InstalledAt != "" {
+			suffix += " at " + sandbox.InstalledAt
+		}
+		fmt.Printf("Sandbox: %s (%s%s)\n", sandbox.Name, sandbox.State, suffix)
 	}
 }
 
