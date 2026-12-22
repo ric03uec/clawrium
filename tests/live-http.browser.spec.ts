@@ -110,23 +110,29 @@ test("a signed-in browser @sandbox-1145 creates sandboxes consistently across HT
     await expect(detail).toContainText(sandbox.description);
     await expect(detail).toContainText(sandbox.key_fingerprint);
   }
-  // #1147: start through signed-in HTTP, then follow this exact operation in
-  // the painted sandbox and host detail as well as clawctl. The fixture's
-  // owned Ubuntu host has an intentional operation delay, so running is a
-  // real observed state rather than a timing guess.
-  const install = await page.evaluate(async (identifier) => {
-    const response = await fetch(`/api/sandboxes/${identifier}/install`, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ host: "ssh-target" }) });
-    return { status: response.status, body: await response.json() };
-  }, http.sandbox.identifier);
-  expect(install.status).toBe(202);
-  const installID = install.body.operation.id;
+  // #1147 starts on the literal signed-in GUI control. The fixture's owned
+  // Ubuntu host deliberately keeps the operation running long enough for the
+  // browser to paint that state before the same ID completes elsewhere.
   await page.getByRole("button", { name: "http-browser-sandbox", exact: true }).click();
+  const sandboxDetail = page.locator('[data-i7n-name="sandboxes.card.detail"]');
+  await sandboxDetail.getByLabel("Ready host", { exact: true }).fill("ssh-target");
+  const installResponse = page.waitForResponse((response) => response.request().method() === "POST" && response.url().endsWith(`/api/sandboxes/${http.sandbox.identifier}/install`) && response.status() === 202);
+  await sandboxDetail.getByRole("button", { name: "Install on host", exact: true }).click();
+  const install = await (await installResponse).json() as { operation: { id: string } };
+  const installID = install.operation.id;
+  await expect(page.getByRole("alert")).toContainText(`Install operation ${installID} started.`);
   const installRow = page.locator(`[data-operation-id="${installID}"]`);
   await expect(installRow).toContainText("running", { timeout: 15_000 });
   await expect(installRow).toContainText("succeeded", { timeout: 30_000 });
   await expect(installRow).toContainText("sandbox install succeeded");
   await expect(page.getByLabel("Sandbox host states")).toContainText("ssh-target");
   await expect(page.getByLabel("Sandbox host states")).toContainText("installed");
+  // The page keeps backend rejection text visible after the button is used a
+  // second time; no separate API-only assertion stands in for this surface.
+  const refusedInstall = page.waitForResponse((response) => response.request().method() === "POST" && response.url().endsWith(`/api/sandboxes/${http.sandbox.identifier}/install`) && response.status() === 409);
+  await sandboxDetail.getByRole("button", { name: "Install on host", exact: true }).click();
+  await refusedInstall;
+  await expect(page.getByRole("alert")).toContainText(/already installed/i);
   const installLogs = execFileSync(clawctl!, ["sandbox", "logs", http.sandbox.identifier, "--host", "ssh-target"], { env, encoding: "utf8" });
   expect(installLogs).toContain(`${installID} succeeded`);
   expect(installLogs).toContain("sandbox install succeeded");
@@ -137,10 +143,18 @@ test("a signed-in browser @sandbox-1145 creates sandboxes consistently across HT
   await expect(hostSandboxes.locator(`[data-operation-id="${installID}"]`)).toContainText("succeeded");
   await hostSandboxes.locator(`[data-operation-id="${installID}"]`).getByRole("button").click();
   await expect(hostSandboxes).toContainText("sandbox install succeeded");
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await page.screenshot({ path: evidenceDirectory ? join(evidenceDirectory, "1147-host-install-desktop.png") : test.info().outputPath("1147-host-install-desktop.png"), fullPage: true });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.screenshot({ path: evidenceDirectory ? join(evidenceDirectory, "1147-host-install-narrow.png") : test.info().outputPath("1147-host-install-narrow.png"), fullPage: false });
   await page.goto(`${base}/sandboxes`);
   await expect(page.getByRole("button", { name: "http-browser-sandbox", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "http-browser-sandbox", exact: true }).click();
   await expect(page.locator('[data-i7n-name="sandboxes.card.detail"]')).toContainText("HTTP origin");
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await page.screenshot({ path: evidenceDirectory ? join(evidenceDirectory, "1147-sandbox-install-desktop.png") : test.info().outputPath("1147-sandbox-install-desktop.png"), fullPage: true });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.screenshot({ path: evidenceDirectory ? join(evidenceDirectory, "1147-sandbox-install-narrow.png") : test.info().outputPath("1147-sandbox-install-narrow.png"), fullPage: false });
   expect(cliOutput).toContain("Name: cli-browser-sandbox");
   expect(gui).toMatchObject({ name: "gui-browser-sandbox", description: "GUI origin", labels: { origin: "gui" }, max_install_count: 5 });
   // #1146 browser editing is a literal painted interaction. It preserves the
