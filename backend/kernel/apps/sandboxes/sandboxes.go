@@ -145,6 +145,15 @@ func SyncMigration() string {
 ALTER TABLE sandbox_operations DROP CONSTRAINT IF EXISTS sandbox_operations_operation_type_check;
 ALTER TABLE sandbox_operations ADD CONSTRAINT sandbox_operations_operation_type_check CHECK(operation_type IN ('install','sync'));
 ALTER TABLE sandbox_operations ADD COLUMN IF NOT EXISTS key_fingerprint text;
+-- A remote write can outlive the kernel that started it. Keep every possible
+-- credential for just this pair until one operation confirms the remote state.
+ALTER TABLE sandbox_operations ADD COLUMN IF NOT EXISTS key_pending boolean NOT NULL DEFAULT false;
+CREATE OR REPLACE VIEW sandbox_host_key_refs AS
+ SELECT sandbox_name,host_name,key_fingerprint FROM sandbox_hosts
+ UNION
+ SELECT o.sandbox_name,o.host_name,o.key_fingerprint FROM sandbox_operations o
+ JOIN sandbox_hosts h USING (sandbox_name,host_name)
+ WHERE o.key_pending AND o.key_fingerprint IS NOT NULL;
 `
 }
 
@@ -449,18 +458,18 @@ func (s *Service) Edit(ctx context.Context, ref string, req editRequest) (*Sandb
 		}
 		newFP, newPublic, rotated = fingerprint(sshPub), strings.TrimSpace(string(ssh.MarshalAuthorizedKey(sshPub))), true
 		var usingOld int
-		if err = tx.QueryRow(ctx, "SELECT count(*) FROM sandbox_hosts WHERE sandbox_name=$1 AND key_fingerprint=$2", persistedName, oldFP).Scan(&usingOld); err != nil {
+		if err = tx.QueryRow(ctx, "SELECT count(*) FROM sandbox_host_key_refs WHERE sandbox_name=$1 AND key_fingerprint=$2", persistedName, oldFP).Scan(&usingOld); err != nil {
 			return nil, err
 		}
 		if usingOld > 0 {
 			if _, err = tx.Exec(ctx, "INSERT INTO sandbox_retired_keys(sandbox_identifier,private_key_ciphertext,public_key,key_fingerprint) VALUES($1,$2,$3,$4)", id, oldCipher, oldPublic, oldFP); err != nil {
 				return nil, err
 			}
-			if _, err = tx.Exec(ctx, "UPDATE sandbox_hosts SET state='configured' WHERE sandbox_name=$1 AND key_fingerprint=$2", persistedName, oldFP); err != nil {
+			if _, err = tx.Exec(ctx, "UPDATE sandbox_hosts SET state='configured' WHERE sandbox_name=$1 AND key_fingerprint=$2 AND state='installed'", persistedName, oldFP); err != nil {
 				return nil, err
 			}
 		}
-		if _, err = tx.Exec(ctx, "DELETE FROM sandbox_retired_keys r WHERE r.sandbox_identifier=$1 AND NOT EXISTS (SELECT 1 FROM sandbox_hosts h WHERE h.sandbox_name=$2 AND h.key_fingerprint=r.key_fingerprint) AND NOT EXISTS (SELECT 1 FROM sandbox_operations o WHERE o.sandbox_name=$2 AND o.key_fingerprint=r.key_fingerprint AND o.operation_type='sync' AND o.status IN ('running','failed'))", id, persistedName); err != nil {
+		if _, err = tx.Exec(ctx, retireUnreferencedKeys, id); err != nil {
 			return nil, err
 		}
 	}
@@ -481,13 +490,16 @@ func (s *Service) Edit(ctx context.Context, ref string, req editRequest) (*Sandb
 	return s.Get(ctx, id)
 }
 
+const retireUnreferencedKeys = `DELETE FROM sandbox_retired_keys r
+WHERE r.sandbox_identifier=(SELECT identifier FROM sandboxes WHERE name=$1 OR identifier=$1)
+AND NOT EXISTS (SELECT 1 FROM sandbox_host_key_refs h
+                JOIN sandboxes s ON s.name=h.sandbox_name
+                WHERE s.identifier=r.sandbox_identifier AND h.key_fingerprint=r.key_fingerprint)`
+
 // RetireUnusedKeys is called by the host sync lifecycle once all configured
 // hosts use the current key. It never exposes private key material.
 func (s *Service) RetireUnusedKeys(ctx context.Context, ref string) error {
-	_, err := s.DB.Exec(ctx, `DELETE FROM sandbox_retired_keys r
-WHERE r.sandbox_identifier=(SELECT identifier FROM sandboxes WHERE name=$1 OR identifier=$1)
-AND NOT EXISTS (SELECT 1 FROM sandbox_hosts h JOIN sandboxes s ON s.name=h.sandbox_name WHERE s.identifier=r.sandbox_identifier AND h.key_fingerprint=r.key_fingerprint)
-AND NOT EXISTS (SELECT 1 FROM sandbox_operations o JOIN sandboxes s ON s.name=o.sandbox_name WHERE s.identifier=r.sandbox_identifier AND o.key_fingerprint=r.key_fingerprint AND o.operation_type='sync' AND o.status IN ('running','failed'))`, ref)
+	_, err := s.DB.Exec(ctx, retireUnreferencedKeys, ref)
 	return err
 }
 func scan(row pgx.Row) (*Sandbox, error) {
