@@ -104,6 +104,9 @@ test("a signed-in browser @sandbox-1145 creates sandboxes consistently across HT
     expect(record).toMatchObject({ name: sandbox.name, identifier: sandbox.identifier, description: sandbox.description, labels: sandbox.labels, max_install_count: sandbox.max_install_count, key_fingerprint: sandbox.key_fingerprint });
     await page.getByRole("button", { name: sandbox.name, exact: true }).click();
     const detail = page.locator('[data-i7n-name="sandboxes.card.detail"]');
+    await expect(detail).toContainText(`Identifier: ${sandbox.identifier}`);
+    await expect(detail).toContainText(`Max install count: ${sandbox.max_install_count}`);
+    await expect(detail).toContainText(`Labels: origin=${sandbox.labels.origin}`);
     await expect(detail).toContainText(sandbox.description);
     await expect(detail).toContainText(sandbox.key_fingerprint);
   }
@@ -117,8 +120,8 @@ test("a signed-in browser @sandbox-1145 creates sandboxes consistently across HT
   const defaultCount = page.getByLabel("Default sandbox max install count", { exact: true });
   await expect(defaultCount).toHaveValue("3");
   await defaultCount.fill("0");
-  await page.getByRole("button", { name: "Save sandbox default", exact: true }).click();
-  await expect(page.getByRole("alert")).toContainText("whole number of 1 or more");
+  expect(await defaultCount.evaluate((input: HTMLInputElement) => input.validity.valid)).toBe(false);
+  expect(await defaultCount.evaluate((input: HTMLInputElement) => input.validationMessage)).not.toBe("");
   await defaultCount.fill("6");
   await page.getByRole("button", { name: "Save sandbox default", exact: true }).click();
   await expect(page.getByText("Default max install count saved.")).toBeVisible();
