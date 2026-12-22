@@ -47,15 +47,16 @@ type Host struct {
 	InstalledAt string `json:"installed_at,omitempty"`
 }
 type Operation struct {
-	ID         string   `json:"id"`
-	Sandbox    string   `json:"sandbox"`
-	Host       string   `json:"host"`
-	Type       string   `json:"type"`
-	Status     string   `json:"status"`
-	Reason     string   `json:"reason,omitempty"`
-	StartedAt  string   `json:"started_at,omitempty"`
-	FinishedAt string   `json:"finished_at,omitempty"`
-	Lines      []string `json:"lines"`
+	SandboxIdentifier string   `json:"sandbox_identifier"`
+	ID                string   `json:"id"`
+	Sandbox           string   `json:"sandbox"`
+	Host              string   `json:"host"`
+	Type              string   `json:"type"`
+	Status            string   `json:"status"`
+	Reason            string   `json:"reason,omitempty"`
+	StartedAt         string   `json:"started_at,omitempty"`
+	FinishedAt        string   `json:"finished_at,omitempty"`
+	Lines             []string `json:"lines"`
 }
 type createRequest struct {
 	Name            string            `json:"name"`

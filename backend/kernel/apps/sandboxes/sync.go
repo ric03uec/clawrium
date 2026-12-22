@@ -79,7 +79,7 @@ func (s *Service) Sync(ctx context.Context, ref, hostRef string) (*Operation, er
 		return nil, err
 	}
 	now := time.Now().UTC()
-	o := &Operation{ID: id, Sandbox: name, Host: h.ID, Type: "sync", Status: "running", StartedAt: now.Format(time.RFC3339Nano), Lines: []string{"sandbox sync started", "connecting with sandbox key"}}
+	o := &Operation{ID: id, Sandbox: name, SandboxIdentifier: identifier, Host: h.ID, Type: "sync", Status: "running", StartedAt: now.Format(time.RFC3339Nano), Lines: []string{"sandbox sync started", "connecting with sandbox key"}}
 	if _, err = tx.Exec(ctx, `UPDATE sandbox_hosts SET state='installing',reason='' WHERE sandbox_name=$1 AND host_name=$2`, name, h.ID); err != nil {
 		return nil, err
 	}

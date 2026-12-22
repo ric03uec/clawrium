@@ -123,7 +123,7 @@ func (s *Service) Install(ctx context.Context, ref, hostRef string) (*Operation,
 		return nil, err
 	}
 	now := time.Now().UTC()
-	o := &Operation{ID: id, Sandbox: name, Host: h.ID, Type: "install", Status: "running", StartedAt: now.Format(time.RFC3339Nano), Lines: []string{"sandbox install started", "connecting with host key"}}
+	o := &Operation{ID: id, Sandbox: name, SandboxIdentifier: identifier, Host: h.ID, Type: "install", Status: "running", StartedAt: now.Format(time.RFC3339Nano), Lines: []string{"sandbox install started", "connecting with host key"}}
 	_, err = tx.Exec(ctx, `INSERT INTO sandbox_hosts(sandbox_name,host_name,state,key_fingerprint,reason) SELECT name,$2,'installing',key_fingerprint,'' FROM sandboxes WHERE name=$1 ON CONFLICT(sandbox_name,host_name) DO UPDATE SET state='installing',reason=''`, name, h.ID)
 	if err != nil {
 		return nil, err
@@ -342,7 +342,7 @@ func (s *Service) finish(id, status, reason string) {
 }
 
 func (s *Service) InstallationLogs(ctx context.Context, ref, host string) ([]Operation, error) {
-	rows, e := s.DB.Query(ctx, `SELECT o.id,o.sandbox_name,o.host_name,o.operation_type,o.status,o.reason,o.started_at,o.finished_at,COALESCE(json_agg(l.line ORDER BY l.sequence) FILTER (WHERE l.sequence IS NOT NULL),'[]'::json) FROM sandbox_operations o JOIN sandboxes s ON s.name=o.sandbox_name LEFT JOIN sandbox_operation_logs l ON l.operation_id=o.id WHERE (s.name=$1 OR s.identifier=$1) AND ($2='' OR o.host_name=$2) GROUP BY o.id ORDER BY o.started_at DESC LIMIT 200`, ref, host)
+	rows, e := s.DB.Query(ctx, `SELECT o.id,o.sandbox_name,s.identifier,o.host_name,o.operation_type,o.status,o.reason,o.started_at,o.finished_at,COALESCE(json_agg(l.line ORDER BY l.sequence) FILTER (WHERE l.sequence IS NOT NULL),'[]'::json) FROM sandbox_operations o JOIN sandboxes s ON s.name=o.sandbox_name LEFT JOIN sandbox_operation_logs l ON l.operation_id=o.id WHERE (s.name=$1 OR s.identifier=$1) AND ($2='' OR o.host_name=$2) GROUP BY o.id,s.identifier ORDER BY o.started_at DESC LIMIT 200`, ref, host)
 	if e != nil {
 		return nil, e
 	}
@@ -353,7 +353,7 @@ func (s *Service) InstallationLogs(ctx context.Context, ref, host string) ([]Ope
 		var started time.Time
 		var finished *time.Time
 		var lines []byte
-		if e = rows.Scan(&o.ID, &o.Sandbox, &o.Host, &o.Type, &o.Status, &o.Reason, &started, &finished, &lines); e != nil {
+		if e = rows.Scan(&o.ID, &o.Sandbox, &o.SandboxIdentifier, &o.Host, &o.Type, &o.Status, &o.Reason, &started, &finished, &lines); e != nil {
 			return nil, e
 		}
 		o.StartedAt = started.UTC().Format(time.RFC3339Nano)
