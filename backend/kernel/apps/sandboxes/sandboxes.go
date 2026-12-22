@@ -281,6 +281,23 @@ func (s *Service) List(ctx context.Context) ([]Sandbox, error) {
 		if err != nil {
 			return nil, err
 		}
+		hosts, err := s.DB.Query(ctx, "SELECT host_name,state FROM sandbox_hosts WHERE sandbox_name=$1 ORDER BY host_name", x.Name)
+		if err != nil {
+			return nil, err
+		}
+		for hosts.Next() {
+			var host Host
+			if err := hosts.Scan(&host.Name, &host.State); err != nil {
+				hosts.Close()
+				return nil, err
+			}
+			x.Hosts = append(x.Hosts, host)
+		}
+		if err := hosts.Err(); err != nil {
+			hosts.Close()
+			return nil, err
+		}
+		hosts.Close()
 		out = append(out, *x)
 	}
 	return out, rows.Err()
