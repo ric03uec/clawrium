@@ -982,6 +982,31 @@ func verifyEnrollment(e *enrollment, host, port, known string) (string, string, 
 	}
 	return "ubuntu/x86_64", bits[3], nil
 }
+
+// ObservedPlatform reuses the pinned enrolled identity to reject platform
+// drift before a privileged workflow can mutate the remote machine.
+func ObservedPlatform(ctx context.Context, h Host) (string, error) {
+	target := h.Address
+	if x, _, err := net.SplitHostPort(target); err == nil {
+		target = x
+	}
+	if target == "" {
+		target = h.ID
+	}
+	cmd := exec.CommandContext(ctx, "ssh", "-i", h.IdentityPath, "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "UserKnownHostsFile="+h.KnownHostsPath, "-p", fmt.Sprint(h.Port), h.User+"@"+target, `. /etc/os-release; printf '%s/%s/%s' "$ID" "$(uname -s)" "$(uname -m)"`)
+	out, err := cmd.Output()
+	if err != nil {
+		return "", errors.New("host platform observation failed")
+	}
+	bits := strings.Split(strings.TrimSpace(string(out)), "/")
+	if len(bits) != 3 {
+		return "", errors.New("host platform observation failed")
+	}
+	if bits[0] != "ubuntu" || bits[1] != "Linux" || bits[2] != "x86_64" {
+		return "", fmt.Errorf("unsupported platform found %s/%s; supported platforms: ubuntu/x86_64", bits[0], bits[2])
+	}
+	return "ubuntu/x86_64", nil
+}
 func stableHostKeys(raw []byte) []byte {
 	lines := strings.FieldsFunc(string(raw), func(r rune) bool { return r == '\n' || r == '\r' })
 	sort.Strings(lines)

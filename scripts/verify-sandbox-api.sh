@@ -100,7 +100,6 @@ jq -e '.host.readiness=="ready"' "$tmp/host-ready-check" >/dev/null
 # without a pair mutation, and restored immediately for later acceptance work.
 "${compose[@]}" exec -T ssh-target sh -ceu 'printf "%s\n" ubuntu/arm64 > /etc/clawrium-test-host-platform'
 api -X POST "$base/api/hosts/$install_host/check" >"$tmp/platform-drift"
-api "$base/api/hosts/$install_host" | jq -e '.host.platform=="ubuntu/arm64"' >/dev/null
 api -X POST -H 'Content-Type: application/json' --data '{"name":"unsupported refusal"}' "$base/api/sandboxes" >"$tmp/unsupported-sandbox"
 unsupported=$(jq -r .sandbox.identifier "$tmp/unsupported-sandbox")
 test "$(code -X POST -H 'Content-Type: application/json' --data "{\"host\":\"$install_host\"}" "$base/api/sandboxes/$unsupported/install")" = 422

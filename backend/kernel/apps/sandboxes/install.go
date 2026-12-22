@@ -166,6 +166,9 @@ func (s *Service) installPlaybook(ctx context.Context, h operations.Host, user, 
 	if target == "" {
 		target = h.ID
 	}
+	if _, err := operations.ObservedPlatform(ctx, h); err != nil {
+		return err
+	}
 	// Refuse a foreign account before the playbook can mutate anything. The
 	// only reusable account is one carrying our identifier marker from a prior
 	// interrupted accepted operation. Read the complete passwd entry once: an
