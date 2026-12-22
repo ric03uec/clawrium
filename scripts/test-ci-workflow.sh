@@ -21,7 +21,7 @@ grep -Fq 'scripts/check-ci-suite-jobs.sh' "$workflow"
 grep -A8 '^  suite-budget:' "$workflow" | grep -Fq 'actions/checkout@v4'
 grep -Fq 'test-ui-frontend' "$workflow"
 grep -Fq 'test-ui-hosts' "$workflow"
-if ! grep -A8 'if test "$ui_part" != frontend; then' "$root/scripts/test-ui-parallel.sh" | grep -Fq 'image_failure=$?'; then
+if ! grep -F -A8 'if ((${#host_groups[@]})); then' "$root/scripts/test-ui-parallel.sh" | grep -Fq 'image_failure=$?'; then
   echo 'verifier-image failure is not captured inside host guard' >&2; exit 1
 fi
 echo 'CI workflow contract: complete test-job set is fail-closed; full local UI target forces all shards'
