@@ -26,11 +26,13 @@ export function PreviewShell({
   title,
   subtitle,
   active,
+  className,
   children,
 }: {
   title: string;
   subtitle: string;
   active?: string;
+  className?: string;
   children: ReactNode;
 }) {
   const [signingOut, setSigningOut] = useState(false);
@@ -73,6 +75,7 @@ export function PreviewShell({
   }
   return (
     <AppShell
+      className={className}
       collapsed={collapsed}
       navStyle="plain"
       trackingId="preview.app-shell.root"

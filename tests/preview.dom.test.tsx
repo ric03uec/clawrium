@@ -24,7 +24,7 @@ describe("GUI preview DOM composition", () => {
     expect(html).toContain('<div data-testid="route-content">Route content</div>');
   });
 
-  it("renders every registry primitive with its upstream component id and opens the real dialog", async () => {
+  it("renders every registry primitive with its upstream component id and opens the real dialogs", async () => {
     const user = userEvent.setup();
     render(<Catalogue />);
     const renderedIds = new Set(
@@ -40,7 +40,15 @@ describe("GUI preview DOM composition", () => {
     await user.click(screen.getByRole("button", { name: "Open confirmation" }));
     expect(screen.getByRole("dialog", { name: "Catalogue confirmation" })).toBeVisible();
     for (const element of document.querySelectorAll<HTMLElement>("[data-i7n-component]")) renderedIds.add(element.dataset.i7nComponent);
-    expect(PRIMITIVE_IDS).toHaveLength(41);
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await user.click(screen.getByRole("button", { name: "Choose preview agent" }));
+    const picker = screen.getByRole("dialog", { name: "Choose preview agent" });
+    for (const element of document.querySelectorAll<HTMLElement>("[data-i7n-component]")) renderedIds.add(element.dataset.i7nComponent);
+    await user.type(within(picker).getByRole("searchbox", { name: "Search items" }), "Nova");
+    await user.click(within(picker).getByText("Nova"));
+    await user.click(within(picker).getByRole("button", { name: "Select" }));
+    expect(screen.getByText("Selected: Nova")).toBeVisible();
+    expect(PRIMITIVE_IDS).toHaveLength(43);
     for (const id of PRIMITIVE_IDS) expect(renderedIds).toContain(id);
   });
 

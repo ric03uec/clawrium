@@ -23,6 +23,7 @@ import {
   TableRow,
 } from "@/design-system/ui/table";
 import { AgentLogo } from "@/design-system/agent-logo";
+import { ActionList, ActionRow } from "@/design-system/action-list";
 import { Avatar } from "@/design-system/avatar";
 import { AuthCard } from "@/design-system/auth-card";
 import { Badge } from "@/design-system/badge";
@@ -44,6 +45,7 @@ import { Input } from "@/design-system/input";
 import { KeyValueItem, KeyValueList } from "@/design-system/key-value-list";
 import { Logo } from "@/design-system/logo";
 import { PageHeader } from "@/design-system/page-header";
+import { PickerDialog } from "@/design-system/picker-dialog";
 import { SegmentedControl } from "@/design-system/segmented-control";
 import { StatBlock } from "@/design-system/stat-block";
 import { StatusChip } from "@/design-system/status-chip";
@@ -54,6 +56,7 @@ import { TabNav, TabNavItem } from "@/design-system/tab-nav";
 import { Terminal } from "@/design-system/terminal";
 import { Textarea } from "@/design-system/textarea";
 import { PreviewShell } from "@/app/_components/preview-shell";
+import styles from "./catalogue.module.css";
 const rows = [
   { name: "Atlas", state: "Ready" },
   { name: "Nova", state: "Draft" },
@@ -66,10 +69,13 @@ export default function Catalogue() {
   const [tab, setTab] = useState("components");
   const [segment, setSegment] = useState("all");
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [pickedAgent, setPickedAgent] = useState("None");
   return (
     <PreviewShell
+      className={styles.shell}
       title="Design system catalogue"
-      subtitle="41 registered primitives"
+      subtitle="43 registered primitives"
     >
       <PageHeader
         trackingId="catalogue.page-header.root"
@@ -241,6 +247,39 @@ export default function Catalogue() {
         trackingId="catalogue.email-capture.preview"
         cta="Preview"
         onSubmit={() => undefined}
+      />
+      <ActionList
+        trackingId="catalogue.action-list.danger"
+        title="Danger zone"
+        tone="danger"
+      >
+        <ActionRow
+          title="Remove preview data"
+          description="This reference-only action demonstrates a destructive setting."
+          action={<Button variant="destructive" trackingId="catalogue.action-list.remove">Remove</Button>}
+        />
+      </ActionList>
+      <Button
+        trackingId="catalogue.button.picker-trigger"
+        onClick={() => setPickerOpen(true)}
+      >
+        Choose preview agent
+      </Button>
+      <p aria-live="polite">Selected: {pickedAgent}</p>
+      <PickerDialog
+        open={pickerOpen}
+        onOpenChange={setPickerOpen}
+        title="Choose preview agent"
+        description="Search and select an agent for this reference preview."
+        items={[
+          { id: "atlas", label: "Atlas", detail: "Ready" },
+          { id: "nova", label: "Nova", detail: "Draft" },
+        ]}
+        onPick={(id) => {
+          setPickedAgent(id === "atlas" ? "Atlas" : "Nova");
+          setPickerOpen(false);
+        }}
+        trackingId="catalogue.picker-dialog.example"
       />
       <Eyebrow number="03" trackingId="catalogue.eyebrow.data">
         Data

@@ -15,7 +15,7 @@ export interface ChipProps extends HTMLAttributes<HTMLSpanElement> {
   trackingId: string;
 }
 
-/** Status pill used for review/revision/project/etc. status visualization.
+/** Status pill used for review/revision/workspace/etc. status visualization.
  *  Purely presentational; wrap in a Link if interactivity is required. */
 export function Chip({ state, label, className, trackingId, ...props }: ChipProps) {
   return (

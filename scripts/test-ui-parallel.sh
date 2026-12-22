@@ -176,7 +176,7 @@ run_export_assertions() {
   if ! wait_stage 'exported Chromium assertion' "$browser"; then status=1; fi
   return "$status"
 }
-browser_selection='follows host history|host queue|@host-initialize|@host-status|@host-update|@host-delete|updates, repairs, and safely rotates'
+browser_selection='follows host history|host queue|@host-initialize|@host-status|@host-update|@host-delete|@catalogue-1144|updates, repairs, and safely rotates'
 browser_initialize_selection='@host-status|@host-initialize'
 browser_update_selection='@host-update|@host-delete'
 browser_other_exclusion="$browser_initialize_selection|$browser_update_selection"

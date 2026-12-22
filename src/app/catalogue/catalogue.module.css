@@ -1,0 +1,46 @@
+@media (max-width: 640px) {
+  .shell {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .shell :global(.ds-app-sidebar) {
+    position: static;
+    width: 100%;
+    height: auto;
+    max-height: none;
+    min-width: 0;
+    gap: 12px;
+    padding: 0 16px 16px;
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .shell :global(.ds-app-sidebar-header) {
+    margin: 0;
+    padding: 0;
+  }
+
+  .shell :global(.ds-app-nav) {
+    flex: none;
+  }
+
+  .shell :global(.ds-app-sidebar-footer) {
+    margin: 0;
+    padding: 10px 0 0;
+  }
+
+  .shell :global(.ds-app-main) {
+    padding: 0 16px;
+  }
+
+  .shell :global(.ds-app-topbar) {
+    min-height: 64px;
+    height: auto;
+    margin: 0 -16px;
+    padding: 12px 16px;
+  }
+
+  .shell :global(.ds-app-topbar-title) {
+    flex-wrap: wrap;
+  }
+}
