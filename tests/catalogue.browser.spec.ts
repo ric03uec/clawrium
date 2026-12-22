@@ -12,11 +12,18 @@ test("catalogue shows the danger action list and searchable picker at desktop an
   await expect(page.getByText("Remove preview data", { exact: true })).toBeVisible();
   await page.screenshot({ path: test.info().outputPath("1144-catalogue-desktop.png"), fullPage: true });
 
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.screenshot({ path: test.info().outputPath("1144-catalogue-narrow.png"), fullPage: true });
+  await page.setViewportSize({ width: 1440, height: 960 });
+
   await page.getByRole("button", { name: "Choose preview agent" }).click();
   const desktopPicker = page.getByRole("dialog", { name: "Choose preview agent" });
   await expect(desktopPicker).toBeVisible();
   await page.screenshot({ path: test.info().outputPath("1144-catalogue-picker-desktop.png"), fullPage: true });
+  await expect(desktopPicker.getByText("Atlas", { exact: true })).toBeVisible();
+  await expect(desktopPicker.getByText("Nova", { exact: true })).toBeVisible();
   await desktopPicker.getByRole("searchbox", { name: "Search items" }).fill("Nova");
+  await expect(desktopPicker.getByText("Atlas", { exact: true })).toHaveCount(0);
   await expect(desktopPicker.getByText("Nova", { exact: true })).toBeVisible();
 
   await page.setViewportSize({ width: 390, height: 844 });

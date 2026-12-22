@@ -8,6 +8,7 @@ claim about a real deployment or default-trust browser session.
 | Surface | Capture |
 | --- | --- |
 | Populated desktop catalogue, including the danger action list | [desktop](1144-catalogue-fixture-desktop.png) |
+| Populated narrow catalogue, including the wrapped danger action row | [narrow](1144-catalogue-fixture-narrow.png) |
 | Desktop searchable picker dialog | [desktop picker](1144-catalogue-fixture-picker-desktop.png) |
 | Narrow searchable picker dialog | [narrow picker](1144-catalogue-fixture-picker-narrow.png) |
 
