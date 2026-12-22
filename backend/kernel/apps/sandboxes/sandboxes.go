@@ -47,15 +47,16 @@ type Host struct {
 	InstalledAt string `json:"installed_at,omitempty"`
 }
 type Operation struct {
-	ID         string   `json:"id"`
-	Sandbox    string   `json:"sandbox"`
-	Host       string   `json:"host"`
-	Type       string   `json:"type"`
-	Status     string   `json:"status"`
-	Reason     string   `json:"reason,omitempty"`
-	StartedAt  string   `json:"started_at,omitempty"`
-	FinishedAt string   `json:"finished_at,omitempty"`
-	Lines      []string `json:"lines"`
+	SandboxIdentifier string   `json:"sandbox_identifier"`
+	ID                string   `json:"id"`
+	Sandbox           string   `json:"sandbox"`
+	Host              string   `json:"host"`
+	Type              string   `json:"type"`
+	Status            string   `json:"status"`
+	Reason            string   `json:"reason,omitempty"`
+	StartedAt         string   `json:"started_at,omitempty"`
+	FinishedAt        string   `json:"finished_at,omitempty"`
+	Lines             []string `json:"lines"`
 }
 type createRequest struct {
 	Name            string            `json:"name"`
@@ -137,6 +138,23 @@ CREATE TABLE IF NOT EXISTS sandbox_operations (
 );
 CREATE INDEX IF NOT EXISTS sandbox_operations_pair_idx ON sandbox_operations(sandbox_name,host_name,started_at);
 CREATE TABLE IF NOT EXISTS sandbox_operation_logs (operation_id text NOT NULL REFERENCES sandbox_operations(id) ON DELETE CASCADE, sequence bigserial PRIMARY KEY, line text NOT NULL, created_at timestamptz NOT NULL DEFAULT now());
+`
+}
+
+func SyncMigration() string {
+	return `
+ALTER TABLE sandbox_operations DROP CONSTRAINT IF EXISTS sandbox_operations_operation_type_check;
+ALTER TABLE sandbox_operations ADD CONSTRAINT sandbox_operations_operation_type_check CHECK(operation_type IN ('install','sync'));
+ALTER TABLE sandbox_operations ADD COLUMN IF NOT EXISTS key_fingerprint text;
+-- A remote write can outlive the kernel that started it. Keep every possible
+-- credential for just this pair until one operation confirms the remote state.
+ALTER TABLE sandbox_operations ADD COLUMN IF NOT EXISTS key_pending boolean NOT NULL DEFAULT false;
+CREATE OR REPLACE VIEW sandbox_host_key_refs AS
+ SELECT sandbox_name,host_name,key_fingerprint FROM sandbox_hosts
+ UNION
+ SELECT o.sandbox_name,o.host_name,o.key_fingerprint FROM sandbox_operations o
+ JOIN sandbox_hosts h USING (sandbox_name,host_name)
+ WHERE o.key_pending AND o.key_fingerprint IS NOT NULL;
 `
 }
 
@@ -420,6 +438,13 @@ func (s *Service) Edit(ctx context.Context, ref string, req editRequest) (*Sandb
 	newFP, newCipher, newPublic := oldFP, oldCipher, oldPublic
 	rotated := false
 	if req.ReplaceKeys {
+		var running bool
+		if err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM sandbox_operations WHERE sandbox_name=$1 AND status='running')", persistedName).Scan(&running); err != nil {
+			return nil, err
+		}
+		if running {
+			return nil, errors.New("sandbox synchronization is already running")
+		}
 		pub, priv, keyErr := ed25519.GenerateKey(rand.Reader)
 		if keyErr != nil {
 			return nil, fmt.Errorf("generate sandbox SSH key: %w", keyErr)
@@ -434,18 +459,18 @@ func (s *Service) Edit(ctx context.Context, ref string, req editRequest) (*Sandb
 		}
 		newFP, newPublic, rotated = fingerprint(sshPub), strings.TrimSpace(string(ssh.MarshalAuthorizedKey(sshPub))), true
 		var usingOld int
-		if err = tx.QueryRow(ctx, "SELECT count(*) FROM sandbox_hosts WHERE sandbox_name=$1 AND key_fingerprint=$2", persistedName, oldFP).Scan(&usingOld); err != nil {
+		if err = tx.QueryRow(ctx, "SELECT count(*) FROM sandbox_host_key_refs WHERE sandbox_name=$1 AND key_fingerprint=$2", persistedName, oldFP).Scan(&usingOld); err != nil {
 			return nil, err
 		}
 		if usingOld > 0 {
 			if _, err = tx.Exec(ctx, "INSERT INTO sandbox_retired_keys(sandbox_identifier,private_key_ciphertext,public_key,key_fingerprint) VALUES($1,$2,$3,$4)", id, oldCipher, oldPublic, oldFP); err != nil {
 				return nil, err
 			}
-			if _, err = tx.Exec(ctx, "UPDATE sandbox_hosts SET state='configured' WHERE sandbox_name=$1 AND key_fingerprint=$2", persistedName, oldFP); err != nil {
+			if _, err = tx.Exec(ctx, "UPDATE sandbox_hosts SET state='configured' WHERE sandbox_name=$1 AND key_fingerprint=$2 AND state='installed'", persistedName, oldFP); err != nil {
 				return nil, err
 			}
 		}
-		if _, err = tx.Exec(ctx, "DELETE FROM sandbox_retired_keys r WHERE r.sandbox_identifier=$1 AND NOT EXISTS (SELECT 1 FROM sandbox_hosts h WHERE h.sandbox_name=$2 AND h.key_fingerprint=r.key_fingerprint)", id, persistedName); err != nil {
+		if _, err = tx.Exec(ctx, retireUnreferencedKeys, id); err != nil {
 			return nil, err
 		}
 	}
@@ -466,12 +491,16 @@ func (s *Service) Edit(ctx context.Context, ref string, req editRequest) (*Sandb
 	return s.Get(ctx, id)
 }
 
+const retireUnreferencedKeys = `DELETE FROM sandbox_retired_keys r
+WHERE r.sandbox_identifier=(SELECT identifier FROM sandboxes WHERE name=$1 OR identifier=$1)
+AND NOT EXISTS (SELECT 1 FROM sandbox_host_key_refs h
+                JOIN sandboxes s ON s.name=h.sandbox_name
+                WHERE s.identifier=r.sandbox_identifier AND h.key_fingerprint=r.key_fingerprint)`
+
 // RetireUnusedKeys is called by the host sync lifecycle once all configured
 // hosts use the current key. It never exposes private key material.
 func (s *Service) RetireUnusedKeys(ctx context.Context, ref string) error {
-	_, err := s.DB.Exec(ctx, `DELETE FROM sandbox_retired_keys r
-WHERE r.sandbox_identifier=(SELECT identifier FROM sandboxes WHERE name=$1 OR identifier=$1)
-AND NOT EXISTS (SELECT 1 FROM sandbox_hosts h JOIN sandboxes s ON s.name=h.sandbox_name WHERE s.identifier=r.sandbox_identifier AND h.key_fingerprint=r.key_fingerprint)`, ref)
+	_, err := s.DB.Exec(ctx, retireUnreferencedKeys, ref)
 	return err
 }
 func scan(row pgx.Row) (*Sandbox, error) {
@@ -549,7 +578,7 @@ func write(w http.ResponseWriter, status int, body any) {
 func (s *Service) Handler(w http.ResponseWriter, r *http.Request) {
 	p := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/sandboxes"), "/")
 	parts := strings.Split(p, "/")
-	if len(parts) == 2 && parts[0] != "" && parts[1] == "install" && r.Method == http.MethodPost {
+	if len(parts) == 2 && parts[0] != "" && (parts[1] == "install" || parts[1] == "sync") && r.Method == http.MethodPost {
 		var in struct {
 			Host string `json:"host"`
 		}
@@ -557,13 +586,19 @@ func (s *Service) Handler(w http.ResponseWriter, r *http.Request) {
 			write(w, 400, map[string]string{"error": "host is required"})
 			return
 		}
-		o, e := s.Install(r.Context(), parts[0], in.Host)
+		var o *Operation
+		var e error
+		if parts[1] == "sync" {
+			o, e = s.Sync(r.Context(), parts[0], in.Host)
+		} else {
+			o, e = s.Install(r.Context(), parts[0], in.Host)
+		}
 		if e != nil {
 			status := http.StatusUnprocessableEntity
 			if errors.Is(e, pgx.ErrNoRows) || e.Error() == "sandbox not found" || e.Error() == "host not found" {
 				status = 404
 			}
-			if strings.Contains(e.Error(), "already") || strings.Contains(e.Error(), "max install") {
+			if strings.Contains(e.Error(), "already") || strings.Contains(e.Error(), "max install") || strings.Contains(e.Error(), "running") {
 				status = 409
 			}
 			write(w, status, map[string]string{"error": e.Error()})

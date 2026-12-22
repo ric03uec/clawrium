@@ -28,7 +28,7 @@ type SaveRequest = {
   max_install_count?: number;
 };
 type FormModel = { name: string; description: string; labels: string; maximum: string };
-type InstallOperation = { id: string; host: string; type: string; status: string; reason?: string; started_at?: string; finished_at?: string; lines?: string[] };
+type SandboxOperation = { id: string; host: string; type: string; status: string; reason?: string; started_at?: string; finished_at?: string; lines?: string[] };
 const emptyForm: FormModel = { name: "", description: "", labels: "", maximum: "" };
 async function message(r: Response) {
   return (
@@ -43,7 +43,7 @@ export default function SandboxesPage() {
     [editForm, setEditForm] = useState<FormModel>(emptyForm),
     [notice, setNotice] = useState(""),
     [installHost, setInstallHost] = useState(""),
-    [operations, setOperations] = useState<InstallOperation[]>([]),
+    [operations, setOperations] = useState<SandboxOperation[]>([]),
     [selectedOperation, setSelectedOperation] = useState<string | null>(null),
     [busy, setBusy] = useState(false),
     [state, setState] = useState<"loading" | "ready" | "failed">("loading");
@@ -213,18 +213,29 @@ export default function SandboxesPage() {
       setBusy(false);
     }
   }
-  async function install() {
-    if (!selected || !installHost.trim()) return;
-    setBusy(true); setNotice("");
+  async function startOperation(kind: "install" | "sync", host: string) {
+    if (!selected || !host) return;
+    setBusy(true);
+    setNotice("");
     try {
-      const r = await fetch(`/api/sandboxes/${encodeURIComponent(selected.identifier)}/install`, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ host: installHost.trim() }) });
-      if (!r.ok) throw Error(await message(r));
-      const body = await r.json();
-      setOperations((current) => [body.operation, ...current.filter((operation) => operation.id !== body.operation.id)]);
-      setSelectedOperation(body.operation.id);
-      setNotice(`Install operation ${body.operation.id} started.`);
+      const response = await fetch(`/api/sandboxes/${encodeURIComponent(selected.identifier)}/${kind}`, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ host }),
+      });
+      if (!response.ok) throw Error(await message(response));
+      const { operation } = await response.json() as { operation: SandboxOperation };
+      setOperations((current) => [operation, ...current.filter((item) => item.id !== operation.id)]);
+      setSelectedOperation(operation.id);
+      const label = kind === "sync" ? "Sync" : "Install";
+      setNotice(`${label} operation ${operation.id} started.`);
       await refresh();
-    } catch (x) { setNotice(x instanceof Error ? x.message : "Unable to install sandbox."); } finally { setBusy(false); }
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : `Unable to ${kind} sandbox.`);
+    } finally {
+      setBusy(false);
+    }
   }
   return (
     <PreviewShell
@@ -309,11 +320,12 @@ export default function SandboxesPage() {
                 <StatusChip trackingId="sandboxes.status.host" status={host.state === "installed" ? "online" : host.state === "failed" ? "error" : "checking"} label={host.state} />
                 {host.installed_at && <time dateTime={host.installed_at}>Installed {host.installed_at}</time>}
                 {host.reason && <span>Reason: {host.reason}</span>}
+                <Button trackingId="sandboxes.sync.button" type="button" size="sm" disabled={busy || host.state === "installing"} onClick={() => void startOperation("sync", host.name)}>Sync</Button>
               </div>
             )) : <p>No hosts have this sandbox.</p>}
           </section>
           <section aria-label="Sandbox operations" className="space-y-2">
-            <h3>Install history</h3>
+            <h3>Operation history</h3>
             {operations.length ? operations.map((operation) => (
               <div key={operation.id} data-operation-id={operation.id} className="space-y-2">
                 <Button trackingId="sandboxes.button.operation-log" type="button" variant="ghost" size="sm" onClick={() => setSelectedOperation(operation.id)}>
@@ -322,12 +334,12 @@ export default function SandboxesPage() {
                 {operation.reason && <p>Reason: {operation.reason}</p>}
                 {selectedOperation === operation.id && <Terminal trackingId="sandboxes.terminal.operation-log" chrome title={`${operation.type} operation log`} lines={(operation.lines || ["No log lines were recorded for this operation."]).map((text) => ({ text, ok: operation.status === "succeeded", err: operation.status === "failed" }))} />}
               </div>
-            )) : <p>No install operations yet.</p>}
+            )) : <p>No sandbox operations yet.</p>}
           </section>
           <Field trackingId="sandboxes.field.install-host" label="Ready host" htmlFor="sandbox-install-host">
             <Input id="sandbox-install-host" trackingId="sandboxes.install.host" value={installHost} onChange={(e) => setInstallHost(e.target.value)} placeholder="host name" />
           </Field>
-          <Button trackingId="sandboxes.install.button" type="button" disabled={busy || !installHost.trim()} onClick={() => void install()}>
+          <Button trackingId="sandboxes.install.button" type="button" disabled={busy || !installHost.trim()} onClick={() => void startOperation("install", installHost.trim())}>
             {busy ? "Installing…" : "Install on host"}
           </Button>
           <form onSubmit={(e) => save(e, true, editForm)}>

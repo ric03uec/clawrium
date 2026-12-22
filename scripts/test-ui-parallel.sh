@@ -179,7 +179,9 @@ run_export_assertions() {
 }
 browser_selection='follows host history|host queue|@host-initialize|@host-status|@host-update|@host-delete|@catalogue-1144|@sandbox-1145|updates, repairs, and safely rotates'
 browser_initialize_selection='@host-status|@host-initialize'
-browser_update_selection='@host-update'
+# The sandbox lifecycle uses its own enrolled identity and can share the
+# lighter update fixture. Keep host history and queue recovery together.
+browser_update_selection='@host-update|@sandbox-1148'
 browser_delete_selection='@host-delete'
 browser_other_exclusion="$browser_initialize_selection|$browser_update_selection|$browser_delete_selection"
 list_browser_selection() {
