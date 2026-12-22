@@ -61,3 +61,12 @@ cli sandbox create cli-zero-delete >"$tmp/zero-delete-create"
 zero_id=$(sed -n 's/^Identifier: //p' "$tmp/zero-delete-create")
 cli sandbox delete "$zero_id" --confirm-name cli-zero-delete >"$tmp/zero-delete"
 grep -Fq 'Deleted sandbox: cli-zero-delete' "$tmp/zero-delete"
+# The normal operator path prints the precise inventory then reads the typed
+# confirmation. A wrong answer must not issue a destructive request.
+cli sandbox create cli-interactive-delete >"$tmp/interactive-create"
+interactive_id=$(sed -n 's/^Identifier: //p' "$tmp/interactive-create")
+if printf '%s\n' wrong-name | cli sandbox delete "$interactive_id" >"$tmp/interactive-wrong" 2>&1; then exit 1; fi
+grep -Fq 'sandbox deletion declined' "$tmp/interactive-wrong"
+cli sandbox describe "$interactive_id" >"$tmp/interactive-still-there"
+printf '%s\n' cli-interactive-delete | cli sandbox delete "$interactive_id" >"$tmp/interactive-delete"
+grep -Fq 'Type the sandbox name "cli-interactive-delete"' "$tmp/interactive-delete"; grep -Fq 'Deleted sandbox: cli-interactive-delete' "$tmp/interactive-delete"

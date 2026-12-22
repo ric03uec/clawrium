@@ -78,6 +78,9 @@ func TestPostgresEditMigrationAndRetirement(t *testing.T) {
 	if _, err = pool.Exec(ctx, SyncMigration()); err != nil {
 		t.Fatal(err)
 	}
+	if _, err = pool.Exec(ctx, UninstallMigration()); err != nil {
+		t.Fatal(err)
+	}
 	service, err := New(pool, []byte("01234567890123456789012345678901"))
 	if err != nil {
 		t.Fatal(err)
@@ -169,7 +172,7 @@ func TestPostgresInstallReservations(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pool.Close()
-	for _, migration := range []string{"CREATE TABLE IF NOT EXISTS hosts (id text PRIMARY KEY)", Migration(), EditMigration(), InstallMigration(), SyncMigration()} {
+	for _, migration := range []string{"CREATE TABLE IF NOT EXISTS hosts (id text PRIMARY KEY)", Migration(), EditMigration(), InstallMigration(), SyncMigration(), UninstallMigration()} {
 		if _, err = pool.Exec(ctx, migration); err != nil {
 			t.Fatal(err)
 		}
@@ -252,7 +255,7 @@ func TestPostgresSyncGenerationRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pool.Close()
-	for _, migration := range []string{"CREATE TABLE IF NOT EXISTS hosts (id text PRIMARY KEY)", Migration(), EditMigration(), InstallMigration(), SyncMigration()} {
+	for _, migration := range []string{"CREATE TABLE IF NOT EXISTS hosts (id text PRIMARY KEY)", Migration(), EditMigration(), InstallMigration(), SyncMigration(), UninstallMigration()} {
 		if _, err = pool.Exec(ctx, migration); err != nil {
 			t.Fatal(err)
 		}
