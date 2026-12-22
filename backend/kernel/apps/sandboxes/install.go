@@ -1,0 +1,294 @@
+package sandboxes
+
+// The sandbox installer is intentionally owned by this package rather than by
+// clawctl.  It has access to encrypted sandbox material only long enough to
+// verify the newly-created account; neither HTTP nor the client sees a key.
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	_ "embed"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/ric03uec/clawrium/backend/kernel/apps/operations"
+	"golang.org/x/crypto/ssh"
+	"golang.org/x/crypto/ssh/knownhosts"
+)
+
+//go:embed playbooks/ubuntu-x86_64-install.yml
+var installPlaybook string
+
+func installationID() (string, error) {
+	b := make([]byte, 12)
+	if _, e := rand.Read(b); e != nil {
+		return "", e
+	}
+	return "sbop-" + hex.EncodeToString(b), nil
+}
+func installSafe(line string) string {
+	if strings.Contains(strings.ToLower(line), "private") || strings.Contains(line, "BEGIN") {
+		return "sandbox installation progress"
+	}
+	return line
+}
+
+// Install accepts a new request only when the pair is not already Installed.
+// A failed/interrupt-recovery row may be retried: the playbook is idempotent
+// and the final SSH proof makes a replay of previously-applied remote work
+// succeed without changing an already-correct account or key.
+func (s *Service) Install(ctx context.Context, ref, hostRef string) (*Operation, error) {
+	if s.hosts == nil {
+		return nil, errors.New("sandbox installation is unavailable")
+	}
+	h, err := s.hosts.Host(hostRef)
+	if err != nil {
+		return nil, errors.New("host not found")
+	}
+	// Legacy enrollment records have no freshness observation yet but their
+	// durable actual state is ready; an explicitly unreachable/failed host is
+	// never an install target.
+	if h.Actual != "ready" || h.Readiness == "unreachable" {
+		return nil, fmt.Errorf("host %s is not ready", h.Name)
+	}
+	if h.Platform != "ubuntu/x86_64" {
+		return nil, fmt.Errorf("unsupported platform found %s; supported platforms: ubuntu/x86_64", h.Platform)
+	}
+	tx, err := s.DB.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx)
+	var name, identifier, user, public string
+	var encrypted []byte
+	var maximum, count int
+	err = tx.QueryRow(ctx, `SELECT name,identifier,user_name,public_key,private_key_ciphertext,max_install_count FROM sandboxes WHERE name=$1 OR identifier=$1 FOR UPDATE`, ref).Scan(&name, &identifier, &user, &public, &encrypted, &maximum)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, errors.New("sandbox not found")
+		}
+		return nil, err
+	}
+	var state string
+	err = tx.QueryRow(ctx, `SELECT state FROM sandbox_hosts WHERE sandbox_name=$1 AND host_name=$2 FOR UPDATE`, name, h.ID).Scan(&state)
+	if err == nil && state == "installed" {
+		return nil, errors.New("sandbox is already installed on this host")
+	}
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return nil, err
+	}
+	if err = tx.QueryRow(ctx, `SELECT count(*) FROM sandbox_hosts WHERE sandbox_name=$1 AND state IN ('installing','installed')`, name).Scan(&count); err != nil {
+		return nil, err
+	}
+	if err == pgx.ErrNoRows {
+		count = 0
+	}
+	if state == "" && count >= maximum {
+		return nil, fmt.Errorf("sandbox has reached its max install count of %d", maximum)
+	}
+	// A pair lock serializes duplicate requests.  A second request cannot turn
+	// an in-flight provisioning attempt into a second remote mutation.
+	if state == "installing" {
+		return nil, errors.New("sandbox installation is already running")
+	}
+	id, err := installationID()
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now().UTC()
+	o := &Operation{ID: id, Sandbox: name, Host: h.ID, Type: "install", Status: "running", StartedAt: now.Format(time.RFC3339Nano), Lines: []string{"sandbox install started", "connecting with host key"}}
+	_, err = tx.Exec(ctx, `INSERT INTO sandbox_hosts(sandbox_name,host_name,state,key_fingerprint,reason) SELECT name,$2,'installing',key_fingerprint,'' FROM sandboxes WHERE name=$1 ON CONFLICT(sandbox_name,host_name) DO UPDATE SET state='installing',reason=''`, name, h.ID)
+	if err != nil {
+		return nil, err
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO sandbox_operations(id,sandbox_name,host_name,operation_type,status,started_at) VALUES($1,$2,$3,'install','running',$4)`, id, name, h.ID, now)
+	if err != nil {
+		return nil, err
+	}
+	for _, line := range o.Lines {
+		if _, err = tx.Exec(ctx, `INSERT INTO sandbox_operation_logs(operation_id,line) VALUES($1,$2)`, id, line); err != nil {
+			return nil, err
+		}
+		if _, err = tx.Exec(ctx, `INSERT INTO sandbox_logs(sandbox_name,host_name,line) VALUES($1,$2,$3)`, name, h.ID, line); err != nil {
+			return nil, err
+		}
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	go s.runInstall(id, name, identifier, user, public, encrypted, *h)
+	return o, nil
+}
+
+func (s *Service) runInstall(id, name, identifier, user, public string, encrypted []byte, host operations.Host) {
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	s.log(id, name, host.ID, "running shipped ubuntu/x86_64 sandbox install playbook")
+	err := s.installPlaybook(ctx, host, user, public, identifier)
+	if err == nil {
+		s.log(id, name, host.ID, "verifying sandbox connection with sandbox key")
+		err = s.verifySandbox(ctx, host, user, encrypted)
+	}
+	if err != nil {
+		s.finish(id, name, host.ID, "failed", err.Error())
+		return
+	}
+	s.finish(id, name, host.ID, "succeeded", "")
+}
+
+func (s *Service) installPlaybook(ctx context.Context, h operations.Host, user, public, identifier string) error {
+	if h.User == "" || h.IdentityPath == "" || h.KnownHostsPath == "" || h.Port < 1 {
+		return errors.New("host connection is not enrolled")
+	}
+	target := h.Address
+	if x, _, e := net.SplitHostPort(target); e == nil {
+		target = x
+	}
+	if target == "" {
+		target = h.ID
+	}
+	dir, e := os.MkdirTemp("", "clawrium-sandbox-install-")
+	if e != nil {
+		return e
+	}
+	defer os.RemoveAll(dir)
+	playbook := filepath.Join(dir, "install.yml")
+	if e = os.WriteFile(playbook, []byte(installPlaybook), 0600); e != nil {
+		return e
+	}
+	vars := filepath.Join(dir, "vars.json")
+	encoded, e := json.Marshal(map[string]any{"ansible_port": h.Port, "sandbox_user": user, "sandbox_identifier": identifier, "sandbox_public_key": public})
+	if e != nil || os.WriteFile(vars, encoded, 0600) != nil {
+		return errors.New("sandbox install preparation failed")
+	}
+	args := []string{"-i", target + ",", "-u", h.User, "--private-key", h.IdentityPath, "--extra-vars", "@" + vars, "--ssh-common-args=-o UserKnownHostsFile=" + h.KnownHostsPath + " -o StrictHostKeyChecking=yes", playbook}
+	cmd := exec.CommandContext(ctx, "ansible-playbook", args...)
+	if e = cmd.Run(); e != nil {
+		return errors.New("sandbox user could not be provisioned")
+	}
+	return nil
+}
+
+func (s *Service) verifySandbox(ctx context.Context, h operations.Host, user string, encrypted []byte) error {
+	plain, e := decrypt(s.key, encrypted)
+	if e != nil {
+		return errors.New("sandbox key could not be read")
+	}
+	defer clear(plain)
+	raw, e := base64.StdEncoding.DecodeString(string(plain))
+	if e != nil || len(raw) != ed25519.PrivateKeySize {
+		return errors.New("sandbox key is invalid")
+	}
+	signer, e := ssh.NewSignerFromKey(ed25519.PrivateKey(raw))
+	if e != nil {
+		return errors.New("sandbox key is invalid")
+	}
+	callback, e := knownhosts.New(h.KnownHostsPath)
+	if e != nil {
+		return errors.New("host identity verification is unavailable")
+	}
+	target := h.Address
+	if target == "" {
+		target = net.JoinHostPort(h.ID, fmt.Sprint(h.Port))
+	}
+	if _, _, e = net.SplitHostPort(target); e != nil {
+		target = net.JoinHostPort(target, fmt.Sprint(h.Port))
+	}
+	dialer := net.Dialer{}
+	conn, e := dialer.DialContext(ctx, "tcp", target)
+	if e != nil {
+		return errors.New("sandbox connection verification failed")
+	}
+	defer conn.Close()
+	if deadline, ok := ctx.Deadline(); ok {
+		_ = conn.SetDeadline(deadline)
+	}
+	c, chans, reqs, e := ssh.NewClientConn(conn, target, &ssh.ClientConfig{User: user, Auth: []ssh.AuthMethod{ssh.PublicKeys(signer)}, HostKeyCallback: callback, Timeout: 20 * time.Second})
+	if e != nil {
+		return errors.New("sandbox connection verification failed")
+	}
+	client := ssh.NewClient(c, chans, reqs)
+	defer client.Close()
+	session, e := client.NewSession()
+	if e != nil {
+		return errors.New("sandbox connection verification failed")
+	}
+	defer session.Close()
+	if e = session.Run("id -un"); e != nil {
+		return errors.New("sandbox connection verification failed")
+	}
+	return nil
+}
+
+func (s *Service) log(id, name, host, line string) {
+	line = installSafe(line)
+	_, _ = s.DB.Exec(context.Background(), `INSERT INTO sandbox_operation_logs(operation_id,line) VALUES($1,$2)`, id, line)
+	_, _ = s.DB.Exec(context.Background(), `INSERT INTO sandbox_logs(sandbox_name,host_name,line) SELECT sandbox_name,host_name,$2 FROM sandbox_operations WHERE id=$1`, id, line)
+}
+func (s *Service) finish(id, name, host, status, reason string) {
+	now := time.Now().UTC()
+	tx, err := s.DB.Begin(context.Background())
+	if err != nil {
+		return
+	}
+	defer tx.Rollback(context.Background())
+	line := "sandbox install failed"
+	if status == "succeeded" {
+		line = "sandbox install succeeded"
+	}
+	if _, err = tx.Exec(context.Background(), `INSERT INTO sandbox_operation_logs(operation_id,line) VALUES($1,$2)`, id, line); err != nil {
+		return
+	}
+	if _, err = tx.Exec(context.Background(), `INSERT INTO sandbox_logs(sandbox_name,host_name,line) SELECT sandbox_name,host_name,$2 FROM sandbox_operations WHERE id=$1`, id, line); err != nil {
+		return
+	}
+	if _, err = tx.Exec(context.Background(), `UPDATE sandbox_operations SET status=$2,reason=$3,finished_at=$4 WHERE id=$1`, id, status, reason, now); err != nil {
+		return
+	}
+	if status == "succeeded" {
+		_, err = tx.Exec(context.Background(), `UPDATE sandbox_hosts h SET state='installed',reason='',installed_at=$2 FROM sandbox_operations o WHERE o.id=$1 AND h.sandbox_name=o.sandbox_name AND h.host_name=o.host_name`, id, now)
+	} else {
+		_, err = tx.Exec(context.Background(), `UPDATE sandbox_hosts h SET state='failed',reason=$2 FROM sandbox_operations o WHERE o.id=$1 AND h.sandbox_name=o.sandbox_name AND h.host_name=o.host_name`, id, reason)
+	}
+	if err == nil {
+		_ = tx.Commit(context.Background())
+	}
+}
+
+func (s *Service) InstallationLogs(ctx context.Context, ref, host string) ([]Operation, error) {
+	rows, e := s.DB.Query(ctx, `SELECT o.id,o.sandbox_name,o.host_name,o.operation_type,o.status,o.reason,o.started_at,o.finished_at,COALESCE(json_agg(l.line ORDER BY l.sequence) FILTER (WHERE l.sequence IS NOT NULL),'[]'::json) FROM sandbox_operations o JOIN sandboxes s ON s.name=o.sandbox_name LEFT JOIN sandbox_operation_logs l ON l.operation_id=o.id WHERE (s.name=$1 OR s.identifier=$1) AND ($2='' OR o.host_name=$2) GROUP BY o.id ORDER BY o.started_at DESC LIMIT 200`, ref, host)
+	if e != nil {
+		return nil, e
+	}
+	defer rows.Close()
+	out := []Operation{}
+	for rows.Next() {
+		var o Operation
+		var started time.Time
+		var finished *time.Time
+		var lines []byte
+		if e = rows.Scan(&o.ID, &o.Sandbox, &o.Host, &o.Type, &o.Status, &o.Reason, &started, &finished, &lines); e != nil {
+			return nil, e
+		}
+		o.StartedAt = started.UTC().Format(time.RFC3339Nano)
+		if finished != nil {
+			o.FinishedAt = finished.UTC().Format(time.RFC3339Nano)
+		}
+		if e = json.Unmarshal(lines, &o.Lines); e != nil {
+			return nil, e
+		}
+		out = append(out, o)
+	}
+	return out, rows.Err()
+}

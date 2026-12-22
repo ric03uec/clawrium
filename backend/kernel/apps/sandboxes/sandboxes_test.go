@@ -72,6 +72,9 @@ func TestPostgresEditMigrationAndRetirement(t *testing.T) {
 	if associations != 2 || logs != 1 {
 		t.Fatalf("migrated associations=%d logs=%d", associations, logs)
 	}
+	if _, err = pool.Exec(ctx, InstallMigration()); err != nil {
+		t.Fatal(err)
+	}
 	service, err := New(pool, []byte("01234567890123456789012345678901"))
 	if err != nil {
 		t.Fatal(err)

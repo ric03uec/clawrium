@@ -58,6 +58,12 @@ type sandbox struct {
 		State string `json:"state"`
 	} `json:"hosts"`
 }
+type sandboxOperation struct {
+	ID     string   `json:"id"`
+	Status string   `json:"status"`
+	Reason string   `json:"reason"`
+	Lines  []string `json:"lines"`
+}
 
 func printSandbox(s sandbox) {
 	fmt.Printf("Name: %s\nIdentifier: %s\nDescription: %s\nUser: %s\nKey fingerprint: %s\nMax install count: %d\n", s.Name, s.Identifier, valueOr(s.Description, "none"), s.User, s.KeyFingerprint, s.MaxInstallCount)
@@ -617,6 +623,8 @@ Commands:
   sandbox describe <sandbox> show a sandbox by name or identifier
   sandbox create <name> [--description TEXT] [--label KEY=VALUE] [--max-install-count N]
   sandbox edit <sandbox> [--name TEXT] [--description TEXT] [--label KEY=VALUE] [--max-install-count N] [--replace-keys]
+  sandbox install <sandbox> --host <host> install and follow a sandbox operation
+  sandbox logs <sandbox> [--host <host>] read sandbox install operations
   settings get
   settings set default-max-install-count <n>
   providers|agents unavailable in this release
@@ -726,6 +734,42 @@ func mustReachWithin(c *client, method, path string, body any, auth bool, reques
 		fail("server %s is unreachable within %s: %v", c.base, requestTimeout, err)
 	}
 	return res
+}
+
+// Sandbox install uses the durable log endpoint rather than a second direct
+// connection.  Closing clawctl merely stops this polling loop; the kernel
+// operation continues and can be read by any client afterwards.
+func followSandbox(c *client, sandbox, host, id string) {
+	seen := 0
+	for {
+		r := mustReach(c, http.MethodGet, "/api/sandboxes/"+url.PathEscape(sandbox)+"/logs?host="+url.QueryEscape(host), nil, true)
+		if r.StatusCode != 200 {
+			fail("sandbox follow failed: %s", message(r))
+		}
+		var v struct {
+			Operations []sandboxOperation `json:"operations"`
+		}
+		e := json.NewDecoder(r.Body).Decode(&v)
+		r.Body.Close()
+		if e != nil {
+			fail("read sandbox follow: %v", e)
+		}
+		for _, o := range v.Operations {
+			if o.ID == id {
+				for ; seen < len(o.Lines); seen++ {
+					fmt.Println(o.Lines[seen])
+				}
+				if o.Status == "succeeded" {
+					return
+				}
+				if o.Status == "failed" {
+					fail("sandbox install failed: %s", valueOr(o.Reason, "installation failed"))
+				}
+				break
+			}
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
 }
 func password(label string, stdin bool) string {
 	if stdin {
@@ -969,6 +1013,51 @@ func Run() {
 		}
 		r.Body.Close()
 		printSandbox(v.Sandbox)
+		return
+	}
+	if len(args) == 5 && args[0] == "sandbox" && args[1] == "install" && args[3] == "--host" {
+		r := mustReach(c, http.MethodPost, "/api/sandboxes/"+url.PathEscape(args[2])+"/install", map[string]string{"host": args[4]}, true)
+		if r.StatusCode != http.StatusAccepted {
+			fail("sandbox install failed: %s", message(r))
+		}
+		var v struct {
+			Operation sandboxOperation `json:"operation"`
+		}
+		if e := json.NewDecoder(r.Body).Decode(&v); e != nil {
+			r.Body.Close()
+			fail("read sandbox install: %v", e)
+		}
+		r.Body.Close()
+		fmt.Printf("Operation: %s\n", v.Operation.ID)
+		followSandbox(c, args[2], args[4], v.Operation.ID)
+		return
+	}
+	if len(args) >= 3 && len(args) <= 5 && args[0] == "sandbox" && args[1] == "logs" {
+		path := "/api/sandboxes/" + url.PathEscape(args[2]) + "/logs"
+		if len(args) == 5 && args[3] == "--host" {
+			path += "?host=" + url.QueryEscape(args[4])
+		} else if len(args) != 3 {
+			usage(os.Stderr)
+			os.Exit(2)
+		}
+		r := mustReach(c, http.MethodGet, path, nil, true)
+		if r.StatusCode != 200 {
+			fail("sandbox logs failed: %s", message(r))
+		}
+		var v struct {
+			Operations []sandboxOperation `json:"operations"`
+		}
+		if e := json.NewDecoder(r.Body).Decode(&v); e != nil {
+			r.Body.Close()
+			fail("read sandbox logs: %v", e)
+		}
+		r.Body.Close()
+		for _, o := range v.Operations {
+			fmt.Printf("%s %s %s\n", o.ID, o.Status, o.Reason)
+			for _, line := range o.Lines {
+				fmt.Println(line)
+			}
+		}
 		return
 	}
 	if len(args) == 2 && args[0] == "settings" && args[1] == "get" {

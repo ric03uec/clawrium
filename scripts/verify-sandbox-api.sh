@@ -77,4 +77,25 @@ umask 077
 "${compose[@]}" exec -T db sh -ceu "psql -U clawrium -d clawrium -Atc \"select encode(private_key_ciphertext,'base64') from sandboxes where identifier='api-alpha'\"" | base64 -d >"$tmp/ciphertext"
 test -s "$tmp/installation.key" && test -s "$tmp/ciphertext"
 CLAWRIUM_SANDBOX_TEST_KEY_FILE="$tmp/installation.key" CLAWRIUM_SANDBOX_TEST_CIPHER_FILE="$tmp/ciphertext" CLAWRIUM_SANDBOX_TEST_DUMP_FILE="$tmp/backup" CLAWRIUM_SANDBOX_TEST_FINGERPRINT="$second_rotated_fingerprint" go test ./backend/kernel/apps/sandboxes -run '^TestRuntimeStoredSandboxKey$' -count=1
+# #1147 uses the owned Ubuntu SSH fixture.  The operation creates the account
+# with the enrolled host key, then proves access using only the sandbox key.
+api -X POST -H 'Content-Type: application/json' --data '{"name":"install api","max_install_count":1}' "$base/api/sandboxes" >"$tmp/install-sandbox"
+install_id=$(jq -r .sandbox.identifier "$tmp/install-sandbox")
+test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' --data '{"host":"ssh-target"}' "$base/api/sandboxes/$install_id/install")" = 401
+api -X POST -H 'Content-Type: application/json' --data '{"host":"ssh-target"}' "$base/api/sandboxes/$install_id/install" >"$tmp/install-op"
+op=$(jq -r .operation.id "$tmp/install-op"); test -n "$op"
+for _ in $(seq 1 45); do api "$base/api/sandboxes/$install_id/logs?host=ssh-target" >"$tmp/install-logs"; test "$(jq -r --arg id "$op" '.operations[]|select(.id==$id)|.status' "$tmp/install-logs")" = succeeded && break; sleep 1; done
+jq -e --arg id "$op" '.operations[]|select(.id==$id and .status=="succeeded")|(.lines|index("sandbox install succeeded"))' "$tmp/install-logs" >/dev/null
+api "$base/api/sandboxes/$install_id" | jq -e '.sandbox.hosts[]|select(.name=="ssh-target" and .state=="installed" and (.installed_at|length>0))' >/dev/null
+test "$(code -X POST -H 'Content-Type: application/json' --data '{"host":"ssh-target"}' "$base/api/sandboxes/$install_id/install")" = 409
+grep -Fq 'already installed' "$tmp/body"
+# A foreign account is refused before the playbook changes its key or groups.
+"${compose[@]}" exec -T ssh-target sh -ceu 'useradd -m -s /bin/bash claw-account-conflict'
+api -X POST -H 'Content-Type: application/json' --data '{"name":"account conflict"}' "$base/api/sandboxes" >"$tmp/conflict-sandbox"
+conflict=$(jq -r .sandbox.identifier "$tmp/conflict-sandbox")
+api -X POST -H 'Content-Type: application/json' --data '{"host":"ssh-target"}' "$base/api/sandboxes/$conflict/install" >"$tmp/conflict-op"
+conflict_op=$(jq -r .operation.id "$tmp/conflict-op")
+for _ in $(seq 1 45); do api "$base/api/sandboxes/$conflict/logs?host=ssh-target" >"$tmp/conflict-logs"; test "$(jq -r --arg id "$conflict_op" '.operations[]|select(.id==$id)|.status' "$tmp/conflict-logs")" = failed && break; sleep 1; done
+jq -e --arg id "$conflict_op" '.operations[]|select(.id==$id and .status=="failed" and .reason=="sandbox user could not be provisioned")' "$tmp/conflict-logs" >/dev/null
+"${compose[@]}" exec -T ssh-target sh -ceu 'test "$(id -Gn claw-account-conflict)" = claw-account-conflict'
 printf 'sandbox HTTP acceptance passed\n'

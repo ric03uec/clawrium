@@ -16,7 +16,7 @@ type Sandbox = {
   user: string;
   key_fingerprint: string;
   key_replaced_at?: string;
-  hosts: { name: string; state: string }[];
+  hosts: { name: string; state: string; reason?: string; installed_at?: string }[];
 };
 type SaveRequest = {
   name: string;
@@ -38,6 +38,7 @@ export default function SandboxesPage() {
     [createForm, setCreateForm] = useState<FormModel>(emptyForm),
     [editForm, setEditForm] = useState<FormModel>(emptyForm),
     [notice, setNotice] = useState(""),
+    [installHost, setInstallHost] = useState(""),
     [busy, setBusy] = useState(false),
     [state, setState] = useState<"loading" | "ready" | "failed">("loading");
   const select = (s: Sandbox) => {
@@ -179,6 +180,17 @@ export default function SandboxesPage() {
       setBusy(false);
     }
   }
+  async function install() {
+    if (!selected || !installHost.trim()) return;
+    setBusy(true); setNotice("");
+    try {
+      const r = await fetch(`/api/sandboxes/${encodeURIComponent(selected.identifier)}/install`, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ host: installHost.trim() }) });
+      if (!r.ok) throw Error(await message(r));
+      const body = await r.json();
+      setNotice(`Install operation ${body.operation.id} started.`);
+      await refresh();
+    } catch (x) { setNotice(x instanceof Error ? x.message : "Unable to install sandbox."); } finally { setBusy(false); }
+  }
   return (
     <PreviewShell
       title="Sandboxes"
@@ -250,9 +262,15 @@ export default function SandboxesPage() {
           </p>
           <p>
             Hosts:{" "}
-            {selected.hosts.map((h) => `${h.name} (${h.state})`).join(", ") ||
+            {selected.hosts.map((h) => `${h.name} (${h.state}${h.reason ? `: ${h.reason}` : ""}${h.installed_at ? ` at ${h.installed_at}` : ""})`).join(", ") ||
               "none"}
           </p>
+          <Field trackingId="sandboxes.field.install-host" label="Ready host" htmlFor="sandbox-install-host">
+            <Input id="sandbox-install-host" trackingId="sandboxes.install.host" value={installHost} onChange={(e) => setInstallHost(e.target.value)} placeholder="host name" />
+          </Field>
+          <Button trackingId="sandboxes.install.button" type="button" disabled={busy || !installHost.trim()} onClick={() => void install()}>
+            {busy ? "Installing…" : "Install on host"}
+          </Button>
           <form onSubmit={(e) => save(e, true, editForm)}>
             {fields(true, editForm, setEditForm)}
             <Button
