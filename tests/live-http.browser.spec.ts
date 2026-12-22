@@ -65,6 +65,45 @@ function humanBytes(bytes: number) {
 
 test.skip(!base, "requires the isolated GUI integration server");
 
+test("a signed-in browser @sandbox-1145 creates sandboxes consistently across HTTP, clawctl, and GUI", async ({ page }) => {
+  const password = process.env.CLAWRIUM_HOSTOPS_PASSWORD;
+  const clawctl = process.env.CLAWRIUM_HOSTOPS_CLAWCTL;
+  const config = process.env.CLAWRIUM_HOSTOPS_CONFIG_DIR;
+  test.skip(!password || !clawctl || !config, "requires isolated authenticated fixture and built clawctl");
+  await page.goto(`${base}/sign-in`);
+  await page.getByLabel("Password").fill(password!);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.goto(`${base}/sandboxes`);
+  const env = { ...process.env, CLAWRIUM_CONFIG_DIR: config! };
+  execFileSync(clawctl!, ["server", "set", base!], { env, encoding: "utf8" });
+  execFileSync(clawctl!, ["sign-in", "--password-stdin"], { env, input: password!, encoding: "utf8" });
+  const http = await page.evaluate(async () => {
+    const response = await fetch("/api/sandboxes", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "http-browser-sandbox", description: "HTTP origin", labels: { origin: "http" }, max_install_count: 2 }) });
+    return response.json();
+  });
+  const cliOutput = execFileSync(clawctl!, ["sandbox", "create", "cli-browser-sandbox", "--description", "CLI origin", "--label", "origin=cli", "--max-install-count", "4"], { env, encoding: "utf8" });
+  await page.getByLabel("Name").fill("gui-browser-sandbox");
+  await page.getByLabel("Description").fill("GUI origin");
+  await page.getByLabel("Labels (JSON object)").fill('{"origin":"gui"}');
+  await page.getByLabel("Max install count").fill("5");
+  await page.getByRole("button", { name: "Create sandbox" }).click();
+  await expect(page.getByText("Sandbox created.")).toBeVisible();
+  const gui = await page.evaluate(async () => (await (await fetch("/api/sandboxes/gui-browser-sandbox", { credentials: "same-origin" })).json()).sandbox);
+  for (const sandbox of [http.sandbox, gui]) {
+    const output = execFileSync(clawctl!, ["sandbox", "describe", sandbox.identifier], { env, encoding: "utf8" });
+    expect(output).toContain(`Name: ${sandbox.name}`); expect(output).toContain(`Identifier: ${sandbox.identifier}`); expect(output).toContain(`Key fingerprint: ${sandbox.key_fingerprint}`);
+  }
+  expect(cliOutput).toContain("Name: cli-browser-sandbox");
+  expect(gui).toMatchObject({ name: "gui-browser-sandbox", description: "GUI origin", labels: { origin: "gui" }, max_install_count: 5 });
+  await page.getByLabel("Name").fill("gui-browser-sandbox");
+  await page.getByRole("button", { name: "Create sandbox" }).click();
+  await expect(page.getByRole("alert")).toContainText("already exists");
+  await page.setViewportSize({ width: 1440, height: 960 }); await page.screenshot({ path: test.info().outputPath("1145-sandboxes-desktop.png"), fullPage: true });
+  await page.getByRole("button", { name: "gui-browser-sandbox", exact: true }).click();
+  await expect(page.getByText("Key fingerprint:")).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 }); await page.screenshot({ path: test.info().outputPath("1145-sandboxes-narrow-detail.png"), fullPage: true });
+});
+
 test("a signed-in browser @catalogue-1144 renders the action list and searchable picker", async ({ page }) => {
   const password = process.env.CLAWRIUM_HOSTOPS_PASSWORD;
   test.skip(!password, "requires the isolated authenticated browser fixture");
