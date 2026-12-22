@@ -404,11 +404,15 @@ func (s *Service) Edit(ctx context.Context, ref string, req editRequest) (*Sandb
 	}
 	defer tx.Rollback(ctx)
 	var name, id, description, user, oldFP string
+	var deleting bool
 	var labelsBytes, oldCipher []byte
 	var max int
 	var oldPublic string
-	if err = tx.QueryRow(ctx, "SELECT name,identifier,description,labels,max_install_count,user_name,key_fingerprint,private_key_ciphertext,public_key FROM sandboxes WHERE name=$1 OR identifier=$1 FOR UPDATE", ref).Scan(&name, &id, &description, &labelsBytes, &max, &user, &oldFP, &oldCipher, &oldPublic); err != nil {
+	if err = tx.QueryRow(ctx, "SELECT name,identifier,description,labels,max_install_count,user_name,key_fingerprint,private_key_ciphertext,public_key,deleting FROM sandboxes WHERE name=$1 OR identifier=$1 FOR UPDATE", ref).Scan(&name, &id, &description, &labelsBytes, &max, &user, &oldFP, &oldCipher, &oldPublic, &deleting); err != nil {
 		return nil, err
+	}
+	if deleting {
+		return nil, errors.New("sandbox deletion is already running")
 	}
 	persistedName := name
 	if req.Name != nil {

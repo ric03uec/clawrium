@@ -13,10 +13,38 @@ import (
 	"github.com/ric03uec/clawrium/backend/kernel/apps/operations"
 )
 
+// Serialize admission with the host retirement transaction. A queued host
+// deletion owns its confirmed inventory until it succeeds or fails.
+func lockHostAdmission(ctx context.Context, tx pgx.Tx, host string, retiringHost bool) error {
+	var id string
+	if err := tx.QueryRow(ctx, `SELECT id FROM hosts WHERE id=$1 FOR UPDATE`, host).Scan(&id); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errors.New("host not found")
+		}
+		return err
+	}
+	if retiringHost {
+		return nil
+	}
+	var pending bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM host_operations
+        WHERE host_id=$1 AND operation_type='delete' AND status IN ('waiting','running'))`, host).Scan(&pending); err != nil {
+		return err
+	}
+	if pending {
+		return errors.New("host deletion is already pending")
+	}
+	return nil
+}
+
 // Uninstall removes only an account which is proven to belong to this
 // sandbox. The enrolled host account invokes the narrowly-scoped root helper;
 // the sandbox credential is never read or used for removal.
 func (s *Service) Uninstall(ctx context.Context, ref, hostRef string) (*Operation, error) {
+	return s.uninstall(ctx, ref, hostRef, false)
+}
+
+func (s *Service) uninstall(ctx context.Context, ref, hostRef string, retiringHost bool) (*Operation, error) {
 	if s.hosts == nil {
 		return nil, errors.New("sandbox uninstall is unavailable")
 	}
@@ -29,6 +57,10 @@ func (s *Service) Uninstall(ctx context.Context, ref, hostRef string) (*Operatio
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
+	if err = lockHostAdmission(ctx, tx, h.ID, retiringHost); err != nil {
+		return nil, err
+	}
+
 	var name, identifier, user string
 	err = tx.QueryRow(ctx, `SELECT s.name,s.identifier,s.user_name FROM sandboxes s JOIN sandbox_hosts h ON h.sandbox_name=s.name WHERE (s.name=$1 OR s.identifier=$1) AND h.host_name=$2 FOR UPDATE OF s,h`, ref, h.ID).Scan(&name, &identifier, &user)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -86,6 +118,9 @@ func (s *Service) uninstallRemote(ctx context.Context, h operations.Host, user, 
 	if h.User == "" || h.IdentityPath == "" || h.KnownHostsPath == "" || h.Port < 1 {
 		return errors.New("host connection is not enrolled")
 	}
+	if h.MachineIdentity == "" {
+		return errors.New("host machine identity is unavailable")
+	}
 	target := h.Address
 	if host, _, e := net.SplitHostPort(target); e == nil {
 		target = host
@@ -93,9 +128,13 @@ func (s *Service) uninstallRemote(ctx context.Context, h operations.Host, user, 
 	if target == "" {
 		target = h.ID
 	}
-	cmd := exec.CommandContext(ctx, "ssh", "-i", h.IdentityPath, "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "IdentityAgent=none", "-o", "StrictHostKeyChecking=yes", "-o", "UserKnownHostsFile="+h.KnownHostsPath, "-p", fmt.Sprint(h.Port), h.User+"@"+target, "sudo -n /usr/local/libexec/clawrium-remove-sandbox "+shellArg(user)+" "+shellArg(identifier))
+	remote := "test -n " + shellArg(h.MachineIdentity) + " && test \"$(cat /etc/machine-id)\" = " + shellArg(h.MachineIdentity) + " || exit 66; exec sudo -n /usr/local/libexec/clawrium-remove-sandbox " + shellArg(user) + " " + shellArg(identifier)
+	cmd := exec.CommandContext(ctx, "ssh", "-i", h.IdentityPath, "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "IdentityAgent=none", "-o", "StrictHostKeyChecking=yes", "-o", "UserKnownHostsFile="+h.KnownHostsPath, "-p", fmt.Sprint(h.Port), h.User+"@"+target, remote)
 	if _, e := cmd.CombinedOutput(); e != nil {
 		var exit *exec.ExitError
+		if errors.As(e, &exit) && exit.ExitCode() == 66 {
+			return errors.New("host machine identity mismatch")
+		}
 		if errors.As(e, &exit) && exit.ExitCode() == 65 {
 			return errors.New("sandbox ownership verification failed")
 		}
@@ -190,6 +229,13 @@ func (s *Service) Delete(ctx context.Context, ref, confirmation string, requeste
 			return "", fmt.Errorf("sandbox host inventory changed; confirm current hosts: %s", strings.Join(actual, ", "))
 		}
 	}
+	var active bool
+	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM sandbox_operations WHERE sandbox_name=$1 AND status='running')`, name).Scan(&active); err != nil {
+		return "", err
+	}
+	if active {
+		return "", errors.New("sandbox operation is already running")
+	}
 	if _, err = tx.Exec(ctx, `UPDATE sandboxes SET deleting=true WHERE identifier=$1`, identifier); err != nil {
 		return "", err
 	}
@@ -203,7 +249,7 @@ func (s *Service) Delete(ctx context.Context, ref, confirmation string, requeste
 		}
 	}()
 	for _, h := range actual {
-		o, e := s.Uninstall(ctx, name, h)
+		o, e := s.Uninstall(ctx, identifier, h)
 		if e != nil {
 			return "", fmt.Errorf("uninstall %s: %w", h, e)
 		}
@@ -254,7 +300,7 @@ func (s *Service) Delete(ctx context.Context, ref, confirmation string, requeste
 
 // RemoveHost is the host-retirement integration point. Forced retirement only
 // removes Clawrium's association records; it never claims remote cleanup.
-func (s *Service) RemoveHost(ctx context.Context, host string, force bool) error {
+func (s *Service) RemoveHost(ctx context.Context, host string) error {
 	rows, err := s.DB.Query(ctx, `SELECT s.identifier FROM sandbox_hosts h JOIN sandboxes s ON s.name=h.sandbox_name WHERE h.host_name=$1 ORDER BY s.identifier`, host)
 	if err != nil {
 		return err
@@ -271,12 +317,8 @@ func (s *Service) RemoveHost(ctx context.Context, host string, force bool) error
 	if err = rows.Err(); err != nil {
 		return err
 	}
-	if force {
-		_, err = s.DB.Exec(ctx, `DELETE FROM sandbox_hosts WHERE host_name=$1`, host)
-		return err
-	}
 	for _, ref := range refs {
-		o, e := s.Uninstall(ctx, ref, host)
+		o, e := s.uninstall(ctx, ref, host, true)
 		if e != nil {
 			return fmt.Errorf("uninstall %s: %w", ref, e)
 		}
