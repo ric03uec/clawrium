@@ -110,6 +110,12 @@ func (s *Service) Install(ctx context.Context, ref, hostRef string) (*Operation,
 	if err != nil {
 		return nil, err
 	}
+	probeCtx, cancelProbe := context.WithTimeout(ctx, 10*time.Second)
+	_, err = operations.ObservedPlatform(probeCtx, *h)
+	cancelProbe()
+	if err != nil {
+		return nil, err
+	}
 	id, err := installationID()
 	if err != nil {
 		return nil, err
@@ -165,9 +171,6 @@ func (s *Service) installPlaybook(ctx context.Context, h operations.Host, user, 
 	}
 	if target == "" {
 		target = h.ID
-	}
-	if _, err := operations.ObservedPlatform(ctx, h); err != nil {
-		return err
 	}
 	// Refuse a foreign account before the playbook can mutate anything. The
 	// only reusable account is one carrying our identifier marker from a prior
