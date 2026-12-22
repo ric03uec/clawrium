@@ -23,6 +23,9 @@ restore_fixture() {
     rm -f /etc/clawrium-test-host-platform
     rm -f /usr/local/bin/mv /tmp/clawrium-sync-written /tmp/clawrium-sync-release /tmp/clawrium-remove-written /tmp/clawrium-remove-release
   '
+	if test -f "$tmp/ssh-target-machine-id"; then
+		"${compose[@]}" exec -T ssh-target sh -ceu 'printf "%s\\n" "$1" > /etc/machine-id' sh "$(cat "$tmp/ssh-target-machine-id")"
+	fi
 	"${compose[@]}" exec -T ssh-target-2 sh -ceu '
     remover=/usr/local/libexec/clawrium-remove-sandbox
     if test -f "$remover.real"; then
@@ -350,6 +353,7 @@ interrupted_id=$(jq -r .sandbox.identifier "$tmp/interrupted-create")
 api -X POST -H 'Content-Type: application/json' --data "{\"host\":\"$install_host\"}" "$base/api/sandboxes/$interrupted_id/install" >"$tmp/interrupted-install"
 interrupted_install=$(jq -r .operation.id "$tmp/interrupted-install")
 for _ in $(seq 1 45); do api "$base/api/sandboxes/$interrupted_id/logs?host=$install_host" >"$tmp/interrupted-install-logs"; test "$(jq -r --arg id "$interrupted_install" '.operations[]|select(.id==$id)|.status' "$tmp/interrupted-install-logs")" = succeeded && break; sleep 1; done
+jq -e --arg id "$interrupted_install" '.operations[]|select(.id==$id and .status=="succeeded")' "$tmp/interrupted-install-logs" >/dev/null
 "${compose[@]}" exec -T ssh-target sh -ceu '
   helper=/usr/local/libexec/clawrium-remove-sandbox
   mv "$helper" "$helper.real"
@@ -387,12 +391,13 @@ for _ in $(seq 1 45); do api "$base/api/sandboxes/$unsafe_id/logs?host=$install_
 jq -e --arg id "$unsafe_op" '.operations[]|select(.id==$id and .reason=="sandbox ownership verification failed")' "$tmp/unsafe-logs" >/dev/null
 "${compose[@]}" exec -T ssh-target id -u claw-unsafe-remove >/dev/null
 "${compose[@]}" exec -T ssh-target userdel --remove claw-unsafe-remove
-"${compose[@]}" exec -T db sh -ceu "psql -U clawrium -d clawrium -c \"UPDATE hosts SET machine_identity='not-the-owned-machine' WHERE id='$install_host'\""
+"${compose[@]}" exec -T ssh-target cat /etc/machine-id >"$tmp/ssh-target-machine-id"
+CLAWRIUM_HOSTOPS_PROJECT="$CLAWRIUM_HOSTOPS_PROJECT" CLAWRIUM_HOSTOPS_COMPOSE_OVERRIDE="${CLAWRIUM_HOSTOPS_COMPOSE_OVERRIDE:-}" "$root/scripts/host-enrollment-fixture.sh" set-machine-id ssh-target not-the-owned-machine
 api -X POST -H 'Content-Type: application/json' --data "{\"host\":\"$install_host\"}" "$base/api/sandboxes/$unsafe_id/uninstall" >"$tmp/mismatch-op"
 mismatch_op=$(jq -r .operation.id "$tmp/mismatch-op")
 for _ in $(seq 1 45); do api "$base/api/sandboxes/$unsafe_id/logs?host=$install_host" >"$tmp/mismatch-logs"; test "$(jq -r --arg id "$mismatch_op" '.operations[]|select(.id==$id)|.status' "$tmp/mismatch-logs")" = failed && break; sleep 1; done
 jq -e --arg id "$mismatch_op" '.operations[]|select(.id==$id and .reason=="host machine identity mismatch")' "$tmp/mismatch-logs" >/dev/null
-"${compose[@]}" exec -T db sh -ceu "psql -U clawrium -d clawrium -c \"UPDATE hosts SET machine_identity=(SELECT machine_identity FROM host_enrollments WHERE host_id='$install_host') WHERE id='$install_host'\""
+CLAWRIUM_HOSTOPS_PROJECT="$CLAWRIUM_HOSTOPS_PROJECT" CLAWRIUM_HOSTOPS_COMPOSE_OVERRIDE="${CLAWRIUM_HOSTOPS_COMPOSE_OVERRIDE:-}" "$root/scripts/host-enrollment-fixture.sh" set-machine-id ssh-target "$(cat "$tmp/ssh-target-machine-id")"
 # A confirmed multi-host delete removes one owned account, then reports the
 # failing host and preserves the catalogue/key. Retrying the remaining exact
 # inventory after restoring that owned helper removes the final row and key.
@@ -405,12 +410,14 @@ api -X POST -H 'Content-Type: application/json' --data "{\"enrollment_id\":\"$de
 api -X POST -H 'Content-Type: application/json' --data "{\"enrollment_id\":\"$delete_enrollment\"}" "$base/api/hosts/$delete_host/initialize" >"$tmp/delete-host-init"
 delete_host_init=$(jq -r .operation.id "$tmp/delete-host-init")
 for _ in $(seq 1 45); do api "$base/api/hosts/$delete_host/logs" >"$tmp/delete-host-logs"; test "$(jq -r --arg id "$delete_host_init" '.operations[]|select(.id==$id)|.status' "$tmp/delete-host-logs")" = succeeded && break; sleep 1; done
+jq -e --arg id "$delete_host_init" '.operations[]|select(.id==$id and .status=="succeeded")' "$tmp/delete-host-logs" >/dev/null
 api -X POST -H 'Content-Type: application/json' --data '{"name":"partial delete","max_install_count":2}' "$base/api/sandboxes" >"$tmp/partial-create"
 partial_id=$(jq -r .sandbox.identifier "$tmp/partial-create")
 for host in "$install_host" "$delete_host"; do
   api -X POST -H 'Content-Type: application/json' --data "{\"host\":\"$host\"}" "$base/api/sandboxes/$partial_id/install" >"$tmp/partial-install-$host"
   partial_op=$(jq -r .operation.id "$tmp/partial-install-$host")
   for _ in $(seq 1 45); do api "$base/api/sandboxes/$partial_id/logs?host=$host" >"$tmp/partial-install-logs-$host"; test "$(jq -r --arg id "$partial_op" '.operations[]|select(.id==$id)|.status' "$tmp/partial-install-logs-$host")" = succeeded && break; sleep 1; done
+  jq -e --arg id "$partial_op" '.operations[]|select(.id==$id and .status=="succeeded")' "$tmp/partial-install-logs-$host" >/dev/null
 done
 partial_key_count=$("${compose[@]}" exec -T db sh -ceu "psql -U clawrium -d clawrium -Atc \"select count(*) from sandboxes where identifier='$partial_id' and private_key_ciphertext is not null\"")
 test "$partial_key_count" = 1
