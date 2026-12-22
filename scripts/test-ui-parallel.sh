@@ -211,7 +211,10 @@ run_fixture() {
   if test "$group" = initialize; then
     group_env=("CLAWRIUM_HOSTOPS_BROWSER_GREP=$browser_initialize_selection")
   elif test "$group" = update; then
-    group_env=("CLAWRIUM_HOSTOPS_BROWSER_GREP=$browser_update_selection")
+    # The update shard validates completed edits, recovery, and rotation. It
+    # does not assert queue/follower timing, so avoid the fixture-only delay
+    # reserved for the initialize/history concurrency coverage.
+    group_env=("CLAWRIUM_HOSTOPS_BROWSER_GREP=$browser_update_selection" "CLAWRIUM_TEST_OPERATION_DELAY=0")
   else
     group_env=("CLAWRIUM_HOSTOPS_BROWSER_GREP=$browser_selection" "CLAWRIUM_HOSTOPS_BROWSER_GREP_INVERT=$browser_other_exclusion")
   fi
