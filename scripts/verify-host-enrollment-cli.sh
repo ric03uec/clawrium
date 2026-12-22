@@ -78,8 +78,9 @@ create_setup ready-host "$supported_address"
 run_setup_on supported-setup "$CLAWRIUM_1121_SUPPORTED_TARGET"
 "${compose[@]}" exec -T "$CLAWRIUM_1121_SUPPORTED_TARGET" sh -ceu '
   test "$(stat -c %U:%G:%a /usr/local/libexec/clawrium-provision-sandbox)" = root:root:755
+  test "$(stat -c %U:%G:%a /usr/local/libexec/clawrium-remove-sandbox)" = root:root:755
   visudo -cf /etc/sudoers.d/clawrium-sandbox-provisioner >/dev/null
-  grep -Fx "clawrium ALL=(root) NOPASSWD: /usr/local/libexec/clawrium-provision-sandbox" /etc/sudoers.d/clawrium-sandbox-provisioner
+  grep -Fx "clawrium ALL=(root) NOPASSWD: /usr/local/libexec/clawrium-provision-sandbox, /usr/local/libexec/clawrium-remove-sandbox" /etc/sudoers.d/clawrium-sandbox-provisioner
 '
 validated=$(cli host validate ready-host "$enrollment_id")
 require_text validate 'Actual state: verified' "$validated"

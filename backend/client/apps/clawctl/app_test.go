@@ -259,6 +259,13 @@ func TestCLIHostDelete(t *testing.T) {
 			http.NotFound(w, r)
 			return
 		}
+		var confirmed struct {
+			Sandboxes []string `json:"sandboxes"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&confirmed); err != nil || len(confirmed.Sandboxes) != 1 || confirmed.Sandboxes[0] != "fixture-sandbox" {
+			http.Error(w, "incorrect confirmed inventory", http.StatusConflict)
+			return
+		}
 		deletes.Add(1)
 		if r.URL.Query().Get("force") == "true" {
 			forceQuery.Store(true)
