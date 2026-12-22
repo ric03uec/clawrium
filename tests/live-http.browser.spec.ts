@@ -1,5 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
 import { expectOperationAcrossClients, interruptAndRetryAtSelectedStep } from "./host-operation-tracking";
 
 const base = process.env.CLAWRIUM_LIVE_BASE_URL;
@@ -66,6 +68,8 @@ function humanBytes(bytes: number) {
 test.skip(!base, "requires the isolated GUI integration server");
 
 test("a signed-in browser @sandbox-1145 creates sandboxes consistently across HTTP, clawctl, and GUI", async ({ page }) => {
+  const evidenceDirectory = process.env.CLAWRIUM_SANDBOX_EVIDENCE_DIR;
+  if (evidenceDirectory) mkdirSync(evidenceDirectory, { recursive: true });
   const password = process.env.CLAWRIUM_HOSTOPS_PASSWORD;
   const clawctl = process.env.CLAWRIUM_HOSTOPS_CLAWCTL;
   const config = process.env.CLAWRIUM_HOSTOPS_CONFIG_DIR;
@@ -118,10 +122,10 @@ test("a signed-in browser @sandbox-1145 creates sandboxes consistently across HT
   await page.getByLabel("Name", { exact: true }).fill("gui-browser-sandbox");
   await page.getByRole("button", { name: "Create sandbox" }).click();
   await expect(page.locator('[data-i7n-name="sandboxes.card.create"]').getByRole("alert")).toContainText("already exists");
-  await page.setViewportSize({ width: 1440, height: 960 }); await page.screenshot({ path: test.info().outputPath("1145-sandboxes-desktop.png"), fullPage: true });
+  await page.setViewportSize({ width: 1440, height: 960 }); await page.screenshot({ path: evidenceDirectory ? join(evidenceDirectory, "1145-sandboxes-desktop.png") : test.info().outputPath("1145-sandboxes-desktop.png"), fullPage: true });
   await page.getByRole("button", { name: "gui-browser-sandbox", exact: true }).click();
   await expect(page.getByText("Key fingerprint:")).toBeVisible();
-  await page.setViewportSize({ width: 390, height: 844 }); await page.screenshot({ path: test.info().outputPath("1145-sandboxes-narrow-detail.png"), fullPage: true });
+  await page.setViewportSize({ width: 390, height: 844 }); await page.screenshot({ path: evidenceDirectory ? join(evidenceDirectory, "1145-sandboxes-narrow-detail.png") : test.info().outputPath("1145-sandboxes-narrow-detail.png"), fullPage: false });
 });
 
 test("a signed-in browser @catalogue-1144 renders the action list and searchable picker", async ({ page }) => {
