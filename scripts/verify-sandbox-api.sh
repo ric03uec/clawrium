@@ -116,6 +116,7 @@ for _ in $(seq 1 45); do api "$base/api/sandboxes/$install_id/logs?host=$install
 jq -e --arg id "$op" '.operations[]|select(.id==$id and .status=="succeeded")|(.lines|index("sandbox install succeeded"))' "$tmp/install-logs" >/dev/null
 api "$base/api/sandboxes/$install_id" | jq -e --arg host "$install_host" '.sandbox.hosts[]|select(.name==$host and .state=="installed" and (.installed_at|length>0))' >/dev/null
 "${compose[@]}" exec -T ssh-target sh -ceu 'test "$(id -Gn claw-install-api)" = claw-install-api; ! su -s /bin/sh claw-install-api -c "sudo -n true"'
+"${compose[@]}" exec -T ssh-target sh -ceu 'id -u claw-install-api; ssh-keygen -lf /home/claw-install-api/.ssh/authorized_keys; stat -c "%Y" /home/claw-install-api/.ssh/authorized_keys; sha256sum /home/claw-install-api/.ssh/authorized_keys' >"$tmp/installed-identity-before"
 test "$(code -X POST -H 'Content-Type: application/json' --data "{\"host\":\"$install_host\"}" "$base/api/sandboxes/$install_id/install")" = 409
 grep -Fq 'already installed' "$tmp/body"
 # A foreign account is refused before the playbook changes its key or groups.
@@ -129,6 +130,9 @@ for _ in $(seq 1 45); do api "$base/api/sandboxes/$conflict/logs?host=$install_h
   jq -e --arg id "$conflict_op" '.operations[]|select(.id==$id and .status=="failed" and .reason=="sandbox user already exists")' "$tmp/conflict-logs" >/dev/null
 "${compose[@]}" exec -T ssh-target sh -ceu 'test "$(id -Gn claw-account-conflict)" = claw-account-conflict'
 "${compose[@]}" exec -T ssh-target sh -ceu 'sha256sum /home/claw-account-conflict/.ssh/authorized_keys' >"$tmp/conflict-key-after"; cmp "$tmp/conflict-key-before" "$tmp/conflict-key-after"
+# A failure on one pair cannot change the previously-installed account or key.
+"${compose[@]}" exec -T ssh-target sh -ceu 'id -u claw-install-api; ssh-keygen -lf /home/claw-install-api/.ssh/authorized_keys; stat -c "%Y" /home/claw-install-api/.ssh/authorized_keys; sha256sum /home/claw-install-api/.ssh/authorized_keys' >"$tmp/installed-identity-after-failure"
+cmp "$tmp/installed-identity-before" "$tmp/installed-identity-after-failure"
 # A selected server restart never leaves Installing behind. The recovered pair
 # is retryable and the fixed workflow's ownership marker makes the replay safe.
 api -X POST -H 'Content-Type: application/json' --data '{"name":"restart retry","max_install_count":1}' "$base/api/sandboxes" >"$tmp/restart-sandbox"
