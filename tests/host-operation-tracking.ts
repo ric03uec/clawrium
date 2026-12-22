@@ -8,37 +8,72 @@ type Operation = {
   duration_ms?: number;
 };
 
-type CLI = (args: string[], input?: string) => string;
+export type OperationClient = {
+  name: string;
+  logs: (host: string) => string;
+};
+
+export type TrackedOperation = {
+  host: string;
+  id: string;
+  type: string;
+  startedLine: string;
+  succeededLine?: string;
+};
 
 // This is the shared sandbox assertion: an operation is identified by its
 // returned ID, never by its list position or similar text. It deliberately
 // reads each literal client surface so a new sandbox test can reuse it.
 export async function expectOperationAcrossClients(
   page: Page,
-  cli: CLI,
-  host: string,
-  id: string,
+  clients: OperationClient[],
+  operation: TrackedOperation,
   status: string,
 ) {
   const record = await page.evaluate(async ({ hostName, operationID }) => {
     const body = await (await fetch(`/api/hosts/${encodeURIComponent(hostName)}/logs`, { credentials: "same-origin" })).json();
     return body.operations.find((operation: { id: string }) => operation.id === operationID);
-  }, { hostName: host, operationID: id }) as Operation | undefined;
+  }, { hostName: operation.host, operationID: operation.id }) as Operation | undefined;
 
-  expect(record).toMatchObject({ id, status });
-  expect(record?.lines).toContain("workflow initialize started");
+  expect(record).toMatchObject({ id: operation.id, status });
+  expect(record?.lines).toContain(operation.startedLine);
   expect(record?.started_at).toBeTruthy();
   if (status === "succeeded") {
     expect(record?.duration_ms).toBeGreaterThan(0);
-    expect(record?.lines).toContain("workflow initialize succeeded");
+    expect(record?.lines).toContain(operation.succeededLine);
   }
 
-  const row = page.locator(`[data-operation-id="${id}"]`);
-  await expect(row.getByRole("button")).toContainText("initialize");
+  const row = page.locator(`[data-operation-id="${operation.id}"]`);
+  await expect(row.getByRole("button")).toContainText(operation.type);
   await expect(row).toContainText(status);
 
-  const logs = cli(["host", "logs", host]);
-  expect(logs).toContain(`${id} initialize ${status}`);
-  expect(logs).toContain("workflow initialize started");
-  if (status === "succeeded") expect(logs).toContain("workflow initialize succeeded");
+  for (const client of clients) {
+    const logs = client.logs(operation.host);
+    expect(logs, client.name).toContain(`${operation.id} ${operation.type} ${status}`);
+    expect(logs, client.name).toContain(operation.startedLine);
+    if (status === "succeeded" && operation.succeededLine) expect(logs, client.name).toContain(operation.succeededLine);
+  }
+}
+
+export async function interruptAndRetryAtSelectedStep(options: {
+  interrupt: () => void;
+  waitForReady: () => Promise<void>;
+  reopen: () => Promise<void>;
+  assertInterrupted: () => Promise<void>;
+  release: () => void;
+  retry: () => Promise<void>;
+}) {
+  let released = false;
+  try {
+    options.interrupt();
+    await options.waitForReady();
+    await options.reopen();
+    await options.assertInterrupted();
+    options.release();
+    released = true;
+    await options.retry();
+  } finally {
+    // A failed assertion must not leave the shared owned target held.
+    if (!released) options.release();
+  }
 }

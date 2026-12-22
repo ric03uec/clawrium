@@ -11,8 +11,8 @@ contract.
 | #1127 lesson | v26.12.4 application and evidence |
 | --- | --- |
 | Compare rendered screens with the approved design. | Every sandbox-page and Hosts-page GUI change uses the capture matrix below. `scripts/test-learning-contract.sh` keeps the required views and dialog requirement explicit. The resulting images and their approved reference belong in the issue/PR that changes the screen. |
-| Follow one operation across clients by its ID. | `a signed-in browser follows host history across navigation` in `tests/live-http.browser.spec.ts` starts work through HTTP, `clawctl`, and the painted browser; it stores each returned ID and matches that same ID in HTTP history, `clawctl host logs`, and the browser row/log dialog while running and after success. This is the common operation-tracking pattern for sandbox tests. |
-| Plan for an interrupted remote change. | `a signed-in browser renders host queue, recovery, and failure history` waits for named `running` and `waiting` records, kills the isolated kernel, verifies the running ID becomes `interrupted`, then verifies the waiting ID succeeds. The same test fixture provides `hold-operation` / `release-operation` controls for an intentional interruption point and a subsequent retry. |
+| Follow one operation across clients by its ID. | `expectOperationAcrossClients` in `tests/host-operation-tracking.ts` accepts operation-specific ID/type/log expectations and client log adapters. `a signed-in browser follows host history across navigation` exercises it for HTTP, `clawctl`, and the painted browser while running and terminal. |
+| Plan for an interrupted remote change. | `interruptAndRetryAtSelectedStep` owns the selected-step lifecycle and `finally` release. The browser acceptance holds work, waits for its named state, restarts the isolated kernel, verifies the exact ID is `interrupted`, and retries it. |
 | Wait for the state a concurrent test depends on. | Host operations in a shared sandbox are serial: one owned target is prepared, a test waits for a named API/history state (`waiting`, `running`, `succeeded`, `failed`, `interrupted`, or `ready`), and restores readiness before the next test. Fixed sleeps are not readiness evidence. The browser spec is configured as a serial file; future sandbox specs must use the same pattern and cleanup in `finally`. |
 
 ## Shared sandbox protocol
@@ -44,9 +44,9 @@ changing issue/PR and compare them with its approved design reference.
 
 | Surface | Desktop (1440 px or wider) | Narrow (390 px) | Dialog state |
 | --- | --- | --- | --- |
-| Sandbox list / populated state | required | required | n/a |
+| Sandbox list / populated state | required | required | required for every changed list-page dialog/action |
 | Sandbox detail / populated state | required | required | required when the page has a dialog |
-| Hosts list / populated state | required | required | n/a |
+| Hosts list / populated state | required | required | required for every changed list-page dialog/action |
 | Hosts detail / populated state | required | required | required for each changed dialog/action |
 
 The capture matrix is intentionally a review record rather than a snapshot

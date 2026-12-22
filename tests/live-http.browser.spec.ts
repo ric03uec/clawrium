@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { expectOperationAcrossClients } from "./host-operation-tracking";
+import { expectOperationAcrossClients, interruptAndRetryAtSelectedStep } from "./host-operation-tracking";
 
 const base = process.env.CLAWRIUM_LIVE_BASE_URL;
 const composeArgs = (project: string) => [
@@ -325,6 +325,7 @@ test("a signed-in browser follows host history across navigation", async ({ brow
   test.skip(!password, "requires isolated host-operation fixture");
   test.skip(!clawctl || !config || !project, "requires built clawctl fixture");
   const operationBodies: string[] = [];
+  let tolerateInterruptionReadFailure = false;
   // Capture authenticated host JSON before it reaches page lifecycle. Reading
   // a Response after a later navigation can lose the underlying resource.
   await page.route("**/api/hosts/**", async (route) => {
@@ -338,6 +339,7 @@ test("a signed-in browser follows host history across navigation", async ({ brow
       operationBodies.push(body.toString("utf8"));
       await route.fulfill({ response: upstream, body });
     } catch {
+      if (!tolerateInterruptionReadFailure) throw new Error("unexpected host-history route failure");
       await route.continue();
     }
   });
@@ -346,7 +348,9 @@ test("a signed-in browser follows host history across navigation", async ({ brow
   await page.getByRole("button", { name: "Sign in" }).click();
   await page.getByRole("button", { name: "ssh-target", exact: true }).click();
   const cli = (args: string[], input?: string) => execFileSync(clawctl!, args, { env: { ...process.env, CLAWRIUM_CONFIG_DIR: config! }, input, encoding: "utf8" });
-  const assertRecord = (id: string, status: string) => expectOperationAcrossClients(page, cli, "ssh-target", id, status);
+  const clients = [{ name: "clawctl", logs: (host: string) => cli(["host", "logs", host]) }];
+  const tracked = (id: string) => ({ host: "ssh-target", id, type: "initialize", startedLine: "workflow initialize started", succeededLine: "workflow initialize succeeded" });
+  const assertRecord = (id: string, status: string) => expectOperationAcrossClients(page, clients, tracked(id), status);
   cli(["server", "set", base!]); cli(["sign-in", "--password-stdin"], password!);
   const fixture = (args: string[]) => execFileSync("./scripts/host-enrollment-fixture.sh", args, { env: { ...process.env, CLAWRIUM_HOSTOPS_PROJECT: project! }, encoding: "utf8" });
   fixture(["hold-operation", "ssh-target"]);
@@ -378,23 +382,14 @@ test("a signed-in browser follows host history across navigation", async ({ brow
   // browser. The shared ID assertion observes HTTP, clawctl, and the UI both
   // before and after the recovery instead of relying on operation order.
   const compose = composeArgs(project!);
-  execFileSync("docker", [...compose, "kill", "server"], { stdio: "ignore" });
-  execFileSync("docker", [...compose, "up", "-d", "server"], { stdio: "ignore" });
-  await expect.poll(async () => page.evaluate(async () => {
-    try { return (await (await fetch("/healthz")).json()).status; } catch { return "unavailable"; }
-  }), { timeout: 15_000 }).toBe("healthy");
-  // A kernel restart can discard the in-memory detail projection. Reopen the
-  // literal browser detail, then find the already-known operation by ID.
-  await page.goto(`${base}/hosts`);
-  await openHostDetail(page, "ssh-target");
-  await expect(apiRow).toContainText(/initialize.*interrupted/, { timeout: 15_000 });
-  await assertRecord(apiID, "interrupted");
-  fixture(["release-operation", "ssh-target"]);
-  const retryResponse = page.waitForResponse((response) => response.request().method() === "POST" && response.url().endsWith("/api/hosts/ssh-target/operations") && response.status() === 202);
-  await page.getByRole("button", { name: "Retry initialization" }).click();
-  const retryID = (await retryResponse).json().then((body: { id: string }) => body.id);
-  await expect(page.locator(`[data-operation-id="${await retryID}"]`)).toContainText(/initialize.*succeeded/, { timeout: 15_000 });
-  await assertRecord(await retryID, "succeeded");
+  await interruptAndRetryAtSelectedStep({
+    interrupt: () => { tolerateInterruptionReadFailure = true; execFileSync("docker", [...compose, "kill", "server"], { stdio: "ignore" }); execFileSync("docker", [...compose, "up", "-d", "server"], { stdio: "ignore" }); },
+    waitForReady: async () => { await expect.poll(async () => page.evaluate(async () => { try { return (await (await fetch("/healthz")).json()).status; } catch { return "unavailable"; } }), { timeout: 15_000 }).toBe("healthy"); tolerateInterruptionReadFailure = false; },
+    reopen: async () => { await page.goto(`${base}/hosts`); await openHostDetail(page, "ssh-target"); },
+    assertInterrupted: async () => { await expect(apiRow).toContainText(/initialize.*interrupted/, { timeout: 15_000 }); await assertRecord(apiID, "interrupted"); },
+    release: () => fixture(["release-operation", "ssh-target"]),
+    retry: async () => { const response = page.waitForResponse((r) => r.request().method() === "POST" && r.url().endsWith("/api/hosts/ssh-target/operations") && r.status() === 202); await page.getByRole("button", { name: "Retry initialization" }).click(); const retryID = ((await response).json() as Promise<{ id: string }>).then((body) => body.id); await expect(page.locator(`[data-operation-id="${await retryID}"]`)).toContainText(/initialize.*succeeded/, { timeout: 15_000 }); await assertRecord(await retryID, "succeeded"); },
+  });
   await page.keyboard.press("Escape");
   await page.goto(`${base}/settings`);
   await page.goto(`${base}/hosts`);
@@ -413,6 +408,9 @@ test("a signed-in browser follows host history across navigation", async ({ brow
   await childDone;
   await expect(cliRow).toContainText(/initialize.*succeeded/);
   await assertRecord(cliID, "succeeded");
+  await cliRow.getByRole("button").click();
+  await expect(page.getByRole("dialog", { name: "initialize operation log" })).toContainText("workflow initialize succeeded");
+  await page.keyboard.press("Escape");
   const beforeUI = await page.locator("[data-operation-id]").evaluateAll((rows) => rows.map((row) => row.getAttribute("data-operation-id")));
   await page.getByRole("button", { name: "Retry initialization" }).click();
   await expect(page.locator("[data-operation-id]")).toHaveCount(beforeUI.length + 1, { timeout: 15000 });
