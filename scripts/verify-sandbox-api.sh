@@ -9,8 +9,13 @@ compose=(docker compose -p "$CLAWRIUM_HOSTOPS_PROJECT" -f "$root/build/docker-co
 # A separate database begins at schema 11 inside this owned fixture, so the
 # migration test cannot accidentally pass against the already-upgraded server.
 "${compose[@]}" exec -T db createdb -U clawrium clawrium_sandbox_migration
-db_ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "${CLAWRIUM_HOSTOPS_PROJECT}-db-1")
-CLAWRIUM_SANDBOX_TEST_DATABASE_URL="postgres://clawrium:clawrium@${db_ip}:5432/clawrium_sandbox_migration?sslmode=disable" go test ./backend/kernel/apps/sandboxes -run '^TestPostgres(EditMigrationAndRetirement|InstallReservations)$' -count=1
+# Run the database-backed kernel tests inside the owned database container.
+# Rootless Docker deliberately does not guarantee that a host process can
+# address a container's private IP, while loopback here is the real fixture DB.
+sandbox_tests="$tmp/sandbox-kernel-tests"
+CGO_ENABLED=0 go test -c -o "$sandbox_tests" ./backend/kernel/apps/sandboxes
+"${compose[@]}" cp "$sandbox_tests" db:/tmp/sandbox-kernel-tests
+"${compose[@]}" exec -T -e CLAWRIUM_SANDBOX_TEST_DATABASE_URL='postgres://clawrium:clawrium@127.0.0.1:5432/clawrium_sandbox_migration?sslmode=disable' db /tmp/sandbox-kernel-tests -test.run '^TestPostgres(EditMigrationAndRetirement|InstallReservations)$' -test.count=1
 curl -fsS -c "$cookie" -H 'Content-Type: application/json' --data '{"username":"admin","password":"isolated-operations-password"}' "$base/api/auth/sign-in" >/dev/null
 api(){ curl -fsS -b "$cookie" "$@"; }
 code(){ curl -s -o "$tmp/body" -w '%{http_code}' -b "$cookie" "$@"; }
