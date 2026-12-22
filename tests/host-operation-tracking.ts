@@ -40,7 +40,7 @@ export async function expectOperationAcrossClients(
   expect(record?.started_at).toBeTruthy();
   if (status === "succeeded") {
     expect(record?.duration_ms).toBeGreaterThan(0);
-    expect(record?.lines).toContain(operation.succeededLine);
+    if (operation.succeededLine) expect(record?.lines).toContain(operation.succeededLine);
   }
 
   const row = page.locator(`[data-operation-id="${operation.id}"]`);

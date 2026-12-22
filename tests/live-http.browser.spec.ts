@@ -354,6 +354,7 @@ test("a signed-in browser follows host history across navigation", async ({ brow
   cli(["server", "set", base!]); cli(["sign-in", "--password-stdin"], password!);
   const fixture = (args: string[]) => execFileSync("./scripts/host-enrollment-fixture.sh", args, { env: { ...process.env, CLAWRIUM_HOSTOPS_PROJECT: project! }, encoding: "utf8" });
   fixture(["hold-operation", "ssh-target"]);
+  try {
   const apiID = await page.evaluate(async () => (await (await fetch("/api/hosts/ssh-target/operations", { method: "POST", credentials: "same-origin" })).json()).id);
   const apiRow = page.locator(`[data-operation-id="${apiID}"]`);
   await expect(apiRow).toContainText(/initialize.*running/);
@@ -382,13 +383,31 @@ test("a signed-in browser follows host history across navigation", async ({ brow
   // browser. The shared ID assertion observes HTTP, clawctl, and the UI both
   // before and after the recovery instead of relying on operation order.
   const compose = composeArgs(project!);
+  const restartKernel = () => {
+    tolerateInterruptionReadFailure = true;
+    execFileSync("docker", [...compose, "kill", "server"], { stdio: "ignore" });
+    execFileSync("docker", [...compose, "up", "-d", "server"], { stdio: "ignore" });
+  };
+  const waitForKernel = async () => {
+    await expect.poll(async () => page.evaluate(async () => {
+      try { return (await (await fetch("/healthz")).json()).status; } catch { return "unavailable"; }
+    }), { timeout: 15_000 }).toBe("healthy");
+    tolerateInterruptionReadFailure = false;
+  };
+  const retryFromBrowser = async () => {
+    const response = page.waitForResponse((r) => r.request().method() === "POST" && r.url().endsWith("/api/hosts/ssh-target/operations") && r.status() === 202);
+    await page.getByRole("button", { name: "Retry initialization" }).click();
+    const retryID = ((await response).json() as Promise<{ id: string }>).then((body) => body.id);
+    await expect(page.locator(`[data-operation-id="${await retryID}"]`)).toContainText(/initialize.*succeeded/, { timeout: 15_000 });
+    await assertRecord(await retryID, "succeeded");
+  };
   await interruptAndRetryAtSelectedStep({
-    interrupt: () => { tolerateInterruptionReadFailure = true; execFileSync("docker", [...compose, "kill", "server"], { stdio: "ignore" }); execFileSync("docker", [...compose, "up", "-d", "server"], { stdio: "ignore" }); },
-    waitForReady: async () => { await expect.poll(async () => page.evaluate(async () => { try { return (await (await fetch("/healthz")).json()).status; } catch { return "unavailable"; } }), { timeout: 15_000 }).toBe("healthy"); tolerateInterruptionReadFailure = false; },
+    interrupt: restartKernel,
+    waitForReady: waitForKernel,
     reopen: async () => { await page.goto(`${base}/hosts`); await openHostDetail(page, "ssh-target"); },
     assertInterrupted: async () => { await expect(apiRow).toContainText(/initialize.*interrupted/, { timeout: 15_000 }); await assertRecord(apiID, "interrupted"); },
     release: () => fixture(["release-operation", "ssh-target"]),
-    retry: async () => { const response = page.waitForResponse((r) => r.request().method() === "POST" && r.url().endsWith("/api/hosts/ssh-target/operations") && r.status() === 202); await page.getByRole("button", { name: "Retry initialization" }).click(); const retryID = ((await response).json() as Promise<{ id: string }>).then((body) => body.id); await expect(page.locator(`[data-operation-id="${await retryID}"]`)).toContainText(/initialize.*succeeded/, { timeout: 15_000 }); await assertRecord(await retryID, "succeeded"); },
+    retry: retryFromBrowser,
   });
   await page.keyboard.press("Escape");
   await page.goto(`${base}/settings`);
@@ -424,6 +443,11 @@ test("a signed-in browser follows host history across navigation", async ({ brow
     expect(operationBodies.length).toBeGreaterThan(0);
     expect(operationBodies.join("\n")).not.toContain(probe);
     await expect(page.locator("body")).not.toContainText(probe);
+  }
+  } finally {
+    // Covers acquisition, every intermediate assertion, and later client
+    // checks so the shared host is handed back without a fixture hold.
+    fixture(["release-operation", "ssh-target"]);
   }
 });
 
