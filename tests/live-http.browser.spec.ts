@@ -767,7 +767,12 @@ test("a signed-in browser removes sandboxes and deletes reachable and unreachabl
     await sandboxDetail.getByRole("button", { name: "Delete sandbox", exact: true }).click();
     const emptyDelete = page.getByRole("dialog", { name: `Delete ${peer}?` });
     await expect(emptyDelete).toContainText("no hosts");
+    const emptyRemoval = page.waitForResponse((r) => r.request().method() === "DELETE" && r.url().endsWith(`/api/sandboxes/${peer}`));
     await emptyDelete.getByRole("button", { name: "Delete sandbox", exact: true }).click();
+    const removed = await emptyRemoval;
+    expect(removed.status()).toBe(200);
+    expect(await removed.json()).toMatchObject({ deleted: true, name: peer });
+    await expect(emptyDelete).toBeHidden();
     await expect(page.getByRole("button", { name: peer, exact: true })).toHaveCount(0);
     expect((await page.request.get(`${base}/api/sandboxes/${peer}`)).status()).toBe(404);
   } finally {
