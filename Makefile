@@ -70,6 +70,9 @@ test-ui-hosts-initialize:
 test-ui-hosts-update:
 	CLAWRIUM_UI_PART=hosts-update ./scripts/test-ui-parallel.sh
 
+test-ui-hosts-delete:
+	CLAWRIUM_UI_PART=hosts-delete ./scripts/test-ui-parallel.sh
+
 test-ui-hosts-other:
 	CLAWRIUM_UI_PART=hosts-other ./scripts/test-ui-parallel.sh
 
