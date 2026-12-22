@@ -303,9 +303,12 @@ test("a signed-in browser creates and syncs sandboxes across HTTP, clawctl, and 
     expect(cliID).toBeTruthy();
     const failed = await operation(cliID!);
     expect(failed?.status).toBe("failed");
-    expect(failed?.reason).toMatch(/key|reach|connect|authenticat/i);
+    expect(failed?.reason).toMatch(/key/i);
+    expect(failed?.reason).toMatch(/install/i);
     expect(rejected.stderr).toContain(failed!.reason!);
     await expect(row(cliID!)).toContainText(failed!.reason!);
+    await row(cliID!).getByRole("button").click();
+    await expect(row(cliID!)).toContainText("sandbox sync failed");
     await expect(state).toContainText("failed");
     const other = await page.request.get(`${base}/api/sandboxes/${http.sandbox.identifier}`);
     expect(other.ok()).toBe(true);

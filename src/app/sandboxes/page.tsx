@@ -325,7 +325,7 @@ export default function SandboxesPage() {
             )) : <p>No hosts have this sandbox.</p>}
           </section>
           <section aria-label="Sandbox operations" className="space-y-2">
-            <h3>Install history</h3>
+            <h3>Operation history</h3>
             {operations.length ? operations.map((operation) => (
               <div key={operation.id} data-operation-id={operation.id} className="space-y-2">
                 <Button trackingId="sandboxes.button.operation-log" type="button" variant="ghost" size="sm" onClick={() => setSelectedOperation(operation.id)}>
@@ -334,7 +334,7 @@ export default function SandboxesPage() {
                 {operation.reason && <p>Reason: {operation.reason}</p>}
                 {selectedOperation === operation.id && <Terminal trackingId="sandboxes.terminal.operation-log" chrome title={`${operation.type} operation log`} lines={(operation.lines || ["No log lines were recorded for this operation."]).map((text) => ({ text, ok: operation.status === "succeeded", err: operation.status === "failed" }))} />}
               </div>
-            )) : <p>No install operations yet.</p>}
+            )) : <p>No sandbox operations yet.</p>}
           </section>
           <Field trackingId="sandboxes.field.install-host" label="Ready host" htmlFor="sandbox-install-host">
             <Input id="sandbox-install-host" trackingId="sandboxes.install.host" value={installHost} onChange={(e) => setInstallHost(e.target.value)} placeholder="host name" />
