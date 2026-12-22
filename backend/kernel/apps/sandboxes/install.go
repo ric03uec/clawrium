@@ -168,10 +168,22 @@ func (s *Service) installPlaybook(ctx context.Context, h operations.Host, user, 
 	}
 	// Refuse a foreign account before the playbook can mutate anything. The
 	// only reusable account is one carrying our identifier marker from a prior
-	// interrupted accepted operation.
-	marker, err := exec.CommandContext(ctx, "ssh", "-i", h.IdentityPath, "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "UserKnownHostsFile="+h.KnownHostsPath, "-p", fmt.Sprint(h.Port), h.User+"@"+target, "getent passwd "+user+" | cut -d: -f5").Output()
-	if err == nil && strings.TrimSpace(string(marker)) != "" && strings.TrimSpace(string(marker)) != "clawrium-sandbox-"+identifier {
-		return errors.New("sandbox user already exists")
+	// interrupted accepted operation. Read the complete passwd entry once: an
+	// empty GECOS field is still an existing foreign account, not a missing one.
+	entry, err := exec.CommandContext(ctx, "ssh", "-i", h.IdentityPath, "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "UserKnownHostsFile="+h.KnownHostsPath, "-p", fmt.Sprint(h.Port), h.User+"@"+target, "getent passwd "+user).Output()
+	if err != nil {
+		var exitErr *exec.ExitError
+		if !errors.As(err, &exitErr) || exitErr.ExitCode() != 2 {
+			return errors.New("sandbox account check failed")
+		}
+	} else {
+		fields := strings.Split(strings.TrimSpace(string(entry)), ":")
+		if len(fields) < 5 {
+			return errors.New("sandbox account check failed")
+		}
+		if fields[4] != "clawrium-sandbox-"+identifier {
+			return errors.New("sandbox user already exists")
+		}
 	}
 	dir, e := os.MkdirTemp("", "clawrium-sandbox-install-")
 	if e != nil {
