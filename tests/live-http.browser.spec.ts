@@ -110,7 +110,34 @@ test("a signed-in browser @sandbox-1145 creates sandboxes consistently across HT
     await expect(detail).toContainText(sandbox.description);
     await expect(detail).toContainText(sandbox.key_fingerprint);
   }
-  await page.reload();
+  // #1147: start through signed-in HTTP, then follow this exact operation in
+  // the painted sandbox and host detail as well as clawctl. The fixture's
+  // owned Ubuntu host has an intentional operation delay, so running is a
+  // real observed state rather than a timing guess.
+  const install = await page.evaluate(async (identifier) => {
+    const response = await fetch(`/api/sandboxes/${identifier}/install`, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ host: "ssh-target" }) });
+    return { status: response.status, body: await response.json() };
+  }, http.sandbox.identifier);
+  expect(install.status).toBe(202);
+  const installID = install.body.operation.id;
+  await page.getByRole("button", { name: "http-browser-sandbox", exact: true }).click();
+  const installRow = page.locator(`[data-operation-id="${installID}"]`);
+  await expect(installRow).toContainText("running", { timeout: 15_000 });
+  await expect(installRow).toContainText("succeeded", { timeout: 30_000 });
+  await expect(installRow).toContainText("sandbox install succeeded");
+  await expect(page.getByLabel("Sandbox host states")).toContainText("ssh-target");
+  await expect(page.getByLabel("Sandbox host states")).toContainText("installed");
+  const installLogs = execFileSync(clawctl!, ["sandbox", "logs", http.sandbox.identifier, "--host", "ssh-target"], { env, encoding: "utf8" });
+  expect(installLogs).toContain(`${installID} succeeded`);
+  expect(installLogs).toContain("sandbox install succeeded");
+  await page.goto(`${base}/hosts`);
+  await openHostDetail(page, "ssh-target");
+  const hostSandboxes = page.getByLabel("Host sandboxes");
+  await expect(hostSandboxes).toContainText("http-browser-sandbox");
+  await expect(hostSandboxes.locator(`[data-operation-id="${installID}"]`)).toContainText("succeeded");
+  await hostSandboxes.locator(`[data-operation-id="${installID}"]`).getByRole("button").click();
+  await expect(hostSandboxes).toContainText("sandbox install succeeded");
+  await page.goto(`${base}/sandboxes`);
   await expect(page.getByRole("button", { name: "http-browser-sandbox", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "http-browser-sandbox", exact: true }).click();
   await expect(page.locator('[data-i7n-name="sandboxes.card.detail"]')).toContainText("HTTP origin");
