@@ -56,6 +56,7 @@ if test "$mode" = api-delete; then
 fi
 if test -z "$mode" || test "$mode" = api-enrollment-update; then
   CLAWRIUM_HOSTOPS_URL="$base" CLAWRIUM_HOSTOPS_PROJECT="$project" "$root/scripts/verify-host-enrollment-api.sh"
+	CLAWRIUM_HOSTOPS_URL="$base" CLAWRIUM_HOSTOPS_PROJECT="$project" "$root/scripts/verify-sandbox-api.sh"
   CLAWRIUM_HOSTOPS_URL="$base" CLAWRIUM_HOSTOPS_PROJECT="$project" CLAWRIUM_HOSTOPS_COOKIE="$cookie" CLAWRIUM_HOSTOPS_TMP="$tmp" "$root/scripts/verify-host-update-api.sh"
 fi
 if test -z "$mode" || test "$mode" = api-rotation; then
