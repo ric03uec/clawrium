@@ -151,7 +151,7 @@ test "$(curl -fsS -b "$cookie" "$base/api/hosts/ssh-target/logs" | jq -r '.opera
 test "$(curl -fsS -b "$cookie" "$base/api/hosts/ssh-target-2/logs" | jq -r '.operations[0].status')" = succeeded
 dc kill server >/dev/null
 export CLAWRIUM_OPERATION_LIMIT=1
-dc up -d server >/dev/null
+dc up -d --wait server >/dev/null
 for _ in $(seq 1 20); do curl -fsS "$base/healthz" >/dev/null && break; sleep 1; done
 cookie="$tmp/cookie-limit"; curl -fsS -c "$cookie" -H 'Content-Type: application/json' --data '{"username":"admin","password":"isolated-operations-password"}' "$base/api/auth/sign-in" >/dev/null
 running=$(curl -fsS -b "$cookie" -X POST "$base/api/hosts/ssh-target/operations" | jq -r .id)
@@ -159,7 +159,7 @@ waiting=$(curl -fsS -b "$cookie" -X POST "$base/api/hosts/ssh-target-2/operation
 for _ in $(seq 1 20); do a=$(curl -fsS -b "$cookie" "$base/api/hosts/ssh-target/logs" | jq -r ".operations[] | select(.id==\"$running\").status"); b=$(curl -fsS -b "$cookie" "$base/api/hosts/ssh-target-2/logs" | jq -r ".operations[] | select(.id==\"$waiting\").status"); test "$a" = running && test "$b" = waiting && break; sleep 1; done
 test "$a" = running; test "$b" = waiting
 dc kill server >/dev/null
-dc up -d server >/dev/null
+dc up -d --wait server >/dev/null
 for _ in $(seq 1 20); do curl -fsS "$base/healthz" >/dev/null && break; sleep 1; done
 cookie="$tmp/cookie-restart"; curl -fsS -c "$cookie" -H 'Content-Type: application/json' --data '{"username":"admin","password":"isolated-operations-password"}' "$base/api/auth/sign-in" >/dev/null
 test "$(curl -fsS -b "$cookie" "$base/api/hosts/ssh-target/logs" | jq -r ".operations[] | select(.id==\"$running\").status")" = interrupted
