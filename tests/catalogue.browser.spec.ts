@@ -13,6 +13,12 @@ test("catalogue shows the danger action list and searchable picker at desktop an
   await page.screenshot({ path: test.info().outputPath("1144-catalogue-desktop.png"), fullPage: true });
 
   await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.getByRole("link", { name: "Hosts" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Settings" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Sign out" })).toBeEnabled();
+  await page.getByRole("link", { name: "Hosts" }).click();
+  await expect(page).toHaveURL(/\/hosts\/?$/);
+  await page.goto(`${base}/catalogue`, { waitUntil: "domcontentloaded" });
   const closedNarrowMetrics = await page.evaluate(() => {
     const bounds = (selector: string) => {
       const rect = document.querySelector(selector)?.getBoundingClientRect();

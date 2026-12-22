@@ -4,7 +4,29 @@
   }
 
   .shell :global(.ds-app-sidebar) {
-    display: none;
+    position: static;
+    width: 100%;
+    height: auto;
+    max-height: none;
+    min-width: 0;
+    gap: 12px;
+    padding: 0 16px 16px;
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .shell :global(.ds-app-sidebar-header) {
+    margin: 0;
+    padding: 0;
+  }
+
+  .shell :global(.ds-app-nav) {
+    flex: none;
+  }
+
+  .shell :global(.ds-app-sidebar-footer) {
+    margin: 0;
+    padding: 10px 0 0;
   }
 
   .shell :global(.ds-app-main) {

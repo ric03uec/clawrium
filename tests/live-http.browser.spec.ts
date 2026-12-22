@@ -109,6 +109,12 @@ test("a signed-in browser @catalogue-1144 renders the action list and searchable
   await picker.getByText("Nova", { exact: true }).click();
   await picker.getByRole("button", { name: "Select" }).click();
   await expect(page.getByText("Selected: Nova", { exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Settings" })).toBeVisible();
+  await page.getByRole("link", { name: "Settings" }).click();
+  await expect(page).toHaveURL(/\/settings$/);
+  await expect(page.getByRole("button", { name: "Sign out" })).toBeEnabled();
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page).toHaveURL(/\/sign-in$/);
 });
 
 test("a signed-in browser @host-status explicitly checks a host and shares its observation with HTTP and clawctl", async ({ page }) => {
