@@ -47,7 +47,14 @@ test "$(code -X PUT -H 'Content-Type: application/json' --data '{"max_install_co
 grep -Fq 'whole number of 1 or more' "$tmp/body"
 test "$(code -X PUT -H 'Content-Type: application/json' --data '{"max_install_count":null}' "$base/api/sandboxes/api-alpha")" = 400
 grep -Fq 'cannot be removed' "$tmp/body"
-api "$base/api/sandboxes" | jq -e '.sandboxes|length==3' >/dev/null
+# The public name and identifier share one namespace even when a prior rename
+# left a different identifier behind: both collision directions are rejected.
+api -X POST -H 'Content-Type: application/json' --data '{"name":"other sandbox"}' "$base/api/sandboxes" >/dev/null
+api -X PUT -H 'Content-Type: application/json' --data '{"name":"z"}' "$base/api/sandboxes/other-sandbox" >/dev/null
+api -X PUT -H 'Content-Type: application/json' --data '{"name":"Z"}' "$base/api/sandboxes/api-alpha" >/dev/null
+test "$(code -X POST -H 'Content-Type: application/json' --data '{"name":"z!"}' "$base/api/sandboxes")" = 400
+grep -Fq 'already exists' "$tmp/body"
+api "$base/api/sandboxes" | jq -e '.sandboxes|length==4' >/dev/null
 stage=hosts-after
 api "$base/api/hosts" | jq -S '[.hosts[]|{id,name,address,labels,platform,desired_state,actual_state,readiness}]|sort_by(.id)' >"$tmp/hosts-after"
 stage=no-host-mutation

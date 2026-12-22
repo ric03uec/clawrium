@@ -208,6 +208,34 @@ func fingerprint(pub ssh.PublicKey) string {
 	return "SHA256:" + base64.RawStdEncoding.EncodeToString(sum[:])
 }
 
+// lockNamespace serializes changes to both spellings in the shared public
+// namespace. PostgreSQL unique constraints cover each column independently;
+// this closes the cross-column create/rename race without exposing a mutable
+// alias.
+func lockNamespace(ctx context.Context, tx pgx.Tx, values ...string) error {
+	seen := map[string]bool{}
+	keys := make([]string, 0, len(values))
+	for _, value := range values {
+		if !seen[value] {
+			seen[value] = true
+			keys = append(keys, value)
+		}
+	}
+	sort.Strings(keys)
+	for _, value := range keys {
+		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtext($1))", value); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func namespaceConflict(ctx context.Context, tx pgx.Tx, first, second, selfID string) (bool, error) {
+	var exists bool
+	err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM sandboxes WHERE (name=$1 OR identifier=$1 OR name=$2 OR identifier=$2) AND identifier<>$3)", first, second, selfID).Scan(&exists)
+	return exists, err
+}
+
 func (s *Service) Create(ctx context.Context, req createRequest) (*Sandbox, error) {
 	if err := validName(req.Name); err != nil {
 		return nil, err
@@ -224,6 +252,15 @@ func (s *Service) Create(ctx context.Context, req createRequest) (*Sandbox, erro
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
+	name := strings.TrimSpace(req.Name)
+	if err = lockNamespace(ctx, tx, name, id); err != nil {
+		return nil, err
+	}
+	if conflict, lockErr := namespaceConflict(ctx, tx, name, id, ""); lockErr != nil {
+		return nil, lockErr
+	} else if conflict {
+		return nil, errors.New("sandbox name or derived identifier already exists")
+	}
 	n := 0
 	if req.MaxInstallCount != nil {
 		n = *req.MaxInstallCount
@@ -257,7 +294,7 @@ func (s *Service) Create(ctx context.Context, req createRequest) (*Sandbox, erro
 	user := linuxUser(id)
 	keyFP := fingerprint(sshPub)
 	public := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(sshPub)))
-	_, err = tx.Exec(ctx, "INSERT INTO sandboxes(name,identifier,description,labels,max_install_count,user_name,key_fingerprint,private_key_ciphertext,public_key) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)", strings.TrimSpace(req.Name), id, req.Description, data, n, user, keyFP, ciphertext, public)
+	_, err = tx.Exec(ctx, "INSERT INTO sandboxes(name,identifier,description,labels,max_install_count,user_name,key_fingerprint,private_key_ciphertext,public_key) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)", name, id, req.Description, data, n, user, keyFP, ciphertext, public)
 	if err != nil {
 		if strings.Contains(err.Error(), "duplicate key") {
 			return nil, errors.New("sandbox name or derived identifier already exists")
@@ -267,7 +304,7 @@ func (s *Service) Create(ctx context.Context, req createRequest) (*Sandbox, erro
 	if err = tx.Commit(ctx); err != nil {
 		return nil, err
 	}
-	return &Sandbox{Name: strings.TrimSpace(req.Name), Identifier: id, Description: req.Description, Labels: labels, MaxInstallCount: n, User: user, KeyFingerprint: keyFP, Hosts: []Host{}}, nil
+	return &Sandbox{Name: name, Identifier: id, Description: req.Description, Labels: labels, MaxInstallCount: n, User: user, KeyFingerprint: keyFP, Hosts: []Host{}}, nil
 }
 
 // Edit changes the catalogue record only. A rename deliberately retains the
@@ -299,6 +336,11 @@ func (s *Service) Edit(ctx context.Context, ref string, req editRequest) (*Sandb
 		return nil, err
 	}
 	persistedName := name
+	if req.Name != nil {
+		if err = lockNamespace(ctx, tx, persistedName, id, strings.TrimSpace(*req.Name)); err != nil {
+			return nil, err
+		}
+	}
 	var labels map[string]string
 	if err = json.Unmarshal(labelsBytes, &labels); err != nil {
 		return nil, err
@@ -314,9 +356,9 @@ func (s *Service) Edit(ctx context.Context, ref string, req editRequest) (*Sandb
 		max = *req.MaxInstallCount
 	}
 	if req.Name != nil {
-		var clashes bool
-		if err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM sandboxes WHERE (name=$1 OR identifier=$1) AND identifier<>$2)", strings.TrimSpace(*req.Name), id).Scan(&clashes); err != nil {
-			return nil, err
+		clashes, lockErr := namespaceConflict(ctx, tx, strings.TrimSpace(*req.Name), id, id)
+		if lockErr != nil {
+			return nil, lockErr
 		}
 		if clashes {
 			return nil, errors.New("sandbox name already exists or conflicts with an identifier")

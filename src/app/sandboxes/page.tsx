@@ -24,6 +24,8 @@ type SaveRequest = {
   labels: Record<string, string>;
   max_install_count?: number;
 };
+type FormModel = { name: string; description: string; labels: string; maximum: string };
+const emptyForm: FormModel = { name: "", description: "", labels: "", maximum: "" };
 async function message(r: Response) {
   return (
     (await r.json().catch(() => ({ error: "Request failed." }))).error ||
@@ -33,19 +35,14 @@ async function message(r: Response) {
 export default function SandboxesPage() {
   const [items, setItems] = useState<Sandbox[]>([]),
     [selected, setSelected] = useState<Sandbox | null>(null),
-    [name, setName] = useState(""),
-    [description, setDescription] = useState(""),
-    [labels, setLabels] = useState(""),
-    [maximum, setMaximum] = useState(""),
+    [createForm, setCreateForm] = useState<FormModel>(emptyForm),
+    [editForm, setEditForm] = useState<FormModel>(emptyForm),
     [notice, setNotice] = useState(""),
     [busy, setBusy] = useState(false),
     [state, setState] = useState<"loading" | "ready" | "failed">("loading");
   const select = (s: Sandbox) => {
     setSelected(s);
-    setName(s.name);
-    setDescription(s.description);
-    setLabels(Object.keys(s.labels).length ? JSON.stringify(s.labels) : "");
-    setMaximum(String(s.max_install_count));
+    setEditForm({ name: s.name, description: s.description, labels: Object.keys(s.labels).length ? JSON.stringify(s.labels) : "", maximum: String(s.max_install_count) });
   };
   const refresh = async () => {
     setState("loading");
@@ -67,7 +64,7 @@ export default function SandboxesPage() {
     }, 0);
     return () => window.clearTimeout(timer);
   }, []);
-  const fields = (edit = false) => {
+  const fields = (edit: boolean, form: FormModel, setForm: (form: FormModel) => void) => {
     const prefix = edit ? "sandbox-edit" : "sandbox";
     return (
       <>
@@ -79,8 +76,8 @@ export default function SandboxesPage() {
           <Input
             id={`${prefix}-name`}
             trackingId="sandboxes.name.input"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
+            value={form.name}
+            onChange={(e) => setForm({ ...form, name: e.target.value })}
             required
           />
         </Field>
@@ -92,8 +89,8 @@ export default function SandboxesPage() {
           <Textarea
             id={`${prefix}-description`}
             trackingId="sandboxes.description.input"
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
+            value={form.description}
+            onChange={(e) => setForm({ ...form, description: e.target.value })}
           />
         </Field>
         <Field
@@ -104,8 +101,8 @@ export default function SandboxesPage() {
           <Input
             id={`${prefix}-labels`}
             trackingId="sandboxes.labels.input"
-            value={labels}
-            onChange={(e) => setLabels(e.target.value)}
+            value={form.labels}
+            onChange={(e) => setForm({ ...form, labels: e.target.value })}
             placeholder={'{"team":"platform"}'}
           />
         </Field>
@@ -119,25 +116,25 @@ export default function SandboxesPage() {
             trackingId="sandboxes.maximum.input"
             type="number"
             min="1"
-            value={maximum}
-            onChange={(e) => setMaximum(e.target.value)}
+            value={form.maximum}
+            onChange={(e) => setForm({ ...form, maximum: e.target.value })}
             required={edit}
           />
         </Field>
       </>
     );
   };
-  async function save(e: FormEvent, edit: boolean) {
+  async function save(e: FormEvent, edit: boolean, form: FormModel) {
     e.preventDefault();
     setBusy(true);
     setNotice("");
     try {
       const payload: SaveRequest = {
-        name,
-        description,
-        labels: labels ? (JSON.parse(labels) as Record<string, string>) : {},
+        name: form.name,
+        description: form.description,
+        labels: form.labels ? (JSON.parse(form.labels) as Record<string, string>) : {},
       };
-      if (maximum) payload.max_install_count = Number(maximum);
+      if (form.maximum) payload.max_install_count = Number(form.maximum);
       const url = edit
         ? `/api/sandboxes/${encodeURIComponent(selected!.identifier)}`
         : "/api/sandboxes";
@@ -149,6 +146,7 @@ export default function SandboxesPage() {
       });
       if (!r.ok) throw Error(await message(r));
       select((await r.json()).sandbox);
+      if (!edit) setCreateForm(emptyForm);
       setNotice(edit ? "Sandbox updated." : "Sandbox created.");
       await refresh();
     } catch (x) {
@@ -194,8 +192,8 @@ export default function SandboxesPage() {
         description="Create a sandbox once, then install it on hosts later."
       />
       <Card trackingId="sandboxes.card.create">
-        <form onSubmit={(e) => save(e, false)}>
-          {fields()}
+        <form onSubmit={(e) => save(e, false, createForm)}>
+          {fields(false, createForm, setCreateForm)}
           {notice && <p role="alert">{notice}</p>}
           <Button
             trackingId="sandboxes.create.button"
@@ -255,8 +253,8 @@ export default function SandboxesPage() {
             {selected.hosts.map((h) => `${h.name} (${h.state})`).join(", ") ||
               "none"}
           </p>
-          <form onSubmit={(e) => save(e, true)}>
-            {fields(true)}
+          <form onSubmit={(e) => save(e, true, editForm)}>
+            {fields(true, editForm, setEditForm)}
             <Button
               trackingId="sandboxes.edit.save"
               type="submit"

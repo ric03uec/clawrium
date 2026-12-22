@@ -2,6 +2,7 @@ package sandboxes
 
 import (
 	"bytes"
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
@@ -10,8 +11,102 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/crypto/ssh"
 )
+
+// TestPostgresEditMigrationAndRetirement runs only against a caller-owned
+// database. It starts with the v11 schema and real host/log associations.
+func TestPostgresEditMigrationAndRetirement(t *testing.T) {
+	dsn := os.Getenv("CLAWRIUM_SANDBOX_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("CLAWRIUM_SANDBOX_TEST_DATABASE_URL is not set")
+	}
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if _, err = pool.Exec(ctx, "CREATE TABLE IF NOT EXISTS hosts (id text PRIMARY KEY)"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = pool.Exec(ctx, Migration()); err != nil {
+		t.Fatal(err)
+	}
+	const (
+		oldName = "sandbox-migration-old"
+		newName = "sandbox-migration-new"
+		id      = "sandbox-migration-id"
+		oldFP   = "old-fingerprint"
+		newFP   = "new-fingerprint"
+	)
+	_, _ = pool.Exec(ctx, "DELETE FROM sandbox_logs WHERE sandbox_name=$1", oldName)
+	_, _ = pool.Exec(ctx, "DELETE FROM sandbox_hosts WHERE sandbox_name=$1", oldName)
+	_, _ = pool.Exec(ctx, "DELETE FROM sandboxes WHERE identifier=$1", id)
+	if _, err = pool.Exec(ctx, "INSERT INTO hosts(id) VALUES('sandbox-migration-host-1'),('sandbox-migration-host-2') ON CONFLICT DO NOTHING; INSERT INTO sandboxes(name,identifier,max_install_count,user_name,key_fingerprint,private_key_ciphertext,public_key) VALUES($1,$2,3,'claw-sandbox-migration-id',$3,'cipher','public')", oldName, id, oldFP); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = pool.Exec(ctx, "INSERT INTO sandbox_hosts(sandbox_name,host_name,state) VALUES($1,'sandbox-migration-host-1','installed'),($1,'sandbox-migration-host-2','installed'); INSERT INTO sandbox_logs(sandbox_name,host_name,line) VALUES($1,'sandbox-migration-host-1','migration fixture')", oldName); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = pool.Exec(ctx, EditMigration()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = pool.Exec(ctx, "UPDATE sandboxes SET name=$1 WHERE identifier=$2", newName, id); err != nil {
+		t.Fatal(err)
+	}
+	var associations, logs, keyed int
+	if err = pool.QueryRow(ctx, "SELECT count(*) FROM sandbox_hosts WHERE sandbox_name=$1 AND key_fingerprint=$2", newName, oldFP).Scan(&associations); err != nil {
+		t.Fatal(err)
+	}
+	if err = pool.QueryRow(ctx, "SELECT count(*) FROM sandbox_logs WHERE sandbox_name=$1", newName).Scan(&logs); err != nil {
+		t.Fatal(err)
+	}
+	if associations != 2 || logs != 1 {
+		t.Fatalf("migrated associations=%d logs=%d", associations, logs)
+	}
+	service, err := New(pool, []byte("01234567890123456789012345678901"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = pool.Exec(ctx, "INSERT INTO sandbox_retired_keys(sandbox_identifier,private_key_ciphertext,public_key,key_fingerprint) VALUES($1,'old','public',$2)", id, oldFP); err != nil {
+		t.Fatal(err)
+	}
+	if err = service.RetireUnusedKeys(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if err = pool.QueryRow(ctx, "SELECT count(*) FROM sandbox_retired_keys WHERE sandbox_identifier=$1", id).Scan(&keyed); err != nil {
+		t.Fatal(err)
+	}
+	if keyed != 1 {
+		t.Fatal("retired key vanished while two hosts reference it")
+	}
+	if _, err = pool.Exec(ctx, "UPDATE sandbox_hosts SET key_fingerprint=$1 WHERE sandbox_name=$2 AND host_name='sandbox-migration-host-1'", newFP, newName); err != nil {
+		t.Fatal(err)
+	}
+	if err = service.RetireUnusedKeys(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if err = pool.QueryRow(ctx, "SELECT count(*) FROM sandbox_retired_keys WHERE sandbox_identifier=$1", id).Scan(&keyed); err != nil {
+		t.Fatal(err)
+	}
+	if keyed != 1 {
+		t.Fatal("retired key vanished while one host references it")
+	}
+	if _, err = pool.Exec(ctx, "UPDATE sandbox_hosts SET key_fingerprint=$1 WHERE sandbox_name=$2", newFP, newName); err != nil {
+		t.Fatal(err)
+	}
+	if err = service.RetireUnusedKeys(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if err = pool.QueryRow(ctx, "SELECT count(*) FROM sandbox_retired_keys WHERE sandbox_identifier=$1", id).Scan(&keyed); err != nil {
+		t.Fatal(err)
+	}
+	if keyed != 0 {
+		t.Fatal("retired key survived after all hosts moved")
+	}
+}
 
 // TestRuntimeStoredSandboxKey is enabled only by the owned API fixture. It
 // deliberately has no production API: fixture paths carry key/ciphertext data.

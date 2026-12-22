@@ -113,12 +113,15 @@ test("a signed-in browser @sandbox-1145 creates sandboxes consistently across HT
   await page.reload();
   await expect(page.getByRole("button", { name: "http-browser-sandbox", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "http-browser-sandbox", exact: true }).click();
-  await expect(page.getByText("HTTP origin")).toBeVisible();
+  await expect(page.locator('[data-i7n-name="sandboxes.card.detail"]')).toContainText("HTTP origin");
   expect(cliOutput).toContain("Name: cli-browser-sandbox");
   expect(gui).toMatchObject({ name: "gui-browser-sandbox", description: "GUI origin", labels: { origin: "gui" }, max_install_count: 5 });
   // #1146 browser editing is a literal painted interaction. It preserves the
   // immutable identity and is visible through the HTTP and CLI clients.
+  const createCard = page.locator('[data-i7n-name="sandboxes.card.create"]');
+  await createCard.getByLabel("Description", { exact: true }).fill("unfinished create draft");
   await page.getByRole("button", { name: "gui-browser-sandbox", exact: true }).click();
+  await expect(createCard.getByLabel("Description", { exact: true })).toHaveValue("unfinished create draft");
   const editDetail = page.locator('[data-i7n-name="sandboxes.card.detail"]');
   await editDetail.getByLabel("Name", { exact: true }).fill("gui-browser-renamed");
   await editDetail.getByLabel("Description", { exact: true }).fill("GUI edited");
