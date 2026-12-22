@@ -222,15 +222,18 @@ func TestPostgresSyncGenerationRecovery(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	const name, id, host = "sync-generation-recovery", "sync-generation-recovery-id", "sync-generation-recovery-host"
+	const name, id, host, otherHost = "sync-generation-recovery", "sync-generation-recovery-id", "sync-generation-recovery-host", "sync-generation-recovery-other-host"
 	_, _ = pool.Exec(ctx, "DELETE FROM sandboxes WHERE identifier=$1", id)
-	if _, err = pool.Exec(ctx, "INSERT INTO hosts(id) VALUES($1) ON CONFLICT DO NOTHING", host); err != nil {
+	if _, err = pool.Exec(ctx, "INSERT INTO hosts(id) VALUES($1),($2) ON CONFLICT DO NOTHING", host, otherHost); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = pool.Exec(ctx, "INSERT INTO sandboxes(name,identifier,max_install_count,user_name,key_fingerprint,private_key_ciphertext,public_key) VALUES($1,$2,1,'claw-sync-generation','C','cipher','C-public')", name, id); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = pool.Exec(ctx, "INSERT INTO sandbox_hosts(sandbox_name,host_name,state,key_fingerprint) VALUES($1,$2,'installing','A')", name, host); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = pool.Exec(ctx, "INSERT INTO sandbox_hosts(sandbox_name,host_name,state,key_fingerprint) VALUES($1,$2,'installed','A')", name, otherHost); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = pool.Exec(ctx, "INSERT INTO sandbox_retired_keys(sandbox_identifier,private_key_ciphertext,public_key,key_fingerprint) VALUES($1,'B-cipher','B-public','B')", id); err != nil {
@@ -243,13 +246,24 @@ func TestPostgresSyncGenerationRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.finishSync("sync-generation-recovery-op", name, host, "B", "succeeded", "")
+	// Startup correctly marks the interrupted operation failed. The retry keeps
+	// its proven B generation rather than falling back to the original A.
+	if _, err = pool.Exec(ctx, "INSERT INTO sandbox_operations(id,sandbox_name,host_name,operation_type,status,key_fingerprint,key_pending) VALUES('sync-generation-recovery-retry',$1,$2,'sync','running','B',true)", name, host); err != nil {
+		t.Fatal(err)
+	}
+	s.finish("sync-generation-recovery-retry", "succeeded", "")
 	var fingerprint, state string
 	if err = pool.QueryRow(ctx, "SELECT key_fingerprint,state FROM sandbox_hosts WHERE sandbox_name=$1 AND host_name=$2", name, host).Scan(&fingerprint, &state); err != nil {
 		t.Fatal(err)
 	}
 	if fingerprint != "B" || state != "configured" {
 		t.Fatalf("recovered pair state=%s fingerprint=%s", state, fingerprint)
+	}
+	if err = pool.QueryRow(ctx, "SELECT key_fingerprint,state FROM sandbox_hosts WHERE sandbox_name=$1 AND host_name=$2", name, otherHost).Scan(&fingerprint, &state); err != nil {
+		t.Fatal(err)
+	}
+	if fingerprint != "A" || state != "installed" {
+		t.Fatalf("unrelated host changed state=%s fingerprint=%s", state, fingerprint)
 	}
 	var retained int
 	if err = pool.QueryRow(ctx, "SELECT count(*) FROM sandbox_retired_keys WHERE sandbox_identifier=$1 AND key_fingerprint='B'", id).Scan(&retained); err != nil {
