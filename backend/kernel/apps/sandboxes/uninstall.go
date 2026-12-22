@@ -144,6 +144,31 @@ func (s *Service) uninstallRemote(ctx context.Context, h operations.Host, user, 
 }
 func shellArg(v string) string { return "'" + strings.ReplaceAll(v, "'", "'\\''") + "'" }
 
+// waitForUninstall follows exactly the child operation accepted by this delete.
+func (s *Service) waitForUninstall(ctx context.Context, id string) error {
+	ctx, cancel := context.WithTimeout(ctx, 95*time.Second)
+	defer cancel()
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		var status, reason string
+		if err := s.DB.QueryRow(ctx, `SELECT status,reason FROM sandbox_operations WHERE id=$1`, id).Scan(&status, &reason); err != nil {
+			return err
+		}
+		switch status {
+		case "succeeded":
+			return nil
+		case "failed":
+			return errors.New(reason)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticker.C:
+		}
+	}
+}
+
 // Delete validates the operator's displayed inventory under a sandbox row lock
 // and removes every remote account before the catalogue row (and encrypted key)
 // can be cascaded away.
@@ -215,23 +240,8 @@ func (s *Service) Delete(ctx context.Context, ref, confirmation string, requeste
 		if e != nil {
 			return "", fmt.Errorf("uninstall %s: %w", h, e)
 		}
-		deadline := time.Now().Add(95 * time.Second)
-		for {
-			var status, reason string
-			e = s.DB.QueryRow(ctx, `SELECT status,reason FROM sandbox_operations WHERE id=$1`, o.ID).Scan(&status, &reason)
-			if e != nil {
-				return "", e
-			}
-			if status == "succeeded" {
-				break
-			}
-			if status == "failed" {
-				return "", fmt.Errorf("uninstall %s failed: %s", h, reason)
-			}
-			if time.Now().After(deadline) {
-				return "", fmt.Errorf("uninstall %s failed: timed out", h)
-			}
-			time.Sleep(100 * time.Millisecond)
+		if e = s.waitForUninstall(ctx, o.ID); e != nil {
+			return "", fmt.Errorf("uninstall %s failed: %w", h, e)
 		}
 	}
 	finalTx, err := s.DB.Begin(ctx)
@@ -260,8 +270,8 @@ func (s *Service) Delete(ctx context.Context, ref, confirmation string, requeste
 	return name, nil
 }
 
-// RemoveHost is the host-retirement integration point. Forced retirement only
-// removes Clawrium's association records; it never claims remote cleanup.
+// RemoveHost uninstalls confirmed associations before normal host retirement.
+// Force retirement bypasses remote work and drops references with the host.
 func (s *Service) RemoveHost(ctx context.Context, host string) error {
 	rows, err := s.DB.Query(ctx, `SELECT s.identifier FROM sandbox_hosts h JOIN sandboxes s ON s.name=h.sandbox_name WHERE h.host_name=$1 ORDER BY s.identifier`, host)
 	if err != nil {
@@ -284,23 +294,8 @@ func (s *Service) RemoveHost(ctx context.Context, host string) error {
 		if e != nil {
 			return fmt.Errorf("uninstall %s: %w", ref, e)
 		}
-		deadline := time.Now().Add(95 * time.Second)
-		for {
-			var status, reason string
-			e = s.DB.QueryRow(ctx, `SELECT status,reason FROM sandbox_operations WHERE id=$1`, o.ID).Scan(&status, &reason)
-			if e != nil {
-				return e
-			}
-			if status == "succeeded" {
-				break
-			}
-			if status == "failed" {
-				return fmt.Errorf("uninstall %s failed: %s", ref, reason)
-			}
-			if time.Now().After(deadline) {
-				return fmt.Errorf("uninstall %s timed out", ref)
-			}
-			time.Sleep(100 * time.Millisecond)
+		if e = s.waitForUninstall(ctx, o.ID); e != nil {
+			return fmt.Errorf("uninstall %s failed: %w", ref, e)
 		}
 	}
 	return nil

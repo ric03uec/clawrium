@@ -66,3 +66,5 @@ api "$base/api/hosts/$host/logs" >"$tmp/retry.json"
 jq -e ".operations[] | select(.id==\"$retry\" and .status==\"succeeded\") | .actual_state.new_key == \"works\" and .actual_state.old_key == \"retired\"" "$tmp/retry.json" >/dev/null
 old_rejected; key_rejected "$intermediate_path"; key_works "$(active_path)"; ssh -i "$tmp/unrelated" "${ssh_opts[@]}" clawrium@127.0.0.1 true
 echo 'host rotation API acceptance passed'
+
+(source "$root/scripts/verify-sandbox-removal-api.sh")

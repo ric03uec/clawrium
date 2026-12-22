@@ -33,6 +33,8 @@ const (
 	timeout           = 5 * time.Second
 	hostCheckTimeout  = 30 * time.Second
 	hostDeleteTimeout = 30 * time.Second
+	// Each confirmed association is removed by its own bounded remote operation.
+	uninstallAllowance = 100 * time.Second
 )
 
 type client struct {
@@ -353,8 +355,9 @@ func confirmDeletion(kind, name, confirmation string) {
 	}
 }
 
-func deleteHost(c *client, name, confirmation string, force bool) {
-	current := getHost(c, name)
+func deleteHost(c *client, ref, confirmation string, force bool) {
+	current := getHost(c, ref)
+	name := hostName(current)
 	sandboxes := make([]string, 0, len(current.Sandboxes))
 	for _, item := range current.Sandboxes {
 		sandboxes = append(sandboxes, item.Identifier)
@@ -369,11 +372,13 @@ func deleteHost(c *client, name, confirmation string, force bool) {
 	}
 	confirmDeletion("host", name, confirmation)
 
-	path := "/api/hosts/" + url.PathEscape(name)
+	path := "/api/hosts/" + url.PathEscape(valueOr(current.ID, ref))
+	deadline := hostDeleteTimeout + time.Duration(len(sandboxes))*uninstallAllowance
 	if force {
 		path += "?force=true"
+		deadline = hostDeleteTimeout
 	}
-	r := mustReachWithin(c, http.MethodDelete, path, map[string]any{"sandboxes": sandboxes}, true, hostDeleteTimeout)
+	r := mustReachWithin(c, http.MethodDelete, path, map[string]any{"sandboxes": sandboxes}, true, deadline)
 	if r.StatusCode != http.StatusOK {
 		fail("host deletion failed: %s", message(r))
 	}
@@ -1117,7 +1122,7 @@ func Run() {
 			fmt.Fprintln(os.Stderr, "Hosts: none")
 		}
 		confirmDeletion("sandbox", current.Sandbox.Name, confirmation)
-		r := mustReachWithin(c, http.MethodDelete, "/api/sandboxes/"+url.PathEscape(current.Sandbox.Identifier), map[string]any{"confirm_name": current.Sandbox.Name, "hosts": hosts}, true, hostDeleteTimeout)
+		r := mustReachWithin(c, http.MethodDelete, "/api/sandboxes/"+url.PathEscape(current.Sandbox.Identifier), map[string]any{"confirm_name": current.Sandbox.Name, "hosts": hosts}, true, hostDeleteTimeout+time.Duration(len(hosts))*uninstallAllowance)
 		if r.StatusCode != http.StatusOK {
 			fail("sandbox delete failed: %s", message(r))
 		}
