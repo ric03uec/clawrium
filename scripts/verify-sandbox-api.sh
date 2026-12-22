@@ -30,16 +30,19 @@ api "$base/api/sandboxes/api-alpha" >"$tmp/detail"
 jq -e --arg fp "$fingerprint" '.sandbox.description=="created through HTTP" and .sandbox.labels.surface=="api" and .sandbox.hosts==[] and .sandbox.key_fingerprint==$fp' "$tmp/detail" >/dev/null
 # #1146: edits retain the immutable host user/identifier; key replacement
 # changes only key material and reports its replacement time.
-"${compose[@]}" exec -T db sh -ceu "psql -U clawrium -d clawrium -c \"INSERT INTO sandbox_hosts(sandbox_name,host_name,state,key_fingerprint) SELECT name,'ssh-target','installed',key_fingerprint FROM sandboxes WHERE identifier='api-alpha'; INSERT INTO sandbox_logs(sandbox_name,host_name,line) VALUES('api alpha','ssh-target','rename fixture');\"" >/dev/null
+"${compose[@]}" exec -T db sh -ceu "psql -U clawrium -d clawrium -c \"INSERT INTO sandbox_hosts(sandbox_name,host_name,state,key_fingerprint) SELECT name,host_name,'installed',key_fingerprint FROM sandboxes CROSS JOIN (VALUES ('ssh-target'),('ssh-target-2')) v(host_name) WHERE identifier='api-alpha'; INSERT INTO sandbox_logs(sandbox_name,host_name,line) VALUES('api alpha','ssh-target','rename fixture');\"" >/dev/null
 api -X PUT -H 'Content-Type: application/json' --data '{"name":"api alpha renamed","description":"edited through HTTP","labels":{"surface":"edited"},"max_install_count":2}' "$base/api/sandboxes/api-alpha" >"$tmp/edited"
 jq -e --arg fp "$fingerprint" '.sandbox.name=="api alpha renamed" and .sandbox.identifier=="api-alpha" and .sandbox.user=="claw-api-alpha" and .sandbox.description=="edited through HTTP" and .sandbox.labels.surface=="edited" and .sandbox.key_fingerprint==$fp' "$tmp/edited" >/dev/null
-"${compose[@]}" exec -T db sh -ceu "test \"\$(psql -U clawrium -d clawrium -Atc \"select count(*) from sandbox_hosts where sandbox_name='api alpha renamed'\")\" = 1; test \"\$(psql -U clawrium -d clawrium -Atc \"select count(*) from sandbox_logs where sandbox_name='api alpha renamed'\")\" = 1"
+"${compose[@]}" exec -T db sh -ceu "test \"\$(psql -U clawrium -d clawrium -Atc \"select count(*) from sandbox_hosts where sandbox_name='api alpha renamed'\")\" = 2; test \"\$(psql -U clawrium -d clawrium -Atc \"select count(*) from sandbox_logs where sandbox_name='api alpha renamed'\")\" = 1"
+test "$(code -X PUT -H 'Content-Type: application/json' --data '{"max_install_count":1}' "$base/api/sandboxes/api-alpha")" = 400
+grep -Fq 'cannot be below the 2 hosts' "$tmp/body"
 test "$(code -X PUT -H 'Content-Type: application/json' --data '{"name":"api beta"}' "$base/api/sandboxes/api-alpha")" = 400
 grep -Fq 'already exists' "$tmp/body"
 api -X PUT -H 'Content-Type: application/json' --data '{"replace_keys":true}' "$base/api/sandboxes/api-alpha" >"$tmp/rotated"
 jq -e --arg fp "$fingerprint" '.sandbox.identifier=="api-alpha" and .sandbox.key_fingerprint!=$fp and (.sandbox.key_replaced_at|length>0)' "$tmp/rotated" >/dev/null
 api -X PUT -H 'Content-Type: application/json' --data '{"replace_keys":true}' "$base/api/sandboxes/api-alpha" >"$tmp/rotated-twice"
-"${compose[@]}" exec -T db sh -ceu "test \"\$(psql -U clawrium -d clawrium -Atc \"select count(*) from sandbox_retired_keys where sandbox_identifier='api-alpha'\")\" = 1"
+second_rotated_fingerprint=$(jq -r .sandbox.key_fingerprint "$tmp/rotated-twice")
+"${compose[@]}" exec -T db sh -ceu "test \"\$(psql -U clawrium -d clawrium -Atc \"select count(*) from sandbox_retired_keys where sandbox_identifier='api-alpha' and key_fingerprint='$fingerprint'\")\" = 1; test \"\$(psql -U clawrium -d clawrium -Atc \"select count(*) from sandbox_hosts where sandbox_name='api alpha renamed' and state='configured' and key_fingerprint='$fingerprint'\")\" = 2"
 test "$(code -X PUT -H 'Content-Type: application/json' --data '{"max_install_count":0}' "$base/api/sandboxes/api-alpha")" = 400
 grep -Fq 'whole number of 1 or more' "$tmp/body"
 test "$(code -X PUT -H 'Content-Type: application/json' --data '{"max_install_count":null}' "$base/api/sandboxes/api-alpha")" = 400
@@ -55,12 +58,11 @@ cmp "$tmp/hosts-before" "$tmp/hosts-after"
 # The private material has no API projection. It must also be absent from the
 # durable backup in its raw SSH form; do not print either operand on failure.
 "${compose[@]}" restart server >/dev/null
-rotated_fingerprint=$(jq -r .sandbox.key_fingerprint "$tmp/rotated")
 for _ in $(seq 1 30); do if curl -fsS -b "$cookie" "$base/api/sandboxes/api-alpha" >"$tmp/restarted"; then break; fi; sleep 1; done
-jq -e --arg fp "$rotated_fingerprint" '.sandbox.key_fingerprint==$fp' "$tmp/restarted" >/dev/null
+jq -e --arg fp "$second_rotated_fingerprint" '.sandbox.key_fingerprint==$fp' "$tmp/restarted" >/dev/null
 umask 077
 "${compose[@]}" exec -T server sh -ceu 'cat /var/lib/clawrium/key/encryption.key' >"$tmp/installation.key"
 "${compose[@]}" exec -T db sh -ceu "psql -U clawrium -d clawrium -Atc \"select encode(private_key_ciphertext,'base64') from sandboxes where identifier='api-alpha'\"" | base64 -d >"$tmp/ciphertext"
 test -s "$tmp/installation.key" && test -s "$tmp/ciphertext"
-CLAWRIUM_SANDBOX_TEST_KEY_FILE="$tmp/installation.key" CLAWRIUM_SANDBOX_TEST_CIPHER_FILE="$tmp/ciphertext" CLAWRIUM_SANDBOX_TEST_DUMP_FILE="$tmp/backup" CLAWRIUM_SANDBOX_TEST_FINGERPRINT="$rotated_fingerprint" go test ./backend/kernel/apps/sandboxes -run '^TestRuntimeStoredSandboxKey$' -count=1
+CLAWRIUM_SANDBOX_TEST_KEY_FILE="$tmp/installation.key" CLAWRIUM_SANDBOX_TEST_CIPHER_FILE="$tmp/ciphertext" CLAWRIUM_SANDBOX_TEST_DUMP_FILE="$tmp/backup" CLAWRIUM_SANDBOX_TEST_FINGERPRINT="$second_rotated_fingerprint" go test ./backend/kernel/apps/sandboxes -run '^TestRuntimeStoredSandboxKey$' -count=1
 printf 'sandbox HTTP acceptance passed\n'

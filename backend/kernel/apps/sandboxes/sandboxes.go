@@ -385,11 +385,9 @@ func (s *Service) Edit(ctx context.Context, ref string, req editRequest) (*Sandb
 // RetireUnusedKeys is called by the host sync lifecycle once all configured
 // hosts use the current key. It never exposes private key material.
 func (s *Service) RetireUnusedKeys(ctx context.Context, ref string) error {
-	var id, name string
-	if err := s.DB.QueryRow(ctx, "SELECT identifier,name FROM sandboxes WHERE name=$1 OR identifier=$1", ref).Scan(&id, &name); err != nil {
-		return err
-	}
-	_, err := s.DB.Exec(ctx, "DELETE FROM sandbox_retired_keys r WHERE r.sandbox_identifier=$1 AND NOT EXISTS (SELECT 1 FROM sandbox_hosts h WHERE h.sandbox_name=$2 AND h.key_fingerprint=r.key_fingerprint)", id, name)
+	_, err := s.DB.Exec(ctx, `DELETE FROM sandbox_retired_keys r
+WHERE r.sandbox_identifier=(SELECT identifier FROM sandboxes WHERE name=$1 OR identifier=$1)
+AND NOT EXISTS (SELECT 1 FROM sandbox_hosts h JOIN sandboxes s ON s.name=h.sandbox_name WHERE s.identifier=r.sandbox_identifier AND h.key_fingerprint=r.key_fingerprint)`, ref)
 	return err
 }
 func scan(row pgx.Row) (*Sandbox, error) {
