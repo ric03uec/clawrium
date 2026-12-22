@@ -104,7 +104,7 @@ test("a signed-in browser @sandbox-1145 creates sandboxes consistently across HT
   expect(gui).toMatchObject({ name: "gui-browser-sandbox", description: "GUI origin", labels: { origin: "gui" }, max_install_count: 5 });
   await page.getByLabel("Name", { exact: true }).fill("gui-browser-sandbox");
   await page.getByRole("button", { name: "Create sandbox" }).click();
-  await expect(page.getByRole("alert")).toContainText("already exists");
+  await expect(page.getByTestId("sandboxes.card.create").getByRole("alert")).toContainText("already exists");
   await page.setViewportSize({ width: 1440, height: 960 }); await page.screenshot({ path: test.info().outputPath("1145-sandboxes-desktop.png"), fullPage: true });
   await page.getByRole("button", { name: "gui-browser-sandbox", exact: true }).click();
   await expect(page.getByText("Key fingerprint:")).toBeVisible();
