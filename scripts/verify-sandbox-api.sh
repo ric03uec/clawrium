@@ -6,6 +6,11 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 base=$CLAWRIUM_HOSTOPS_URL; cookie=$tmp/cookie
 compose=(docker compose -p "$CLAWRIUM_HOSTOPS_PROJECT" -f "$root/build/docker-compose.yml" -f "$root/build/docker-compose.test.yml" -f "$root/build/docker-compose.host-operations.yml" --env-file /dev/null)
+# A separate database begins at schema 11 inside this owned fixture, so the
+# migration test cannot accidentally pass against the already-upgraded server.
+"${compose[@]}" exec -T db createdb -U clawrium clawrium_sandbox_migration
+db_ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "${CLAWRIUM_HOSTOPS_PROJECT}-db-1")
+CLAWRIUM_SANDBOX_TEST_DATABASE_URL="postgres://clawrium:clawrium@${db_ip}:5432/clawrium_sandbox_migration?sslmode=disable" go test ./backend/kernel/apps/sandboxes -run '^TestPostgresEditMigrationAndRetirement$' -count=1
 curl -fsS -c "$cookie" -H 'Content-Type: application/json' --data '{"username":"admin","password":"isolated-operations-password"}' "$base/api/auth/sign-in" >/dev/null
 api(){ curl -fsS -b "$cookie" "$@"; }
 code(){ curl -s -o "$tmp/body" -w '%{http_code}' -b "$cookie" "$@"; }

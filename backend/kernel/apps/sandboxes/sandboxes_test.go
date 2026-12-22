@@ -44,10 +44,16 @@ func TestPostgresEditMigrationAndRetirement(t *testing.T) {
 	_, _ = pool.Exec(ctx, "DELETE FROM sandbox_logs WHERE sandbox_name=$1", oldName)
 	_, _ = pool.Exec(ctx, "DELETE FROM sandbox_hosts WHERE sandbox_name=$1", oldName)
 	_, _ = pool.Exec(ctx, "DELETE FROM sandboxes WHERE identifier=$1", id)
-	if _, err = pool.Exec(ctx, "INSERT INTO hosts(id) VALUES('sandbox-migration-host-1'),('sandbox-migration-host-2') ON CONFLICT DO NOTHING; INSERT INTO sandboxes(name,identifier,max_install_count,user_name,key_fingerprint,private_key_ciphertext,public_key) VALUES($1,$2,3,'claw-sandbox-migration-id',$3,'cipher','public')", oldName, id, oldFP); err != nil {
+	if _, err = pool.Exec(ctx, "INSERT INTO hosts(id) VALUES('sandbox-migration-host-1'),('sandbox-migration-host-2') ON CONFLICT DO NOTHING"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = pool.Exec(ctx, "INSERT INTO sandbox_hosts(sandbox_name,host_name,state) VALUES($1,'sandbox-migration-host-1','installed'),($1,'sandbox-migration-host-2','installed'); INSERT INTO sandbox_logs(sandbox_name,host_name,line) VALUES($1,'sandbox-migration-host-1','migration fixture')", oldName); err != nil {
+	if _, err = pool.Exec(ctx, "INSERT INTO sandboxes(name,identifier,max_install_count,user_name,key_fingerprint,private_key_ciphertext,public_key) VALUES($1,$2,3,'claw-sandbox-migration-id',$3,'cipher','public')", oldName, id, oldFP); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = pool.Exec(ctx, "INSERT INTO sandbox_hosts(sandbox_name,host_name,state) VALUES($1,'sandbox-migration-host-1','installed'),($1,'sandbox-migration-host-2','installed')", oldName); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = pool.Exec(ctx, "INSERT INTO sandbox_logs(sandbox_name,host_name,line) VALUES($1,'sandbox-migration-host-1','migration fixture')", oldName); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = pool.Exec(ctx, EditMigration()); err != nil {
