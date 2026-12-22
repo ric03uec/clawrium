@@ -326,17 +326,23 @@ func (s *Service) finish(id, status, reason string) {
 		return
 	}
 	if status == "succeeded" {
-		state := "installed"
-		if desiredFP != verifiedFP {
-			state = "configured"
-			reason = "sandbox key changed during operation"
-		}
-		if _, err = tx.Exec(ctx, `UPDATE sandbox_hosts SET state=$3,reason=$4,key_fingerprint=$5,installed_at=$6
+		if kind == "uninstall" {
+			if _, err = tx.Exec(ctx, `DELETE FROM sandbox_hosts WHERE sandbox_name=$1 AND host_name=$2`, name, host); err != nil {
+				return
+			}
+		} else {
+			state := "installed"
+			if desiredFP != verifiedFP {
+				state = "configured"
+				reason = "sandbox key changed during operation"
+			}
+			if _, err = tx.Exec(ctx, `UPDATE sandbox_hosts SET state=$3,reason=$4,key_fingerprint=$5,installed_at=$6
         WHERE sandbox_name=$1 AND host_name=$2`, name, host, state, reason, verifiedFP, now); err != nil {
-			return
-		}
-		if _, err = tx.Exec(ctx, `UPDATE sandbox_operations SET key_pending=false WHERE sandbox_name=$1 AND host_name=$2 AND key_pending`, name, host); err != nil {
-			return
+				return
+			}
+			if _, err = tx.Exec(ctx, `UPDATE sandbox_operations SET key_pending=false WHERE sandbox_name=$1 AND host_name=$2 AND key_pending`, name, host); err != nil {
+				return
+			}
 		}
 		if _, err = tx.Exec(ctx, retireUnreferencedKeys, identifier); err != nil {
 			return

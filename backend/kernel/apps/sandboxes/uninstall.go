@@ -109,10 +109,10 @@ func (s *Service) runUninstall(id, identifier, user string, h operations.Host) {
 	s.log(id, "running shipped root-owned sandbox removal helper")
 	err := s.uninstallRemote(ctx, h, user, identifier)
 	if err != nil {
-		s.finishUninstall(id, err.Error())
+		s.finish(id, "failed", err.Error())
 		return
 	}
-	s.finishUninstall(id, "")
+	s.finish(id, "succeeded", "")
 }
 func (s *Service) uninstallRemote(ctx context.Context, h operations.Host, user, identifier string) error {
 	if h.User == "" || h.IdentityPath == "" || h.KnownHostsPath == "" || h.Port < 1 {
@@ -143,44 +143,6 @@ func (s *Service) uninstallRemote(ctx context.Context, h operations.Host, user, 
 	return nil
 }
 func shellArg(v string) string { return "'" + strings.ReplaceAll(v, "'", "'\\''") + "'" }
-func (s *Service) finishUninstall(id, reason string) {
-	ctx := context.Background()
-	tx, err := s.DB.Begin(ctx)
-	if err != nil {
-		return
-	}
-	defer tx.Rollback(ctx)
-	var name, host string
-	if err = tx.QueryRow(ctx, `SELECT sandbox_name,host_name FROM sandbox_operations WHERE id=$1 AND status='running' FOR UPDATE`, id).Scan(&name, &host); err != nil {
-		return
-	}
-	now := time.Now().UTC()
-	status := "succeeded"
-	if reason != "" {
-		status = "failed"
-	}
-	line := "sandbox uninstall " + status
-	_, err = tx.Exec(ctx, `INSERT INTO sandbox_operation_logs(operation_id,line) VALUES($1,$2)`, id, line)
-	if err != nil {
-		return
-	}
-	_, err = tx.Exec(ctx, `INSERT INTO sandbox_logs(sandbox_name,host_name,line) VALUES($1,$2,$3)`, name, host, line)
-	if err != nil {
-		return
-	}
-	_, err = tx.Exec(ctx, `UPDATE sandbox_operations SET status=$2,reason=$3,finished_at=$4 WHERE id=$1`, id, status, reason, now)
-	if err != nil {
-		return
-	}
-	if status == "succeeded" {
-		_, err = tx.Exec(ctx, `DELETE FROM sandbox_hosts WHERE sandbox_name=$1 AND host_name=$2`, name, host)
-	} else {
-		_, err = tx.Exec(ctx, `UPDATE sandbox_hosts SET state='failed',reason=$3 WHERE sandbox_name=$1 AND host_name=$2`, name, host, reason)
-	}
-	if err == nil {
-		_ = tx.Commit(ctx)
-	}
-}
 
 // Delete validates the operator's displayed inventory under a sandbox row lock
 // and removes every remote account before the catalogue row (and encrypted key)

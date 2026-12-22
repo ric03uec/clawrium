@@ -339,9 +339,9 @@ type hostDeleteResponse struct {
 // deleteHost is deliberately only an authenticated kernel request.  The
 // kernel decides whether remote cleanup can run and supplies the operator
 // command for a forced/offline deletion; clawctl never reaches the host.
-func deleteHost(c *client, name, confirmation string, force bool) {
+func confirmDeletion(kind, name, confirmation string) {
 	if confirmation == "" {
-		fmt.Fprintf(os.Stderr, "Type the host name %q to confirm deletion: ", name)
+		fmt.Fprintf(os.Stderr, "Type the %s name %q to confirm deletion: ", kind, name)
 		line, err := bufio.NewReader(os.Stdin).ReadString('\n')
 		if err != nil && len(line) == 0 {
 			fail("read deletion confirmation: %v", err)
@@ -349,28 +349,25 @@ func deleteHost(c *client, name, confirmation string, force bool) {
 		confirmation = strings.TrimSpace(line)
 	}
 	if confirmation != name {
-		fail("host deletion declined: confirmation must exactly match %q", name)
+		fail("%s deletion declined: confirmation must exactly match %q", kind, name)
 	}
-	sandboxes := []string{}
-	// Older servers did not expose host detail on this path; retain their
-	// empty-inventory delete compatibility while current kernels get a checked
-	// inventory in the destructive request.
-	inspect := mustReach(c, http.MethodGet, "/api/hosts/"+url.PathEscape(name), nil, true)
-	if inspect.StatusCode == http.StatusOK {
-		var detail struct {
-			Host host `json:"host"`
-		}
-		if json.NewDecoder(inspect.Body).Decode(&detail) == nil {
-			for _, item := range detail.Host.Sandboxes {
-				sandboxes = append(sandboxes, item.Identifier)
-			}
-		}
+}
+
+func deleteHost(c *client, name, confirmation string, force bool) {
+	current := getHost(c, name)
+	sandboxes := make([]string, 0, len(current.Sandboxes))
+	for _, item := range current.Sandboxes {
+		sandboxes = append(sandboxes, item.Identifier)
 	}
-	inspect.Body.Close()
 	sort.Strings(sandboxes)
 	if len(sandboxes) > 0 {
-		fmt.Printf("Deleting host %s will uninstall sandboxes: %s\n", name, strings.Join(sandboxes, ", "))
+		if force {
+			fmt.Fprintf(os.Stderr, "Sandbox associations to forget on %s: %s\n", name, strings.Join(sandboxes, ", "))
+		} else {
+			fmt.Fprintf(os.Stderr, "Sandboxes to uninstall from %s: %s\n", name, strings.Join(sandboxes, ", "))
+		}
 	}
+	confirmDeletion("host", name, confirmation)
 
 	path := "/api/hosts/" + url.PathEscape(name)
 	if force {
@@ -674,7 +671,7 @@ Commands:
   sandbox install <sandbox> --host <host> install and follow a sandbox operation
   sandbox sync <sandbox> --host <host> sync and follow a sandbox operation
   sandbox uninstall <sandbox> --host <host> remove a sandbox account from one host and follow it
-  sandbox delete <sandbox> --confirm-name NAME delete a sandbox after confirming its current host inventory
+  sandbox delete <sandbox> [--confirm-name NAME] delete a sandbox after confirming its current host inventory
   sandbox logs <sandbox> [--host <host>] read sandbox operations
   settings get
   settings set default-max-install-count <n>
@@ -1084,16 +1081,16 @@ func Run() {
 		followSandbox(c, valueOr(v.Operation.SandboxIdentifier, args[2]), valueOr(v.Operation.Host, args[4]), v.Operation.ID, kind)
 		return
 	}
-	if len(args) == 4 && args[0] == "sandbox" && args[1] == "delete" && args[2] != "" && args[3] != "" {
-		if args[3] != "--confirm-name" {
-			usage(os.Stderr)
-			os.Exit(2)
+	if len(args) >= 3 && args[0] == "sandbox" && args[1] == "delete" {
+		ref := args[2]
+		var confirmation string
+		if len(args) != 3 {
+			if len(args) != 5 || args[3] != "--confirm-name" || args[4] == "" {
+				usage(os.Stderr)
+				os.Exit(2)
+			}
+			confirmation = args[4]
 		}
-		usage(os.Stderr)
-		os.Exit(2)
-	}
-	if len(args) == 5 && args[0] == "sandbox" && args[1] == "delete" && args[3] == "--confirm-name" {
-		ref, confirmation := args[2], args[4]
 		get := mustReach(c, http.MethodGet, "/api/sandboxes/"+url.PathEscape(ref), nil, true)
 		if get.StatusCode != http.StatusOK {
 			fail("sandbox delete failed: %s", message(get))
@@ -1106,8 +1103,8 @@ func Run() {
 			fail("read sandbox delete: %v", e)
 		}
 		get.Body.Close()
-		if confirmation != current.Sandbox.Name {
-			fail("sandbox delete requires --confirm-name %q", current.Sandbox.Name)
+		if current.Sandbox.Name == "" || current.Sandbox.Identifier == "" {
+			fail("invalid sandbox description")
 		}
 		hosts := make([]string, 0, len(current.Sandbox.Hosts))
 		for _, h := range current.Sandbox.Hosts {
@@ -1115,9 +1112,12 @@ func Run() {
 		}
 		sort.Strings(hosts)
 		if len(hosts) > 0 {
-			fmt.Printf("Deleting sandbox %s from hosts: %s\n", current.Sandbox.Name, strings.Join(hosts, ", "))
+			fmt.Fprintf(os.Stderr, "Uninstall from hosts: %s\n", strings.Join(hosts, ", "))
+		} else {
+			fmt.Fprintln(os.Stderr, "Hosts: none")
 		}
-		r := mustReachWithin(c, http.MethodDelete, "/api/sandboxes/"+url.PathEscape(ref), map[string]any{"confirm_name": confirmation, "hosts": hosts}, true, hostDeleteTimeout)
+		confirmDeletion("sandbox", current.Sandbox.Name, confirmation)
+		r := mustReachWithin(c, http.MethodDelete, "/api/sandboxes/"+url.PathEscape(current.Sandbox.Identifier), map[string]any{"confirm_name": current.Sandbox.Name, "hosts": hosts}, true, hostDeleteTimeout)
 		if r.StatusCode != http.StatusOK {
 			fail("sandbox delete failed: %s", message(r))
 		}
