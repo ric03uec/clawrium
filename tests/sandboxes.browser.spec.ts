@@ -306,12 +306,10 @@ test(`Install with the searchable picker and follow all three client origins ${t
     "ready",
   );
 
-  const waiting = await page.request.post(`${base}/api/hosts/setup`, {
-    data: {
-      name: "waiting-browser-host",
-      address: "waiting-fixture:2222",
-      user: "clawrium",
-    },
+  // The owned fixture's enrollment endpoint creates an inventory entry with
+  // unknown readiness. A pending setup alone is not part of host inventory.
+  const waiting = await page.request.post(`${base}/api/hosts/enroll`, {
+    data: { id: "waiting-browser-host", platform: "ubuntu/x86_64" },
   });
   expect(waiting.ok()).toBe(true);
   const beforeEnrollment = await page.request.get(
