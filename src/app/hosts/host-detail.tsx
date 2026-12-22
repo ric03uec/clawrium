@@ -756,7 +756,7 @@ export function HostDetail({
                   ? deleteSandboxes.length
                     ? "Host deletion failed"
                     : "Delete failed, nothing was removed"
-                  : `Delete ${reviewedName}`}
+                  : `Delete ${reviewedName}?`}
             </DialogTitle>
             <DialogDescription>
               {cleanup
