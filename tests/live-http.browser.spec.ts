@@ -134,7 +134,7 @@ test("a signed-in browser @sandbox-1145 creates sandboxes consistently across HT
   await sandboxDetail.getByRole("button", { name: "Install on host", exact: true }).click();
   const install = await (await installResponse).json() as { operation: { id: string } };
   const installID = install.operation.id;
-  await expect(page.getByRole("alert")).toContainText(`Install operation ${installID} started.`);
+  await expect(sandboxDetail.getByRole("alert")).toContainText(`Install operation ${installID} started.`);
   const installRow = page.locator(`[data-operation-id="${installID}"]`);
   await expect(installRow).toContainText("running", { timeout: 15_000 });
   await expect(installRow).toContainText("succeeded", { timeout: 30_000 });
@@ -146,7 +146,7 @@ test("a signed-in browser @sandbox-1145 creates sandboxes consistently across HT
   const refusedInstall = page.waitForResponse((response) => response.request().method() === "POST" && response.url().endsWith(`/api/sandboxes/${http.sandbox.identifier}/install`) && response.status() === 409);
   await sandboxDetail.getByRole("button", { name: "Install on host", exact: true }).click();
   await refusedInstall;
-  await expect(page.getByRole("alert")).toContainText(/already installed/i);
+  await expect(sandboxDetail.getByRole("alert")).toContainText(/already installed/i);
   const installLogs = execFileSync(clawctl!, ["sandbox", "logs", http.sandbox.identifier, "--host", host], { env, encoding: "utf8" });
   expect(installLogs).toContain(`${installID} succeeded`);
   expect(installLogs).toContain("sandbox install succeeded");
