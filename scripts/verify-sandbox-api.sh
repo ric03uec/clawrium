@@ -228,4 +228,38 @@ for _ in $(seq 1 20); do
   sleep 1
 done
 jq -e '.host.readiness=="ready"' "$tmp/host-restored" >/dev/null
+# #1148: rotate a real installed account then follow the exact sync operation.
+# The kernel must use the old sandbox key for the remote replacement, prove the
+# current one afterwards, and retain the log for every client.
+stage=sandbox-sync
+old_sync_fp=$(api "$base/api/sandboxes/$install_id" | jq -r '.sandbox.key_fingerprint')
+"${compose[@]}" exec -T ssh-target sh -ceu 'printf retained-data > /home/claw-install-api/sync-data; chown claw-install-api:claw-install-api /home/claw-install-api/sync-data; cp /home/claw-install-api/.ssh/authorized_keys /tmp/sync-keys-before'
+api -X PUT -H 'Content-Type: application/json' --data '{"replace_keys":true}' "$base/api/sandboxes/$install_id" >"$tmp/sync-rotated"
+sync_fp=$(jq -r '.sandbox.key_fingerprint' "$tmp/sync-rotated")
+test "$sync_fp" != "$old_sync_fp"
+test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' --data "{\"host\":\"$install_host\"}" "$base/api/sandboxes/$install_id/sync")" = 401
+api -X POST -H 'Content-Type: application/json' --data "{\"host\":\"$install_host\"}" "$base/api/sandboxes/$install_id/sync" >"$tmp/sync-op"
+sync_op=$(jq -r '.operation.id' "$tmp/sync-op"); test -n "$sync_op"
+for _ in $(seq 1 45); do api "$base/api/sandboxes/$install_id/logs?host=$install_host" >"$tmp/sync-logs"; test "$(jq -r --arg id "$sync_op" '.operations[]|select(.id==$id)|.status' "$tmp/sync-logs")" = succeeded && break; sleep 1; done
+jq -e --arg id "$sync_op" '.operations[]|select(.id==$id and .type=="sync" and .status=="succeeded")|(.lines|index("sandbox sync succeeded"))' "$tmp/sync-logs" >/dev/null
+api "$base/api/sandboxes/$install_id" | jq -e --arg host "$install_host" --arg fp "$sync_fp" '.sandbox.hosts[]|select(.name==$host and .state=="installed")' >/dev/null
+"${compose[@]}" exec -T ssh-target sh -ceu 'test -f /home/claw-install-api/sync-data; ! cmp -s /tmp/sync-keys-before /home/claw-install-api/.ssh/authorized_keys'
+# A second sync is an operation but leaves an already-current authorized_keys
+# inode and mtime untouched.
+"${compose[@]}" exec -T ssh-target stat -c '%i:%Y' /home/claw-install-api/.ssh/authorized_keys >"$tmp/sync-stat-before"
+api -X POST -H 'Content-Type: application/json' --data "{\"host\":\"$install_host\"}" "$base/api/sandboxes/$install_id/sync" >"$tmp/sync-idempotent-op"
+sync_same=$(jq -r '.operation.id' "$tmp/sync-idempotent-op")
+for _ in $(seq 1 45); do api "$base/api/sandboxes/$install_id/logs?host=$install_host" >"$tmp/sync-idempotent-logs"; test "$(jq -r --arg id "$sync_same" '.operations[]|select(.id==$id)|.status' "$tmp/sync-idempotent-logs")" = succeeded && break; sleep 1; done
+"${compose[@]}" exec -T ssh-target stat -c '%i:%Y' /home/claw-install-api/.ssh/authorized_keys >"$tmp/sync-stat-after"; cmp "$tmp/sync-stat-before" "$tmp/sync-stat-after"
+# Losing the account key makes sync fail non-destructively; the normal install
+# retry uses the host identity to recover the key without touching user data.
+"${compose[@]}" exec -T ssh-target sh -ceu ': > /home/claw-install-api/.ssh/authorized_keys; chown claw-install-api:claw-install-api /home/claw-install-api/.ssh/authorized_keys; chmod 600 /home/claw-install-api/.ssh/authorized_keys'
+api -X POST -H 'Content-Type: application/json' --data "{\"host\":\"$install_host\"}" "$base/api/sandboxes/$install_id/sync" >"$tmp/sync-lost-op"
+sync_lost=$(jq -r '.operation.id' "$tmp/sync-lost-op")
+for _ in $(seq 1 45); do api "$base/api/sandboxes/$install_id/logs?host=$install_host" >"$tmp/sync-lost-logs"; test "$(jq -r --arg id "$sync_lost" '.operations[]|select(.id==$id)|.status' "$tmp/sync-lost-logs")" = failed && break; sleep 1; done
+jq -e --arg id "$sync_lost" '.operations[]|select(.id==$id and .status=="failed" and (.reason|contains("own key")))' "$tmp/sync-lost-logs" >/dev/null
+api -X POST -H 'Content-Type: application/json' --data "{\"host\":\"$install_host\"}" "$base/api/sandboxes/$install_id/install" >"$tmp/sync-reinstall-op"
+sync_reinstall=$(jq -r '.operation.id' "$tmp/sync-reinstall-op")
+for _ in $(seq 1 45); do api "$base/api/sandboxes/$install_id/logs?host=$install_host" >"$tmp/sync-reinstall-logs"; test "$(jq -r --arg id "$sync_reinstall" '.operations[]|select(.id==$id)|.status' "$tmp/sync-reinstall-logs")" = succeeded && break; sleep 1; done
+"${compose[@]}" exec -T ssh-target sh -ceu 'test "$(cat /home/claw-install-api/sync-data)" = retained-data'
 printf 'sandbox HTTP acceptance passed\n'

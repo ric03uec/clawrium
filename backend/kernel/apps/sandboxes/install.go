@@ -30,6 +30,8 @@ import (
 //go:embed playbooks/ubuntu-x86_64-install.yml
 var installPlaybook string
 
+var errSandboxConnection = errors.New("sandbox connection verification failed")
+
 func installationID() (string, error) {
 	b := make([]byte, 12)
 	if _, e := rand.Read(b); e != nil {
@@ -255,6 +257,9 @@ func (s *Service) runSync(id, name, user, public, previousPublic, targetFP, prev
 func (s *Service) applySandboxKey(ctx context.Context, h operations.Host, user string, encrypted []byte, public, previousPublic string) error {
 	client, e := s.sandboxClient(ctx, h, user, encrypted)
 	if e != nil {
+		if errors.Is(e, errSandboxConnection) {
+			return errors.New("sandbox can no longer be reached on this host with its own key; install it again to recover")
+		}
 		return e
 	}
 	defer client.Close()
@@ -405,7 +410,7 @@ func (s *Service) sandboxClient(ctx context.Context, h operations.Host, user str
 	dialer := net.Dialer{}
 	conn, e := dialer.DialContext(ctx, "tcp", target)
 	if e != nil {
-		return nil, errors.New("sandbox connection verification failed")
+		return nil, errSandboxConnection
 	}
 	if deadline, ok := ctx.Deadline(); ok {
 		_ = conn.SetDeadline(deadline)
@@ -413,7 +418,7 @@ func (s *Service) sandboxClient(ctx context.Context, h operations.Host, user str
 	c, chans, reqs, e := ssh.NewClientConn(conn, target, &ssh.ClientConfig{User: user, Auth: []ssh.AuthMethod{ssh.PublicKeys(signer)}, HostKeyCallback: callback, Timeout: 20 * time.Second})
 	if e != nil {
 		_ = conn.Close()
-		return nil, errors.New("sandbox connection verification failed")
+		return nil, errSandboxConnection
 	}
 	return ssh.NewClient(c, chans, reqs), nil
 }

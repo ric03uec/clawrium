@@ -486,7 +486,8 @@ func (s *Service) Edit(ctx context.Context, ref string, req editRequest) (*Sandb
 func (s *Service) RetireUnusedKeys(ctx context.Context, ref string) error {
 	_, err := s.DB.Exec(ctx, `DELETE FROM sandbox_retired_keys r
 WHERE r.sandbox_identifier=(SELECT identifier FROM sandboxes WHERE name=$1 OR identifier=$1)
-AND NOT EXISTS (SELECT 1 FROM sandbox_hosts h JOIN sandboxes s ON s.name=h.sandbox_name WHERE s.identifier=r.sandbox_identifier AND h.key_fingerprint=r.key_fingerprint)`, ref)
+AND NOT EXISTS (SELECT 1 FROM sandbox_hosts h JOIN sandboxes s ON s.name=h.sandbox_name WHERE s.identifier=r.sandbox_identifier AND h.key_fingerprint=r.key_fingerprint)
+AND NOT EXISTS (SELECT 1 FROM sandbox_operations o JOIN sandboxes s ON s.name=o.sandbox_name WHERE s.identifier=r.sandbox_identifier AND o.key_fingerprint=r.key_fingerprint AND o.operation_type='sync' AND o.status IN ('running','failed'))`, ref)
 	return err
 }
 func scan(row pgx.Row) (*Sandbox, error) {

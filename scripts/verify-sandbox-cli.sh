@@ -31,3 +31,16 @@ cli sandbox logs "$install_id" --host "$install_host" >"$tmp/install-logs"
 grep -Fq "$install_op succeeded" "$tmp/install-logs"; grep -Fq 'sandbox install succeeded' "$tmp/install-logs"
 if cli sandbox install "$install_id" --host "$install_host" >"$tmp/install-duplicate" 2>&1; then exit 1; fi
 grep -Fq 'already installed' "$tmp/install-duplicate"
+# #1148: a CLI-originated generation change is followed by exact operation ID
+# and remains available through retained sandbox logs.
+install_fp=$(sed -n 's/^Key fingerprint: //p' "$tmp/install-create")
+cli sandbox edit "$install_id" --replace-keys >"$tmp/sync-rotate"
+sync_fp=$(sed -n 's/^Key fingerprint: //p' "$tmp/sync-rotate")
+test -n "$sync_fp"; test "$sync_fp" != "$install_fp"
+cli sandbox sync "$install_id" --host "$install_host" >"$tmp/sync"
+sync_op=$(sed -n 's/^Operation: //p' "$tmp/sync")
+test -n "$sync_op"; grep -Fq 'sandbox sync succeeded' "$tmp/sync"
+cli sandbox logs "$install_id" --host "$install_host" >"$tmp/sync-logs"
+grep -Fq "$sync_op succeeded" "$tmp/sync-logs"; grep -Fq 'sandbox sync succeeded' "$tmp/sync-logs"
+if cli sandbox sync "$install_id" --host missing-host >"$tmp/sync-missing" 2>&1; then exit 1; fi
+grep -Fq 'host not found' "$tmp/sync-missing"
