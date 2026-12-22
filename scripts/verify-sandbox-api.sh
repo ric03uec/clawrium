@@ -96,13 +96,19 @@ for _ in $(seq 1 20); do
   sleep 1
 done
 jq -e '.host.readiness=="ready"' "$tmp/host-ready-check" >/dev/null
-# Platform is a pre-mutation refusal and names the observed unsupported fact.
-api -X POST -H 'Content-Type: application/json' --data '{"id":"sandbox-unsupported","platform":"ubuntu/arm64"}' "$base/api/hosts/enroll" >/dev/null
+# Platform drift on the owned machine is observed before provisioning, refused
+# without a pair mutation, and restored immediately for later acceptance work.
+"${compose[@]}" exec -T ssh-target sh -ceu 'printf "%s\n" ubuntu/arm64 > /etc/clawrium-test-host-platform'
+api -X POST "$base/api/hosts/$install_host/check" >"$tmp/platform-drift"
+api "$base/api/hosts/$install_host" | jq -e '.host.platform=="ubuntu/arm64"' >/dev/null
 api -X POST -H 'Content-Type: application/json' --data '{"name":"unsupported refusal"}' "$base/api/sandboxes" >"$tmp/unsupported-sandbox"
 unsupported=$(jq -r .sandbox.identifier "$tmp/unsupported-sandbox")
-test "$(code -X POST -H 'Content-Type: application/json' --data '{"host":"sandbox-unsupported"}' "$base/api/sandboxes/$unsupported/install")" = 422
+test "$(code -X POST -H 'Content-Type: application/json' --data "{\"host\":\"$install_host\"}" "$base/api/sandboxes/$unsupported/install")" = 422
 grep -Fq 'unsupported platform found ubuntu/arm64' "$tmp/body"
 api "$base/api/sandboxes/$unsupported" | jq -e '.sandbox.hosts==[]' >/dev/null
+"${compose[@]}" exec -T ssh-target rm -f /etc/clawrium-test-host-platform
+api -X POST "$base/api/hosts/$install_host/check" >"$tmp/platform-restored"
+api "$base/api/hosts/$install_host" | jq -e '.host.platform=="ubuntu/x86_64" and .host.readiness=="ready"' >/dev/null
 api -X POST -H 'Content-Type: application/json' --data '{"name":"install api","max_install_count":1}' "$base/api/sandboxes" >"$tmp/install-sandbox"
 install_id=$(jq -r .sandbox.identifier "$tmp/install-sandbox")
 test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' --data "{\"host\":\"$install_host\"}" "$base/api/sandboxes/$install_id/install")" = 401
