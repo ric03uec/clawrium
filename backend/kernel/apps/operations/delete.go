@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -133,10 +134,68 @@ func verifyDeleteIdentity(ctx context.Context, host Host) *DeleteFailure {
 	return nil
 }
 
+type hostInventoryChanged struct{ current []string }
+
+func (*hostInventoryChanged) Error() string {
+	return "host sandbox inventory changed; confirm current sandboxes"
+}
+
+// The host-row lock also gates admission of new sandbox operations. Once the
+// inventory matches, publish the queued retirement before releasing the lock.
+func (s *Service) reserveHostDelete(host string, op *Operation, confirmed []string) error {
+	if s.db == nil {
+		if len(confirmed) > 0 {
+			return &hostInventoryChanged{[]string{}}
+		}
+		return nil
+	}
+	ctx := context.Background()
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	var id string
+	if err = tx.QueryRow(ctx, `SELECT id FROM hosts WHERE id=$1 FOR UPDATE`, host).Scan(&id); err != nil {
+		return err
+	}
+	var actual []string
+	if err = tx.QueryRow(ctx, `SELECT ARRAY(SELECT s.identifier FROM sandbox_hosts h JOIN sandboxes s ON s.name=h.sandbox_name WHERE h.host_name=$1 ORDER BY s.identifier)`, host).Scan(&actual); err != nil {
+		return err
+	}
+	slices.Sort(confirmed)
+	if !slices.Equal(confirmed, actual) {
+		return &hostInventoryChanged{actual}
+	}
+	var running bool
+	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM sandbox_operations WHERE host_name=$1 AND status='running')`, host).Scan(&running); err != nil {
+		return err
+	}
+	if running {
+		return errors.New("sandbox operation is already running on this host")
+	}
+	inventory, err := json.Marshal(actual)
+	if err != nil {
+		return err
+	}
+	op.ActualState["confirmed_sandboxes"] = string(inventory)
+	state, err := json.Marshal(op.ActualState)
+	if err != nil {
+		return err
+	}
+	if _, err = tx.Exec(ctx, `INSERT INTO host_operations(id,host_id,operation_type,status,actual_state) VALUES($1,$2,$3,$4,$5)`, op.ID, host, op.Type, op.Status, state); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
 // ForceCleanupCommand uses only the host user and controller-generated public
 // key lines.  The command is idempotent, removes no account or unrelated key,
 // and is suitable for an operator to run locally after a forced delete.
 func ForceCleanupCommand(host Host, keys []string) string {
+	return forceCleanupCommand(host, keys, nil)
+}
+func forceCleanupCommand(host Host, keys, identifiers []string) string {
 	var b strings.Builder
 	// Keep all failure exits in a child shell. Operators can paste this into an
 	// interactive session without a cleanup error terminating their shell.
@@ -145,6 +204,12 @@ func ForceCleanupCommand(host Host, keys []string) string {
 	b.WriteString("home=$(getent passwd \"$user\" | cut -d: -f6)\n")
 	b.WriteString("test -n \"$home\" || { echo 'user not found' >&2; exit 1; }\n")
 	b.WriteString("if test \"$(id -u)\" -ne 0 && test \"$(id -un)\" != \"$user\"; then echo 'run as the enrolled user or root' >&2; exit 1; fi\n")
+	if len(identifiers) > 0 {
+		b.WriteString("test -n " + shellQuote(host.MachineIdentity) + " && test \"$(cat /etc/machine-id)\" = " + shellQuote(host.MachineIdentity) + " || { echo 'machine identity mismatch' >&2; exit 1; }\n")
+		for _, id := range identifiers {
+			b.WriteString("sudo -n /usr/local/libexec/clawrium-remove-sandbox " + shellQuote("claw-"+id) + " " + shellQuote(id) + "\n")
+		}
+	}
 	b.WriteString("as_user() { if [ \"$(id -u)\" -eq 0 ]; then sudo -u \"$user\" -- \"$@\"; else \"$@\"; fi; }\n")
 	b.WriteString("keys=$(mktemp)\ntrap 'rm -f \"$keys\"' EXIT\nchmod 644 \"$keys\"\ncat >\"$keys\" <<'CLAWRIUM_KEYS'\n")
 	for _, key := range keys {
@@ -215,7 +280,7 @@ func cleanupRetiredArtifacts(root string, operationExists func(string) (bool, er
 // purgeHostLocked clears only controller-owned local artifacts and then
 // deletes the durable host row in one transaction. Foreign connection files
 // are deliberately outside keyDir and are never touched.
-func (s *Service) purgeHostLocked(h *Host, operationID string) error {
+func (s *Service) purgeHostLocked(h *Host, operationID string, force bool) error {
 	root := s.keyDir
 	if root == "" {
 		root = "/var/lib/clawrium/hosts"
@@ -318,6 +383,26 @@ func (s *Service) purgeHostLocked(h *Host, operationID string) error {
 			return rollback(err)
 		}
 		defer tx.Rollback(context.Background())
+		if force {
+			// Dropping the final association releases only generations that
+			// no other host might still need. The host and its associations
+			// are purged in this same transaction.
+			if _, err = tx.Exec(context.Background(), `DELETE FROM sandbox_retired_keys r USING sandboxes s
+                WHERE r.sandbox_identifier=s.identifier
+                  AND EXISTS (SELECT 1 FROM sandbox_hosts h WHERE h.sandbox_name=s.name AND h.host_name=$1)
+                  AND NOT EXISTS (SELECT 1 FROM sandbox_host_key_refs ref WHERE ref.sandbox_name=s.name
+                                  AND ref.host_name<>$1 AND ref.key_fingerprint=r.key_fingerprint)`, h.ID); err != nil {
+				return rollback(err)
+			}
+		} else {
+			var remains bool
+			if err = tx.QueryRow(context.Background(), `SELECT EXISTS(SELECT 1 FROM sandbox_hosts WHERE host_name=$1)`, h.ID).Scan(&remains); err != nil {
+				return rollback(err)
+			}
+			if remains {
+				return rollback(errors.New("host still has sandbox associations"))
+			}
+		}
 		if _, err = tx.Exec(context.Background(), `DELETE FROM host_enrollments WHERE host_id=$1`, h.ID); err != nil {
 			return rollback(err)
 		}

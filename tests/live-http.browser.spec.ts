@@ -690,6 +690,7 @@ test("a signed-in browser removes sandboxes and deletes reachable and unreachabl
     await blockedDelete.getByRole("button", { name: "Delete sandbox", exact: true }).click();
     await expect(blockedDelete.getByRole("alert")).toContainText(forced, { timeout: 25_000 });
     expect((await sandboxRecord(peer)).hosts).toContainEqual(expect.objectContaining({ name: forced, state: "failed" }));
+    await expect(sandboxDetail.getByLabel("Sandbox host states")).toContainText("failed");
     await page.setViewportSize({ width: 390, height: 844 });
     await capture("1149-sandbox-delete-failed-narrow.png");
     await blockedDelete.getByRole("button", { name: "Cancel" }).click();

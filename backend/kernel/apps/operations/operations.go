@@ -453,7 +453,7 @@ type Service struct {
 	runners              map[string]Runner
 	keyRotator           KeyRotationRunner
 	deleter              HostDeleteRunner
-	sandboxCleanup       func(context.Context, string, bool) error
+	sandboxCleanup       func(context.Context, string) error
 	checker              StatusRunner
 	verify               func(*enrollment, string, string, string) (string, string, error)
 	db                   *pgxpool.Pool
@@ -509,7 +509,7 @@ func (s *Service) SetDeleteRunner(runner HostDeleteRunner) {
 
 // SetSandboxCleanup permits the sandbox owner to run its durable uninstall
 // workflow before host retirement without giving this package sandbox keys.
-func (s *Service) SetSandboxCleanup(cleanup func(context.Context, string, bool) error) {
+func (s *Service) SetSandboxCleanup(cleanup func(context.Context, string) error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.sandboxCleanup = cleanup
@@ -1458,7 +1458,7 @@ func (s *Service) run(host Host, o *Operation) {
 				} else if sandboxCleanup == nil {
 					err = errors.New("sandbox cleanup is unavailable")
 				} else {
-					err = sandboxCleanup(context.Background(), host.ID, false)
+					err = sandboxCleanup(context.Background(), host.ID)
 				}
 			}
 			if err == nil {
@@ -1563,7 +1563,7 @@ func (s *Service) run(host Host, o *Operation) {
 		terminal = []string{"host " + o.Type + " succeeded", "workflow " + o.Type + " succeeded"}
 	}
 	if o.Type == Delete && o.Status == "succeeded" {
-		if e := s.purgeHostLocked(owner, o.ID); e != nil {
+		if e := s.purgeHostLocked(owner, o.ID, forceDelete); e != nil {
 			var committed *purgeCommittedError
 			if errors.As(e, &committed) {
 				// The SQL cascade has committed; never keep a stale live host.

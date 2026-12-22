@@ -98,6 +98,10 @@ func (s *Service) Install(ctx context.Context, ref, hostRef string) (*Operation,
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
+	if err = lockHostAdmission(ctx, tx, h.ID, false); err != nil {
+		return nil, err
+	}
+
 	var name, identifier, user, public string
 	var encrypted []byte
 	var maximum int
