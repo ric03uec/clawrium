@@ -2,12 +2,29 @@
 # #1145 HTTP acceptance, run only against the caller's owned Compose project.
 set -euo pipefail
 # Keep failure evidence useful without exposing fixture values or command text.
-trap 'status=$?; printf "VERIFY_SANDBOX_API_ERROR script=%s stage=%s line=%s status=%s\\n" "${BASH_SOURCE[0]##*/}" "${stage:-setup}" "$LINENO" "$status" >&2' ERR
+trap 'status=$?; printf "VERIFY_SANDBOX_API_ERROR script=%s stage=%s line=%s status=%s\n" "${BASH_SOURCE[0]##*/}" "${stage:-setup}" "$LINENO" "$status" >&2' ERR
 root=$(cd "$(dirname "$0")/.." && pwd)
 : "${CLAWRIUM_HOSTOPS_URL:?}" "${CLAWRIUM_HOSTOPS_PROJECT:?}"
-tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+tmp=$(mktemp -d)
 base=$CLAWRIUM_HOSTOPS_URL; cookie=$tmp/cookie
 compose=(docker compose -p "$CLAWRIUM_HOSTOPS_PROJECT" -f "$root/build/docker-compose.yml" -f "$root/build/docker-compose.test.yml" -f "$root/build/docker-compose.host-operations.yml" --env-file /dev/null)
+restore_fixture() {
+  "${compose[@]}" exec -T ssh-target sh -ceu '
+    provisioner=/usr/local/libexec/clawrium-provision-sandbox
+    if test -f "$provisioner.real"; then
+      touch /tmp/clawrium-provision-release
+      mv "$provisioner.real" "$provisioner"
+    fi
+    rm -f /etc/clawrium-test-host-platform
+  '
+}
+cleanup() {
+  local result=$?
+  restore_fixture >/dev/null 2>&1 || { test "$result" -ne 0 || result=1; }
+  rm -rf "$tmp"
+  exit "$result"
+}
+trap cleanup EXIT
 # A separate database begins at schema 11 inside this owned fixture, so the
 # migration test cannot accidentally pass against the already-upgraded server.
 "${compose[@]}" exec -T db createdb -U clawrium clawrium_sandbox_migration
@@ -109,11 +126,27 @@ api -X POST "$base/api/hosts/$install_host/check" >"$tmp/platform-restored"
 api "$base/api/hosts/$install_host" | jq -e '.host.platform=="ubuntu/x86_64" and .host.readiness=="ready"' >/dev/null
 api -X POST -H 'Content-Type: application/json' --data '{"name":"install api","max_install_count":1}' "$base/api/sandboxes" >"$tmp/install-sandbox"
 install_id=$(jq -r .sandbox.identifier "$tmp/install-sandbox")
+controller_fp=$(jq -er '.host.ssh_key_fingerprint' "$tmp/host-ready-check")
+sandbox_fp=$(jq -er '.sandbox.key_fingerprint' "$tmp/install-sandbox")
+auth_start=$(date -u +%Y-%m-%dT%H:%M:%S.%NZ)
 test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' --data "{\"host\":\"$install_host\"}" "$base/api/sandboxes/$install_id/install")" = 401
 api -X POST -H 'Content-Type: application/json' --data "{\"host\":\"$install_host\"}" "$base/api/sandboxes/$install_id/install" >"$tmp/install-op"
 op=$(jq -r .operation.id "$tmp/install-op"); test -n "$op"
 for _ in $(seq 1 45); do api "$base/api/sandboxes/$install_id/logs?host=$install_host" >"$tmp/install-logs"; test "$(jq -r --arg id "$op" '.operations[]|select(.id==$id)|.status' "$tmp/install-logs")" = succeeded && break; sleep 1; done
 jq -e --arg id "$op" '.operations[]|select(.id==$id and .status=="succeeded")|(.lines|index("sandbox install succeeded"))' "$tmp/install-logs" >/dev/null
+# OpenSSH records the authenticated account and public fingerprint on the target.
+"${compose[@]}" logs --no-color --no-log-prefix --since "$auth_start" ssh-target >"$tmp/ssh-logins"
+awk -v controller="$controller_fp" -v sandbox="$sandbox_fp" '
+  { sub(/\r$/, "") }
+  /Accepted publickey for clawrium from / && $NF == controller { bootstrap = NR }
+  /Accepted publickey for claw-install-api from / && $NF == sandbox { verified = NR }
+  END {
+    if (!bootstrap || verified <= bootstrap) {
+      printf "SSH identity verification failed (controller=%d, sandbox=%d)\n", !!bootstrap, !!verified > "/dev/stderr"
+      exit 1
+    }
+  }
+' "$tmp/ssh-logins"
 api "$base/api/sandboxes/$install_id" | jq -e --arg host "$install_host" '.sandbox.hosts[]|select(.name==$host and .state=="installed" and (.installed_at|length>0))' >/dev/null
 "${compose[@]}" exec -T ssh-target sh -ceu 'test "$(id -Gn claw-install-api)" = claw-install-api; ! su -s /bin/sh claw-install-api -c "sudo -n true"'
 "${compose[@]}" exec -T ssh-target sh -ceu 'id -u claw-install-api; ssh-keygen -lf /home/claw-install-api/.ssh/authorized_keys; stat -c "%Y" /home/claw-install-api/.ssh/authorized_keys; sha256sum /home/claw-install-api/.ssh/authorized_keys' >"$tmp/installed-identity-before"
@@ -135,7 +168,25 @@ for _ in $(seq 1 45); do api "$base/api/sandboxes/$conflict/logs?host=$install_h
 cmp "$tmp/installed-identity-before" "$tmp/installed-identity-after-failure"
 # A selected server restart never leaves Installing behind. The recovered pair
 # is retryable and the fixed workflow's ownership marker makes the replay safe.
-"${compose[@]}" exec -T ssh-target sh -ceu 'mv /usr/local/libexec/clawrium-provision-sandbox /usr/local/libexec/clawrium-provision-sandbox.real; printf "%s\n" "#!/bin/sh" "set -eu" "if test \"\$2\" = restart-retry; then /usr/local/libexec/clawrium-provision-sandbox.real \"\$@\"; touch /tmp/clawrium-provision-ready; for n in \$(seq 1 100); do test -e /tmp/clawrium-provision-release && exec /usr/local/libexec/clawrium-provision-sandbox.real \"\$@\"; sleep .1; done; exit 75; fi" "exec /usr/local/libexec/clawrium-provision-sandbox.real \"\$@\"" > /usr/local/libexec/clawrium-provision-sandbox; chmod 755 /usr/local/libexec/clawrium-provision-sandbox'
+"${compose[@]}" exec -T ssh-target sh -se <<'INSTALL_BARRIER'
+set -eu
+provisioner=/usr/local/libexec/clawrium-provision-sandbox
+mv "$provisioner" "$provisioner.real"
+cat >"$provisioner" <<'WRAPPER'
+#!/bin/sh
+set -eu
+/usr/local/libexec/clawrium-provision-sandbox.real "$@"
+if test "$2" = restart-retry; then
+  touch /tmp/clawrium-provision-ready
+  for attempt in $(seq 1 300); do
+    test ! -e /tmp/clawrium-provision-release || exit 0
+    sleep 0.1
+  done
+  exit 75
+fi
+WRAPPER
+chmod 755 "$provisioner"
+INSTALL_BARRIER
 api -X POST -H 'Content-Type: application/json' --data '{"name":"restart retry","max_install_count":1}' "$base/api/sandboxes" >"$tmp/restart-sandbox"
 restart_id=$(jq -r .sandbox.identifier "$tmp/restart-sandbox")
 api -X POST -H 'Content-Type: application/json' --data "{\"host\":\"$install_host\"}" "$base/api/sandboxes/$restart_id/install" >"$tmp/restart-op"
@@ -143,9 +194,10 @@ restart_op=$(jq -r .operation.id "$tmp/restart-op")
 for _ in $(seq 1 20); do api "$base/api/sandboxes/$restart_id/logs?host=$install_host" >"$tmp/restart-logs"; test "$(jq -r --arg id "$restart_op" '.operations[]|select(.id==$id)|.status' "$tmp/restart-logs")" = running && break; sleep .1; done
 test "$(jq -r --arg id "$restart_op" '.operations[]|select(.id==$id)|.status' "$tmp/restart-logs")" = running
 for _ in $(seq 1 50); do "${compose[@]}" exec -T ssh-target test -e /tmp/clawrium-provision-ready && break; sleep .1; done
+"${compose[@]}" exec -T ssh-target test -e /tmp/clawrium-provision-ready
 "${compose[@]}" exec -T ssh-target sh -ceu 'id -u claw-restart-retry; ssh-keygen -lf /home/claw-restart-retry/.ssh/authorized_keys; stat -c "%Y" /home/claw-restart-retry/.ssh/authorized_keys' >"$tmp/retry-provisioned-before"
 "${compose[@]}" restart server >/dev/null
-"${compose[@]}" exec -T ssh-target sh -ceu 'touch /tmp/clawrium-provision-release; mv /usr/local/libexec/clawrium-provision-sandbox.real /usr/local/libexec/clawrium-provision-sandbox'
+restore_fixture
 for _ in $(seq 1 30); do if api "$base/api/sandboxes/$restart_id/logs?host=$install_host" >"$tmp/restarted-logs"; then break; fi; sleep 1; done
 jq -e --arg id "$restart_op" '.operations[]|select(.id==$id and .status=="failed" and .reason=="workflow interrupted by kernel restart")' "$tmp/restarted-logs" >/dev/null
 api -X POST -H 'Content-Type: application/json' --data "{\"host\":\"$install_host\"}" "$base/api/sandboxes/$restart_id/install" >"$tmp/retry-op"
