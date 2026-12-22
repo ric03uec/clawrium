@@ -56,6 +56,7 @@ import { TabNav, TabNavItem } from "@/design-system/tab-nav";
 import { Terminal } from "@/design-system/terminal";
 import { Textarea } from "@/design-system/textarea";
 import { PreviewShell } from "@/app/_components/preview-shell";
+import styles from "./catalogue.module.css";
 const rows = [
   { name: "Atlas", state: "Ready" },
   { name: "Nova", state: "Draft" },
@@ -72,6 +73,7 @@ export default function Catalogue() {
   const [pickedAgent, setPickedAgent] = useState("None");
   return (
     <PreviewShell
+      className={styles.shell}
       title="Design system catalogue"
       subtitle="43 registered primitives"
     >

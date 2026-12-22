@@ -71,13 +71,41 @@ test("a signed-in browser @catalogue-1144 renders the action list and searchable
   await expect(page.locator('[data-i7n-component="action-list"][data-tone="danger"]')).toBeVisible();
   await expect(page.getByText("Remove preview data", { exact: true })).toBeVisible();
   await page.screenshot({ path: test.info().outputPath("1144-catalogue-authenticated-desktop.png"), fullPage: true });
+  await page.setViewportSize({ width: 390, height: 844 });
+  const closedNarrowMetrics = await page.evaluate(() => {
+    const bounds = (selector: string) => {
+      const rect = document.querySelector(selector)?.getBoundingClientRect();
+      return rect ? { left: rect.left, right: rect.right, width: rect.width } : null;
+    };
+    return {
+      innerWidth: window.innerWidth,
+      actionList: bounds('[data-i7n-component="action-list"]'),
+      actionButton: bounds('[data-i7n-name="catalogue.action-list.remove"]'),
+      pickerTrigger: bounds('[data-i7n-name="catalogue.button.picker-trigger"]'),
+    };
+  });
+  expect(closedNarrowMetrics.innerWidth).toBe(390);
+  for (const bounds of [closedNarrowMetrics.actionList, closedNarrowMetrics.actionButton, closedNarrowMetrics.pickerTrigger]) {
+    expect(bounds).not.toBeNull();
+    expect(bounds!.left).toBeGreaterThanOrEqual(0);
+    expect(bounds!.right).toBeLessThanOrEqual(390);
+  }
+  await page.locator('[data-i7n-component="action-list"]').scrollIntoViewIfNeeded();
+  await page.screenshot({ path: test.info().outputPath("1144-catalogue-authenticated-narrow.png") });
   await page.getByRole("button", { name: "Choose preview agent" }).click();
   const picker = page.getByRole("dialog", { name: "Choose preview agent" });
   await expect(picker).toBeVisible();
   await picker.getByRole("searchbox", { name: "Search items" }).fill("Nova");
   await expect(picker.getByText("Nova", { exact: true })).toBeVisible();
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.screenshot({ path: test.info().outputPath("1144-catalogue-authenticated-narrow-picker.png"), fullPage: true });
+  const openNarrowMetrics = await page.evaluate(() => {
+    const rect = document.querySelector('[data-i7n-component="picker-dialog"]')?.getBoundingClientRect();
+    return { innerWidth: window.innerWidth, picker: rect && { left: rect.left, right: rect.right, width: rect.width } };
+  });
+  expect(openNarrowMetrics.innerWidth).toBe(390);
+  expect(openNarrowMetrics.picker).not.toBeNull();
+  expect(openNarrowMetrics.picker!.left).toBeGreaterThanOrEqual(0);
+  expect(openNarrowMetrics.picker!.right).toBeLessThanOrEqual(390);
+  await page.screenshot({ path: test.info().outputPath("1144-catalogue-authenticated-narrow-picker.png") });
   await picker.getByText("Nova", { exact: true }).click();
   await picker.getByRole("button", { name: "Select" }).click();
   await expect(page.getByText("Selected: Nova", { exact: true })).toBeVisible();
