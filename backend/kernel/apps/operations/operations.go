@@ -993,7 +993,7 @@ func ObservedPlatform(ctx context.Context, h Host) (string, error) {
 	if target == "" {
 		target = h.ID
 	}
-	cmd := exec.CommandContext(ctx, "ssh", "-i", h.IdentityPath, "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "UserKnownHostsFile="+h.KnownHostsPath, "-p", fmt.Sprint(h.Port), h.User+"@"+target, `. /etc/os-release; printf '%s/%s/%s' "$ID" "$(uname -s)" "$(uname -m)"`)
+	cmd := exec.CommandContext(ctx, "ssh", "-i", h.IdentityPath, "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "IdentityAgent=none", "-o", "StrictHostKeyChecking=yes", "-o", "UserKnownHostsFile="+h.KnownHostsPath, "-p", fmt.Sprint(h.Port), h.User+"@"+target, `. /etc/os-release; printf '%s/%s/%s' "$ID" "$(uname -s)" "$(uname -m)"`)
 	out, err := cmd.Output()
 	if err != nil {
 		return "", errors.New("host platform observation failed")

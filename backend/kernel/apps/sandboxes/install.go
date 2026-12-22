@@ -176,7 +176,7 @@ func (s *Service) installPlaybook(ctx context.Context, h operations.Host, user, 
 	// only reusable account is one carrying our identifier marker from a prior
 	// interrupted accepted operation. Read the complete passwd entry once: an
 	// empty GECOS field is still an existing foreign account, not a missing one.
-	entry, err := exec.CommandContext(ctx, "ssh", "-i", h.IdentityPath, "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "UserKnownHostsFile="+h.KnownHostsPath, "-p", fmt.Sprint(h.Port), h.User+"@"+target, "getent passwd "+user).Output()
+	entry, err := exec.CommandContext(ctx, "ssh", "-i", h.IdentityPath, "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "IdentityAgent=none", "-o", "StrictHostKeyChecking=yes", "-o", "UserKnownHostsFile="+h.KnownHostsPath, "-p", fmt.Sprint(h.Port), h.User+"@"+target, "getent passwd "+user).Output()
 	if err != nil {
 		var exitErr *exec.ExitError
 		if !errors.As(err, &exitErr) || exitErr.ExitCode() != 2 {
@@ -205,7 +205,7 @@ func (s *Service) installPlaybook(ctx context.Context, h operations.Host, user, 
 	if e != nil || os.WriteFile(vars, encoded, 0600) != nil {
 		return errors.New("sandbox install preparation failed")
 	}
-	args := []string{"-i", target + ",", "-u", h.User, "--private-key", h.IdentityPath, "--extra-vars", "@" + vars, "--ssh-common-args=-o UserKnownHostsFile=" + h.KnownHostsPath + " -o StrictHostKeyChecking=yes", playbook}
+	args := []string{"-i", target + ",", "-u", h.User, "--private-key", h.IdentityPath, "--extra-vars", "@" + vars, "--ssh-common-args=-o UserKnownHostsFile=" + h.KnownHostsPath + " -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes -o IdentityAgent=none", playbook}
 	cmd := exec.CommandContext(ctx, "ansible-playbook", args...)
 	if e = cmd.Run(); e != nil {
 		return errors.New("sandbox user could not be provisioned")
