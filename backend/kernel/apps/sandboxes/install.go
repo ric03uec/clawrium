@@ -126,7 +126,8 @@ func (s *Service) Install(ctx context.Context, ref, hostRef string) (*Operation,
 	if err != nil {
 		return nil, err
 	}
-	_, err = tx.Exec(ctx, `INSERT INTO sandbox_operations(id,sandbox_name,host_name,operation_type,status,started_at) VALUES($1,$2,$3,'install','running',$4)`, id, name, h.ID, now)
+	_, err = tx.Exec(ctx, `INSERT INTO sandbox_operations(id,sandbox_name,host_name,operation_type,status,started_at,key_fingerprint)
+        SELECT $1,name,$3,'install','running',$4,key_fingerprint FROM sandboxes WHERE name=$2`, id, name, h.ID, now)
 	if err != nil {
 		return nil, err
 	}
@@ -446,7 +447,12 @@ func (s *Service) finish(id, name, host, status, reason string) {
 		// A key rotation may race a running install. It must not be overwritten
 		// as Installed with an obsolete verified key; leave it Configured for the
 		// new generation while retaining the single host reservation.
-		_, err = tx.Exec(context.Background(), `UPDATE sandbox_hosts h SET state=CASE WHEN h.key_fingerprint=s.key_fingerprint THEN 'installed' ELSE 'configured' END,reason=CASE WHEN h.key_fingerprint=s.key_fingerprint THEN '' ELSE 'sandbox key changed during installation' END,installed_at=CASE WHEN h.key_fingerprint=s.key_fingerprint THEN $2 ELSE h.installed_at END FROM sandbox_operations o JOIN sandboxes s ON s.name=o.sandbox_name WHERE o.id=$1 AND h.sandbox_name=o.sandbox_name AND h.host_name=o.host_name`, id, now)
+		_, err = tx.Exec(context.Background(), `UPDATE sandbox_hosts h
+            SET key_fingerprint=o.key_fingerprint, installed_at=$2,
+                state=CASE WHEN o.key_fingerprint=s.key_fingerprint THEN 'installed' ELSE 'configured' END,
+                reason=CASE WHEN o.key_fingerprint=s.key_fingerprint THEN '' ELSE 'sandbox key changed during installation' END
+            FROM sandbox_operations o JOIN sandboxes s ON s.name=o.sandbox_name
+            WHERE o.id=$1 AND h.sandbox_name=o.sandbox_name AND h.host_name=o.host_name`, id, now)
 	} else {
 		_, err = tx.Exec(context.Background(), `UPDATE sandbox_hosts h SET state='failed',reason=$2 FROM sandbox_operations o WHERE o.id=$1 AND h.sandbox_name=o.sandbox_name AND h.host_name=o.host_name`, id, reason)
 	}

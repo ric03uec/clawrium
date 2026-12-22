@@ -290,6 +290,11 @@ test("a signed-in browser creates and syncs sandboxes across HTTP, clawctl, and 
     // The disposable sandbox loses its public authorization. Sync must report
     // the failure, then normal Install must restore access and preserve its data.
     fixture("mv", keyPath, `${keyPath}.fixture-backup`);
+    const replacement = await page.request.put(`${base}${path}`, { data: { replace_keys: true } });
+    expect(replacement.ok()).toBe(true);
+    const recoveryFingerprint = (await replacement.json()).sandbox.key_fingerprint;
+    expect(recoveryFingerprint).not.toBe(rotated.key_fingerprint);
+    await expect(state).toContainText("configured");
     const rejected = spawnSync(clawctl!, ["sandbox", "sync", rotated.identifier, "--host", host], { env, encoding: "utf8", timeout: 30_000 });
     expect(rejected.error).toBeUndefined();
     expect(rejected.status).not.toBeNull();
@@ -318,7 +323,7 @@ test("a signed-in browser creates and syncs sandboxes across HTTP, clawctl, and 
     await expect(row(recoveryID)).toContainText("succeeded", { timeout: 30_000 });
     await expect(state).toContainText("installed");
     expect(fixture("cat", userFile)).toBe("existing sandbox data");
-    expect(fixture("ssh-keygen", "-lf", keyPath)).toContain(rotated.key_fingerprint);
+    expect(fixture("ssh-keygen", "-lf", keyPath)).toContain(recoveryFingerprint);
     if (evidenceDirectory) {
       await page.setViewportSize({ width: 1440, height: 960 });
       await row(recoveryID).scrollIntoViewIfNeeded();
