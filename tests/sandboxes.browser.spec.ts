@@ -111,6 +111,8 @@ async function picker(page: Page) {
 async function installWithPicker(page: Page, id: string) {
   const dialog = await picker(page);
   const search = dialog.getByRole("searchbox");
+  await search.fill("waiting-browser-host");
+  await expect(dialog.getByRole("listitem")).toHaveCount(0);
   await search.fill("not-a-fixture-host");
   await expect(dialog.getByRole("listitem")).toHaveCount(0);
   await search.fill(host);
@@ -304,6 +306,19 @@ test(`Install with the searchable picker and follow all three client origins ${t
     "ready",
   );
 
+  const waiting = await page.request.post(`${base}/api/hosts/setup`, {
+    data: {
+      name: "waiting-browser-host",
+      address: "waiting-fixture:2222",
+      user: "clawrium",
+    },
+  });
+  expect(waiting.ok()).toBe(true);
+  const beforeEnrollment = await page.request.get(
+    `${base}/api/hosts/waiting-browser-host`,
+  );
+  expect(beforeEnrollment.ok()).toBe(true);
+  expect((await beforeEnrollment.json()).host.readiness).not.toBe("ready");
   await detail(page, httpID, "hosts");
   await page.setViewportSize({ width: 390, height: 844 });
   const operationID = await installWithPicker(page, httpID);
@@ -343,13 +358,35 @@ test(`Install with the searchable picker and follow all three client origins ${t
   await atLimit.getByRole("button", { name: "Cancel" }).click();
   cli("sandbox", "edit", httpID, "--max-install-count", "2");
 
-  const accepted = await page.request.post(
-    `${base}/api/sandboxes/${guiID}/install`,
-    { data: { host } },
-  );
-  expect(accepted.status()).toBe(202);
-  const httpOp = (await accepted.json()).operation.id;
   await detail(page, guiID, "hosts");
+  const stalePicker = await picker(page);
+  await stalePicker.getByRole("searchbox").fill(host);
+  await stalePicker.getByRole("listitem").filter({ hasText: host }).click();
+  const installUrl = `${base}/api/sandboxes/${guiID}/install`;
+  // Hold the browser submission until a competing real HTTP client has booked the pair.
+  let httpOp = "";
+  await page.route(
+    installUrl,
+    async (route) => {
+      const accepted = await page.request.post(installUrl, { data: { host } });
+      expect(accepted.status()).toBe(202);
+      httpOp = (await accepted.json()).operation.id;
+      await route.continue();
+    },
+    { times: 1 },
+  );
+  const declined = page.waitForResponse(
+    (r) => r.url() === installUrl && r.request().method() === "POST",
+  );
+  await stalePicker
+    .getByRole("button", { name: "Install", exact: true })
+    .click();
+  const conflict = await declined;
+  expect(conflict.ok()).toBe(false);
+  const reason = (await conflict.json()).error;
+  expect(reason).toMatch(/already|running/i);
+  await expect(stalePicker).toContainText(reason);
+  await stalePicker.getByRole("button", { name: "Cancel" }).click();
   await showDetails(page);
   await expect(page.locator(`[data-operation-id="${httpOp}"]`)).toContainText(
     "succeeded",

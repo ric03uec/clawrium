@@ -253,7 +253,7 @@ export default function SandboxesPage() {
   };
   const run = useCallback(
     async (kind: "install" | "sync" | "uninstall", host: string) => {
-      if (!selected) return;
+      if (!selected) return false;
       setError("");
       setBusy(true);
       try {
@@ -284,11 +284,13 @@ export default function SandboxesPage() {
             " started.",
         );
         if (kind === "uninstall") setRemove(null);
+        return true;
       } catch (x) {
         const reason =
           x instanceof Error ? x.message : "Unable to " + kind + " sandbox.";
         if (kind === "uninstall") setRemoveError(reason);
         else setError(reason);
+        return false;
       } finally {
         setBusy(false);
       }
@@ -643,7 +645,7 @@ export default function SandboxesPage() {
           role="status"
         />
       )}
-      {error && (
+      {error && !picker && !confirmKeys && (
         <Callout
           trackingId="sandboxes.callout.error"
           tone="danger"
@@ -657,7 +659,10 @@ export default function SandboxesPage() {
     selected && selected.hosts.length >= selected.max_install_count,
   );
   const available = (atLimit ? [] : hosts).filter(
-    (h) => h.name && !selected?.hosts.some((x) => x.name === h.name),
+    (h) =>
+      h.readiness === "ready" &&
+      h.name &&
+      !selected?.hosts.some((x) => x.name === h.name),
   );
   const header = (
     <PageHeader
@@ -690,9 +695,8 @@ export default function SandboxesPage() {
         label: h.display_name || h.name,
         detail: [h.address, h.readiness].filter(Boolean).join(" · "),
       }))}
-      onPick={(id) => {
-        setPicker(false);
-        void run("install", id);
+      onPick={async (id) => {
+        if (await run("install", id)) setPicker(false);
       }}
       confirmLabel="Install"
       emptyMessage={
@@ -702,7 +706,7 @@ export default function SandboxesPage() {
             " of " +
             selected.max_install_count +
             "."
-          : "All available hosts already have this sandbox."
+          : "No ready hosts are available for this sandbox."
       }
       pending={busy}
       error={error}
