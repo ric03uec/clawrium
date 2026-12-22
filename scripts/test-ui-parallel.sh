@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
+ui_part=${CLAWRIUM_UI_PART:-all}
+case "$ui_part" in all|frontend|hosts) ;; *) echo "unknown CLAWRIUM_UI_PART: $ui_part" >&2; exit 2;; esac
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/clawrium-ui-parallel.XXXXXX")
 deps_status="$tmp/frontend-deps.status"
 runtime_status="$tmp/runtime-dependencies.status"
@@ -287,7 +289,7 @@ prepare_frontend() {
   fi
 
   # Lint and DOM tests read the installed tree only; build writes the export.
-  run_frontend_checks & frontend_checks=$!
+  if test "$ui_part" != hosts; then run_frontend_checks & frontend_checks=$!; fi
   run_export & export_build=$!
   if wait_stage 'frontend export build' "$export_build"; then
     if copy_generated_export; then
@@ -344,18 +346,24 @@ prepare_frontend() {
 
   # Initialization retains source order. Update and delete exercise generated
   # enrollments, leaving the legacy queue and history targets in their own stack.
-  run_fixture "$image" initialize & fixture_initialize=$!
-  run_fixture "$image" update & fixture_update=$!
-  run_fixture "$image" other & fixture_other=$!
-  run_export_assertions & export_assertions=$!
+  if test "$ui_part" != frontend; then
+    run_fixture "$image" initialize & fixture_initialize=$!
+    run_fixture "$image" update & fixture_update=$!
+    run_fixture "$image" other & fixture_other=$!
+  fi
+  if test "$ui_part" != hosts; then run_export_assertions & export_assertions=$!; fi
   # These checks have no dependency on a running host fixture.  Deliberately
   # wait only after the fixture has begun so a lint or DOM tail cannot delay
   # the real browser surface.
   reap_frontend_checks
-  if ! wait_stage 'host operations initialize fixture' "$fixture_initialize"; then status=1; fi
-  if ! wait_stage 'host operations update fixture' "$fixture_update"; then status=1; fi
-  if ! wait_stage 'host operations other fixture' "$fixture_other"; then status=1; fi
-  if ! wait_stage 'export assertions' "$export_assertions"; then status=1; fi
+  if test "$ui_part" != frontend; then
+    if ! wait_stage 'host operations initialize fixture' "$fixture_initialize"; then status=1; fi
+    if ! wait_stage 'host operations update fixture' "$fixture_update"; then status=1; fi
+    if ! wait_stage 'host operations other fixture' "$fixture_other"; then status=1; fi
+  fi
+  if test "$ui_part" != hosts; then
+    if ! wait_stage 'export assertions' "$export_assertions"; then status=1; fi
+  fi
   exit "$status"
 ) & pipeline=$!
 

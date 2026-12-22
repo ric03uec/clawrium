@@ -29,11 +29,59 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        tier: [unit, api, cli, ui]
+        tier: [unit, api, cli]
+
+  test-ui-frontend:
+    name: test-ui-frontend
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.0'
+          check-latest: true
+      - name: Run UI frontend and export shard (180 second budget per step)
+        run: make test-ui-frontend
+
+  test-ui-hosts:
+    name: test-ui-hosts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.0'
+          check-latest: true
+      - name: Run UI host-fixture shard (180 second budget per step)
+        run: make test-ui-hosts
+
+  test-ui:
+    name: test-ui
+    needs: [test-ui-frontend, test-ui-hosts]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Aggregate UI shards
+        env:
+          FRONTEND: ${{ needs.test-ui-frontend.result }}
+          HOSTS: ${{ needs.test-ui-hosts.result }}
+        run: |
+          test "$FRONTEND" = success
+          test "$HOSTS" = success
 
   suite-budget:
     name: suite-budget
-    needs: test
+    needs: [test, test-ui]
     if: always()
     runs-on: ubuntu-24.04
     steps:
@@ -44,8 +92,10 @@ jobs:
         run: |
           set -euo pipefail
           jobs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs" --paginate)
-          selected=$(jq '[.jobs[] | select(.name | startswith("test-")) | {name, started_at, completed_at, conclusion}]' <<<"$jobs")
-          test "$(jq length <<<"$selected")" -eq 4
+          expected='["test-unit","test-api","test-cli","test-ui-frontend","test-ui-hosts","test-ui"]'
+          selected=$(jq --argjson expected "$expected" '[.jobs[] | select(.name as $name | $expected | index($name)) | {name, started_at, completed_at, conclusion}]' <<<"$jobs")
+          test "$(jq -r '[.[].name] | sort' <<<"$selected")" = "$(jq -r 'sort' <<<"$expected")"
+          jq -e 'all(.[]; .conclusion == "success" and .started_at != null and .completed_at != null)' <<<"$selected" >/dev/null
           earliest=$(jq -r '[.[].started_at | fromdateiso8601] | min' <<<"$selected")
           latest=$(jq -r '[.[].completed_at | fromdateiso8601] | max' <<<"$selected")
           elapsed=$((latest - earliest))
