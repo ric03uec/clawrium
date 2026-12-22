@@ -40,4 +40,9 @@ cmp "$tmp/hosts-before" "$tmp/hosts-after"
 "${compose[@]}" restart server >/dev/null
 for _ in $(seq 1 30); do if curl -fsS -b "$cookie" "$base/api/sandboxes/api-alpha" >"$tmp/restarted"; then break; fi; sleep 1; done
 jq -e --arg fp "$fingerprint" '.sandbox.key_fingerprint==$fp' "$tmp/restarted" >/dev/null
+umask 077
+"${compose[@]}" exec -T server sh -ceu 'cat /var/lib/clawrium/key/encryption.key' >"$tmp/installation.key"
+"${compose[@]}" exec -T db sh -ceu "psql -U clawrium -d clawrium -Atc \"select encode(private_key_ciphertext,'base64') from sandboxes where name='api alpha'\"" | base64 -d >"$tmp/ciphertext"
+test -s "$tmp/installation.key" && test -s "$tmp/ciphertext"
+CLAWRIUM_SANDBOX_TEST_KEY_FILE="$tmp/installation.key" CLAWRIUM_SANDBOX_TEST_CIPHER_FILE="$tmp/ciphertext" go test ./backend/kernel/apps/sandboxes -run '^TestRuntimeStoredSandboxKey$' -count=1
 printf 'sandbox HTTP acceptance passed\n'
