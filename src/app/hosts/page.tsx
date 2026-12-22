@@ -115,10 +115,18 @@ function HostInventory() {
   );
   const [addOpen, setAddOpen] = useState(false);
   const [addNotice, setNotice] = useState("");
+  const [deleted, setDeleted] = useState("");
   const [loadError, setLoadError] = useState("");
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
+    const confirmed = window.sessionStorage.getItem("clawrium.host-deleted");
+    const noticeTimer = window.setTimeout(() => {
+      if (confirmed) {
+        setDeleted(confirmed);
+        window.sessionStorage.removeItem("clawrium.host-deleted");
+      }
+    }, 0);
     const controller = new AbortController();
     let timer: number;
     const read = async () => {
@@ -157,6 +165,7 @@ function HostInventory() {
     };
     void read();
     return () => {
+      window.clearTimeout(noticeTimer);
       controller.abort();
       window.clearTimeout(timer);
     };
@@ -353,6 +362,13 @@ function HostInventory() {
         emptyMessage="No hosts enrolled yet."
         onRowClick={(host) => window.location.assign(overview(host))}
       />
+      {deleted && (
+        <Callout
+          trackingId="hosts.callout.deleted"
+          role="status"
+          title={deleted + " was deleted."}
+        />
+      )}
       {loadError && (
         <Callout
           trackingId="hosts.callout.inventory"

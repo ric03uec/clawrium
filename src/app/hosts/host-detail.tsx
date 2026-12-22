@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import styles from "./hosts.module.css";
 import {
   FormEvent,
   useCallback,
@@ -118,10 +118,21 @@ export function HostDetail({
   const [host, setHost] = useState<Host | null>(null);
   const [missing, setMissing] = useState(false);
   const [notice, setNotice] = useState("");
+  const [loadError, setLoadError] = useState("");
+  const [confirmAction, setConfirmAction] = useState<
+    "reinitialize" | "rotate-key" | null
+  >(null);
+  const [reviewedName, setReviewedName] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [logs, setLogs] = useState<Operation[]>([]);
-  const [operation, setOperation] = useState<Operation | null>(null);
+  const [selectedOperationId, setSelectedOperationId] = useState<string | null>(
+    requestedOperation,
+  );
+  const operation =
+    logs.find((item) => item.id === selectedOperationId) || null;
+  const setOperation = (item: Operation | null) =>
+    setSelectedOperationId(item?.id || null);
   const [editor, setEditor] = useState<"rename" | "address" | "labels" | null>(
     null,
   );
@@ -152,14 +163,14 @@ export function HostDetail({
       }
       if (!response.ok) {
         if (!signal?.aborted)
-          setError("Unable to load this host. Please retry.");
+          setLoadError("Unable to load this host. Please retry.");
         return;
       }
       const body = await response.json();
       if (!signal?.aborted) {
         setHost(body.host || body);
         setMissing(false);
-        setError("");
+        setLoadError("");
       }
     },
     [hostId],
@@ -173,19 +184,22 @@ export function HostDetail({
       if (response.ok && !signal?.aborted) {
         const operations = (await response.json()).operations || [];
         setLogs(operations);
-        const accepted =
-          requestedOperation &&
-          operations.find((item: Operation) => item.id === requestedOperation);
-        if (accepted) setOperation(accepted);
       }
     },
-    [hostId, requestedOperation],
+    [hostId],
   );
   useEffect(() => {
     const controller = new AbortController();
     const load = () => {
-      void refresh(controller.signal);
-      if (tab === "logs") void refreshLogs(controller.signal);
+      void refresh(controller.signal).catch(() => {
+        if (!controller.signal.aborted)
+          setLoadError("Unable to load this host. Retrying…");
+      });
+      if (tab === "logs")
+        void refreshLogs(controller.signal).catch(() => {
+          if (!controller.signal.aborted)
+            setLoadError("Unable to read host logs. Retrying…");
+        });
     };
     load();
     const timer = window.setInterval(load, 1000);
@@ -232,7 +246,11 @@ export function HostDetail({
             : "Host check completed."
           : `${action === "reinitialize" ? "Reinitialize" : action === "rotate-key" ? "SSH key rotation" : "Retry initialization"} operation started; following host logs.`,
       );
-      await Promise.all([refresh(), refreshLogs()]);
+      if (action !== "check" && item.id) {
+        window.location.assign(
+          route(hostId, "logs") + "?operation=" + encodeURIComponent(item.id),
+        );
+      } else await refresh();
     } catch (cause) {
       setError(
         cause instanceof Error
@@ -269,6 +287,8 @@ export function HostDetail({
       });
       const body = await response.json().catch(() => ({}));
       if (response.status === 409 && body.confirmationToken) {
+        setEditor(null);
+        setIdentityName("");
         setIdentity({
           update,
           token: body.confirmationToken,
@@ -329,6 +349,20 @@ export function HostDetail({
   };
   const remove = async (force = false) => {
     const currentName = hostName(host);
+    if (currentName !== reviewedName) {
+      setReviewedName(currentName);
+      setDeleteName("");
+      setDeleteFailure(null);
+      setDeleteSandboxes(
+        (host?.sandboxes || []).map((item) => item.identifier).sort(),
+      );
+      setError(
+        "The host name changed. Review the current host before confirming.",
+      );
+      return;
+    }
+    if (force && !deleteFailure?.forceEligible) return;
+
     if (!force && deleteName !== currentName) {
       setError(`Type ${currentName} exactly to confirm deletion.`);
       return;
@@ -350,6 +384,12 @@ export function HostDetail({
         if (response.status === 409 && Array.isArray(body.sandboxes)) {
           setDeleteSandboxes(body.sandboxes);
           setDeleteName("");
+          setDeleteFailure(null);
+          setError(
+            body.error ||
+              "Affected sandboxes changed. Review the inventory again.",
+          );
+          return;
         }
         setDeleteFailure(
           force
@@ -379,6 +419,11 @@ export function HostDetail({
         setCleanup(body.cleanupCommand);
         return;
       }
+      if (force) {
+        setError("Forced deletion did not return a cleanup command.");
+        return;
+      }
+      window.sessionStorage.setItem("clawrium.host-deleted", currentName);
       // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- this static export requires a document navigation.
       window.location.assign("/hosts/");
     } catch {
@@ -391,7 +436,7 @@ export function HostDetail({
     () => (logs.length ? logs : host?.operations || []),
     [host?.operations, logs],
   );
-  if (missing)
+  if (missing && !cleanup && !deleting)
     return (
       <div className="space-y-4">
         <PageHeader
@@ -400,21 +445,21 @@ export function HostDetail({
           title="Host not found"
           description="This host may have been deleted or its address is no longer valid."
         />
-        <Link className="ds-link" href="/hosts/">
+        <a className="ds-link" href="/hosts/">
           All hosts
-        </Link>
+        </a>
       </div>
     );
-  if (!host) return <p>Loading host…</p>;
+  if (!host) return <p role="status">{loadError || "Loading host…"}</p>;
   const title = hostName(host);
   const reference = host.id || hostId;
   return (
     <div className="space-y-6">
-      <Link className="ds-link" href="/hosts/">
+      <a className="ds-link" href="/hosts/">
         All hosts
-      </Link>
+      </a>
       <PageHeader
-        trackingId="host.header"
+        trackingId="hosts.page-header.detail"
         eyebrow="Hosts"
         title={title}
         description={
@@ -460,7 +505,15 @@ export function HostDetail({
           Settings
         </TabNavItem>
       </TabNav>
-      {error && (
+      {loadError && (
+        <Callout
+          trackingId="hosts.callout.load"
+          title={loadError}
+          role="alert"
+          tone="danger"
+        />
+      )}
+      {error && !deleting && !identity && !editor && (
         <Callout
           trackingId="host.notice.error"
           tone="danger"
@@ -468,7 +521,7 @@ export function HostDetail({
           role="alert"
         />
       )}
-      {notice && (
+      {notice && !deleting && !identity && !editor && (
         <Callout
           trackingId="host.notice.status"
           tone="success"
@@ -482,12 +535,12 @@ export function HostDetail({
           tone="info"
           title="Initialize operation started; following host readiness."
           action={
-            <Link
+            <a
               className="ds-link"
               href={`${route(reference, "logs")}?operation=${encodeURIComponent(requestedOperation)}`}
             >
               View operation log
-            </Link>
+            </a>
           }
         >
           Operation: <code>{requestedOperation}</code>
@@ -520,9 +573,12 @@ export function HostDetail({
             setError("");
           }}
           check={() => void start("check")}
-          action={(kind) => void start(kind)}
+          action={(kind) =>
+            kind === "operations" ? void start(kind) : setConfirmAction(kind)
+          }
           remove={() => {
             setDeleting(true);
+            setReviewedName(title);
             setDeleteName("");
             setDeleteFailure(null);
             setCleanup("");
@@ -532,7 +588,36 @@ export function HostDetail({
           }}
         />
       )}
-      {editor && (
+      {confirmAction && (
+        <ConfirmDialog
+          open
+          onOpenChange={(open) => {
+            if (!open) setConfirmAction(null);
+          }}
+          trackingId="hosts.confirm-dialog.operation"
+          title={
+            confirmAction === "rotate-key"
+              ? "Replace SSH key?"
+              : "Re-apply initialization?"
+          }
+          description={
+            confirmAction === "rotate-key"
+              ? "Replace the managed SSH key on " + title + "."
+              : "Run preparation again on " + title + "."
+          }
+          confirmLabel={
+            confirmAction === "rotate-key"
+              ? "Rotate SSH key"
+              : "Reinitialize host"
+          }
+          pending={busy}
+          onConfirm={() => {
+            setConfirmAction(null);
+            void start(confirmAction);
+          }}
+        />
+      )}
+      {editor && !identity && (
         <Dialog open onOpenChange={(open) => !open && !busy && setEditor(null)}>
           <DialogContent trackingId="hosts.dialog.field">
             <DialogHeader>
@@ -551,6 +636,14 @@ export function HostDetail({
                     : "Replace labels with a JSON object."}
               </DialogDescription>
             </DialogHeader>
+            {error && (
+              <Callout
+                trackingId="hosts.callout.edit"
+                title={error}
+                role="alert"
+                tone="danger"
+              />
+            )}
             <form onSubmit={save} className="grid gap-4">
               <Field
                 trackingId="hosts.field.editor"
@@ -603,6 +696,14 @@ export function HostDetail({
                 host name to confirm this is the intended machine.
               </DialogDescription>
             </DialogHeader>
+            {error && (
+              <Callout
+                trackingId="hosts.callout.identity"
+                title={error}
+                role="alert"
+                tone="danger"
+              />
+            )}
             <p>Proposed address: {identity.candidate?.address || "unknown"}</p>
             <p>
               Candidate machine identity:{" "}
@@ -633,81 +734,126 @@ export function HostDetail({
         </Dialog>
       )}
       <Dialog
-        open={deleting && !cleanup && !deleteFailure}
-        onOpenChange={setDeleting}
+        open={deleting}
+        onOpenChange={(open) => {
+          if (!open && cleanup) {
+            // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- the kernel serves the exported inventory as a separate document.
+            location.assign("/hosts/");
+            return;
+          }
+          setDeleting(open);
+        }}
       >
-        <DialogContent trackingId="hosts.confirm-dialog.delete">
+        <DialogContent
+          trackingId="hosts.confirm-dialog.delete"
+          className={styles.dialog}
+        >
           <DialogHeader>
-            <DialogTitle>Delete {title}?</DialogTitle>
+            <DialogTitle>
+              {cleanup
+                ? "Clean up the unreachable machine"
+                : deleteFailure
+                  ? deleteSandboxes.length
+                    ? "Host deletion failed"
+                    : "Delete failed, nothing was removed"
+                  : `Delete ${reviewedName}`}
+            </DialogTitle>
             <DialogDescription>
-              {deleteSandboxes.length
-                ? `This will uninstall these sandboxes first: ${deleteSandboxes.join(", ")}.`
-                : "This removes the host record and every recorded operation."}
+              {cleanup
+                ? "Run this command on the unreachable machine to remove Clawrium access."
+                : deleteFailure
+                  ? deleteFailure.reason
+                  : `This removes ${reviewedName}, its host record, and every recorded operation.`}
             </DialogDescription>
           </DialogHeader>
-          <Field
-            trackingId="hosts.field.delete-confirmation"
-            label={`Type ${title} to confirm deletion`}
-            htmlFor="delete-host-name"
-          >
-            <Input
-              id="delete-host-name"
-              trackingId="hosts.input.delete-confirmation"
-              value={deleteName}
-              onChange={(event) => setDeleteName(event.target.value)}
-            />
-          </Field>
-          <DialogFooter>
-            <Button
-              trackingId="hosts.button.delete"
-              variant="destructive"
-              disabled={busy || deleteName !== title}
-              onClick={() => void remove()}
-            >
-              Delete host
-            </Button>
-          </DialogFooter>
+          {!cleanup && deleteSandboxes.length > 0 && (
+            <section aria-label="Affected sandboxes">
+              <p>
+                {deleteFailure?.forceEligible
+                  ? "Forced deletion removes these sandbox associations from Clawrium. The accounts and files remain on the machine."
+                  : "Delete will uninstall these sandboxes from this host first, including their accounts and files. The sandboxes stay in Clawrium."}
+              </p>
+              <ul>
+                {deleteSandboxes.map((identifier) => (
+                  <li key={identifier}>{identifier}</li>
+                ))}
+              </ul>
+            </section>
+          )}
+          {error && <p role="status">{error}</p>}
+          {!cleanup && !deleteFailure && (
+            <>
+              <Field
+                trackingId="hosts.field.delete-confirmation"
+                label={`Type ${reviewedName} to confirm deletion`}
+                htmlFor="delete-host-name"
+              >
+                <Input
+                  id="delete-host-name"
+                  trackingId="hosts.input.delete-confirmation"
+                  value={deleteName}
+                  onChange={(event) => setDeleteName(event.target.value)}
+                />
+              </Field>
+              <DialogFooter>
+                <Button
+                  trackingId="hosts.button.delete"
+                  type="button"
+                  variant="destructive"
+                  onClick={() => void remove()}
+                  disabled={busy || deleteName !== reviewedName}
+                >
+                  Delete host
+                </Button>
+              </DialogFooter>
+            </>
+          )}
+          {deleteFailure?.forceEligible && !cleanup && (
+            <section role="alert" aria-label="Deletion failed">
+              <p>Deletion failed: {deleteFailure.reason}</p>
+              <p>
+                The host was not removed. If it cannot be reached, force
+                deletion removes Clawrium&apos;s records and shows the machine
+                cleanup command.
+              </p>
+              <Button
+                trackingId="hosts.button.force-delete"
+                type="button"
+                variant="destructive"
+                onClick={() => void remove(true)}
+                disabled={busy}
+              >
+                Force delete host
+              </Button>
+            </section>
+          )}
+          {cleanup && (
+            <>
+              <Terminal
+                trackingId="hosts.terminal.cleanup"
+                chrome
+                title="Machine cleanup"
+                lines={[{ text: cleanup, prompt: true }]}
+                data-testid="host-cleanup-command"
+              />
+              <Button
+                trackingId="hosts.button.copy-cleanup-command"
+                type="button"
+                onClick={() =>
+                  void navigator.clipboard
+                    .writeText(cleanup)
+                    .then(() => setError("Cleanup command copied."))
+                    .catch(() =>
+                      setError("Could not copy the cleanup command."),
+                    )
+                }
+              >
+                Copy cleanup command
+              </Button>
+            </>
+          )}
         </DialogContent>
       </Dialog>
-      {deleteFailure?.forceEligible && (
-        <ConfirmDialog
-          open={deleting && !cleanup}
-          onOpenChange={setDeleting}
-          trackingId="hosts.confirm-dialog.force-delete"
-          tone="destructive"
-          title="Force delete host?"
-          description="The host was not removed. Forced deletion removes Clawrium's records and shows the machine cleanup command."
-          confirmLabel="Force delete host"
-          pending={busy}
-          error={error}
-          onConfirm={() => void remove(true)}
-        />
-      )}
-      {cleanup && (
-        <Dialog open onOpenChange={() => {}}>
-          <DialogContent trackingId="hosts.dialog.cleanup">
-            <DialogHeader>
-              <DialogTitle>Clean up the unreachable machine</DialogTitle>
-              <DialogDescription>
-                Run this command on the unreachable machine to remove Clawrium
-                access.
-              </DialogDescription>
-            </DialogHeader>
-            <Terminal
-              trackingId="hosts.terminal.cleanup"
-              chrome
-              title="Machine cleanup"
-              lines={[{ text: cleanup, prompt: true }]}
-            />
-            <Button
-              trackingId="hosts.button.copy-cleanup-command"
-              onClick={() => void navigator.clipboard.writeText(cleanup)}
-            >
-              Copy cleanup command
-            </Button>
-          </DialogContent>
-        </Dialog>
-      )}
     </div>
   );
 }
