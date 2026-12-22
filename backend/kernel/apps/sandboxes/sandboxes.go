@@ -270,35 +270,25 @@ func (s *Service) Get(ctx context.Context, ref string) (*Sandbox, error) {
 	return x, rows.Err()
 }
 func (s *Service) List(ctx context.Context) ([]Sandbox, error) {
-	rows, err := s.DB.Query(ctx, "SELECT name,identifier,description,labels,max_install_count,user_name,key_fingerprint FROM sandboxes ORDER BY name")
+	rows, err := s.DB.Query(ctx, `SELECT s.name,s.identifier,s.description,s.labels,s.max_install_count,s.user_name,s.key_fingerprint,COALESCE((SELECT jsonb_agg(jsonb_build_object('name',h.host_name,'state',h.state) ORDER BY h.host_name) FROM sandbox_hosts h WHERE h.sandbox_name=s.name),'[]'::jsonb) FROM sandboxes s ORDER BY s.name`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	out := []Sandbox{}
 	for rows.Next() {
-		x, err := scan(rows)
-		if err != nil {
+		var x Sandbox
+		var labels, hosts []byte
+		if err := rows.Scan(&x.Name, &x.Identifier, &x.Description, &labels, &x.MaxInstallCount, &x.User, &x.KeyFingerprint, &hosts); err != nil {
 			return nil, err
 		}
-		hosts, err := s.DB.Query(ctx, "SELECT host_name,state FROM sandbox_hosts WHERE sandbox_name=$1 ORDER BY host_name", x.Name)
-		if err != nil {
+		if err := json.Unmarshal(labels, &x.Labels); err != nil {
 			return nil, err
 		}
-		for hosts.Next() {
-			var host Host
-			if err := hosts.Scan(&host.Name, &host.State); err != nil {
-				hosts.Close()
-				return nil, err
-			}
-			x.Hosts = append(x.Hosts, host)
-		}
-		if err := hosts.Err(); err != nil {
-			hosts.Close()
+		if err := json.Unmarshal(hosts, &x.Hosts); err != nil {
 			return nil, err
 		}
-		hosts.Close()
-		out = append(out, *x)
+		out = append(out, x)
 	}
 	return out, rows.Err()
 }
