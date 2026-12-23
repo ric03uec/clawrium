@@ -30,7 +30,7 @@ import {
 
 type AgentType = { type: string; label: string; default_version: string; provider_types: string[] };
 type Host = { name: string; display_name: string; state: string };
-type Held = { name: string; type: string; default: boolean };
+type Held = { name: string; type: string; default: boolean; removed?: boolean };
 type Agent = {
   name: string;
   identifier: string;
@@ -123,10 +123,12 @@ function ProviderTable({
       accessorKey: "name",
       header: "Provider",
       cell: ({ row }) => (
-        <>
-          {row.original.name}{" "}
+        // Badges go under the name on a narrow screen, so none is cut off.
+        <div className="flex flex-col items-start gap-1 sm:flex-row sm:items-center">
+          {row.original.name}
           {row.original.default && <Badge trackingId="agents.provider.default">Default</Badge>}
-        </>
+          {row.original.removed && <Badge trackingId="agents.provider.removed">Removed</Badge>}
+        </div>
       ),
     },
     { accessorKey: "type", header: "Type" },
@@ -135,7 +137,7 @@ function ProviderTable({
       header: "Actions",
       cell: ({ row }) => (
         <div className="flex flex-wrap gap-2">
-          {!row.original.default && (
+          {!row.original.default && !row.original.removed && (
             <Button trackingId="agents.provider.make-default" type="button" size="sm" variant="outline" disabled={busy} onClick={() => onDefault(row.original.name)}>
               Make default
             </Button>
@@ -553,6 +555,11 @@ function AgentDetail({ id }: { id: string }) {
       {agent.providers.length === 0 && (
         <Callout trackingId="agents.callout.no-provider" tone="warning" title="This agent has no provider" role="status">
           It cannot reach a model until you add one.
+        </Callout>
+      )}
+      {agent.state === "failed" && (
+        <Callout trackingId="agents.callout.failed" tone="danger" title={`Failed: ${agent.state_reason}`} role="status">
+          Take each removed provider off the agent to recover it.
         </Callout>
       )}
       <Problem message={error} />

@@ -52,6 +52,26 @@ func TestDefaultSuccession(t *testing.T) {
 	}
 }
 
+func TestDefaultAfterRemovedProviders(t *testing.T) {
+	held := []string{"a", "b", "c"}
+	for _, test := range []struct {
+		current           string
+		takenOff          []string
+		removed           []string
+		want, explanation string
+	}{
+		{"a", nil, []string{"a"}, "a", "a removed default stays until it is taken off"},
+		{"a", []string{"a"}, []string{"a"}, "b", "the next one takes over"},
+		{"a", []string{"a"}, []string{"a", "b"}, "c", "a provider that exists comes first"},
+		{"a", []string{"a"}, []string{"a", "b", "c"}, "b", "else the next listed"},
+		{"a", held, []string{"a"}, "", "none are left"},
+	} {
+		if got := agents.DefaultAfter(held, test.current, test.takenOff, test.removed); got != test.want {
+			t.Errorf("%s: got %q, want %q", test.explanation, got, test.want)
+		}
+	}
+}
+
 func TestSyncCommands(t *testing.T) {
 	got := agents.SyncCommands("dev-box", []string{"h1"})
 	if len(got) != 1 || got[0].Host != "h1" || got[0].Command != "clawctl sandbox sync dev-box --host h1" {
@@ -80,7 +100,7 @@ func TestPostgresAgents(t *testing.T) {
 		}
 	}
 	exec("CREATE TABLE IF NOT EXISTS hosts (id text PRIMARY KEY, name text NOT NULL DEFAULT '', address text NOT NULL DEFAULT '')")
-	for _, migration := range []string{sandboxes.Migration(), sandboxes.EditMigration(), sandboxes.InstallMigration(), sandboxes.SyncMigration(), sandboxes.UninstallMigration(), providers.Migration(), agents.Migration()} {
+	for _, migration := range []string{sandboxes.Migration(), sandboxes.EditMigration(), sandboxes.InstallMigration(), sandboxes.SyncMigration(), sandboxes.UninstallMigration(), providers.Migration(), agents.Migration(), agents.RemovalMigration()} {
 		exec(migration)
 	}
 	key := []byte("01234567890123456789012345678901")

@@ -1,8 +1,10 @@
 package clawctl
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -76,5 +78,27 @@ func TestProviderEditArguments(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), reason) || strings.Contains(err.Error(), "sk-fixture") {
 			t.Errorf("%v: %v, want %q", args, err, reason)
 		}
+	}
+}
+
+func TestProviderRemovalNotice(t *testing.T) {
+	var p provider
+	if err := json.Unmarshal([]byte(`{"name":"p","agents":[
+	 {"identifier":"a","name":"A","sandbox":"one","hosts":[{"name":"h2","display_name":"two"},{"name":"h1","display_name":"one"}]},
+	 {"identifier":"b","name":"B","sandbox":"two","hosts":[{"name":"h1","display_name":"one"}]}]}`), &p); err != nil {
+		t.Fatal(err)
+	}
+	notice, request := removalNotice(p)
+	for _, line := range []string{"A (sandbox one)", "B (sandbox two)", "installed on 2 hosts: one, two", "stays on each host until the sandbox is synced there or uninstalled"} {
+		if !strings.Contains(notice, line) {
+			t.Errorf("notice lacks %q: %s", line, notice)
+		}
+	}
+	if request.ConfirmName != "p" || !slices.Equal(request.Agents, []string{"a", "b"}) || !slices.Equal(request.Hosts, []string{"h2", "h1"}) {
+		t.Errorf("confirmation = %+v", request)
+	}
+	notice, request = removalNotice(provider{Name: "spare"})
+	if !strings.Contains(notice, "No agent uses provider spare") || request.Agents == nil || request.Hosts == nil {
+		t.Errorf("unused = %q %+v", notice, request)
 	}
 }

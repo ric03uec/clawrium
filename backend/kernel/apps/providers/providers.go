@@ -4,10 +4,13 @@
 // record apart from the provider, and never returned, printed or logged. A new
 // credential or default model acts on no host: it marks Configured every
 // sandbox with an agent that has the provider, and the next sync applies it.
+// Removing a provider destroys its record and credential; its agents keep it
+// listed as removed.
 package providers
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
@@ -62,6 +65,12 @@ type Type struct {
 	Models       []Model `json:"models"`
 }
 
+// Host is a host the sandbox of an agent is installed on.
+type Host struct {
+	Name        string `json:"name"`
+	DisplayName string `json:"display_name"`
+}
+
 // Agent is an agent that uses a provider, shown on the provider's detail.
 type Agent struct {
 	Name        string `json:"name"`
@@ -69,6 +78,7 @@ type Agent struct {
 	Sandbox     string `json:"sandbox"`
 	State       string `json:"state"`
 	StateReason string `json:"state_reason"`
+	Hosts       []Host `json:"hosts"`
 }
 
 // Provider is the public record. It deliberately has no credential field.
@@ -100,6 +110,14 @@ type editRequest struct {
 	Model       *string           `json:"model"`
 	Description *string           `json:"description"`
 	Labels      map[string]string `json:"labels"`
+}
+
+// deleteRequest is what the operator was shown and confirmed: the agents that
+// use the provider and the hosts their sandboxes are installed on.
+type deleteRequest struct {
+	ConfirmName string   `json:"confirm_name"`
+	Agents      []string `json:"agents"`
+	Hosts       []string `json:"hosts"`
 }
 
 // SyncNeeded is a host a sandbox must be synced on to get a change.
@@ -479,7 +497,11 @@ func (s *Service) Edit(ctx context.Context, name string, req editRequest) (*Chan
 	}
 	needed := []SyncNeeded{}
 	if onHosts {
-		if needed, err = markConfigured(ctx, tx, name); err != nil {
+		agents, err := using(ctx, tx, name)
+		if err != nil {
+			return nil, err
+		}
+		if needed, err = markConfigured(ctx, tx, agents); err != nil {
 			return nil, err
 		}
 	}
@@ -493,19 +515,92 @@ func (s *Service) Edit(ctx context.Context, name string, req editRequest) (*Chan
 	return &Change{*p, needed}, nil
 }
 
-// markConfigured marks, where it was Installed, every sandbox that holds an
-// agent with the provider, and returns every host of those sandboxes that now
-// needs a sync.
-func markConfigured(ctx context.Context, tx pgx.Tx, provider string) ([]SyncNeeded, error) {
-	const holding = ` FROM sandboxes s WHERE s.name=h.sandbox_name AND s.identifier IN
-	 (SELECT a.sandbox_identifier FROM agents a JOIN agent_providers x ON x.agent_identifier=a.identifier WHERE x.provider_name=$1)`
-	if _, err := tx.Exec(ctx, "UPDATE sandbox_hosts h SET state='configured', reason=''"+holding+" AND h.state='installed'", provider); err != nil {
+// scope is what a removal reaches, in a fixed order.
+func scope(agents []Agent) (identifiers, hosts []string) {
+	for _, a := range agents {
+		identifiers = append(identifiers, a.Identifier)
+		for _, h := range a.Hosts {
+			hosts = append(hosts, h.Name)
+		}
+	}
+	slices.Sort(identifiers)
+	slices.Sort(hosts)
+	return identifiers, slices.Compact(hosts)
+}
+
+// Delete removes a provider and its credential, and returns it as it last was,
+// with its agents as the removal leaves them. The request repeats what the
+// operator was shown; if that has changed since, nothing is removed.
+func (s *Service) Delete(ctx context.Context, name string, req deleteRequest) (*Change, error) {
+	tx, err := s.DB.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx)
+	// An agent being given this provider waits here and then does not find it.
+	var locked string
+	err = tx.QueryRow(ctx, "SELECT name FROM providers WHERE name=$1 FOR UPDATE", name).Scan(&locked)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, reject(http.StatusNotFound, "provider not found")
+	}
+	if err != nil {
+		return nil, err
+	}
+	if req.ConfirmName != name {
+		return nil, reject(http.StatusConflict, "provider delete confirmation must match the provider name %q", name)
+	}
+	current, err := get(ctx, tx, name)
+	if err != nil {
+		return nil, err
+	}
+	identifiers, hosts := scope(current.Agents)
+	slices.Sort(req.Agents)
+	slices.Sort(req.Hosts)
+	if !slices.Equal(identifiers, req.Agents) || !slices.Equal(hosts, slices.Compact(req.Hosts)) {
+		return nil, reject(http.StatusConflict, "what uses the provider changed; confirm the current agents: %s; hosts: %s",
+			cmp.Or(strings.Join(identifiers, ", "), "none"), cmp.Or(strings.Join(hosts, ", "), "none"))
+	}
+	// Agents before hosts, the order an agent change takes.
+	if _, err := tx.Exec(ctx, "UPDATE agent_providers SET removed_type=$2 WHERE provider_name=$1 AND removed_type IS NULL", name, current.Type); err != nil {
+		return nil, err
+	}
+	needed, err := markConfigured(ctx, tx, identifiers)
+	if err != nil {
+		return nil, err
+	}
+	for i := range current.Agents {
+		a := &current.Agents[i]
+		if err := tx.QueryRow(ctx, "SELECT state,state_reason FROM agent_records WHERE identifier=$1", a.Identifier).Scan(&a.State, &a.StateReason); err != nil {
+			return nil, err
+		}
+	}
+	if _, err := tx.Exec(ctx, "DELETE FROM providers WHERE name=$1", name); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	return &Change{*current, needed}, nil
+}
+
+// using is the identifiers of the agents that have the provider.
+func using(ctx context.Context, tx pgx.Tx, provider string) ([]string, error) {
+	rows, err := tx.Query(ctx, "SELECT agent_identifier FROM agent_providers WHERE provider_name=$1 AND removed_type IS NULL", provider)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
+// markConfigured marks, where it was Installed, every sandbox that holds one of
+// the agents, and returns every host of those sandboxes that now needs a sync.
+func markConfigured(ctx context.Context, tx pgx.Tx, agents []string) ([]SyncNeeded, error) {
+	const holding = `(SELECT sandbox_identifier FROM agents WHERE identifier=ANY($1))`
+	if _, err := tx.Exec(ctx, "UPDATE sandbox_hosts h SET state='configured', reason='' FROM sandboxes s WHERE s.name=h.sandbox_name AND s.identifier IN "+holding+" AND h.state='installed'", agents); err != nil {
 		return nil, err
 	}
 	rows, err := tx.Query(ctx, `SELECT s.identifier, h.host_name FROM sandbox_hosts h JOIN sandboxes s ON s.name=h.sandbox_name
-	 WHERE h.state='configured' AND s.identifier IN
-	 (SELECT a.sandbox_identifier FROM agents a JOIN agent_providers x ON x.agent_identifier=a.identifier WHERE x.provider_name=$1)
-	 ORDER BY 1,2`, provider)
+	 WHERE h.state='configured' AND s.identifier IN `+holding+` ORDER BY 1,2`, agents)
 	if err != nil {
 		return nil, err
 	}
@@ -517,8 +612,10 @@ func markConfigured(ctx context.Context, tx pgx.Tx, provider string) ([]SyncNeed
 }
 
 const projection = `SELECT name,type,description,labels,default_model,created_at,credential_changed_at,
- COALESCE((SELECT jsonb_agg(jsonb_build_object('name',r.name,'identifier',r.identifier,'sandbox',r.sandbox_name,'state',r.state,'state_reason',r.state_reason) ORDER BY r.name)
-   FROM agent_providers x JOIN agent_records r ON r.identifier=x.agent_identifier WHERE x.provider_name=providers.name), '[]'::jsonb)
+ COALESCE((SELECT jsonb_agg(jsonb_build_object('name',r.name,'identifier',r.identifier,'sandbox',r.sandbox_name,'state',r.state,'state_reason',r.state_reason,'hosts',
+     (SELECT coalesce(jsonb_agg(jsonb_build_object('name',h.host_name,'display_name',coalesce(nullif(m.name,''),h.host_name)) ORDER BY h.host_name), '[]'::jsonb)
+       FROM sandbox_hosts h JOIN hosts m ON m.id=h.host_name WHERE h.sandbox_name=r.sandbox_name)) ORDER BY r.name)
+   FROM agent_providers x JOIN agent_records r ON r.identifier=x.agent_identifier WHERE x.provider_name=providers.name AND x.removed_type IS NULL), '[]'::jsonb)
  FROM providers`
 
 func scan(row pgx.CollectableRow) (Provider, error) {
@@ -543,7 +640,15 @@ func scan(row pgx.CollectableRow) (Provider, error) {
 }
 
 func (s *Service) Get(ctx context.Context, name string) (*Provider, error) {
-	rows, err := s.DB.Query(ctx, projection+" WHERE name=$1", name)
+	return get(ctx, s.DB, name)
+}
+
+type queryer interface {
+	Query(context.Context, string, ...any) (pgx.Rows, error)
+}
+
+func get(ctx context.Context, q queryer, name string) (*Provider, error) {
+	rows, err := q.Query(ctx, projection+" WHERE name=$1", name)
 	if err != nil {
 		return nil, err
 	}
@@ -661,6 +766,20 @@ func (s *Service) Handler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		write(w, http.StatusOK, map[string]any{"provider": change.Provider, "needs_sync": change.NeedsSync})
+	case name != "" && r.Method == http.MethodDelete:
+		var req deleteRequest
+		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxRequest))
+		decoder.DisallowUnknownFields()
+		if decoder.Decode(&req) != nil {
+			write(w, http.StatusBadRequest, map[string]string{"error": "invalid provider request"})
+			return
+		}
+		change, err := s.Delete(r.Context(), name, req)
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		write(w, http.StatusOK, map[string]any{"deleted": true, "provider": change.Provider, "needs_sync": change.NeedsSync})
 	default:
 		write(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
 	}

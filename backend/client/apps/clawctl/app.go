@@ -693,6 +693,8 @@ Commands:
   provider create <name> --type codex-api-key [--model NAME] [--description TEXT] [--label KEY=VALUE]
   provider edit <provider> [--credential [--file PATH]] [--model NAME] [--description TEXT] [--label KEY=VALUE]
                               the API key comes from a prompt or standard input
+  provider delete <provider> [--yes]
+                              remove a provider and its credential; type its name to confirm, or --yes for scripts
   agent get [--sandbox <sandbox>] list agents
   agent get --types           list agent types and the provider types each accepts
   agent describe <agent>      show an agent by name or identifier

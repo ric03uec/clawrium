@@ -1,5 +1,6 @@
 "use client";
-// The provider list, the add page and one provider's page, with its changes. A
+// The provider list, the add page and one provider's page, with its changes and
+// its removal. A
 // credential is only ever sent; no response holds one, so none can be shown.
 import { FormEvent, useEffect, useState, useSyncExternalStore } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
@@ -8,7 +9,9 @@ import styles from "@/app/_components/narrow-shell.module.css";
 import { Badge } from "@/design-system/badge";
 import { Button } from "@/design-system/button";
 import { Callout } from "@/design-system/callout";
+import { ActionList, ActionRow } from "@/design-system/action-list";
 import { Card } from "@/design-system/card";
+import { ConfirmDialog } from "@/design-system/confirm-dialog";
 import { DataTable } from "@/design-system/data-table";
 import { Field, FieldGroup } from "@/design-system/field";
 import { Input } from "@/design-system/input";
@@ -40,7 +43,8 @@ type ProviderType = {
   default_model: string;
   models: Model[];
 };
-type Agent = { name: string; identifier: string; sandbox: string; state: string; state_reason: string };
+type Host = { name: string; display_name: string };
+type Agent = { name: string; identifier: string; sandbox: string; state: string; state_reason: string; hosts: Host[] };
 type Provider = {
   name: string;
   type: string;
@@ -452,9 +456,107 @@ function ChangeModel({ provider, onClose, onSave }: EditProps) {
   );
 }
 
+// The hosts the sandboxes of these agents are installed on, each once.
+const hostsOf = (agents: Agent[]) => [...new Map(agents.flatMap((agent) => agent.hosts).map((host) => [host.name, host])).values()];
+
+// What the operator is told before confirming.
+function removalNotice(agents: Agent[]) {
+  if (!agents.length) return <span className="block">No agent uses it. Its credential is destroyed with it.</span>;
+  const hosts = hostsOf(agents);
+  return (
+    <>
+      <span className="block">These agents use it and become Failed:</span>
+      {agents.map((agent) => (
+        <span key={agent.identifier} className="block break-words">
+          {agent.name} (sandbox {agent.sandbox})
+        </span>
+      ))}
+      <span className="block">
+        {hosts.length
+          ? `Their sandboxes are installed on ${hosts.length} ${hosts.length === 1 ? "host" : "hosts"}: ${hosts.map((host) => host.display_name).join(", ")}. Nothing changes on a machine now. The credential stays on each host until the sandbox is synced there or uninstalled.`
+          : "Their sandboxes are installed on 0 hosts."}
+      </span>
+    </>
+  );
+}
+
+// The confirmation keeps what it showed when it opened. If the kernel says that
+// has changed, it shows the new scope and waits for a fresh decision.
+function RemoveProvider({
+  shown,
+  onClose,
+  onRemoved,
+}: {
+  shown: Provider;
+  onClose: () => void;
+  onRemoved: (needed: SyncNeeded[]) => void;
+}) {
+  const [provider, setProvider] = useState(shown);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const url = "/api/providers/" + encodeURIComponent(shown.name);
+  const confirm = async () => {
+    setError("");
+    setBusy(true);
+    try {
+      const response = await fetch(url, {
+        method: "DELETE",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          confirm_name: provider.name,
+          agents: provider.agents.map((agent) => agent.identifier),
+          hosts: hostsOf(provider.agents).map((host) => host.name),
+        }),
+      });
+      const body = await response.json().catch(() => ({}));
+      if (response.ok) return onRemoved(body.needs_sync);
+      if (response.status === 409) {
+        const latest = await read<{ provider: Provider }>(url, new AbortController().signal).catch(() => null);
+        if (latest) setProvider(latest.provider);
+      }
+      throw Error(body.error || "Request failed (" + response.status + ").");
+    } catch (cause) {
+      setError(reason(cause));
+      setBusy(false);
+    }
+  };
+  return (
+    <ConfirmDialog
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+      trackingId="providers.confirm-dialog.remove"
+      tone="destructive"
+      pending={busy}
+      error={error}
+      title={`Remove ${provider.name}?`}
+      description={removalNotice(provider.agents)}
+      confirmLabel="Remove provider"
+      onConfirm={() => void confirm()}
+    />
+  );
+}
+
+function SyncNotice({ needed }: { needed: SyncNeeded[] }) {
+  if (!needed.length) return null;
+  return (
+    <Callout trackingId="providers.detail.needs-sync" tone="warning" title="Hosts need a sync" role="status">
+      {needed.map(({ host, command }) => (
+        <div key={command} className="break-words">
+          {host}: <code>{command}</code>
+        </div>
+      ))}
+    </Callout>
+  );
+}
+
 function ProviderDetail({ provider, onChanged }: { provider: Provider; onChanged: (provider: Provider) => void }) {
   const [editing, setEditing] = useState<"credential" | "model" | "details" | null>(null);
   const [needed, setNeeded] = useState<SyncNeeded[]>([]);
+  const [removal, setRemoval] = useState<Provider | null>(null);
+  const [removed, setRemoved] = useState(false);
   const labels = Object.entries(provider.labels).map(([k, v]) => k + "=" + v);
   const dialog = {
     provider,
@@ -467,6 +569,23 @@ function ProviderDetail({ provider, onChanged }: { provider: Provider; onChanged
       setEditing(null);
     },
   };
+  const [error, setError] = useState("");
+  const openRemoval = async () => {
+    setError("");
+    try {
+      const url = "/api/providers/" + encodeURIComponent(provider.name);
+      setRemoval((await read<{ provider: Provider }>(url, new AbortController().signal)).provider);
+    } catch (cause) {
+      setError(reason(cause));
+    }
+  };
+  if (removed)
+    return (
+      <>
+        <Callout trackingId="providers.detail.removed" tone="success" title={`Removed provider ${provider.name}.`} role="status" />
+        <SyncNotice needed={needed} />
+      </>
+    );
   return (
     <>
       <PageHeader
@@ -488,15 +607,8 @@ function ProviderDetail({ provider, onChanged }: { provider: Provider; onChanged
           </div>
         }
       />
-      {needed.length > 0 && (
-        <Callout trackingId="providers.detail.needs-sync" tone="warning" title="Hosts need a sync" role="status">
-          {needed.map(({ host, command }) => (
-            <div key={command} className="break-words">
-              {host}: <code>{command}</code>
-            </div>
-          ))}
-        </Callout>
-      )}
+      {error && <Callout trackingId="providers.detail.error" tone="danger" title={error} role="alert" />}
+      <SyncNotice needed={needed} />
       <Card trackingId="providers.card.details" className="p-4">
         <KeyValueList trackingId="providers.key-value-list.details">
           <KeyValueItem className={stacked} label="Type">{provider.type}</KeyValueItem>
@@ -507,6 +619,28 @@ function ProviderDetail({ provider, onChanged }: { provider: Provider; onChanged
       </Card>
       <DataTable trackingId="providers.models.table" title="Models" data={provider.models} columns={modelColumns} searchable={false} itemLabel={{ one: "model", other: "models" }} />
       <DataTable trackingId="providers.agents.table" title="Agents" data={provider.agents} columns={agentColumns} searchable={false} emptyMessage="No agents use this provider." itemLabel={{ one: "agent", other: "agents" }} />
+      <ActionList trackingId="providers.detail.danger" title="Danger zone" tone="danger">
+        <ActionRow
+          title="Remove provider"
+          description="Destroys the provider and its credential. Agents that use it stay and become Failed."
+          action={
+            <Button trackingId="providers.detail.remove" variant="destructive" onClick={() => void openRemoval()}>
+              Remove provider
+            </Button>
+          }
+        />
+      </ActionList>
+      {removal && (
+        <RemoveProvider
+          shown={removal}
+          onClose={() => setRemoval(null)}
+          onRemoved={(hosts) => {
+            setNeeded(hosts);
+            setRemoval(null);
+            setRemoved(true);
+          }}
+        />
+      )}
       {editing === "credential" && <ReplaceCredential {...dialog} />}
       {editing === "model" && <ChangeModel {...dialog} />}
       {editing === "details" && <EditDetails {...dialog} />}

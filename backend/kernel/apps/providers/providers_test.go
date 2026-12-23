@@ -165,7 +165,9 @@ func TestHandlerRejectionsBeforeTheDatabase(t *testing.T) {
 		{"POST", "/api/providers", `{"name":"x","type":"claude"}`, http.StatusBadRequest},
 		{"POST", "/api/providers", `{"name":"x","type":"codex-api-key","model":"nope"}`, http.StatusBadRequest},
 		{"POST", "/api/providers", `{"credential":"` + strings.Repeat("k", maxRequest) + `"}`, http.StatusBadRequest},
-		{"DELETE", "/api/providers/x", "", http.StatusMethodNotAllowed},
+		{"DELETE", "/api/providers/x", "", http.StatusBadRequest},
+		{"DELETE", "/api/providers/x", `{"force":true}`, http.StatusBadRequest},
+		{"DELETE", "/api/providers", "", http.StatusMethodNotAllowed},
 		{"GET", "/api/providers/x/y", "", http.StatusNotFound},
 	} {
 		w := httptest.NewRecorder()
@@ -196,7 +198,7 @@ func TestPostgresProviders(t *testing.T) {
 	}
 	defer pool.Close()
 	// A provider record lists the agents that use it, so reading one needs their tables.
-	for _, migration := range []string{"CREATE TABLE IF NOT EXISTS hosts (id text PRIMARY KEY)", sandboxes.Migration(), sandboxes.EditMigration(), sandboxes.InstallMigration(), sandboxes.SyncMigration(), sandboxes.UninstallMigration(), Migration(), agents.Migration()} {
+	for _, migration := range []string{"CREATE TABLE IF NOT EXISTS hosts (id text PRIMARY KEY, name text NOT NULL DEFAULT '')", sandboxes.Migration(), sandboxes.EditMigration(), sandboxes.InstallMigration(), sandboxes.SyncMigration(), sandboxes.UninstallMigration(), Migration(), agents.Migration(), agents.RemovalMigration()} {
 		if _, err := pool.Exec(ctx, migration); err != nil {
 			t.Fatal(err)
 		}
@@ -267,6 +269,7 @@ func TestPostgresProviders(t *testing.T) {
 		t.Fatalf("credential records = %d %v", count, err)
 	}
 	editContracts(t, ctx, s, stub)
+	removalContracts(t, ctx, s)
 }
 
 // Changing a provider marks the sandboxes of the agents that have it, on the

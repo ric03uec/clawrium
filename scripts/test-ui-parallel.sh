@@ -177,13 +177,15 @@ run_export_assertions() {
   if ! wait_stage 'exported Chromium assertion' "$browser"; then status=1; fi
   return "$status"
 }
-browser_selection='follows host history|host queue|@host-initialize|@host-status|@host-update|@host-delete|@catalogue-1144|@sandbox-1145|@sandbox-1148|@provider-1173|@provider-1176|@agent-1174|@agent-1175|updates, repairs, and safely rotates'
+browser_selection='follows host history|host queue|@host-initialize|@host-status|@host-update|@host-delete|@catalogue-1144|@sandbox-1145|@sandbox-1148|@provider-1173|@provider-1176|@provider-1177|@agent-1174|@agent-1175|updates, repairs, and safely rotates'
 browser_initialize_selection='@host-status|@host-initialize'
 # These two flows use different enrolled hosts. Run them concurrently in
 # separate Compose projects under the same job and share the built images.
 browser_update_selection='@host-update'
 browser_sandbox_selection='@sandbox-1148'
-browser_delete_selection='@host-delete'
+# Provider removal runs here, one test at a time: this shard has the room in
+# its step budget.
+browser_delete_selection='@host-delete|@provider-1177'
 browser_other_exclusion="$browser_initialize_selection|$browser_update_selection|$browser_sandbox_selection|$browser_delete_selection"
 list_browser_selection() {
   npx playwright test tests/live-http.browser.spec.ts tests/sandboxes.browser.spec.ts tests/host-routes.browser.spec.ts tests/providers.browser.spec.ts tests/agents.browser.spec.ts --list --grep "$1" "${@:2}" | sed -n 's/^  .*› /› /p' | LC_ALL=C sort
@@ -227,7 +229,7 @@ run_fixture() {
   elif test "$group" = sandbox; then
     group_env=("CLAWRIUM_HOSTOPS_BROWSER_GREP=$browser_sandbox_selection" "CLAWRIUM_SANDBOX_BROWSER_ONLY=1" "CLAWRIUM_TEST_OPERATION_DELAY=0")
   elif test "$group" = delete; then
-    group_env=("CLAWRIUM_HOSTOPS_BROWSER_GREP=$browser_delete_selection" "CLAWRIUM_TEST_OPERATION_DELAY=0")
+    group_env=("CLAWRIUM_HOSTOPS_BROWSER_GREP=$browser_delete_selection" "CLAWRIUM_TEST_OPERATION_DELAY=0" "CLAWRIUM_HOSTOPS_BROWSER_WORKERS=1")
   else
     group_env=("CLAWRIUM_HOSTOPS_BROWSER_GREP=$browser_selection" "CLAWRIUM_HOSTOPS_BROWSER_GREP_INVERT=$browser_other_exclusion" "CLAWRIUM_HOSTOPS_BROWSER_WORKERS=1")
   fi

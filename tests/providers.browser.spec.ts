@@ -1,5 +1,5 @@
 // Provider browser acceptance. #1173: an operator adds Codex providers. #1176:
-// the operator updates them. Runs in an owned host-operations fixture; the model
+// the operator updates them. #1177: the operator removes one. Runs in an owned host-operations fixture; the model
 // service is the shared stand-in and every credential is made up.
 import { expect, test, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
@@ -366,6 +366,139 @@ test("an operator updates a provider in the browser @provider-1176", async ({ pa
     harness("release");
   }
   for (const id of sandboxNames) {
+    const { agents } = await api(page, "GET", `/api/agents?sandbox=${id}`);
+    await api(page, "DELETE", `/api/sandboxes/${id}`, { confirm_name: id.replaceAll("-", " "), hosts: [], agents: agents.map((agent: { name: string }) => agent.name) });
+  }
+});
+
+// #1177: an operator removes a provider.
+test("an operator removes a provider in the browser @provider-1177", async ({ page }) => {
+  test.setTimeout(240_000);
+  const received = record(page);
+  const path = "/api/providers/remove%20gui%20key";
+  expect((await page.request.delete(`${base}${path}`, { data: {} })).status()).toBe(401);
+  await signIn(page);
+  const key = `sk-${secret("remove")}`;
+  const sandboxes = ["remove-gui-one", "remove-gui-two", "remove-gui-three"];
+  const onHost = async () => {
+    const host = (await api(page, "GET", "/api/hosts/test-host")).host;
+    return sandboxes.map((id) => host.sandboxes.find((sandbox: { identifier: string }) => sandbox.identifier === id)?.state);
+  };
+  const dialog = page.getByRole("dialog", { name: "Remove remove gui key?" });
+  const removeButton = () => page.getByRole("button", { name: "Remove provider" });
+  const table = page.locator('[data-i7n-name="agents.providers.table"]');
+  const failed = page.locator('[data-i7n-name="agents.callout.failed"]');
+  harness("acquire");
+  try {
+    for (const [name, type, credential] of [
+      ["remove gui key", "codex-api-key", key],
+      ["remove gui other", "codex-chatgpt", "{}"],
+      ["remove gui spare", "codex-chatgpt", "{}"],
+    ])
+      await api(page, "POST", "/api/providers", { name, type, credential });
+    for (const id of sandboxes) await api(page, "POST", "/api/sandboxes", { name: id.replaceAll("-", " ") });
+    const agent = (name: string, sandbox: string, providers: string[]) =>
+      api(page, "POST", "/api/agents", { name, type: "codex", sandbox, providers });
+    await agent("remove-gui-first", "remove-gui-one", ["remove gui key"]);
+    await agent("remove-gui-second", "remove-gui-two", ["remove gui key", "remove gui other"]);
+    await agent("remove-gui-third", "remove-gui-three", ["remove gui other"]);
+    for (const id of sandboxes) await apply(page, "install", id);
+
+    // A provider no agent uses asks the same and affects nothing else.
+    await page.goto(`${base}/providers/remove%20gui%20spare/`);
+    await removeButton().click();
+    const spare = page.getByRole("dialog", { name: "Remove remove gui spare?" });
+    await expect(spare).toContainText("No agent uses it.");
+    await spare.getByRole("button", { name: "Remove provider" }).click();
+    await expect(page.getByText("Removed provider remove gui spare.")).toBeVisible();
+    await expect(needsSync(page)).toHaveCount(0);
+    expect(await onHost()).toEqual(["installed", "installed", "installed"]);
+
+    // Told the agents, their sandboxes and hosts; cancelling removes nothing.
+    await page.goto(`${base}/providers/remove%20gui%20key/`);
+    await removeButton().click();
+    for (const text of [
+      "remove-gui-first (sandbox remove gui one)",
+      "remove-gui-second (sandbox remove gui two)",
+      "installed on 1 host: test-host",
+      "The credential stays on each host until the sandbox is synced there or uninstalled.",
+    ])
+      await expect(dialog).toContainText(text);
+    await expect(dialog).not.toContainText("remove-gui-third");
+    await captureScreen(page, "provider-remove-dialog");
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    expect((await stored(page, "remove gui key")).agents).toHaveLength(2);
+
+    // Another surface changes who uses it while the confirmation is open: the
+    // refusal is shown with the new scope, and needs a fresh decision.
+    await removeButton().click();
+    await api(page, "PATCH", "/api/agents/remove-gui-third", { add_providers: ["remove gui key"] });
+    await dialog.getByRole("button", { name: "Remove provider" }).click();
+    await expect(dialog.getByRole("alert")).toContainText("what uses the provider changed");
+    await expect(dialog).toContainText("remove-gui-third (sandbox remove gui three)");
+    await api(page, "PATCH", "/api/agents/remove-gui-third", { remove_providers: ["remove gui key"] });
+    await dialog.getByRole("button", { name: "Remove provider" }).click();
+    await expect(dialog.getByRole("alert")).toContainText("remove-gui-first, remove-gui-second;");
+    await expect(dialog).not.toContainText("remove-gui-third");
+    await apply(page, "sync", "remove-gui-three");
+    expect((await stored(page, "remove gui key")).agents).toHaveLength(2);
+
+    await dialog.getByRole("button", { name: "Remove provider" }).click();
+    await expect(page.getByText("Removed provider remove gui key.")).toBeVisible();
+    for (const id of ["remove-gui-one", "remove-gui-two"]) await expect(needsSync(page)).toContainText(command(id));
+    await expect(needsSync(page)).not.toContainText("remove-gui-three");
+    expect((await page.request.get(`${base}${path}`)).status()).toBe(404);
+    expect(await onHost()).toEqual(["configured", "configured", "installed"]);
+    await page.goto(`${base}/providers/`);
+    await expect(rows(page).filter({ hasText: "remove gui other" })).toHaveCount(1);
+    await expect(rows(page).filter({ hasText: "remove gui key" })).toHaveCount(0);
+    await page.goto(`${base}/providers/remove%20gui%20key/`);
+    await expect(alert(page)).toContainText("provider not found");
+
+    // Each agent stays, is Failed and lists the provider as removed.
+    const reason = "provider remove gui key was removed";
+    await page.goto(`${base}/agents/`);
+    for (const name of ["remove-gui-first", "remove-gui-second"])
+      await expect(page.getByRole("row").filter({ hasText: name })).toContainText(`failed (${reason})`);
+    await page.goto(`${base}/sandboxes/remove-gui-one/overview/`);
+    await expect(page.locator("main")).toContainText(reason);
+    await page.goto(`${base}/agents/remove-gui-second/`);
+    await expect(failed).toContainText(reason);
+    const gone = table.getByRole("row").filter({ hasText: "remove gui key" });
+    await expect(gone).toContainText("Removed");
+    await expect(gone).toContainText("Default");
+    await expect(gone.getByRole("button", { name: "Make default" })).toHaveCount(0);
+    await captureScreen(page, "agent-providers-warning", table);
+    for (const id of ["remove-gui-one", "remove-gui-two"]) await apply(page, "sync", id);
+
+    // Taking it off recovers the agent; the next provider becomes the default.
+    await gone.getByRole("button", { name: "Take off" }).click();
+    await expect(failed).toHaveCount(0);
+    await expect(table.getByRole("row").filter({ hasText: "remove gui other" })).toContainText("Default");
+    await expect(page.locator('[data-i7n-name="agents.key-value-list.details"]')).toContainText("configured");
+    await page.goto(`${base}/agents/remove-gui-first/`);
+    await table.getByRole("button", { name: "Take off" }).click();
+    await expect(page.getByText("This agent has no provider")).toBeVisible();
+    await expect(failed).toHaveCount(0);
+
+    // Same result: a removal from clawctl reads the same here and over HTTP.
+    const cli = (input: string, ...args: string[]) => execFileSync(clawctl!, args, { env, input, encoding: "utf8" });
+    cli("", "server", "set", base!);
+    cli(password + "\n", "sign-in", "--password-stdin");
+    expect(cli("", "provider", "get")).not.toContain("remove gui key ");
+    cli("", "provider", "delete", "remove gui other", "--yes");
+    await page.goto(`${base}/agents/remove-gui-third/`);
+    await expect(failed).toContainText("provider remove gui other was removed");
+    await expect(table.getByRole("row").filter({ hasText: "remove gui other" })).toContainText("Removed");
+    expect((await api(page, "GET", "/api/agents/remove-gui-third")).agent.state).toBe("failed");
+    expect((await onHost())[2]).toBe("configured");
+
+    const surfaces = [await page.content(), await received(), compose("logs", "--no-color", "server")].join("\n");
+    expect(surfaces).not.toContain(key);
+  } finally {
+    harness("release");
+  }
+  for (const id of sandboxes) {
     const { agents } = await api(page, "GET", `/api/agents?sandbox=${id}`);
     await api(page, "DELETE", `/api/sandboxes/${id}`, { confirm_name: id.replaceAll("-", " "), hosts: [], agents: agents.map((agent: { name: string }) => agent.name) });
   }

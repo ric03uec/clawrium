@@ -40,6 +40,7 @@ type agent struct {
 		Name    string `json:"name"`
 		Type    string `json:"type"`
 		Default bool   `json:"default"`
+		Removed bool   `json:"removed"`
 	} `json:"providers"`
 	Hosts []agentHost `json:"hosts"`
 }
@@ -197,6 +198,9 @@ func printAgent(a agent) {
 		line := fmt.Sprintf("Provider: %s (%s)", p.Name, p.Type)
 		if p.Default {
 			line += " (default)"
+		}
+		if p.Removed {
+			line += " (removed)"
 		}
 		fmt.Println(line)
 	}

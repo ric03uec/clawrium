@@ -1,6 +1,7 @@
 // Package agents owns the agents defined inside sandboxes. An agent belongs to
 // one sandbox for its whole life and has any number of providers, one of them
-// the default. Nothing here acts on a host: a change that matters there marks
+// the default. An agent keeps listing a provider that was removed from
+// Clawrium, marked as removed, and is Failed until it is taken off. Nothing here acts on a host: a change that matters there marks
 // the sandbox Configured where it was Installed, the next sync applies it, and
 // the reply names those hosts with the command to run.
 package agents
@@ -44,6 +45,7 @@ type Provider struct {
 	Name    string `json:"name"`
 	Type    string `json:"type"`
 	Default bool   `json:"default"`
+	Removed bool   `json:"removed"`
 }
 
 type Sandbox struct {
@@ -165,6 +167,28 @@ CREATE OR REPLACE VIEW agent_records AS
 `
 }
 
+// RemovalMigration lets an agent keep listing a provider that was removed.
+// removed_type is null while the provider exists, and holds its type afterwards,
+// so a later provider of the same name is never taken for it.
+func RemovalMigration() string {
+	return `
+ALTER TABLE agent_providers ADD COLUMN IF NOT EXISTS removed_type text;
+ALTER TABLE agent_providers DROP CONSTRAINT IF EXISTS agent_providers_provider_name_fkey;
+CREATE OR REPLACE VIEW agent_records AS
+ SELECT a.identifier, a.name, a.type, a.version, a.description, coalesce(a.default_provider,'') AS default_provider, a.created_at,
+   s.identifier AS sandbox_identifier, s.name AS sandbox_name,
+   CASE WHEN p.removed>0 THEN 'failed' WHEN p.held>0 THEN 'configured' ELSE 'created' END AS state,
+   CASE WHEN p.removed=1 THEN 'provider ' || p.names || ' was removed'
+        WHEN p.removed>1 THEN 'providers ' || p.names || ' were removed'
+        WHEN p.held=0 THEN 'it has no provider' ELSE '' END AS state_reason
+ FROM agents a
+ JOIN sandboxes s ON s.identifier=a.sandbox_identifier
+ CROSS JOIN LATERAL (SELECT count(*) AS held, count(x.removed_type) AS removed,
+   string_agg(x.provider_name, ', ' ORDER BY x.position) FILTER (WHERE x.removed_type IS NOT NULL) AS names
+   FROM agent_providers x WHERE x.agent_identifier=a.identifier) p;
+`
+}
+
 // Names are shown and typed by operators; the identifier derived from one is
 // the agent's address.
 func validName(name string) (string, error) {
@@ -195,6 +219,18 @@ func nextDefault(held []string, current string, removed []string) string {
 		}
 	}
 	return ""
+}
+
+// defaultAfter is the default once takenOff are gone. It stays unless it is one
+// of them; then a provider that still exists takes over before a removed one.
+func defaultAfter(held []string, current string, takenOff, removed []string) string {
+	if current != "" && !slices.Contains(takenOff, current) {
+		return current
+	}
+	if next := nextDefault(held, current, slices.Concat(takenOff, removed)); next != "" {
+		return next
+	}
+	return nextDefault(held, current, takenOff)
 }
 
 func syncNeeded(sandbox string, hosts []string) []SyncNeeded {
@@ -237,8 +273,8 @@ func (s *Service) Types(ctx context.Context) ([]Type, error) {
 
 const projection = `SELECT r.name, r.identifier, r.type, r.version, r.description, r.state, r.state_reason,
  r.default_provider, r.created_at, r.sandbox_name, r.sandbox_identifier,
- COALESCE((SELECT jsonb_agg(jsonb_build_object('name', p.name, 'type', p.type, 'default', p.name=r.default_provider) ORDER BY x.position)
-   FROM agent_providers x JOIN providers p ON p.name=x.provider_name WHERE x.agent_identifier=r.identifier), '[]'::jsonb),
+ COALESCE((SELECT jsonb_agg(jsonb_build_object('name', x.provider_name, 'type', coalesce(x.removed_type, p.type), 'default', x.provider_name=r.default_provider, 'removed', x.removed_type IS NOT NULL) ORDER BY x.position)
+   FROM agent_providers x LEFT JOIN providers p ON p.name=x.provider_name AND x.removed_type IS NULL WHERE x.agent_identifier=r.identifier), '[]'::jsonb),
  COALESCE((SELECT jsonb_agg(jsonb_build_object('name', h.host_name, 'display_name', coalesce(nullif(m.name,''), h.host_name), 'state', h.state, 'reason', h.reason) ORDER BY h.host_name)
    FROM sandbox_hosts h JOIN hosts m ON m.id=h.host_name WHERE h.sandbox_name=r.sandbox_name), '[]'::jsonb)
  FROM agent_records r`
@@ -544,15 +580,26 @@ func (s *Service) Edit(ctx context.Context, ref string, req editRequest) (*Chang
 			return nil, err
 		}
 	}
-	rows, err := tx.Query(ctx, "SELECT provider_name FROM agent_providers WHERE agent_identifier=$1 ORDER BY position", a.id)
+	rows, err := tx.Query(ctx, "SELECT provider_name, removed_type IS NOT NULL FROM agent_providers WHERE agent_identifier=$1 ORDER BY position", a.id)
 	if err != nil {
 		return nil, err
 	}
-	held, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil {
+	var held, removed []string
+	var listed string
+	var gone bool
+	if _, err := pgx.ForEachRow(rows, []any{&listed, &gone}, func() error {
+		held = append(held, listed)
+		if gone {
+			removed = append(removed, listed)
+		}
+		return nil
+	}); err != nil {
 		return nil, err
 	}
 	for _, provider := range req.AddProviders {
+		if slices.Contains(removed, provider) {
+			return nil, reject(http.StatusConflict, "the agent still lists the removed provider %q; take it off before adding another of that name", provider)
+		}
 		if slices.Contains(held, provider) {
 			return nil, reject(http.StatusConflict, "the agent already has provider %q", provider)
 		}
@@ -569,10 +616,13 @@ func (s *Service) Edit(ctx context.Context, ref string, req editRequest) (*Chang
 			return nil, err
 		}
 	}
-	next := nextDefault(held, a.defaultProvider, req.RemoveProviders)
+	next := defaultAfter(held, a.defaultProvider, req.RemoveProviders, removed)
 	if req.DefaultProvider != "" {
 		if !slices.Contains(held, req.DefaultProvider) || slices.Contains(req.RemoveProviders, req.DefaultProvider) {
 			return nil, reject(http.StatusBadRequest, "default provider %q is not one of the agent's providers", req.DefaultProvider)
+		}
+		if slices.Contains(removed, req.DefaultProvider) {
+			return nil, reject(http.StatusBadRequest, "provider %q was removed and cannot be the default", req.DefaultProvider)
 		}
 		next = req.DefaultProvider
 	}
