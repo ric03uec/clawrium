@@ -102,7 +102,7 @@ write_ssh_compose_override() {
   local image=$1 service
   {
     printf 'services:\n'
-    for service in ssh-target ssh-target-2 ssh-unsupported ssh-failing ssh-identity; do
+    for service in ssh-target ssh-target-2 ssh-unsupported ssh-failing ssh-identity model-service test-host; do
       printf '  %s:\n    image: %s\n    pull_policy: never\n' "$service" "$image"
     done
   } >"$ssh_compose_override"

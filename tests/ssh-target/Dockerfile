@@ -1,6 +1,6 @@
 FROM ubuntu:24.04
 
-RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends openssh-server python3 sudo \
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates openssh-server python3 sudo \
  && rm -rf /var/lib/apt/lists/* \
  && useradd -m -s /bin/sh clawtest \
 && printf 'clawtest ALL=(ALL) NOPASSWD:ALL\n' > /etc/sudoers.d/clawtest \

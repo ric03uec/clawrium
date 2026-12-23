@@ -11,7 +11,63 @@ services:
       # Stream the shipped Ansible modules over the pinned fixture SSH
       # connection, as the host-retirement workflow already does.
       ANSIBLE_PIPELINING: "True"
+      # Trust only the model-service stand-in's CA: a call that somehow left
+      # the fixture could not complete a TLS handshake with the real service.
+      SSL_CERT_FILE: /run/model-service-ca/ca.crt
+      SSL_CERT_DIR: /nonexistent
+      CURL_CA_BUNDLE: /run/model-service-ca/ca.crt
       CLAWRIUM_HOST_CONNECTIONS: '{"ssh-target":{"user":"clawtest","identity_path":"/run/clawrium-test/id_ed25519","known_hosts_path":"/run/clawrium-test/known_hosts","port":2222},"ssh-target-2":{"user":"clawtest","identity_path":"/run/clawrium-test/id_ed25519","known_hosts_path":"/run/clawrium-test/known_hosts","port":2222}}'
     volumes:
       - ${CLAWRIUM_TEST_SSH_KEY_PATH:?set by the host-operation harness}:/run/clawrium-test/id_ed25519:ro
       - ${CLAWRIUM_TEST_SSH_KNOWN_HOSTS:?set by the host-operation harness}:/run/clawrium-test/known_hosts:ro
+      - model-service-ca:/run/model-service-ca:ro
+    depends_on:
+      model-service:
+        condition: service_healthy
+
+  # The one stand-in for the model service. It answers for the real names on
+  # the fixture network, so no test can reach the real service.
+  model-service:
+    build:
+      context: ../tests/ssh-target
+    entrypoint: ["/usr/local/bin/clawrium-model-stub"]
+    volumes:
+      - ${CLAWRIUM_TEST_MODEL_STUB:?set by the host-operation harness}:/usr/local/bin/clawrium-model-stub:ro
+      - model-service-ca:/run/model-service-ca
+    ports:
+      - "127.0.0.1::9000"
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/clawrium-model-stub", "-healthcheck"]
+      interval: 1s
+      retries: 30
+    networks:
+      edge:
+        aliases: [api.openai.com, chatgpt.com, auth.openai.com]
+
+  ssh-target: &trusts-model-service
+    volumes:
+      - model-service-ca:/run/model-service-ca:ro
+    depends_on:
+      model-service:
+        condition: service_healthy
+  ssh-target-2: *trusts-model-service
+
+  # The one test host for tests that act on a machine: clean Ubuntu with no
+  # preconfigured account. scripts/test-host.sh creates, enrolls and destroys it.
+  test-host:
+    profiles: [test-host]
+    build:
+      context: ../tests/ssh-target
+    environment:
+      CLAWRIUM_TEST_CLEAN_HOST: "1"
+      CLAWRIUM_TEST_MACHINE_ID: fixture-test-host
+      CLAWRIUM_TEST_SSH_AUTHORIZED_KEY: ${CLAWRIUM_TEST_SSH_AUTHORIZED_KEY:?set by the test harness}
+    volumes:
+      - model-service-ca:/run/model-service-ca:ro
+    depends_on:
+      model-service:
+        condition: service_healthy
+    networks: [edge]
+
+volumes:
+  model-service-ca:

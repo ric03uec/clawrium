@@ -2,6 +2,7 @@
 
 Keep this file focused on judgment calls. Implementation contracts, schemas,
 and required commands belong in code, tests, or task-specific documentation.
+Provider, agent and sandbox tests use the [shared fixtures](docs/testing.md).
 
 ## Hosted CI
 

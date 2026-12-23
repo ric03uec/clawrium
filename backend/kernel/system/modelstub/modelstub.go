@@ -1,0 +1,284 @@
+// Package modelstub is the one test stand-in for the model service that
+// Codex providers, agents and sandboxes talk to. Tests tell it which
+// credential to refuse and read back what it received. Kernel tests use it in
+// process (Start); the Compose fixtures run it as the model-service container,
+// which answers for the real hostnames. It is never part of the product.
+package modelstub
+
+import (
+	"bytes"
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/json"
+	"encoding/pem"
+	"io"
+	"math/big"
+	"net"
+	"net/http"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// Hosts are the real service names the stand-in answers for. The Compose
+// overlay aliases each of them to the model-service container.
+var Hosts = []string{"api.openai.com", "chatgpt.com", "auth.openai.com"}
+
+// Request is one call the stand-in received. Only fixture credentials ever
+// reach it, so they are recorded unchanged.
+type Request struct {
+	Method     string      `json:"method"`
+	Host       string      `json:"host"`
+	Path       string      `json:"path"`
+	Credential string      `json:"credential"`
+	Header     http.Header `json:"header"`
+	Body       string      `json:"body"`
+	Accepted   bool        `json:"accepted"`
+}
+
+type Stub struct {
+	mu       sync.Mutex
+	refused  map[string]string
+	requests []Request
+	held     string
+	release  chan struct{}
+	waiting  int
+}
+
+func New() *Stub { return &Stub{refused: map[string]string{}} }
+
+// Refuse makes every later request carrying credential fail with reason.
+func (s *Stub) Refuse(credential, reason string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.refused[credential] = reason
+}
+
+// Accept undoes Refuse. A credential that was never refused is accepted.
+func (s *Stub) Accept(credential string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.refused, credential)
+}
+
+func (s *Stub) Requests() []Request {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.requests)
+}
+
+// Hold records but does not answer requests whose path ends in suffix until
+// Release, so a test can act while an operation waits for its model.
+func (s *Stub) Hold(suffix string) {
+	s.Release()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.held, s.release = suffix, make(chan struct{})
+}
+
+// Waiting is the number of requests currently held.
+func (s *Stub) Waiting() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.waiting
+}
+
+func (s *Stub) Release() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.release != nil {
+		close(s.release)
+	}
+	s.held, s.release = "", nil
+}
+
+// Reset releases held requests and forgets refusals and recordings.
+func (s *Stub) Reset() {
+	s.Release()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.refused, s.requests = map[string]string{}, nil
+}
+
+// ServeHTTP is the model service itself.
+func (s *Stub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	body, err := io.ReadAll(io.LimitReader(r.Body, 8<<20))
+	if err != nil {
+		http.Error(w, "unreadable request", http.StatusBadRequest)
+		return
+	}
+	credential, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+
+	s.mu.Lock()
+	reason, refused := s.refused[credential]
+	if credential == "" {
+		reason, refused = "missing credential", true
+	}
+	s.requests = append(s.requests, Request{Method: r.Method, Host: r.Host, Path: r.URL.Path, Credential: credential, Header: r.Header.Clone(), Body: string(body), Accepted: !refused})
+	release := s.release
+	if release != nil && strings.HasSuffix(r.URL.Path, s.held) {
+		s.waiting++
+		s.mu.Unlock()
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+		s.mu.Lock()
+		s.waiting--
+	}
+	s.mu.Unlock()
+
+	switch {
+	case refused:
+		writeJSON(w, http.StatusUnauthorized, map[string]any{"error": map[string]string{"message": reason, "type": "invalid_request_error", "code": "invalid_api_key"}})
+	case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/models"):
+		writeJSON(w, http.StatusOK, map[string]any{"object": "list", "data": []any{map[string]string{"id": "stub-model", "object": "model"}}})
+	case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/responses"):
+		respond(w, body)
+	default:
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "the model service stand-in has no such endpoint"})
+	}
+}
+
+func respond(w http.ResponseWriter, body []byte) {
+	var in struct {
+		Stream bool `json:"stream"`
+	}
+	_ = json.NewDecoder(bytes.NewReader(body)).Decode(&in)
+	content := []any{map[string]any{"type": "output_text", "text": "ok", "annotations": []any{}}}
+	message := map[string]any{"id": "msg_stub", "type": "message", "role": "assistant", "status": "completed", "content": content}
+	done := map[string]any{"id": "resp_stub", "object": "response", "status": "completed", "model": "stub-model", "output": []any{message},
+		"usage": map[string]any{"input_tokens": 1, "output_tokens": 1, "total_tokens": 2}}
+	if !in.Stream {
+		writeJSON(w, http.StatusOK, done)
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	for _, event := range []map[string]any{
+		{"type": "response.created", "response": map[string]any{"id": "resp_stub", "status": "in_progress"}},
+		{"type": "response.output_item.done", "output_index": 0, "item": message},
+		{"type": "response.completed", "response": done},
+	} {
+		encoded, _ := json.Marshal(event)
+		_, _ = io.WriteString(w, "event: "+event["type"].(string)+"\ndata: "+string(encoded)+"\n\n")
+	}
+}
+
+// Control is the plain HTTP surface shell and browser tests use.
+func (s *Stub) Control() http.Handler {
+	mux := http.NewServeMux()
+	input := func(r *http.Request) (in struct{ Credential, Reason, Path string }, ok bool) {
+		return in, json.NewDecoder(r.Body).Decode(&in) == nil
+	}
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	mux.HandleFunc("GET /requests", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]any{"requests": append([]Request{}, s.Requests()...), "waiting": s.Waiting()})
+	})
+	mux.HandleFunc("POST /refuse", func(w http.ResponseWriter, r *http.Request) {
+		in, ok := input(r)
+		if !ok || in.Credential == "" || in.Reason == "" {
+			http.Error(w, "credential and reason are required", http.StatusBadRequest)
+			return
+		}
+		s.Refuse(in.Credential, in.Reason)
+		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.HandleFunc("POST /accept", func(w http.ResponseWriter, r *http.Request) {
+		in, ok := input(r)
+		if !ok || in.Credential == "" {
+			http.Error(w, "credential is required", http.StatusBadRequest)
+			return
+		}
+		s.Accept(in.Credential)
+		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.HandleFunc("POST /hold", func(w http.ResponseWriter, r *http.Request) {
+		in, ok := input(r)
+		if !ok || in.Path == "" {
+			http.Error(w, "path is required", http.StatusBadRequest)
+			return
+		}
+		s.Hold(in.Path)
+		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.HandleFunc("POST /release", func(w http.ResponseWriter, _ *http.Request) { s.Release(); w.WriteHeader(http.StatusNoContent) })
+	mux.HandleFunc("POST /reset", func(w http.ResponseWriter, _ *http.Request) { s.Reset(); w.WriteHeader(http.StatusNoContent) })
+	return mux
+}
+
+func writeJSON(w http.ResponseWriter, status int, value any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(value)
+}
+
+// Certificate issues a throwaway CA and a server certificate for Hosts. The CA
+// private key is discarded; the PEM returned is what a fixture must trust.
+func Certificate() (tls.Certificate, []byte, error) {
+	caKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return tls.Certificate{}, nil, err
+	}
+	leafKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return tls.Certificate{}, nil, err
+	}
+	from, until := time.Now().Add(-time.Hour), time.Now().Add(7*24*time.Hour)
+	ca := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "Clawrium test model service CA"}, NotBefore: from, NotAfter: until, IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign}
+	caDER, err := x509.CreateCertificate(rand.Reader, ca, ca, &caKey.PublicKey, caKey)
+	if err != nil {
+		return tls.Certificate{}, nil, err
+	}
+	leaf := &x509.Certificate{SerialNumber: big.NewInt(2), Subject: pkix.Name{CommonName: Hosts[0]}, DNSNames: Hosts, NotBefore: from, NotAfter: until, KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
+	leafDER, err := x509.CreateCertificate(rand.Reader, leaf, ca, &leafKey.PublicKey, caKey)
+	if err != nil {
+		return tls.Certificate{}, nil, err
+	}
+	return tls.Certificate{Certificate: [][]byte{leafDER, caDER}, PrivateKey: leafKey}, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: caDER}), nil
+}
+
+// Server is a stand-in running inside a Go test.
+type Server struct {
+	*Stub
+	client *http.Client
+}
+
+// Client sends a request for any hostname, the real ones included, to this
+// stand-in. Give it to the code under test; it cannot reach the network.
+func (s *Server) Client() *http.Client { return s.client }
+
+func Start(t testing.TB) *Server {
+	t.Helper()
+	certificate, ca, err := Certificate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	listener, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{Certificates: []tls.Certificate{certificate}, MinVersion: tls.VersionTLS12})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stub := New()
+	server := &http.Server{Handler: stub, ReadHeaderTimeout: 5 * time.Second}
+	go func() { _ = server.Serve(listener) }()
+	roots := x509.NewCertPool()
+	roots.AppendCertsFromPEM(ca)
+	transport := &http.Transport{
+		TLSClientConfig: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12},
+		DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, network, listener.Addr().String())
+		},
+	}
+	t.Cleanup(func() {
+		stub.Release()
+		transport.CloseIdleConnections()
+		_ = server.Close()
+	})
+	return &Server{stub, &http.Client{Transport: transport, Timeout: 30 * time.Second}}
+}

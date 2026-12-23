@@ -45,9 +45,11 @@ test-unit:
 	# Kernel GUI embed contracts require the generated production export.
 	./scripts/run-test-tier.sh unit $(MAKE) gui-build
 	./scripts/run-test-tier.sh unit ./scripts/test-learning-contract.sh
+	./scripts/run-test-tier.sh unit ./scripts/test-1172-contract.sh
+	./scripts/run-test-tier.sh unit ./scripts/test-model-service-contract.sh
 	./scripts/run-test-tier.sh unit ./scripts/test-ci-workflow.sh
 	./scripts/run-test-tier.sh unit go vet ./backend/kernel/...
-	./scripts/run-test-tier.sh unit go test ./backend/kernel/...
+	./scripts/run-test-tier.sh unit go test -exec 'env HTTPS_PROXY=http://127.0.0.1:9' ./backend/kernel/...
 
 test-api:
 	./scripts/test-api-parallel.sh

@@ -19,10 +19,12 @@ fi
 dc(){ docker compose -p "$project" "${compose_files[@]}" --env-file /dev/null "$@"; }
 free_port() { local port; while :; do port=$(shuf -i 20000-50000 -n 1); ss -ltn "sport = :$port" | grep -q LISTEN || { printf '%s\n' "$port"; return; }; done; }
 port=$(free_port); ssh_port=$(free_port)
-cleanup(){ test -z "$sandbox_tests_pid" || wait "$sandbox_tests_pid" >/dev/null 2>&1 || true; test "${CLAWRIUM_KEEP_HOSTOPS:-0}" = 1 || dc down -v --remove-orphans >/dev/null 2>&1 || true; test "${CLAWRIUM_KEEP_HOSTOPS:-0}" = 1 || rm -rf "$tmp"; }; trap cleanup EXIT
+cleanup(){ test -z "$sandbox_tests_pid" || wait "$sandbox_tests_pid" >/dev/null 2>&1 || true; test "${CLAWRIUM_KEEP_HOSTOPS:-0}" = 1 || dc --profile test-host down -v --remove-orphans >/dev/null 2>&1 || true; test "${CLAWRIUM_KEEP_HOSTOPS:-0}" = 1 || rm -rf "$tmp"; }; trap cleanup EXIT
 ssh-keygen -q -t ed25519 -N '' -f "$tmp/id_ed25519"
 export CLAWRIUM_TEST_SSH_AUTHORIZED_KEY CLAWRIUM_TEST_SSH_KEY_PATH CLAWRIUM_TEST_SSH_KNOWN_HOSTS
 CLAWRIUM_TEST_SSH_AUTHORIZED_KEY=$(<"$tmp/id_ed25519.pub"); CLAWRIUM_TEST_SSH_KEY_PATH="$tmp/id_ed25519"; CLAWRIUM_TEST_SSH_KNOWN_HOSTS="$tmp/known_hosts"; : >"$tmp/known_hosts"
+export CLAWRIUM_TEST_MODEL_STUB="$tmp/clawrium-model-stub"
+CGO_ENABLED=0 go build -trimpath -o "$CLAWRIUM_TEST_MODEL_STUB" ./backend/kernel/cmd/clawrium-model-stub
 export CLAWRIUM_PORT="$port" CLAWRIUM_TEST_SSH_PORT="$ssh_port" CLAWRIUM_ADMIN_PASSWORD='isolated-operations-password' CLAWRIUM_TEST_RAW_PROBE='fixture-raw-probe-1120-7f9a'
 assert_probe_absent() {
   local stage=$1 file=$2
@@ -98,6 +100,8 @@ if [[ "$mode" = cli* ]]; then
   fi
   if test "$mode" = cli || test "$mode" = cli-delete; then
     CLAWRIUM_HOSTOPS_URL="$base" CLAWRIUM_HOSTOPS_PASSWORD='isolated-operations-password' CLAWRIUM_HOSTOPS_PROJECT="$project" "$root/scripts/verify-host-delete-cli.sh"
+    # Last, in the same project: no further networks for the shared fixtures.
+    CLAWRIUM_HOSTOPS_URL="$base" CLAWRIUM_HOSTOPS_PROJECT="$project" "$root/scripts/verify-test-host.sh"
   fi
   exit $?
 fi
@@ -115,7 +119,7 @@ if test "$mode" = browser; then
   fi
   browser_args=(tests/live-http.browser.spec.ts tests/sandboxes.browser.spec.ts tests/host-routes.browser.spec.ts --grep "${CLAWRIUM_HOSTOPS_BROWSER_GREP:-follows host history|host queue|@host-initialize|@host-status|@host-update|@host-delete}")
   if test -n "${CLAWRIUM_HOSTOPS_BROWSER_GREP_INVERT:-}"; then browser_args+=(--grep-invert "$CLAWRIUM_HOSTOPS_BROWSER_GREP_INVERT"); fi
-  PLAYWRIGHT_OUTPUT_DIR="$tmp/playwright-results" CLAWRIUM_LIVE_BASE_URL="$base" CLAWRIUM_HOSTOPS_PASSWORD='isolated-operations-password' CLAWRIUM_HOSTOPS_CLAWCTL="$tmp/clawctl" CLAWRIUM_HOSTOPS_CONFIG_DIR="$tmp/clawctl-config" CLAWRIUM_HOSTOPS_PROJECT="$project" npx playwright test "${browser_args[@]}"
+  PLAYWRIGHT_OUTPUT_DIR="$tmp/playwright-results" CLAWRIUM_LIVE_BASE_URL="$base" CLAWRIUM_HOSTOPS_URL="$base" CLAWRIUM_HOSTOPS_PASSWORD='isolated-operations-password' CLAWRIUM_HOSTOPS_CLAWCTL="$tmp/clawctl" CLAWRIUM_HOSTOPS_CONFIG_DIR="$tmp/clawctl-config" CLAWRIUM_HOSTOPS_PROJECT="$project" npx playwright test "${browser_args[@]}"
   exit $?
 fi
 if test "$mode" = api-operations; then

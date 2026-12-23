@@ -68,7 +68,7 @@ write_group_override() {
   file="$tmp/$name.compose.yml"
   {
     printf 'services:\n'
-    for service in ssh-target ssh-target-2 ssh-unsupported ssh-failing ssh-identity; do
+    for service in ssh-target ssh-target-2 ssh-unsupported ssh-failing ssh-identity model-service test-host; do
       printf '  %s:\n    image: %s\n    pull_policy: never\n' "$service" "$ssh_image"
     done
     if test -n "$network_prefix"; then
@@ -86,7 +86,7 @@ run_fixture() {
 }
 
 "$root/scripts/run-test-tier.sh" cli go vet ./backend/client/... & vet=$!
-"$root/scripts/run-test-tier.sh" cli go test ./backend/client/... & test=$!
+"$root/scripts/run-test-tier.sh" cli go test -exec 'env HTTPS_PROXY=http://127.0.0.1:9' ./backend/client/... & test=$!
 "$root/scripts/run-test-tier.sh" cli go build ./backend/kernel/cmd/clawrium-server & kernel_build=$!
 "$root/scripts/run-test-tier.sh" cli env CGO_ENABLED=0 go build ./backend/client/cmd/clawctl & client_build=$!
 
