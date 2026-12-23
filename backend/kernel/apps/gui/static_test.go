@@ -129,3 +129,14 @@ func TestHostDocumentsUseHostsExport(t *testing.T) {
 		t.Fatal("static asset shadowed by host route")
 	}
 }
+
+func TestProviderDocumentRoutes(t *testing.T) {
+	for route, want := range map[string]bool{
+		"providers/team": true, "providers/codex.prod": true, "providers/team codex": true,
+		"providers/new": false, "providers/": false, "providers/a/b": false, "providers": false,
+	} {
+		if got := providerDocument(route); got != want {
+			t.Errorf("providerDocument(%q) = %v", route, got)
+		}
+	}
+}

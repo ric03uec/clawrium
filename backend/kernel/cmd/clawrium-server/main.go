@@ -20,12 +20,13 @@ import (
 	"github.com/ric03uec/clawrium/backend/kernel/apps/gui"
 	"github.com/ric03uec/clawrium/backend/kernel/apps/health"
 	"github.com/ric03uec/clawrium/backend/kernel/apps/operations"
+	"github.com/ric03uec/clawrium/backend/kernel/apps/providers"
 	"github.com/ric03uec/clawrium/backend/kernel/apps/sandboxes"
 	kernelcrypto "github.com/ric03uec/clawrium/backend/kernel/system/crypto"
 	"github.com/ric03uec/clawrium/backend/system/version"
 )
 
-var schemaVersion = "15" // Set at image build time; a server never accepts a newer database schema.
+var schemaVersion = "16" // Set at image build time; a server never accepts a newer database schema.
 
 var errNewerSchema = errors.New("database schema is newer than this server")
 
@@ -108,6 +109,7 @@ var migrations = []string{
 	sandboxes.InstallMigration(),
 	sandboxes.SyncMigration(),
 	sandboxes.UninstallMigration(),
+	providers.Migration(),
 }
 
 func targetSchema() (int, error) {
@@ -300,6 +302,7 @@ func main() {
 	// browser only request the fixed workflow; neither receives a shell.
 	var hostOperations *operations.Service
 	var sandboxService *sandboxes.Service
+	var providerService *providers.Service
 	if accessService != nil {
 		persisted, persistErr := operations.NewPersistent(operationLimit, operations.PlaybookRunner{}, accessService.DB)
 		if persistErr != nil {
@@ -314,6 +317,11 @@ func main() {
 			if hostOperations != nil {
 				hostOperations.SetSandboxCleanup(sandboxService.RemoveHost)
 			}
+		}
+		if persisted, persistErr := providers.New(accessService.DB, accessService.InstallationKey); persistErr != nil {
+			log.Printf("provider persistence unavailable: %v", persistErr)
+		} else {
+			providerService = persisted
 		}
 	}
 	hostsHandler := func(w http.ResponseWriter, r *http.Request) {
@@ -345,6 +353,18 @@ func main() {
 		}
 		sandboxService.SettingsHandler(w, r)
 	}
+	providerHandler := func(w http.ResponseWriter, r *http.Request) {
+		if providerService == nil {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"error":"providers temporarily unavailable"}`))
+			return
+		}
+		providerService.Handler(w, r)
+	}
+	mux.HandleFunc("/api/providers", providerHandler)
+	mux.HandleFunc("/api/providers/", providerHandler)
+	mux.HandleFunc("/api/provider-types", providers.TypesHandler)
 	mux.HandleFunc("/api/sandboxes", sandboxHandler)
 	mux.HandleFunc("/api/sandboxes/", sandboxHandler)
 	mux.HandleFunc("/api/settings", settingsHandler)

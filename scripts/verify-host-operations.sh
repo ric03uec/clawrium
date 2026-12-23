@@ -78,6 +78,9 @@ if test "$mode" = api-delete; then
   exit 0
 fi
 if test -z "$mode"; then run_sandbox_core; fi
+if test -z "$mode" || test "$mode" = api-operations; then
+  CLAWRIUM_HOSTOPS_URL="$base" CLAWRIUM_HOSTOPS_PROJECT="$project" "$root/scripts/verify-provider-api.sh"
+fi
 if test -z "$mode" || test "$mode" = api-enrollment-update; then
   CLAWRIUM_HOSTOPS_URL="$base" CLAWRIUM_HOSTOPS_PROJECT="$project" "$root/scripts/verify-host-enrollment-api.sh"
 	CLAWRIUM_HOSTOPS_URL="$base" CLAWRIUM_HOSTOPS_PROJECT="$project" "$root/scripts/verify-sandbox-api.sh"
@@ -90,6 +93,7 @@ if test "$mode" = api-enrollment-update || test "$mode" = api-rotation; then exi
 if [[ "$mode" = cli* ]]; then
   if test "$mode" = cli || test "$mode" = cli-operations; then
     CLAWRIUM_HOSTOPS_URL="$base" CLAWRIUM_HOSTOPS_PASSWORD='isolated-operations-password' CLAWRIUM_HOSTOPS_PROJECT="$project" "$root/scripts/verify-host-operations-cli.sh"
+    CLAWRIUM_HOSTOPS_URL="$base" CLAWRIUM_HOSTOPS_PASSWORD='isolated-operations-password' CLAWRIUM_HOSTOPS_PROJECT="$project" "$root/scripts/verify-provider-cli.sh"
   fi
   if test "$mode" = cli || test "$mode" = cli-update; then
     CLAWRIUM_HOSTOPS_URL="$base" CLAWRIUM_HOSTOPS_PASSWORD='isolated-operations-password' CLAWRIUM_HOSTOPS_PROJECT="$project" "$root/scripts/verify-host-update-cli.sh"

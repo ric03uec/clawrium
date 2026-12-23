@@ -1,0 +1,473 @@
+// Package providers owns the model-service providers. A provider is one
+// credential for a model service and exists before any agent uses it. The
+// credential is validated when it is added, stored encrypted in a record apart
+// from the provider, and never returned, printed or logged.
+package providers
+
+import (
+	"context"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/rand"
+	_ "embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"slices"
+	"strings"
+	"time"
+	"unicode"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+const (
+	credentialFile = "file"
+	credentialKey  = "api-key"
+
+	// A Codex sign-in file is a few kilobytes and an API key far less.
+	maxCredential = 64 << 10
+	// JSON escaping can grow a credential several times over.
+	maxRequest = 8 * maxCredential
+	// The only request made to validate an API key: it costs nothing.
+	validationURL     = "https://api.openai.com/v1/models"
+	validationTimeout = 15 * time.Second
+)
+
+// The models offered by each provider type are shipped with Clawrium.
+//
+//go:embed models.json
+var shipped []byte
+
+type Model struct {
+	Name            string   `json:"name"`
+	ContextWindow   int      `json:"context_window"`
+	MaxOutputTokens int      `json:"max_output_tokens"`
+	ThinkingModes   []string `json:"thinking_modes"`
+	Default         bool     `json:"default"`
+}
+
+type Type struct {
+	Type         string  `json:"type"`
+	Label        string  `json:"label"`
+	Credential   string  `json:"credential"`
+	DefaultModel string  `json:"default_model"`
+	Models       []Model `json:"models"`
+}
+
+// Agent is an agent that uses a provider, shown on the provider's detail.
+type Agent struct {
+	Name    string `json:"name"`
+	Sandbox string `json:"sandbox"`
+}
+
+// Provider is the public record. It deliberately has no credential field.
+type Provider struct {
+	Name                string            `json:"name"`
+	Type                string            `json:"type"`
+	Description         string            `json:"description"`
+	Labels              map[string]string `json:"labels"`
+	DefaultModel        string            `json:"default_model"`
+	CreatedAt           string            `json:"created_at"`
+	CredentialChangedAt string            `json:"credential_changed_at"`
+	Models              []Model           `json:"models"`
+	Agents              []Agent           `json:"agents"`
+}
+
+type createRequest struct {
+	Name        string            `json:"name"`
+	Type        string            `json:"type"`
+	Credential  string            `json:"credential"`
+	Model       string            `json:"model"`
+	Description string            `json:"description"`
+	Labels      map[string]string `json:"labels"`
+}
+
+// rejection is an error whose message is safe to show and has its own status.
+type rejection struct {
+	status int
+	reason string
+}
+
+func (r rejection) Error() string { return r.reason }
+
+func reject(status int, format string, args ...any) error {
+	return rejection{status, fmt.Sprintf(format, args...)}
+}
+
+// Types returns the supported provider types with their models, each type's
+// default marked.
+func Types() []Type {
+	var file struct {
+		Types []Type `json:"types"`
+	}
+	if err := json.Unmarshal(shipped, &file); err != nil {
+		panic("shipped provider models are invalid: " + err.Error())
+	}
+	for _, kind := range file.Types {
+		markDefault(kind.Models, kind.DefaultModel)
+	}
+	return file.Types
+}
+
+func markDefault(models []Model, name string) {
+	for i := range models {
+		models[i].Default = models[i].Name == name
+	}
+}
+
+func lookup(name string) (Type, error) {
+	var supported []string
+	for _, kind := range Types() {
+		if kind.Type == name {
+			return kind, nil
+		}
+		supported = append(supported, kind.Type)
+	}
+	return Type{}, reject(http.StatusBadRequest, "unsupported provider type %q; supported types: %s", name, strings.Join(supported, ", "))
+}
+
+type Service struct {
+	DB *pgxpool.Pool
+	// Client reaches the model service. Tests replace it with the stand-in's.
+	Client *http.Client
+	key    []byte
+}
+
+func New(db *pgxpool.Pool, installationKey []byte) (*Service, error) {
+	if len(installationKey) != 32 {
+		return nil, errors.New("provider encryption key is invalid")
+	}
+	return &Service{DB: db, key: slices.Clone(installationKey), Client: &http.Client{
+		Timeout: validationTimeout,
+		// A redirect must never carry the key somewhere else.
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}}, nil
+}
+
+func Migration() string {
+	return `
+CREATE TABLE IF NOT EXISTS providers (
+ name text PRIMARY KEY,
+ type text NOT NULL,
+ description text NOT NULL DEFAULT '',
+ labels jsonb NOT NULL DEFAULT '{}'::jsonb,
+ default_model text NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ credential_changed_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS provider_credentials (
+ provider_name text PRIMARY KEY REFERENCES providers(name) ON UPDATE CASCADE ON DELETE CASCADE,
+ ciphertext bytea NOT NULL
+);
+`
+}
+
+func (s *Service) gcm() (cipher.AEAD, error) {
+	block, err := aes.NewCipher(s.key)
+	if err != nil {
+		return nil, err
+	}
+	return cipher.NewGCM(block)
+}
+
+// seal binds the ciphertext to its provider, so a stored credential cannot be
+// moved to another one.
+func (s *Service) seal(name string, plaintext []byte) ([]byte, error) {
+	gcm, err := s.gcm()
+	if err != nil {
+		return nil, err
+	}
+	nonce := make([]byte, gcm.NonceSize())
+	if _, err := rand.Read(nonce); err != nil {
+		return nil, err
+	}
+	return gcm.Seal(nonce, nonce, plaintext, []byte(name)), nil
+}
+
+// Credential returns the stored credential for delivery to a host. No HTTP
+// route calls it.
+func (s *Service) Credential(ctx context.Context, name string) ([]byte, error) {
+	var sealed []byte
+	if err := s.DB.QueryRow(ctx, "SELECT ciphertext FROM provider_credentials WHERE provider_name=$1", name).Scan(&sealed); err != nil {
+		return nil, err
+	}
+	gcm, err := s.gcm()
+	if err != nil {
+		return nil, err
+	}
+	if len(sealed) < gcm.NonceSize() {
+		return nil, errors.New("provider ciphertext is invalid")
+	}
+	return gcm.Open(nil, sealed[:gcm.NonceSize()], sealed[gcm.NonceSize():], []byte(name))
+}
+
+// Names are used as one segment of an address on every surface.
+func validName(name string) error {
+	switch {
+	case name == "" || len(name) > 120:
+		return reject(http.StatusBadRequest, "provider name is required and must be at most 120 characters")
+	case strings.Contains(name, "/") || strings.ContainsFunc(name, unicode.IsControl) || name == "." || name == "..":
+		return reject(http.StatusBadRequest, "provider name must not contain / or control characters, or be . or ..")
+	case name == "new":
+		return reject(http.StatusBadRequest, `"new" is reserved and cannot be a provider name`)
+	}
+	return nil
+}
+
+func validLabels(labels map[string]string) error {
+	for k, v := range labels {
+		if strings.TrimSpace(k) == "" || strings.TrimSpace(v) == "" {
+			return reject(http.StatusBadRequest, "provider labels must have non-empty keys and values")
+		}
+	}
+	return nil
+}
+
+// validCredential checks the form of a credential and returns what is stored.
+// A sign-in file is considered valid as uploaded and is stored byte for byte.
+func (s *Service) validCredential(ctx context.Context, kind Type, credential string) (string, error) {
+	if len(credential) > maxCredential {
+		return "", reject(http.StatusBadRequest, "the credential is larger than %d bytes", maxCredential)
+	}
+	if kind.Credential == credentialFile {
+		if credential == "" {
+			return "", reject(http.StatusBadRequest, "the sign-in file is required and must not be empty")
+		}
+		return credential, nil
+	}
+	key := strings.TrimSpace(credential)
+	if key == "" {
+		return "", reject(http.StatusBadRequest, "the API key is required")
+	}
+	if strings.ContainsFunc(key, func(r rune) bool { return r <= ' ' || r > '~' }) {
+		return "", reject(http.StatusBadRequest, "the API key must be one line without spaces")
+	}
+	return key, s.validateKey(ctx, key)
+}
+
+func (s *Service) validateKey(ctx context.Context, key string) error {
+	const prefix = "the API key was not accepted and nothing was saved: "
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, validationURL, nil)
+	if err != nil {
+		return err
+	}
+	request.Header.Set("Authorization", "Bearer "+key)
+	response, err := s.Client.Do(request)
+	if err != nil {
+		return reject(http.StatusBadGateway, prefix+"the model service could not be reached")
+	}
+	defer response.Body.Close()
+	if response.StatusCode >= 200 && response.StatusCode < 300 {
+		return nil
+	}
+	var body struct {
+		Error struct {
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	_ = json.NewDecoder(io.LimitReader(response.Body, 8192)).Decode(&body)
+	reason := redact(body.Error.Message, key)
+	if reason == "" {
+		reason = "no reason was given"
+	}
+	return reject(http.StatusUnprocessableEntity, prefix+"the model service answered %d: %s", response.StatusCode, reason)
+}
+
+// redact removes from the service's message anything that repeats part of the
+// key, including the masked form the service uses.
+func redact(message, key string) string {
+	words := strings.Fields(message)
+	for i, word := range words {
+		repeats := strings.Contains(word, "*") || strings.Contains(word, key)
+		for start := 0; !repeats && start+6 <= len(key); start++ {
+			repeats = strings.Contains(word, key[start:start+6])
+		}
+		if repeats {
+			words[i] = "[redacted]"
+		}
+	}
+	return strings.Join(words, " ")
+}
+
+func (s *Service) Create(ctx context.Context, req createRequest) (*Provider, error) {
+	kind, err := lookup(req.Type)
+	if err != nil {
+		return nil, err
+	}
+	name := strings.TrimSpace(req.Name)
+	if err := validName(name); err != nil {
+		return nil, err
+	}
+	if err := validLabels(req.Labels); err != nil {
+		return nil, err
+	}
+	model := req.Model
+	if model == "" {
+		model = kind.DefaultModel
+	}
+	var offered []string
+	for _, m := range kind.Models {
+		offered = append(offered, m.Name)
+	}
+	if !slices.Contains(offered, model) {
+		return nil, reject(http.StatusBadRequest, "%s does not offer model %q; choose one of: %s", kind.Type, model, strings.Join(offered, ", "))
+	}
+	duplicate := reject(http.StatusConflict, "a provider named %q already exists", name)
+	var exists bool
+	if err := s.DB.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM providers WHERE name=$1)", name).Scan(&exists); err != nil {
+		return nil, err
+	}
+	if exists {
+		return nil, duplicate
+	}
+	credential, err := s.validCredential(ctx, kind, req.Credential)
+	if err != nil {
+		return nil, err
+	}
+	sealed, err := s.seal(name, []byte(credential))
+	if err != nil {
+		return nil, err
+	}
+	labels := req.Labels
+	if labels == nil {
+		labels = map[string]string{}
+	}
+	encodedLabels, err := json.Marshal(labels)
+	if err != nil {
+		return nil, err
+	}
+	tx, err := s.DB.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, "INSERT INTO providers(name,type,description,labels,default_model) VALUES($1,$2,$3,$4,$5)", name, kind.Type, req.Description, encodedLabels, model); err != nil {
+		var pg *pgconn.PgError
+		if errors.As(err, &pg) && pg.Code == "23505" {
+			return nil, duplicate
+		}
+		return nil, err
+	}
+	if _, err := tx.Exec(ctx, "INSERT INTO provider_credentials(provider_name,ciphertext) VALUES($1,$2)", name, sealed); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	return s.Get(ctx, name)
+}
+
+const projection = `SELECT name,type,description,labels,default_model,created_at,credential_changed_at FROM providers`
+
+func scan(row pgx.CollectableRow) (Provider, error) {
+	var p Provider
+	var labels []byte
+	var created, changed time.Time
+	if err := row.Scan(&p.Name, &p.Type, &p.Description, &labels, &p.DefaultModel, &created, &changed); err != nil {
+		return p, err
+	}
+	if err := json.Unmarshal(labels, &p.Labels); err != nil {
+		return p, err
+	}
+	p.CreatedAt = created.UTC().Format(time.RFC3339Nano)
+	p.CredentialChangedAt = changed.UTC().Format(time.RFC3339Nano)
+	kind, err := lookup(p.Type)
+	if err != nil {
+		return p, err
+	}
+	p.Models = kind.Models
+	markDefault(p.Models, p.DefaultModel)
+	// No agent can exist yet, so none uses a provider.
+	p.Agents = []Agent{}
+	return p, nil
+}
+
+func (s *Service) Get(ctx context.Context, name string) (*Provider, error) {
+	rows, err := s.DB.Query(ctx, projection+" WHERE name=$1", name)
+	if err != nil {
+		return nil, err
+	}
+	p, err := pgx.CollectExactlyOneRow(rows, scan)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, reject(http.StatusNotFound, "provider not found")
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &p, nil
+}
+
+func (s *Service) List(ctx context.Context) ([]Provider, error) {
+	rows, err := s.DB.Query(ctx, projection+" ORDER BY name")
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, scan)
+}
+
+func write(w http.ResponseWriter, status int, body any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(body)
+}
+
+func writeError(w http.ResponseWriter, err error) {
+	var r rejection
+	if !errors.As(err, &r) {
+		r = rejection{http.StatusInternalServerError, "the provider request could not be completed"}
+	}
+	write(w, r.status, map[string]string{"error": r.reason})
+}
+
+// TypesHandler serves the supported provider types and their models.
+func TypesHandler(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		write(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		return
+	}
+	write(w, http.StatusOK, map[string]any{"provider_types": Types()})
+}
+
+// Handler serves /api/providers and /api/providers/{name}.
+func (s *Service) Handler(w http.ResponseWriter, r *http.Request) {
+	name := strings.TrimPrefix(strings.TrimPrefix(r.URL.Path, "/api/providers"), "/")
+	switch {
+	case strings.Contains(name, "/"):
+		write(w, http.StatusNotFound, map[string]string{"error": "not found"})
+	case name == "" && r.Method == http.MethodGet:
+		list, err := s.List(r.Context())
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		write(w, http.StatusOK, map[string]any{"providers": list})
+	case name == "" && r.Method == http.MethodPost:
+		var req createRequest
+		// The decoder's error can quote the body, so it is never passed on.
+		if json.NewDecoder(http.MaxBytesReader(w, r.Body, maxRequest)).Decode(&req) != nil {
+			write(w, http.StatusBadRequest, map[string]string{"error": "invalid provider request"})
+			return
+		}
+		p, err := s.Create(r.Context(), req)
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		write(w, http.StatusCreated, map[string]any{"provider": p})
+	case name != "" && r.Method == http.MethodGet:
+		p, err := s.Get(r.Context(), name)
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		write(w, http.StatusOK, map[string]any{"provider": p})
+	default:
+		write(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+	}
+}
