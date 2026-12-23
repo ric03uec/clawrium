@@ -3,9 +3,18 @@ import { expect, test } from "@playwright/test";
 const base = process.env.CLAWRIUM_CATALOGUE_BASE_URL ?? process.env.CLAWRIUM_LIVE_BASE_URL ?? "http://127.0.0.1:31801";
 
 test("catalogue shows the danger action list and searchable picker at desktop and narrow widths", async ({ page }) => {
-  await page.route("**/api/auth/session", (route) =>
-    route.fulfill({ status: 200, contentType: "application/json", body: "{}" }),
-  );
+  const password = process.env.CLAWRIUM_LIVE_SHELL_PASSWORD;
+  if (password && base === process.env.CLAWRIUM_LIVE_BASE_URL) {
+    await page.goto(`${base}/sign-in`);
+    await page.getByLabel("Password", { exact: true }).fill(password);
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
+    await expect(page).toHaveURL(/\/hosts\/?$/);
+  } else {
+    // The static-export fixture has no authentication service.
+    await page.route("**/api/auth/session", (route) =>
+      route.fulfill({ status: 200, contentType: "application/json", body: "{}" }),
+    );
+  }
   await page.setViewportSize({ width: 1440, height: 960 });
   await page.goto(`${base}/catalogue`, { waitUntil: "domcontentloaded" });
   await expect(page.locator('[data-i7n-component="action-list"][data-tone="danger"]')).toBeVisible();

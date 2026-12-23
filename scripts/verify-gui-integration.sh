@@ -9,7 +9,7 @@ case "$run_id" in *[!a-zA-Z0-9-]*|'') echo 'CLAWRIUM_GUI_VERIFY_RUN_ID must be a
 project="clawrium1098gui-${run_id}"
 port="${CLAWRIUM_GUI_VERIFY_PORT:-18098}"
 ssh_port="${CLAWRIUM_GUI_VERIFY_SSH_PORT:-18222}"
-version="${CLAWRIUM_GUI_VERIFY_VERSION:-26.12.3}"
+version="${CLAWRIUM_GUI_VERIFY_VERSION:-26.12.4}"
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/clawrium1098-gui.XXXXXX")
 source_short=$(git -C "$root" rev-parse --short HEAD)
 log="${CLAWRIUM_GUI_VERIFY_LOG:-$root/docs/evidence/1098-gui-${source_short}-${run_id}.log}"
@@ -103,11 +103,13 @@ echo "project=$project port=$port"
 
 cd "$root"
 CLAWRIUM_PORT="$port" CLAWRIUM_VERSION="$version" CLAWRIUM_ADMIN_PASSWORD="$admin_password" docker compose -p "$project" -f "$root/build/docker-compose.yml" --env-file /dev/null up -d --build --wait
-# This is deliberately a real Postgres loop rather than the normal skipped
-# unit-test path.  The database has no host-published port; Docker's private
-# address is used only by this local, disposable test process.
-db_ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "${project}-db-1")
-CLAWRIUM_TEST_DATABASE_URL="postgres://clawrium:clawrium@${db_ip}:5432/clawrium?sslmode=disable" timeout 90 go test ./backend/kernel/apps/access -run '^TestPostgresAccountSerialization$' -count=10
+# Execute on the owned database's loopback so both rootless and rootful
+# daemons can exercise the same real serialization test without publishing DB.
+CGO_ENABLED=0 go test -c -o "$tmp/access.test" ./backend/kernel/apps/access
+docker cp "$tmp/access.test" "${project}-db-1:/tmp/access.test"
+CLAWRIUM_TEST_DATABASE_URL='postgres://clawrium:clawrium@127.0.0.1:5432/clawrium?sslmode=disable' \
+  docker exec -e CLAWRIUM_TEST_DATABASE_URL \
+  "${project}-db-1" /tmp/access.test -test.run '^TestPostgresAccountSerialization$' -test.count=10 -test.timeout=90s
 echo 'PASS: TestPostgresAccountSerialization against isolated Postgres, count=10'
 # The serialization test deliberately truncates its fixture tables.  Recreate
 # this same owned project without rebuilding so the subsequent GUI account has

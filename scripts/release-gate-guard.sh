@@ -8,5 +8,5 @@ set -euo pipefail
 main_ref=${CLAWRIUM_RELEASE_MAIN_REF:-origin/main}
 test "$GITHUB_REF_TYPE" = tag
 case "$GITHUB_REF_NAME" in v[0-9][0-9].[0-9][0-9].[0-9]) ;; *) exit 1;; esac
-test "${GITHUB_REF_NAME#v}" = "26.12.3"
+test "${GITHUB_REF_NAME#v}" = "26.12.4"
 git merge-base --is-ancestor "$GITHUB_SHA" "$main_ref"
