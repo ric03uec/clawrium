@@ -107,7 +107,8 @@ CLAWRIUM_PORT="$port" CLAWRIUM_VERSION="$version" CLAWRIUM_ADMIN_PASSWORD="$admi
 # daemons can exercise the same real serialization test without publishing DB.
 CGO_ENABLED=0 go test -c -o "$tmp/access.test" ./backend/kernel/apps/access
 docker cp "$tmp/access.test" "${project}-db-1:/tmp/access.test"
-docker exec -e CLAWRIUM_TEST_DATABASE_URL=postgres://clawrium:clawrium@127.0.0.1:5432/clawrium?sslmode=disable \
+CLAWRIUM_TEST_DATABASE_URL='postgres://clawrium:clawrium@127.0.0.1:5432/clawrium?sslmode=disable' \
+  docker exec -e CLAWRIUM_TEST_DATABASE_URL \
   "${project}-db-1" /tmp/access.test -test.run '^TestPostgresAccountSerialization$' -test.count=10 -test.timeout=90s
 echo 'PASS: TestPostgresAccountSerialization against isolated Postgres, count=10'
 # The serialization test deliberately truncates its fixture tables.  Recreate
