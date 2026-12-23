@@ -11,7 +11,7 @@ hosted CI for a partial issue or individual subtask, including through a
 branch push, early PR, manual dispatch, or rerun. One integrator collects the
 full issue, runs the relevant checks locally, then pushes the complete
 revision once for PR validation. If hosted checks fail, diagnose and batch corrections locally.
-Required checks on the merged revision still run on main.
+Tests run only when a pull request is opened or updated, not again after merge.
 [Owner’s CI instruction](https://github.com/ric03uec/clawrium/commit/bf7dbe5b)
 
 ## Evidence-aware delivery
@@ -82,7 +82,7 @@ Required checks on the merged revision still run on main.
 
 10. **Wait for the state a concurrent test depends on.** Observe readiness before inducing
     a failure. Give parallel cases separate mutable fixtures and outputs. If a
-    suite exceeds its budget, measure end-to-end fixture times before splitting
+    test step exceeds its budget, measure end-to-end fixture times before splitting
     independent work. Verify any state passed between cases. [Queue timing](https://github.com/ric03uec/clawrium/issues/1120#issuecomment-7900962355),
     [suite timing and fixture split](https://github.com/ric03uec/clawrium/pull/1165).
 

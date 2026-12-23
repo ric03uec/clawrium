@@ -1,0 +1,292 @@
+// The provider commands. clawctl only speaks to the kernel's HTTP interface:
+// it reads a credential from a prompt, standard input or a named file, sends it
+// once and never keeps or prints it.
+package clawctl
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"golang.org/x/term"
+)
+
+const (
+	// Adding an API key waits for the kernel's request to the model service.
+	providerCreateTimeout = 30 * time.Second
+	maxCredential         = 64 << 10
+)
+
+type providerModel struct {
+	Name            string   `json:"name"`
+	ContextWindow   int      `json:"context_window"`
+	MaxOutputTokens int      `json:"max_output_tokens"`
+	ThinkingModes   []string `json:"thinking_modes"`
+	Default         bool     `json:"default"`
+}
+type providerType struct {
+	Type       string          `json:"type"`
+	Label      string          `json:"label"`
+	Credential string          `json:"credential"`
+	Models     []providerModel `json:"models"`
+}
+type provider struct {
+	Name                string            `json:"name"`
+	Type                string            `json:"type"`
+	Description         string            `json:"description"`
+	Labels              map[string]string `json:"labels"`
+	DefaultModel        string            `json:"default_model"`
+	CredentialChangedAt string            `json:"credential_changed_at"`
+	Models              []providerModel   `json:"models"`
+	Agents              []struct {
+		Name    string `json:"name"`
+		Sandbox string `json:"sandbox"`
+	} `json:"agents"`
+}
+
+type providerCreate struct {
+	Name        string            `json:"name"`
+	Type        string            `json:"type"`
+	Credential  string            `json:"credential,omitempty"`
+	Model       string            `json:"model,omitempty"`
+	Description string            `json:"description,omitempty"`
+	Labels      map[string]string `json:"labels,omitempty"`
+	file        string
+}
+
+// providerCreateArgs never repeats a value it does not understand: it could be
+// a key that someone tried to pass as an argument.
+func providerCreateArgs(args []string) (providerCreate, error) {
+	request := providerCreate{Labels: map[string]string{}}
+	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
+		return request, errors.New("name is required")
+	}
+	request.Name = args[0]
+	for i := 1; i < len(args); i++ {
+		flag := args[i]
+		switch flag {
+		case "--type", "--model", "--description", "--label", "--file":
+		default:
+			if option, _, _ := strings.Cut(flag, "="); strings.HasPrefix(option, "--") {
+				return request, fmt.Errorf("unknown option %s; an API key is read from a prompt or standard input, never from an argument", option)
+			}
+			return request, errors.New("unexpected argument; an API key is read from a prompt or standard input, never from an argument")
+		}
+		i++
+		if i >= len(args) || args[i] == "" {
+			return request, fmt.Errorf("%s requires a value", flag)
+		}
+		switch flag {
+		case "--type":
+			request.Type = args[i]
+		case "--model":
+			request.Model = args[i]
+		case "--description":
+			request.Description = args[i]
+		case "--file":
+			request.file = args[i]
+		case "--label":
+			key, value, ok := strings.Cut(args[i], "=")
+			if !ok || key == "" || value == "" {
+				return request, errors.New("--label requires KEY=VALUE")
+			}
+			request.Labels[key] = value
+		}
+	}
+	if request.Type == "" {
+		return request, errors.New("--type is required")
+	}
+	return request, nil
+}
+
+// readSignInFile returns the file's bytes unchanged and the path that was read.
+func readSignInFile(path string) (string, string, error) {
+	absolute, err := filepath.Abs(path)
+	if err != nil {
+		return "", "", err
+	}
+	file, err := os.Open(absolute)
+	if err != nil {
+		return "", "", fmt.Errorf("read sign-in file: %w", err)
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, maxCredential+1))
+	if err != nil {
+		return "", "", fmt.Errorf("read sign-in file: %w", err)
+	}
+	switch {
+	case len(data) == 0:
+		return "", "", fmt.Errorf("sign-in file %s is empty", absolute)
+	case len(data) > maxCredential:
+		return "", "", fmt.Errorf("sign-in file %s is larger than %d bytes", absolute, maxCredential)
+	case !utf8.Valid(data):
+		// Sending it would silently change its bytes.
+		return "", "", fmt.Errorf("sign-in file %s is not a text file", absolute)
+	}
+	return string(data), absolute, nil
+}
+
+func readAPIKey() (string, error) {
+	var data []byte
+	var err error
+	if term.IsTerminal(int(os.Stdin.Fd())) {
+		data, err = promptHidden("API key: ")
+	} else {
+		data, err = io.ReadAll(io.LimitReader(os.Stdin, maxCredential+1))
+	}
+	if err != nil {
+		return "", fmt.Errorf("read API key: %w", err)
+	}
+	key := strings.TrimSpace(string(data))
+	if key == "" {
+		return "", errors.New("no API key was given at the prompt or on standard input")
+	}
+	return key, nil
+}
+
+// promptHidden turns echo off before the prompt appears, so a key that arrives
+// as soon as it is asked for is not shown.
+func promptHidden(label string) ([]byte, error) {
+	fd := int(os.Stdin.Fd())
+	state, err := term.MakeRaw(fd)
+	if err != nil {
+		return nil, err
+	}
+	prompt := term.NewTerminal(struct {
+		io.Reader
+		io.Writer
+	}{os.Stdin, os.Stderr}, "")
+	line, err := prompt.ReadPassword(label)
+	if restored := term.Restore(fd, state); err == nil {
+		err = restored
+	}
+	return []byte(line), err
+}
+
+func modelLine(m providerModel) string {
+	line := fmt.Sprintf("Model: %s context-window=%d max-output=%d thinking=%s", m.Name, m.ContextWindow, m.MaxOutputTokens, strings.Join(m.ThinkingModes, ","))
+	if m.Default {
+		line += " (default)"
+	}
+	return line
+}
+
+func printProvider(p provider) {
+	fmt.Printf("Name: %s\nType: %s\nDescription: %s\nDefault model: %s\nCredential changed: %s\n", p.Name, p.Type, valueOr(p.Description, "none"), p.DefaultModel, p.CredentialChangedAt)
+	labels := make([]string, 0, len(p.Labels))
+	for k, v := range p.Labels {
+		labels = append(labels, k+"="+v)
+	}
+	sort.Strings(labels)
+	if len(labels) > 0 {
+		fmt.Printf("Labels: %s\n", strings.Join(labels, ", "))
+	}
+	for _, m := range p.Models {
+		fmt.Println(modelLine(m))
+	}
+	if len(p.Agents) == 0 {
+		fmt.Println("Agents: none use this provider")
+	}
+	for _, a := range p.Agents {
+		fmt.Printf("Agent: %s (sandbox %s)\n", a.Name, a.Sandbox)
+	}
+}
+
+func providerResponse(c *client, action, method, path string, body any, want int, into any) {
+	deadline := timeout
+	if method == http.MethodPost {
+		deadline = providerCreateTimeout
+	}
+	response := mustReachWithin(c, method, path, body, true, deadline)
+	if response.StatusCode != want {
+		fail("provider %s failed: %s", action, message(response))
+	}
+	defer response.Body.Close()
+	if err := json.NewDecoder(response.Body).Decode(into); err != nil {
+		fail("read provider %s response: %v", action, err)
+	}
+}
+
+func providerTypes(c *client) []providerType {
+	var v struct {
+		Types []providerType `json:"provider_types"`
+	}
+	providerResponse(c, "types", http.MethodGet, "/api/provider-types", nil, http.StatusOK, &v)
+	return v.Types
+}
+
+func runProvider(c *client, args []string) {
+	switch {
+	case len(args) == 1 && args[0] == "get":
+		var v struct {
+			Providers []provider `json:"providers"`
+		}
+		providerResponse(c, "get", http.MethodGet, "/api/providers", nil, http.StatusOK, &v)
+		for _, p := range v.Providers {
+			fmt.Printf("%s %s default-model=%s credential-changed=%s\n", p.Name, p.Type, p.DefaultModel, p.CredentialChangedAt)
+		}
+	case len(args) == 2 && args[0] == "get" && args[1] == "--types":
+		for _, kind := range providerTypes(c) {
+			fmt.Printf("%s %s\n", kind.Type, kind.Label)
+			for _, m := range kind.Models {
+				fmt.Println("  " + modelLine(m))
+			}
+		}
+	case len(args) == 2 && args[0] == "describe":
+		var v struct {
+			Provider provider `json:"provider"`
+		}
+		providerResponse(c, "describe", http.MethodGet, "/api/providers/"+url.PathEscape(args[1]), nil, http.StatusOK, &v)
+		printProvider(v.Provider)
+	case len(args) >= 1 && args[0] == "create":
+		request, err := providerCreateArgs(args[1:])
+		if err != nil {
+			fail("provider create: %v", err)
+		}
+		// The kernel says how each type is given. An unknown type is sent
+		// without a credential so the kernel's refusal names the supported ones.
+		for _, kind := range providerTypes(c) {
+			if kind.Type != request.Type {
+				continue
+			}
+			switch kind.Credential {
+			case "file":
+				if request.file == "" {
+					fail("provider create: --file PATH is required for %s", kind.Type)
+				}
+				content, path, err := readSignInFile(request.file)
+				if err != nil {
+					fail("provider create: %v", err)
+				}
+				fmt.Fprintf(os.Stderr, "Sending sign-in file: %s (%d bytes)\n", path, len(content))
+				request.Credential = content
+			case "api-key":
+				if request.file != "" {
+					fail("provider create: --file is not used for %s; give the key at the prompt or on standard input", kind.Type)
+				}
+				if request.Credential, err = readAPIKey(); err != nil {
+					fail("provider create: %v", err)
+				}
+			default:
+				fail("provider create: this clawctl cannot give a %q credential; upgrade clawctl", kind.Credential)
+			}
+		}
+		var v struct {
+			Provider provider `json:"provider"`
+		}
+		providerResponse(c, "create", http.MethodPost, "/api/providers", request, http.StatusCreated, &v)
+		printProvider(v.Provider)
+	default:
+		usage(os.Stderr)
+		os.Exit(2)
+	}
+}

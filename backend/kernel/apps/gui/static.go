@@ -29,6 +29,12 @@ func sandboxDocument(route string) bool {
 		(!hasTab || tab == "overview" || tab == "hosts" || tab == "settings")
 }
 
+// A provider's address is its name; "new" is the page that adds one.
+func providerDocument(route string) bool {
+	name, ok := strings.CutPrefix(route, "providers/")
+	return ok && name != "" && name != "new" && !strings.Contains(name, "/")
+}
+
 func Handler() http.Handler {
 	files, err := fs.Sub(web, "web")
 	if err != nil {
@@ -62,6 +68,9 @@ func handler(files fs.FS) http.Handler {
 			switch {
 			case sandboxDocument(route):
 				name = "sandboxes/index.html"
+				data, err = fs.ReadFile(files, name)
+			case providerDocument(route):
+				name = "providers/index.html"
 				data, err = fs.ReadFile(files, name)
 			case hostDocument.MatchString(route):
 				name = "hosts/index.html"

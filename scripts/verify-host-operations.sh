@@ -85,11 +85,16 @@ if test -z "$mode" || test "$mode" = api-enrollment-update; then
 fi
 if test -z "$mode" || test "$mode" = api-rotation; then
   CLAWRIUM_HOSTOPS_URL="$base" CLAWRIUM_HOSTOPS_PROJECT="$project" CLAWRIUM_HOSTOPS_PASSWORD='isolated-operations-password' "$root/scripts/verify-host-rotation-api.sh"
+  # Provider acceptance runs here because this group finishes well before the
+  # others. Its contract binary is built late so dependencies are cached.
+  CGO_ENABLED=0 go test -c -o "$tmp/provider-kernel-tests" ./backend/kernel/apps/providers
+  CLAWRIUM_HOSTOPS_URL="$base" CLAWRIUM_HOSTOPS_PROJECT="$project" CLAWRIUM_PROVIDER_TEST_BINARY="$tmp/provider-kernel-tests" "$root/scripts/verify-provider-api.sh"
 fi
 if test "$mode" = api-enrollment-update || test "$mode" = api-rotation; then exit 0; fi
 if [[ "$mode" = cli* ]]; then
   if test "$mode" = cli || test "$mode" = cli-operations; then
     CLAWRIUM_HOSTOPS_URL="$base" CLAWRIUM_HOSTOPS_PASSWORD='isolated-operations-password' CLAWRIUM_HOSTOPS_PROJECT="$project" "$root/scripts/verify-host-operations-cli.sh"
+    CLAWRIUM_HOSTOPS_URL="$base" CLAWRIUM_HOSTOPS_PASSWORD='isolated-operations-password' CLAWRIUM_HOSTOPS_PROJECT="$project" "$root/scripts/verify-provider-cli.sh"
   fi
   if test "$mode" = cli || test "$mode" = cli-update; then
     CLAWRIUM_HOSTOPS_URL="$base" CLAWRIUM_HOSTOPS_PASSWORD='isolated-operations-password' CLAWRIUM_HOSTOPS_PROJECT="$project" "$root/scripts/verify-host-update-cli.sh"
@@ -117,7 +122,12 @@ if test "$mode" = browser; then
     done
     test -f "$CLAWRIUM_HOSTOPS_BROWSER_READY_FILE" || { echo 'STAGE=frontend-deps readiness timed out' >&2; exit 1; }
   fi
-  browser_args=(tests/live-http.browser.spec.ts tests/sandboxes.browser.spec.ts tests/host-routes.browser.spec.ts --grep "${CLAWRIUM_HOSTOPS_BROWSER_GREP:-follows host history|host queue|@host-initialize|@host-status|@host-update|@host-delete}")
+  browser_args=(tests/live-http.browser.spec.ts tests/sandboxes.browser.spec.ts tests/host-routes.browser.spec.ts tests/providers.browser.spec.ts --grep "${CLAWRIUM_HOSTOPS_BROWSER_GREP:-follows host history|host queue|@host-initialize|@host-status|@host-update|@host-delete|@provider-1173}")
+  # The history case restarts the server every case here shares, so a selection
+  # that includes it runs one worker; so does an unselected run.
+  workers=${CLAWRIUM_HOSTOPS_BROWSER_WORKERS:-}
+  test -n "${CLAWRIUM_HOSTOPS_BROWSER_GREP:-}" || workers=${workers:-1}
+  test -z "$workers" || browser_args+=("--workers=$workers")
   if test -n "${CLAWRIUM_HOSTOPS_BROWSER_GREP_INVERT:-}"; then browser_args+=(--grep-invert "$CLAWRIUM_HOSTOPS_BROWSER_GREP_INVERT"); fi
   PLAYWRIGHT_OUTPUT_DIR="$tmp/playwright-results" CLAWRIUM_LIVE_BASE_URL="$base" CLAWRIUM_HOSTOPS_URL="$base" CLAWRIUM_HOSTOPS_PASSWORD='isolated-operations-password' CLAWRIUM_HOSTOPS_CLAWCTL="$tmp/clawctl" CLAWRIUM_HOSTOPS_CONFIG_DIR="$tmp/clawctl-config" CLAWRIUM_HOSTOPS_PROJECT="$project" npx playwright test "${browser_args[@]}"
   exit $?

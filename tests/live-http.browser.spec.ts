@@ -545,7 +545,7 @@ test("the real browser renders the approved shell across routes and persists its
     await expect(page.locator('[data-nav-style="plain"]')).toBeVisible();
     await expect(page.locator('img[src="/clawrium-logo.png"]')).toBeVisible();
     await expect(page.getByText("Agent fleet manager")).toBeVisible();
-    await expect(page.getByText("Configuration")).toBeVisible();
+    await expect(page.getByRole("navigation").getByText("Configuration")).toBeVisible();
     await expect(page.getByRole("link", { name: "GitHub" })).toHaveAttribute(
       "href",
       "https://github.com/ric03uec/clawrium",

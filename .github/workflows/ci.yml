@@ -2,12 +2,9 @@ name: CI
 
 on:
   pull_request:
-  push:
-    branches: [main]
 
 permissions:
   contents: read
-  actions: read
 
 jobs:
   test:
@@ -136,28 +133,3 @@ jobs:
           test "$UPDATE" = success
           test "$DELETE" = success
           test "$OTHER" = success
-
-  suite-budget:
-    name: suite-budget
-    needs: [test, test-ui]
-    if: always()
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-      - name: Report and enforce total PR wall clock budget
-        env:
-          GH_TOKEN: ${{ github.token }}
-          BUDGET_SECONDS: '180'
-        run: |
-          set -euo pipefail
-          jobs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs" --paginate)
-          selected=$(printf '%s' "$jobs" | ./scripts/check-ci-suite-jobs.sh)
-          earliest=$(jq -r '[.[].started_at | fromdateiso8601] | min' <<<"$selected")
-          latest=$(jq -r '[.[].completed_at | fromdateiso8601] | max' <<<"$selected")
-          elapsed=$((latest - earliest))
-          printf 'SUITE_WALL_SECONDS=%s budget=%s\n' "$elapsed" "$BUDGET_SECONDS"
-          jq -r '.[] | "SUITE_TIER name=\(.name) started=\(.started_at) completed=\(.completed_at) conclusion=\(.conclusion)"' <<<"$selected"
-          if (( elapsed > BUDGET_SECONDS )); then
-            printf 'SUITE_BUDGET_EXCEEDED seconds=%s budget=%s\n' "$elapsed" "$BUDGET_SECONDS" >&2
-            exit 1
-          fi

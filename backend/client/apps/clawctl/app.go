@@ -680,7 +680,12 @@ Commands:
   sandbox logs <sandbox> [--host <host>] read sandbox operations
   settings get
   settings set default-max-install-count <n>
-  providers|agents unavailable in this release
+  provider get [--types]  list providers, or the supported types and their models
+  provider describe <provider>
+  provider create <name> --type codex-chatgpt --file PATH [--model NAME] [--description TEXT] [--label KEY=VALUE]
+  provider create <name> --type codex-api-key [--model NAME] [--description TEXT] [--label KEY=VALUE]
+                              the API key comes from a prompt or standard input
+  agents unavailable in this release
   version
 
 Setup commands, help, and version are usable before sign-in. Status prints
@@ -877,7 +882,7 @@ func Run() {
 		fmt.Println(version.Release)
 		return
 	}
-	if args[0] == "providers" || args[0] == "agents" {
+	if args[0] == "agents" {
 		fmt.Fprintf(os.Stderr, "clawctl: %s is not available in %s\n", args[0], version.Release)
 		os.Exit(1)
 	}
@@ -993,6 +998,10 @@ func Run() {
 	}
 	if s.Token == "" {
 		fail("not signed in; run 'clawctl sign-in' after selecting a server")
+	}
+	if args[0] == "provider" {
+		runProvider(c, args[1:])
+		return
 	}
 	if len(args) == 2 && args[0] == "sandbox" && args[1] == "get" {
 		r := mustReach(c, http.MethodGet, "/api/sandboxes", nil, true)

@@ -301,7 +301,7 @@ test(`Create and inspect sandboxes on their own pages ${tags}`, async ({
   await expect(page.locator("main").getByRole("alert")).toContainText(
     "Sandbox not found",
   );
-  for (const route of ["agents", "providers", "integrations"]) {
+  for (const route of ["agents", "integrations"]) {
     await page.goto(`${base}/${route}/`);
     await expect(page.locator("main")).toContainText("Not available yet");
   }
