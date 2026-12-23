@@ -93,7 +93,7 @@ describe("GUI preview DOM composition", () => {
     expect(screen.getByText("Agent fleet manager")).toBeVisible();
     expect(document.querySelector('[data-nav-style="plain"]')).toBeTruthy();
     expect(screen.getByLabelText("Collapse sidebar")).toBeEnabled();
-    expect(screen.getByText(/v26\.12\.3/)).toBeVisible();
+    expect(screen.getByText(/v26\.12\.4/)).toBeVisible();
     expect(screen.getByRole("link", { name: "Hosts" })).toHaveAttribute(
       "aria-current",
       "page",

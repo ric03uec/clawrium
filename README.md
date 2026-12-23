@@ -16,7 +16,7 @@ The legacy Python product is unsupported. Its source and history remain at the i
 
 ## Release status
 
-The sandbox walkthrough uses a server and `clawctl` built from the same checkout of `main`. The published v26.12.3 release covers host management. [v26.12.3 release runbook](docs/release.md)
+For a source-free installation of the server and matching `clawctl` client, use the [v26.12.4 release runbook](docs/release.md). The walkthrough below builds both from the same checkout.
 
 ## Install on Ubuntu x86_64
 
