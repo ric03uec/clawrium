@@ -85,7 +85,7 @@ run sync sandbox sync remove-cli-three --host test-host
 states installed installed installed
 
 printf 'remove cli spare\n' | run delete provider delete 'remove cli spare'
-grep -Fq 'No agent uses provider remove cli spare.' "$tmp/delete"; has delete 'Deleted provider: remove cli spare'; unsynced delete
+grep -Fq 'No agent uses provider remove cli spare.' "$tmp/delete"; grep -Fq 'Deleted provider: remove cli spare' "$tmp/delete"; unsynced delete
 rejected 'provider not found' provider describe 'remove cli spare'
 states installed installed installed
 
