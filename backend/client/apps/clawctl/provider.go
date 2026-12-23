@@ -53,7 +53,18 @@ type provider struct {
 		Sandbox     string `json:"sandbox"`
 		State       string `json:"state"`
 		StateReason string `json:"state_reason"`
+		Identifier  string `json:"identifier"`
+		Hosts       []struct {
+			Name        string `json:"name"`
+			DisplayName string `json:"display_name"`
+		} `json:"hosts"`
 	} `json:"agents"`
+}
+
+type providerDelete struct {
+	ConfirmName string   `json:"confirm_name"`
+	Agents      []string `json:"agents"`
+	Hosts       []string `json:"hosts"`
 }
 
 type providerEdit struct {
@@ -345,6 +356,72 @@ func editProvider(c *client, args []string) {
 	printSyncNeeded(v.NeedsSync)
 }
 
+// removalNotice tells what a removal reaches, and returns exactly that to send
+// back, so the kernel can refuse if it has changed since.
+func removalNotice(p provider) (string, providerDelete) {
+	request := providerDelete{ConfirmName: p.Name, Agents: []string{}, Hosts: []string{}}
+	var out strings.Builder
+	if len(p.Agents) == 0 {
+		fmt.Fprintf(&out, "No agent uses provider %s. Its credential is destroyed with it.\n", p.Name)
+		return out.String(), request
+	}
+	fmt.Fprintf(&out, "Provider %s is used by these agents, which become Failed:\n", p.Name)
+	var shown []string
+	for _, a := range p.Agents {
+		fmt.Fprintf(&out, "  %s (sandbox %s)\n", a.Name, a.Sandbox)
+		request.Agents = append(request.Agents, a.Identifier)
+		for _, h := range a.Hosts {
+			if !slices.Contains(request.Hosts, h.Name) {
+				request.Hosts = append(request.Hosts, h.Name)
+				shown = append(shown, valueOr(h.DisplayName, h.Name))
+			}
+		}
+	}
+	if len(shown) == 0 {
+		out.WriteString("Their sandboxes are installed on 0 hosts.\n")
+		return out.String(), request
+	}
+	sort.Strings(shown)
+	fmt.Fprintf(&out, "Their sandboxes are installed on %d %s: %s\n", len(shown), plural(len(shown), "host"), strings.Join(shown, ", "))
+	out.WriteString("Nothing changes on a machine now. The credential stays on each host until the sandbox is synced there or uninstalled.\n")
+	return out.String(), request
+}
+
+func plural(count int, noun string) string {
+	if count == 1 {
+		return noun
+	}
+	return noun + "s"
+}
+
+func deleteProvider(c *client, args []string) {
+	if len(args) == 0 || strings.HasPrefix(args[0], "-") || len(args) > 2 || (len(args) == 2 && args[1] != "--yes") {
+		fail("provider delete: usage is provider delete <provider> [--yes]")
+	}
+	address := "/api/providers/" + url.PathEscape(args[0])
+	var current struct {
+		Provider provider `json:"provider"`
+	}
+	providerResponse(c, "delete", http.MethodGet, address, nil, http.StatusOK, &current)
+	notice, request := removalNotice(current.Provider)
+	fmt.Fprint(os.Stderr, notice)
+	confirmation := ""
+	if len(args) == 2 {
+		confirmation = current.Provider.Name
+	}
+	confirmDeletion("provider", current.Provider.Name, confirmation)
+	var reply struct {
+		Provider  provider     `json:"provider"`
+		NeedsSync []syncNeeded `json:"needs_sync"`
+	}
+	providerResponse(c, "delete", http.MethodDelete, address, request, http.StatusOK, &reply)
+	fmt.Printf("Deleted provider: %s\n", reply.Provider.Name)
+	for _, a := range reply.Provider.Agents {
+		fmt.Printf("Agent: %s (sandbox %s, %s)\n", a.Name, a.Sandbox, stateText(a.State, a.StateReason))
+	}
+	printSyncNeeded(reply.NeedsSync)
+}
+
 func runProvider(c *client, args []string) {
 	switch {
 	case len(args) == 1 && args[0] == "get":
@@ -390,6 +467,8 @@ func runProvider(c *client, args []string) {
 		printProvider(v.Provider)
 	case len(args) >= 1 && args[0] == "edit":
 		editProvider(c, args[1:])
+	case len(args) >= 1 && args[0] == "delete":
+		deleteProvider(c, args[1:])
 	default:
 		usage(os.Stderr)
 		os.Exit(2)

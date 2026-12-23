@@ -9,5 +9,6 @@ type (
 var (
 	ValidName    = validName
 	NextDefault  = nextDefault
+	DefaultAfter = defaultAfter
 	SyncCommands = syncNeeded
 )
