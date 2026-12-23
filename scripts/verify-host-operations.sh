@@ -9,7 +9,7 @@ case "$mode" in
   *) echo "unknown host operations verifier mode: $mode" >&2; exit 2 ;;
 esac
 id="ops1120-$(od -An -N6 -tx1 /dev/urandom | tr -d ' ')"
-tmp=$(mktemp -d); project="clawrium-${id}"; kernel_tests_pid=
+tmp=$(mktemp -d); project="clawrium-${id}"; sandbox_tests_pid=
 compose_files=(-f "$root/build/docker-compose.yml" -f "$root/build/docker-compose.test.yml" -f "$root/build/docker-compose.host-operations.yml")
 if test -n "${CLAWRIUM_VERIFIER_IMAGE:-}"; then compose_files+=(-f "$root/build/docker-compose.verifier.yml"); fi
 if test -n "${CLAWRIUM_HOSTOPS_COMPOSE_OVERRIDE:-}"; then
@@ -19,7 +19,7 @@ fi
 dc(){ docker compose -p "$project" "${compose_files[@]}" --env-file /dev/null "$@"; }
 free_port() { local port; while :; do port=$(shuf -i 20000-50000 -n 1); ss -ltn "sport = :$port" | grep -q LISTEN || { printf '%s\n' "$port"; return; }; done; }
 port=$(free_port); ssh_port=$(free_port)
-cleanup(){ test -z "$kernel_tests_pid" || wait "$kernel_tests_pid" >/dev/null 2>&1 || true; test "${CLAWRIUM_KEEP_HOSTOPS:-0}" = 1 || dc --profile test-host down -v --remove-orphans >/dev/null 2>&1 || true; test "${CLAWRIUM_KEEP_HOSTOPS:-0}" = 1 || rm -rf "$tmp"; }; trap cleanup EXIT
+cleanup(){ test -z "$sandbox_tests_pid" || wait "$sandbox_tests_pid" >/dev/null 2>&1 || true; test "${CLAWRIUM_KEEP_HOSTOPS:-0}" = 1 || dc --profile test-host down -v --remove-orphans >/dev/null 2>&1 || true; test "${CLAWRIUM_KEEP_HOSTOPS:-0}" = 1 || rm -rf "$tmp"; }; trap cleanup EXIT
 ssh-keygen -q -t ed25519 -N '' -f "$tmp/id_ed25519"
 export CLAWRIUM_TEST_SSH_AUTHORIZED_KEY CLAWRIUM_TEST_SSH_KEY_PATH CLAWRIUM_TEST_SSH_KNOWN_HOSTS
 CLAWRIUM_TEST_SSH_AUTHORIZED_KEY=$(<"$tmp/id_ed25519.pub"); CLAWRIUM_TEST_SSH_KEY_PATH="$tmp/id_ed25519"; CLAWRIUM_TEST_SSH_KNOWN_HOSTS="$tmp/known_hosts"; : >"$tmp/known_hosts"
@@ -53,11 +53,9 @@ elif test "$mode" = api-operations || test "$mode" = api-rotation; then
 fi
 dc up -d "${build_flag[@]}" --wait "${fixture_services[@]}"
 if test -z "$mode" || test "$mode" = api-operations; then
-  # Reuse these binaries in the sandbox and provider verifiers below. One
-  # invocation compiles their shared dependencies once.
-  sandbox_tests="$tmp/kernel-tests/sandboxes.test"
-  provider_tests="$tmp/kernel-tests/providers.test"
-  CGO_ENABLED=0 go test -c -o "$tmp/kernel-tests/" ./backend/kernel/apps/sandboxes ./backend/kernel/apps/providers & kernel_tests_pid=$!
+  # Reuse this binary in the independent sandbox core verifier below.
+  sandbox_tests="$tmp/sandbox-kernel-tests"
+  CGO_ENABLED=0 go test -c -o "$sandbox_tests" ./backend/kernel/apps/sandboxes & sandbox_tests_pid=$!
 fi
 for _ in $(seq 1 20); do
   if dc exec -T server sh -ec 'for host do ssh-keyscan -p 2222 "$host"; done' sh "${ssh_targets[@]}" >"$tmp/known_hosts" 2>/dev/null && test -s "$tmp/known_hosts"; then break; fi
@@ -70,12 +68,9 @@ test "$(curl -s -o /dev/null -w '%{http_code}' "$base/api/hosts/ssh-target/logs"
 for target in "${ssh_targets[@]}"; do
   curl -fsS -b "$cookie" -H 'Content-Type: application/json' --data "$(jq -nc --arg id "$target" '{id:$id,platform:"ubuntu/x86_64"}')" "$base/api/hosts/enroll" >/dev/null
 done
-wait_kernel_tests() {
-  test -z "$kernel_tests_pid" || wait "$kernel_tests_pid"
-  kernel_tests_pid=
-}
 run_sandbox_core() {
-  wait_kernel_tests
+  wait "$sandbox_tests_pid"
+  sandbox_tests_pid=
   CLAWRIUM_HOSTOPS_URL="$base" CLAWRIUM_HOSTOPS_PROJECT="$project" CLAWRIUM_SANDBOX_TEST_BINARY="$sandbox_tests" "$root/scripts/verify-sandbox-api-core.sh"
 }
 if test "$mode" = api-delete; then
@@ -83,10 +78,6 @@ if test "$mode" = api-delete; then
   exit 0
 fi
 if test -z "$mode"; then run_sandbox_core; fi
-if test -z "$mode" || test "$mode" = api-operations; then
-  wait_kernel_tests
-  CLAWRIUM_HOSTOPS_URL="$base" CLAWRIUM_HOSTOPS_PROJECT="$project" CLAWRIUM_PROVIDER_TEST_BINARY="$provider_tests" "$root/scripts/verify-provider-api.sh"
-fi
 if test -z "$mode" || test "$mode" = api-enrollment-update; then
   CLAWRIUM_HOSTOPS_URL="$base" CLAWRIUM_HOSTOPS_PROJECT="$project" "$root/scripts/verify-host-enrollment-api.sh"
 	CLAWRIUM_HOSTOPS_URL="$base" CLAWRIUM_HOSTOPS_PROJECT="$project" "$root/scripts/verify-sandbox-api.sh"
@@ -94,6 +85,10 @@ if test -z "$mode" || test "$mode" = api-enrollment-update; then
 fi
 if test -z "$mode" || test "$mode" = api-rotation; then
   CLAWRIUM_HOSTOPS_URL="$base" CLAWRIUM_HOSTOPS_PROJECT="$project" CLAWRIUM_HOSTOPS_PASSWORD='isolated-operations-password' "$root/scripts/verify-host-rotation-api.sh"
+  # Provider acceptance runs here because this group finishes well before the
+  # others. Its contract binary is built late so dependencies are cached.
+  CGO_ENABLED=0 go test -c -o "$tmp/provider-kernel-tests" ./backend/kernel/apps/providers
+  CLAWRIUM_HOSTOPS_URL="$base" CLAWRIUM_HOSTOPS_PROJECT="$project" CLAWRIUM_PROVIDER_TEST_BINARY="$tmp/provider-kernel-tests" "$root/scripts/verify-provider-api.sh"
 fi
 if test "$mode" = api-enrollment-update || test "$mode" = api-rotation; then exit 0; fi
 if [[ "$mode" = cli* ]]; then
