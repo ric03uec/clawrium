@@ -42,12 +42,7 @@ mkdir "$tmp/held"
 sign_in
 # A second test waits for the host and then gets a new, clean machine.
 "$harness" exec touch /root/first-test-was-here
-(
-  "$harness" acquire
-  : >"$tmp/second-acquired"
-  "$harness" exec test ! -e /root/first-test-was-here
-  "$harness" release
-) & waiter=$!
+"$harness" run -- sh -c ': >"$1" && "$2" exec test ! -e /root/first-test-was-here' sh "$tmp/second-acquired" "$harness" & waiter=$!
 sleep 2
 test ! -e "$tmp/second-acquired"
 
@@ -97,9 +92,9 @@ record "$operation" | jq -e '.status=="failed" and .reason=="workflow interrupte
 "$harness" unhold
 finished "$(start sync)" succeeded
 
-# The connection drops while the server stays up.
+# The connection drops while the server stays up, before the host applies it.
 replace_keys
-"$harness" hold mv '*.ssh/authorized_keys'
+"$harness" hold --before mv '*.ssh/authorized_keys'
 operation=$(start sync)
 "$harness" reached
 "$harness" interrupt disconnect
