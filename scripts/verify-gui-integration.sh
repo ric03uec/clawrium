@@ -150,7 +150,7 @@ curl -fsS -c "$cookie" -H 'Content-Type: application/json' --data "{\"username\"
 for path in /hosts /agents /providers /integrations /settings /catalogue; do curl -fsS -b "$cookie" "$base$path" | grep -q 'Clawrium'; done
 curl -fsS -b "$cookie" "$base/settings" | grep -q "$version"
 curl -fsS -b "$cookie" "$base/healthz" | jq -e '.version and .database == "connected"' >/dev/null
-for path in /agents /integrations; do curl -fsS -b "$cookie" "$base$path" | grep -qi 'not available yet'; done
+for path in /integrations; do curl -fsS -b "$cookie" "$base$path" | grep -qi 'not available yet'; done
 echo 'PASS: authenticated shell, fleet placeholders, and live settings health'
 
 CLAWRIUM_LIVE_BASE_URL="$base" CLAWRIUM_LIVE_CURRENT_PASSWORD="$admin_password" CLAWRIUM_LIVE_NEXT_PASSWORD="$gui_password" npx vitest run tests/live-http.dom.test.tsx

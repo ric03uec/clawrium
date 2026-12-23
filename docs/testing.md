@@ -20,6 +20,12 @@ No automated test calls the real service.
 It accepts any credential it was not told to refuse, and records each request
 unchanged, so use made-up credentials only.
 
+## Host ports
+
+`scripts/verify-host-operations.sh` reserves a fixed port pair for each fixture
+that runs beside another. A new parallel fixture or shard needs its own entry in
+its table. Two runs of the same fixture on one machine collide.
+
 ## The test host
 
 `scripts/test-host.sh` needs `CLAWRIUM_HOSTOPS_URL` and

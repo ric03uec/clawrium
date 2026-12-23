@@ -61,6 +61,7 @@ type sandbox struct {
 		Reason      string `json:"reason"`
 		InstalledAt string `json:"installed_at"`
 	} `json:"hosts"`
+	Agents []agent `json:"agents"`
 }
 type sandboxOperation struct {
 	SandboxIdentifier string   `json:"sandbox_identifier"`
@@ -97,6 +98,12 @@ func printSandbox(s sandbox) {
 			}
 			fmt.Printf("Host: %s (%s%s)\n", h.Name, h.State, suffix)
 		}
+	}
+	if len(s.Agents) == 0 {
+		fmt.Println("Agents: none")
+	}
+	for _, a := range s.Agents {
+		fmt.Printf("Agent: %s (%s, %s, default provider %s)\n", a.Name, a.Type, stateText(a.State, a.StateReason), valueOr(a.DefaultProvider, "none"))
 	}
 }
 func sandboxEditArgs(args []string) (string, map[string]any, error) {
@@ -685,7 +692,11 @@ Commands:
   provider create <name> --type codex-chatgpt --file PATH [--model NAME] [--description TEXT] [--label KEY=VALUE]
   provider create <name> --type codex-api-key [--model NAME] [--description TEXT] [--label KEY=VALUE]
                               the API key comes from a prompt or standard input
-  agents unavailable in this release
+  agent get [--sandbox <sandbox>] list agents
+  agent get --types           list agent types and the provider types each accepts
+  agent describe <agent>      show an agent by name or identifier
+  agent create <name> --type codex --sandbox <sandbox> [--provider NAME]... [--default-provider NAME] [--version X.Y.Z] [--description TEXT]
+  agent edit <agent> [--add-provider NAME]... [--remove-provider NAME]... [--default-provider NAME]
   version
 
 Setup commands, help, and version are usable before sign-in. Status prints
@@ -882,10 +893,6 @@ func Run() {
 		fmt.Println(version.Release)
 		return
 	}
-	if args[0] == "agents" {
-		fmt.Fprintf(os.Stderr, "clawctl: %s is not available in %s\n", args[0], version.Release)
-		os.Exit(1)
-	}
 	if len(args) >= 3 && args[0] == "server" && args[1] == "set" {
 		base, err := normalizeServerURL(args[2])
 		if err != nil {
@@ -998,6 +1005,10 @@ func Run() {
 	}
 	if s.Token == "" {
 		fail("not signed in; run 'clawctl sign-in' after selecting a server")
+	}
+	if args[0] == "agent" {
+		runAgent(c, args[1:])
+		return
 	}
 	if args[0] == "provider" {
 		runProvider(c, args[1:])

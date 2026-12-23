@@ -14,6 +14,8 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/ric03uec/clawrium/backend/kernel/apps/agents"
+	"github.com/ric03uec/clawrium/backend/kernel/apps/sandboxes"
 	"github.com/ric03uec/clawrium/backend/kernel/system/modelstub"
 )
 
@@ -186,8 +188,11 @@ func TestPostgresProviders(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pool.Close()
-	if _, err := pool.Exec(ctx, Migration()); err != nil {
-		t.Fatal(err)
+	// A provider record lists the agents that use it, so reading one needs their tables.
+	for _, migration := range []string{"CREATE TABLE IF NOT EXISTS hosts (id text PRIMARY KEY)", sandboxes.Migration(), Migration(), agents.Migration()} {
+		if _, err := pool.Exec(ctx, migration); err != nil {
+			t.Fatal(err)
+		}
 	}
 	s, stub := testService(t)
 	s.DB = pool

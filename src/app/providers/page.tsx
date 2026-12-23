@@ -32,7 +32,7 @@ type ProviderType = {
   default_model: string;
   models: Model[];
 };
-type Agent = { name: string; sandbox: string };
+type Agent = { name: string; identifier: string; sandbox: string; state: string; state_reason: string };
 type Provider = {
   name: string;
   type: string;
@@ -116,8 +116,13 @@ const modelColumns: ColumnDef<Model>[] = [
   { id: "thinking", header: "Thinking modes", accessorFn: (model) => model.thinking_modes.join(", ") },
 ];
 const agentColumns: ColumnDef<Agent>[] = [
-  { accessorKey: "name", header: "Agent" },
+  {
+    accessorKey: "name",
+    header: "Agent",
+    cell: ({ row }) => <a href={"/agents/" + encodeURIComponent(row.original.identifier) + "/"}>{row.original.name}</a>,
+  },
   { accessorKey: "sandbox", header: "Sandbox" },
+  { id: "state", header: "State", accessorFn: (agent) => (agent.state_reason ? `${agent.state} (${agent.state_reason})` : agent.state) },
 ];
 
 function AddProvider() {

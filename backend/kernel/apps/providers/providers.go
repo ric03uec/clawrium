@@ -61,8 +61,11 @@ type Type struct {
 
 // Agent is an agent that uses a provider, shown on the provider's detail.
 type Agent struct {
-	Name    string `json:"name"`
-	Sandbox string `json:"sandbox"`
+	Name        string `json:"name"`
+	Identifier  string `json:"identifier"`
+	Sandbox     string `json:"sandbox"`
+	State       string `json:"state"`
+	StateReason string `json:"state_reason"`
 }
 
 // Provider is the public record. It deliberately has no credential field.
@@ -362,13 +365,16 @@ func (s *Service) Create(ctx context.Context, req createRequest) (*Provider, err
 	return s.Get(ctx, name)
 }
 
-const projection = `SELECT name,type,description,labels,default_model,created_at,credential_changed_at FROM providers`
+const projection = `SELECT name,type,description,labels,default_model,created_at,credential_changed_at,
+ COALESCE((SELECT jsonb_agg(jsonb_build_object('name',r.name,'identifier',r.identifier,'sandbox',r.sandbox_name,'state',r.state,'state_reason',r.state_reason) ORDER BY r.name)
+   FROM agent_providers x JOIN agent_records r ON r.identifier=x.agent_identifier WHERE x.provider_name=providers.name), '[]'::jsonb)
+ FROM providers`
 
 func scan(row pgx.CollectableRow) (Provider, error) {
 	var p Provider
-	var labels []byte
+	var labels, agents []byte
 	var created, changed time.Time
-	if err := row.Scan(&p.Name, &p.Type, &p.Description, &labels, &p.DefaultModel, &created, &changed); err != nil {
+	if err := row.Scan(&p.Name, &p.Type, &p.Description, &labels, &p.DefaultModel, &created, &changed, &agents); err != nil {
 		return p, err
 	}
 	if err := json.Unmarshal(labels, &p.Labels); err != nil {
@@ -382,9 +388,7 @@ func scan(row pgx.CollectableRow) (Provider, error) {
 	}
 	p.Models = kind.Models
 	markDefault(p.Models, p.DefaultModel)
-	// No agent can exist yet, so none uses a provider.
-	p.Agents = []Agent{}
-	return p, nil
+	return p, json.Unmarshal(agents, &p.Agents)
 }
 
 func (s *Service) Get(ctx context.Context, name string) (*Provider, error) {

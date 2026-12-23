@@ -41,6 +41,18 @@ type Sandbox struct {
 	KeyGeneratedAt  string            `json:"key_generated_at"`
 	KeyReplacedAt   string            `json:"key_replaced_at,omitempty"`
 	Hosts           []Host            `json:"hosts"`
+	Agents          []Agent           `json:"agents"`
+}
+
+// Agent is an agent defined in the sandbox, as the sandbox's detail lists it.
+type Agent struct {
+	Name            string `json:"name"`
+	Identifier      string `json:"identifier"`
+	Type            string `json:"type"`
+	Version         string `json:"version"`
+	State           string `json:"state"`
+	StateReason     string `json:"state_reason"`
+	DefaultProvider string `json:"default_provider"`
 }
 type Host struct {
 	DisplayName string `json:"display_name"`
@@ -384,7 +396,7 @@ func (s *Service) Create(ctx context.Context, req createRequest) (*Sandbox, erro
 	if err = tx.Commit(ctx); err != nil {
 		return nil, err
 	}
-	return &Sandbox{Name: name, Identifier: id, Description: req.Description, Labels: labels, MaxInstallCount: n, User: user, KeyFingerprint: keyFP, CreatedAt: createdAt.UTC().Format(time.RFC3339Nano), KeyGeneratedAt: createdAt.UTC().Format(time.RFC3339Nano), Hosts: []Host{}}, nil
+	return &Sandbox{Name: name, Identifier: id, Description: req.Description, Labels: labels, MaxInstallCount: n, User: user, KeyFingerprint: keyFP, CreatedAt: createdAt.UTC().Format(time.RFC3339Nano), KeyGeneratedAt: createdAt.UTC().Format(time.RFC3339Nano), Hosts: []Host{}, Agents: []Agent{}}, nil
 }
 
 // Edit changes the catalogue record only. A rename deliberately retains the
@@ -541,21 +553,31 @@ const sandboxProjection = `SELECT s.name, s.identifier, s.description, s.labels,
    ) ORDER BY h.host_name)
    FROM sandbox_hosts h JOIN hosts machine ON machine.id=h.host_name
    WHERE h.sandbox_name=s.name
+ ), '[]'::jsonb),
+ COALESCE((
+   SELECT jsonb_agg(jsonb_build_object(
+     'name', r.name, 'identifier', r.identifier, 'type', r.type, 'version', r.version,
+     'state', r.state, 'state_reason', r.state_reason, 'default_provider', r.default_provider
+   ) ORDER BY r.name)
+   FROM agent_records r WHERE r.sandbox_identifier=s.identifier
  ), '[]'::jsonb)
  FROM sandboxes s`
 
 func scanSandbox(row pgx.CollectableRow) (Sandbox, error) {
 	var x Sandbox
-	var labels, hosts []byte
+	var labels, hosts, agents []byte
 	var createdAt time.Time
 	var replacedAt *time.Time
-	if err := row.Scan(&x.Name, &x.Identifier, &x.Description, &labels, &x.MaxInstallCount, &x.User, &x.KeyFingerprint, &createdAt, &replacedAt, &hosts); err != nil {
+	if err := row.Scan(&x.Name, &x.Identifier, &x.Description, &labels, &x.MaxInstallCount, &x.User, &x.KeyFingerprint, &createdAt, &replacedAt, &hosts, &agents); err != nil {
 		return x, err
 	}
 	if err := json.Unmarshal(labels, &x.Labels); err != nil {
 		return x, err
 	}
 	if err := json.Unmarshal(hosts, &x.Hosts); err != nil {
+		return x, err
+	}
+	if err := json.Unmarshal(agents, &x.Agents); err != nil {
 		return x, err
 	}
 	x.CreatedAt = createdAt.UTC().Format(time.RFC3339Nano)

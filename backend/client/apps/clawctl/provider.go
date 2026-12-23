@@ -48,8 +48,10 @@ type provider struct {
 	CredentialChangedAt string            `json:"credential_changed_at"`
 	Models              []providerModel   `json:"models"`
 	Agents              []struct {
-		Name    string `json:"name"`
-		Sandbox string `json:"sandbox"`
+		Name        string `json:"name"`
+		Sandbox     string `json:"sandbox"`
+		State       string `json:"state"`
+		StateReason string `json:"state_reason"`
 	} `json:"agents"`
 }
 
@@ -197,7 +199,7 @@ func printProvider(p provider) {
 		fmt.Println("Agents: none use this provider")
 	}
 	for _, a := range p.Agents {
-		fmt.Printf("Agent: %s (sandbox %s)\n", a.Name, a.Sandbox)
+		fmt.Printf("Agent: %s (sandbox %s, %s)\n", a.Name, a.Sandbox, stateText(a.State, a.StateReason))
 	}
 }
 

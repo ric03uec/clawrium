@@ -53,7 +53,39 @@ type Sandbox = {
   key_generated_at?: string;
   created_at?: string;
   hosts: Host[];
+  agents?: SandboxAgent[];
 };
+type SandboxAgent = {
+  name: string;
+  identifier: string;
+  type: string;
+  state: string;
+  state_reason: string;
+  default_provider: string;
+};
+const agentColumns: ColumnDef<SandboxAgent>[] = [
+  {
+    accessorKey: "name",
+    header: "Agent",
+    cell: ({ row }) => (
+      <a href={"/agents/" + encodeURIComponent(row.original.identifier) + "/"}>
+        {row.original.name}
+      </a>
+    ),
+  },
+  { accessorKey: "type", header: "Type" },
+  {
+    id: "state",
+    header: "State",
+    accessorFn: (a) =>
+      a.state_reason ? `${a.state} (${a.state_reason})` : a.state,
+  },
+  {
+    id: "default",
+    header: "Default provider",
+    accessorFn: (a) => a.default_provider || "None",
+  },
+];
 type Form = {
   name: string;
   description: string;
@@ -775,6 +807,15 @@ export default function SandboxesPage() {
           </KeyValueItem>
         </KeyValueList>
       </Card>
+      <DataTable
+        trackingId="sandboxes.agents.table"
+        title="Agents"
+        data={selected.agents ?? []}
+        columns={agentColumns}
+        searchable={false}
+        emptyMessage="No agents in this sandbox."
+        itemLabel={{ one: "agent", other: "agents" }}
+      />
     </>
   );
   const selectedHost = selected?.hosts.find(
