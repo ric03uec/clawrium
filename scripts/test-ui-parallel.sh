@@ -231,7 +231,7 @@ run_fixture() {
   else
     group_env=("CLAWRIUM_HOSTOPS_BROWSER_GREP=$browser_selection" "CLAWRIUM_HOSTOPS_BROWSER_GREP_INVERT=$browser_other_exclusion" "CLAWRIUM_HOSTOPS_BROWSER_WORKERS=1")
   fi
-  env "${fixture_env[@]}" "${group_env[@]}" "CLAWRIUM_VERIFIER_IMAGE=$image" "CLAWRIUM_HOSTOPS_COMPOSE_OVERRIDE=$ssh_compose_override" "$root/scripts/run-test-tier.sh" ui "$root/scripts/verify-host-operations.sh" browser
+  env "${fixture_env[@]}" "${group_env[@]}" "CLAWRIUM_VERIFIER_IMAGE=$image" "CLAWRIUM_HOSTOPS_COMPOSE_OVERRIDE=$ssh_compose_override" "CLAWRIUM_HOSTOPS_FIXTURE=browser-$group" "$root/scripts/run-test-tier.sh" ui "$root/scripts/verify-host-operations.sh" browser
 }
 prepare_frontend() {
   if "$root/scripts/run-test-tier.sh" ui make frontend-deps; then :; else

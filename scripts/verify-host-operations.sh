@@ -17,8 +17,29 @@ if test -n "${CLAWRIUM_HOSTOPS_COMPOSE_OVERRIDE:-}"; then
   compose_files+=(-f "$CLAWRIUM_HOSTOPS_COMPOSE_OVERRIDE")
 fi
 dc(){ docker compose -p "$project" "${compose_files[@]}" --env-file /dev/null "$@"; }
-free_port() { local port; while :; do port=$(shuf -i 20000-50000 -n 1); ss -ltn "sport = :$port" | grep -q LISTEN || { printf '%s\n' "$port"; return; }; done; }
-port=$(free_port); ssh_port=$(free_port)
+# Fixtures that run side by side each own a fixed host port pair (the server and
+# the first SSH target), so no two can ever choose the same one.
+fixture=${CLAWRIUM_HOSTOPS_FIXTURE:-${mode:-api}}
+case "$fixture" in
+  api) port=21000 ;;
+  api-enrollment-update) port=21010 ;;
+  api-rotation) port=21020 ;;
+  api-operations) port=21030 ;;
+  api-delete) port=21040 ;;
+  cli) port=21100 ;;
+  cli-operations) port=21110 ;;
+  cli-update) port=21120 ;;
+  cli-enrollment) port=21130 ;;
+  cli-delete) port=21140 ;;
+  browser) port=21200 ;;
+  browser-initialize) port=21210 ;;
+  browser-update) port=21220 ;;
+  browser-sandbox) port=21230 ;;
+  browser-delete) port=21240 ;;
+  browser-other) port=21250 ;;
+  *) echo "no host ports are reserved for fixture: $fixture" >&2; exit 2 ;;
+esac
+ssh_port=$((port + 1))
 cleanup(){ test -z "$sandbox_tests_pid" || wait "$sandbox_tests_pid" >/dev/null 2>&1 || true; test "${CLAWRIUM_KEEP_HOSTOPS:-0}" = 1 || dc --profile test-host down -v --remove-orphans >/dev/null 2>&1 || true; test "${CLAWRIUM_KEEP_HOSTOPS:-0}" = 1 || rm -rf "$tmp"; }; trap cleanup EXIT
 ssh-keygen -q -t ed25519 -N '' -f "$tmp/id_ed25519"
 export CLAWRIUM_TEST_SSH_AUTHORIZED_KEY CLAWRIUM_TEST_SSH_KEY_PATH CLAWRIUM_TEST_SSH_KNOWN_HOSTS
