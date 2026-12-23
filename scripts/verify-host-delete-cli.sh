@@ -85,8 +85,9 @@ assert_snapshot_works() {
   ' sh "$service" || fail old-key 'managed kernel key did not authenticate before cleanup'
 }
 assert_gone_everywhere() {
-  local name=$1
-  if cli host list | grep -Fq -- "$name"; then fail list 'deleted host remained in list'; fi
+  local name=$1 listed
+  listed=$(cli host list) || fail list 'host list failed'
+  if grep -Fq -- "$name" <<<"$listed"; then fail list 'deleted host remained in list'; fi
   must_fail logs 'not found' host logs "$name"
   must_fail describe 'not found' host describe "$name"
 }
@@ -110,11 +111,14 @@ require_text pending-install-state 'Hosts: none' "$(cli sandbox describe retirem
 if test "${CLAWRIUM_DELETE_CLI_TEST_FAIL_AFTER_BARRIER:-}" = 1; then
   fail induced-barrier 'intentional failure after delete reached the selected cleanup step'
 fi
+# Read the whole output before matching. Piped into grep -q, clawctl takes
+# SIGPIPE on the lines after the match and pipefail reports it as a miss.
+logs=''
 for _ in $(seq 1 30); do
-  if cli host logs normal-delete 2>/dev/null | grep -Fq 'workflow delete started'; then break; fi
+  logs=$(cli host logs normal-delete 2>/dev/null) && grep -Fq 'workflow delete started' <<<"$logs" && break
   sleep 0.2
 done
-cli host logs normal-delete | grep -Fq 'workflow delete started' || fail normal-delete 'CLI logs did not expose the running delete operation'
+logs=$(cli host logs normal-delete) && grep -Fq 'workflow delete started' <<<"$logs" || fail normal-delete 'CLI logs did not expose the running delete operation'
 fixture release-retire-barrier
 wait "$delete_pid"
 delete_reaped=1
