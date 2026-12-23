@@ -123,11 +123,12 @@ function ProviderTable({
       accessorKey: "name",
       header: "Provider",
       cell: ({ row }) => (
-        <>
-          {row.original.name}{" "}
-          {row.original.default && <Badge trackingId="agents.provider.default">Default</Badge>}{" "}
+        // Badges go under the name on a narrow screen, so none is cut off.
+        <div className="flex flex-col items-start gap-1 sm:flex-row sm:items-center">
+          {row.original.name}
+          {row.original.default && <Badge trackingId="agents.provider.default">Default</Badge>}
           {row.original.removed && <Badge trackingId="agents.provider.removed">Removed</Badge>}
-        </>
+        </div>
       ),
     },
     { accessorKey: "type", header: "Type" },
