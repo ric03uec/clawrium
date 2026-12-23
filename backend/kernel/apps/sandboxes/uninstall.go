@@ -1,11 +1,13 @@
 package sandboxes
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"net"
 	"os/exec"
+	"slices"
 	"strings"
 	"time"
 
@@ -169,10 +171,10 @@ func (s *Service) waitForUninstall(ctx context.Context, id string) error {
 	}
 }
 
-// Delete validates the operator's displayed inventory under a sandbox row lock
-// and removes every remote account before the catalogue row (and encrypted key)
-// can be cascaded away.
-func (s *Service) Delete(ctx context.Context, ref, confirmation string, requested []string) (string, error) {
+// Delete validates the operator's displayed hosts and agents under a sandbox
+// row lock and removes every remote account before the catalogue row (and its
+// agents and encrypted key) can be cascaded away.
+func (s *Service) Delete(ctx context.Context, ref, confirmation string, requested, requestedAgents []string) (string, error) {
 	tx, err := s.DB.Begin(ctx)
 	if err != nil {
 		return "", err
@@ -215,6 +217,20 @@ func (s *Service) Delete(ctx context.Context, ref, confirmation string, requeste
 		if actual[i] != requested[i] {
 			return "", fmt.Errorf("sandbox host inventory changed; confirm current hosts: %s", strings.Join(actual, ", "))
 		}
+	}
+	// No agent can be added or renamed while the sandbox row is held.
+	agentRows, err := tx.Query(ctx, `SELECT name FROM agents WHERE sandbox_identifier=$1`, identifier)
+	if err != nil {
+		return "", err
+	}
+	agents, err := pgx.CollectRows(agentRows, pgx.RowTo[string])
+	if err != nil {
+		return "", err
+	}
+	slices.Sort(agents)
+	slices.Sort(requestedAgents)
+	if !slices.Equal(agents, requestedAgents) {
+		return "", fmt.Errorf("sandbox agent inventory changed; confirm current agents: %s", cmp.Or(strings.Join(agents, ", "), "none"))
 	}
 	var active bool
 	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM sandbox_operations WHERE sandbox_name=$1 AND status='running')`, name).Scan(&active); err != nil {

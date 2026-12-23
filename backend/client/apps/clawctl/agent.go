@@ -44,6 +44,22 @@ type agent struct {
 	Hosts []agentHost `json:"hosts"`
 }
 
+type syncNeeded struct {
+	Host    string `json:"host"`
+	Command string `json:"command"`
+}
+
+// agentReply is an agent with the hosts a change left waiting for a sync.
+type agentReply struct {
+	Agent     agent        `json:"agent"`
+	NeedsSync []syncNeeded `json:"needs_sync"`
+}
+
+type agentDelete struct {
+	ConfirmName string   `json:"confirm_name"`
+	Hosts       []string `json:"hosts"`
+}
+
 type agentCreate struct {
 	Name            string   `json:"name"`
 	Type            string   `json:"type"`
@@ -55,6 +71,9 @@ type agentCreate struct {
 }
 
 type agentEdit struct {
+	Name            *string  `json:"name,omitempty"`
+	Version         *string  `json:"version,omitempty"`
+	Description     *string  `json:"description,omitempty"`
 	AddProviders    []string `json:"add_providers,omitempty"`
 	RemoveProviders []string `json:"remove_providers,omitempty"`
 	DefaultProvider string   `json:"default_provider,omitempty"`
@@ -70,7 +89,8 @@ func flags(args []string, set func(flag, value string) error) error {
 		if err := set(args[i], value); err != nil {
 			return err
 		}
-		if value == "" {
+		// An empty description clears it; every other flag needs a value.
+		if value == "" && (args[i] != "--description" || i+1 >= len(args)) {
 			return fmt.Errorf("%s requires a value", args[i])
 		}
 	}
@@ -118,6 +138,12 @@ func agentEditArgs(args []string) (string, agentEdit, error) {
 	}
 	err := flags(args[1:], func(flag, value string) error {
 		switch flag {
+		case "--name":
+			request.Name = &value
+		case "--version":
+			request.Version = &value
+		case "--description":
+			request.Description = &value
 		case "--add-provider":
 			request.AddProviders = append(request.AddProviders, value)
 		case "--remove-provider":
@@ -132,7 +158,7 @@ func agentEditArgs(args []string) (string, agentEdit, error) {
 		return nil
 	})
 	if err == nil && len(args) == 1 {
-		err = errors.New("provide --add-provider, --remove-provider or --default-provider")
+		err = errors.New("provide --name, --version, --description, --add-provider, --remove-provider or --default-provider")
 	}
 	return args[0], request, err
 }
@@ -184,6 +210,37 @@ func printAgent(a agent) {
 	}
 }
 
+func printSyncNeeded(hosts []syncNeeded) {
+	for _, h := range hosts {
+		fmt.Printf("Needs sync: %s. Run: %s\n", h.Host, h.Command)
+	}
+}
+
+// deleteAgent tells the operator which hosts the agent's sandbox is on and
+// sends back exactly that, so the kernel can refuse if it has changed since.
+func deleteAgent(c *client, args []string) {
+	if len(args) == 0 || strings.HasPrefix(args[0], "-") || len(args) > 2 || (len(args) == 2 && args[1] != "--yes") {
+		fail("agent delete: usage is agent delete <agent> [--yes]")
+	}
+	var current agentReply
+	agentResponse(c, "delete", http.MethodGet, "/api/agents/"+url.PathEscape(args[0]), nil, http.StatusOK, &current)
+	a := current.Agent
+	hosts := make([]string, 0, len(a.Hosts))
+	for _, h := range a.Hosts {
+		hosts = append(hosts, h.Name)
+	}
+	fmt.Fprintf(os.Stderr, "Sandbox %s of agent %s is installed on hosts: %s\n", a.Sandbox.Name, a.Name, valueOr(strings.Join(hosts, ", "), "none"))
+	confirmation := ""
+	if len(args) == 2 {
+		confirmation = a.Name
+	}
+	confirmDeletion("agent", a.Name, confirmation)
+	var reply agentReply
+	agentResponse(c, "delete", http.MethodDelete, "/api/agents/"+url.PathEscape(a.Identifier), agentDelete{a.Name, hosts}, http.StatusOK, &reply)
+	fmt.Printf("Deleted agent: %s\n", reply.Agent.Name)
+	printSyncNeeded(reply.NeedsSync)
+}
+
 func agentResponse(c *client, action, method, path string, body any, want int, into any) {
 	response := mustReach(c, method, path, body, true)
 	if response.StatusCode != want {
@@ -211,10 +268,10 @@ func listAgents(c *client, sandbox string) {
 }
 
 func runAgent(c *client, args []string) {
-	var v struct {
-		Agent agent `json:"agent"`
-	}
+	var v agentReply
 	switch {
+	case len(args) >= 1 && args[0] == "delete":
+		deleteAgent(c, args[1:])
 	case len(args) == 1 && args[0] == "get":
 		listAgents(c, "")
 	case len(args) == 2 && args[0] == "get" && args[1] == "--types":
@@ -237,6 +294,7 @@ func runAgent(c *client, args []string) {
 		}
 		agentResponse(c, "create", http.MethodPost, "/api/agents", request, http.StatusCreated, &v)
 		printAgent(v.Agent)
+		printSyncNeeded(v.NeedsSync)
 	case len(args) >= 1 && args[0] == "edit":
 		ref, request, err := agentEditArgs(args[1:])
 		if err != nil {
@@ -244,6 +302,7 @@ func runAgent(c *client, args []string) {
 		}
 		agentResponse(c, "edit", http.MethodPatch, "/api/agents/"+url.PathEscape(ref), request, http.StatusOK, &v)
 		printAgent(v.Agent)
+		printSyncNeeded(v.NeedsSync)
 	default:
 		usage(os.Stderr)
 		os.Exit(2)

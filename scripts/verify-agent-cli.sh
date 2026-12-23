@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # #1174 clawctl acceptance with the compiled client, run inside an owned
 # host-operations Compose project: Codex agents in sandboxes, their providers,
-# the rejections and the sandbox becoming Configured on the test host.
+# the rejections and the sandbox becoming Configured on the test host. Then
+# #1175: changing and deleting agents, and sandboxes with agents.
 set -Eeuo pipefail
 trap 'printf "VERIFY_AGENT_CLI_ERROR line=%s\n" "$LINENO" >&2' ERR
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -130,6 +131,66 @@ for id in cli-reviewer cli-second; do
   while IFS= read -r line; do has same "$line"; done <"$tmp/expected"
   test "$(grep -c '^Provider: ' "$tmp/same")" = "$(jq '.agent.providers|length' "$tmp/http")"
 done
+
+# #1175: an operator changes or deletes an agent.
+sync_line='Needs sync: test-host. Run: clawctl sandbox sync agent-cli-one --host test-host'
+unsynced() { ! grep -q '^Needs sync:' "$tmp/$1" || { cat "$tmp/$1" >&2; return 1; }; }
+apply
+
+run edit agent edit cli-reviewer --name 'Cli Renamed' --description 'renamed from clawctl'
+has edit 'Name: Cli Renamed'; has edit 'Identifier: cli-reviewer'; has edit 'Description: renamed from clawctl'; unsynced edit
+run edit agent edit 'Cli Renamed' --description ''
+has edit 'Description: none'; unsynced edit
+pair installed
+rejected 'already exists' agent edit cli-reviewer --name 'cli second'
+rejected 'must not contain' agent edit cli-reviewer --name a/b
+rejected 'version must look like' agent edit cli-reviewer --version latest
+run edit agent edit cli-reviewer --version 9.9.9
+has edit 'Version: 9.9.9'; has edit "$sync_line"
+pair configured
+# The command it names applies the change.
+read -ra named <<<"${sync_line#*Run: clawctl }"
+run named "${named[@]}"
+pair installed
+
+printf 'nope\n' | rejected 'deletion declined' agent delete cli-reviewer
+rejected 'read deletion confirmation' agent delete cli-reviewer </dev/null
+rejected 'usage is agent delete' agent delete cli-reviewer --force
+rejected 'agent not found' agent delete absent --yes
+pair installed
+printf 'Cli Renamed\n' | run delete agent delete cli-reviewer
+grep -Fq 'Sandbox agent cli one of agent Cli Renamed is installed on hosts: test-host' "$tmp/delete"
+grep -Fq 'Deleted agent: Cli Renamed' "$tmp/delete"; has delete "$sync_line"
+pair configured
+rejected 'agent not found' agent describe cli-reviewer
+test "$(curl -s -o /dev/null -w '%{http_code}' -b "$tmp/cookie" "$CLAWRIUM_HOSTOPS_URL/api/agents/cli-reviewer")" = 404
+run sandbox sandbox describe agent-cli-one; has sandbox 'Agents: none'
+run provider provider describe 'agent cli-key'; has provider 'Agent: cli second (sandbox agent cli two, configured)'
+apply
+
+# Another client changes the agent while the confirmation is open.
+mkfifo "$tmp/answer"
+cli agent delete cli-second <"$tmp/answer" >"$tmp/stale" 2>&1 & deleting=$!
+exec 9>"$tmp/answer"
+for _ in $(seq 1 100); do grep -q 'to confirm deletion' "$tmp/stale" && break; sleep 0.1; done
+grep -Fq 'is installed on hosts: none' "$tmp/stale"
+run edit agent edit cli-second --name 'cli moved' --version 2.0.0
+unsynced edit
+printf 'cli second\n' >&9
+exec 9>&-
+if wait "$deleting"; then echo 'a stale confirmation was accepted' >&2; exit 1; fi
+grep -Fq 'must match the agent name "cli moved"' "$tmp/stale"
+run delete agent delete cli-second --yes
+grep -Fq 'Deleted agent: cli moved' "$tmp/delete"; unsynced delete
+
+# The sandbox holds a new agent of the type, and takes it when it is deleted.
+run create agent create 'cli again' --type codex --sandbox agent-cli-one --provider 'agent cli-key'
+has create "$sync_line"
+printf 'agent cli one\n' | run sandbox sandbox delete agent-cli-one
+has sandbox 'Agents deleted with it: cli again'
+rejected 'agent not found' agent describe cli-again
+run provider provider describe 'agent cli-key'
+if "$harness" exec sh -c 'getent passwd | grep -q "^claw-"'; then echo 'a sandbox account survived its delete' >&2; exit 1; fi
 
 "$harness" release
 held=

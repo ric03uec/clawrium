@@ -17,6 +17,10 @@ func TestAgentArguments(t *testing.T) {
 	if err != nil || ref != "reviewer" || !reflect.DeepEqual(edit, agentEdit{AddProviders: []string{"a"}, RemoveProviders: []string{"b", "c"}, DefaultProvider: "a"}) {
 		t.Fatalf("edit = %q %+v %v", ref, edit, err)
 	}
+	_, change, err := agentEditArgs([]string{"reviewer", "--name", "Other", "--version", "1.2.3", "--description", ""})
+	if err != nil || change.Name == nil || *change.Name != "Other" || change.Version == nil || *change.Version != "1.2.3" || change.Description == nil || *change.Description != "" {
+		t.Fatalf("change = %+v %v", change, err)
+	}
 	for _, test := range []struct{ args, reason string }{
 		{"create", "name is required"},
 		{"create x --sandbox s", "--type is required"},
@@ -24,10 +28,12 @@ func TestAgentArguments(t *testing.T) {
 		{"create x --type codex --sandbox s --host h", "unknown option --host"},
 		{"create x --type codex --sandbox", "--sandbox requires a value"},
 		{"edit", "agent is required"},
-		{"edit x", "provide --add-provider"},
+		{"edit x", "provide --name"},
+		{"edit x --name", "--name requires a value"},
+		{"edit x --description", "--description requires a value"},
 		{"edit x --sandbox other", "cannot be moved"},
 		{"edit x --add-provider", "requires a value"},
-		{"edit x --name y", "unknown option --name"},
+		{"edit x --host y", "unknown option --host"},
 	} {
 		args := strings.Fields(test.args)
 		if args[0] == "create" {
