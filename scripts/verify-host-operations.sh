@@ -103,6 +103,7 @@ if test -z "$mode" || test "$mode" = api-enrollment-update; then
   CLAWRIUM_HOSTOPS_URL="$base" CLAWRIUM_HOSTOPS_PROJECT="$project" "$root/scripts/verify-host-enrollment-api.sh"
 	CLAWRIUM_HOSTOPS_URL="$base" CLAWRIUM_HOSTOPS_PROJECT="$project" "$root/scripts/verify-sandbox-api.sh"
   CLAWRIUM_HOSTOPS_URL="$base" CLAWRIUM_HOSTOPS_PROJECT="$project" CLAWRIUM_HOSTOPS_COOKIE="$cookie" CLAWRIUM_HOSTOPS_TMP="$tmp" "$root/scripts/verify-host-update-api.sh"
+  CLAWRIUM_HOSTOPS_URL="$base" CLAWRIUM_HOSTOPS_PROJECT="$project" "$root/scripts/verify-provider-remove-api.sh"
 fi
 if test -z "$mode" || test "$mode" = api-rotation; then
   CLAWRIUM_HOSTOPS_URL="$base" CLAWRIUM_HOSTOPS_PROJECT="$project" CLAWRIUM_HOSTOPS_PASSWORD='isolated-operations-password' "$root/scripts/verify-host-rotation-api.sh"
@@ -113,7 +114,6 @@ if test -z "$mode" || test "$mode" = api-rotation; then
   CGO_ENABLED=0 go test -c -o "$tmp/agent-kernel-tests" ./backend/kernel/apps/agents
   CLAWRIUM_HOSTOPS_URL="$base" CLAWRIUM_HOSTOPS_PROJECT="$project" CLAWRIUM_AGENT_TEST_BINARY="$tmp/agent-kernel-tests" "$root/scripts/verify-agent-api.sh"
   CLAWRIUM_HOSTOPS_URL="$base" CLAWRIUM_HOSTOPS_PROJECT="$project" CLAWRIUM_PROVIDER_TEST_BINARY="$tmp/provider-kernel-tests" "$root/scripts/verify-provider-update-api.sh"
-  CLAWRIUM_HOSTOPS_URL="$base" CLAWRIUM_HOSTOPS_PROJECT="$project" "$root/scripts/verify-provider-remove-api.sh"
 fi
 if test "$mode" = api-enrollment-update || test "$mode" = api-rotation; then exit 0; fi
 if [[ "$mode" = cli* ]]; then
