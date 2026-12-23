@@ -1,12 +1,28 @@
 #!/usr/bin/env bash
-# Trusted-release identity guard shared by the hosted workflow and its bounded
-# local history fixtures. It intentionally performs no publication.
+# Return the commit to test and publish. A retry selects an existing annotated
+# release tag from reviewed main; it cannot create a tag or substitute a branch.
 set -euo pipefail
-: "${GITHUB_REF_TYPE:?GITHUB_REF_TYPE is required}"
-: "${GITHUB_REF_NAME:?GITHUB_REF_NAME is required}"
-: "${GITHUB_SHA:?GITHUB_SHA is required}"
 main_ref=${CLAWRIUM_RELEASE_MAIN_REF:-origin/main}
-test "$GITHUB_REF_TYPE" = tag
-case "$GITHUB_REF_NAME" in v[0-9][0-9].[0-9][0-9].[0-9]) ;; *) exit 1;; esac
-test "${GITHUB_REF_NAME#v}" = "26.12.4"
-git merge-base --is-ancestor "$GITHUB_SHA" "$main_ref"
+case "${GITHUB_EVENT_NAME:?}" in
+  push)
+    test "${GITHUB_REF_TYPE:?}" = tag
+    tag=${GITHUB_REF_NAME:?}
+    expected=${GITHUB_SHA:?}
+    ;;
+  workflow_dispatch)
+    test "${GITHUB_REF_TYPE:?}" = branch
+    test "${GITHUB_REF_NAME:?}" = main
+    git merge-base --is-ancestor "${GITHUB_SHA:?}" "$main_ref"
+    tag=${RETRY_TAG:?}
+    expected=${RETRY_SHA:?}
+    ;;
+  *) exit 1 ;;
+esac
+test "$tag" = v26.12.4
+[[ "$expected" =~ ^[[:xdigit:]]{40}$ ]]
+git show-ref --verify --quiet "refs/tags/$tag"
+test "$(git cat-file -t "refs/tags/$tag")" = tag
+source_sha=$(git rev-parse --verify "refs/tags/$tag^{commit}")
+test "$source_sha" = "$expected"
+git merge-base --is-ancestor "$source_sha" "$main_ref"
+printf '%s\n' "$source_sha"

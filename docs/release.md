@@ -74,9 +74,9 @@ and checksums but does not claim macOS runtime execution on Linux runners.
    the merged `main` SHA is the reviewed source; never retag a changed source.
 2. On the exact reviewed `main` commit, create and push the new annotated tag
    `v26.12.4`. Never move or overwrite a tag or release.
-3. Before publication, the tag-only workflow validates the exact tag/ref/version,
+3. Before publication, the release workflow validates the exact tag/ref/version,
    main ancestry, and that neither the GitHub release nor immutable image tag
-   already exists. It then runs `make full-test` and the release-artifact gate.
+   already exists. The gate runs every tier of `make full-test` and the release-artifact check. On the hosted runner it invokes the five CI UI shards sequentially, retaining their tests and timeouts.
    The one complete local/release command is `make full-test`; it runs the four
    independently runnable tiers (`make test-unit`, `make test-api`, `make test-cli`,
    and `make test-ui`) plus the release-only checks. Only then does it publish
@@ -86,7 +86,7 @@ and checksums but does not claim macOS runtime execution on Linux runners.
    version, client `version`, GUI footer version, image digest, asset checksum
    verification, workflow URL, and the maintainer's hand verification.
 
-The tag-trigger workflow has write permissions. CI for pull requests has only
+Only the publication job has release and package write permissions. CI for pull requests has only
 read permission and cannot publish packages or releases.
 
 ## HTTPS source-free inputs
@@ -118,5 +118,9 @@ matching install file and overlay, for example
 If publication stops after the immutable tag is pushed, do not force-push or
 move it. Inspect the failed workflow and existing release/image state; repair
 the workflow or publication permission, then use a reviewed maintainer retry
-that only fills genuinely absent assets for that same tag. If any immutable
+for that same tag. When both the release and image are absent, the reviewed
+`Release` workflow accepts a retry from `main` with `release_tag` and the full
+`source_sha`. It verifies the existing annotated tag, checks out its exact source
+for all tests and builds, and repeats the artifact inventory before publication.
+An existing release or image stops this retry. If any immutable
 artifact already differs, stop and escalate rather than overwriting it.

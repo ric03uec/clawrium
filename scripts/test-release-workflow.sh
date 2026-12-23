@@ -16,15 +16,39 @@ git -C "$tmp" checkout -qb side
 printf 'side\n' >"$tmp/source"
 git -C "$tmp" commit -qam side
 side_sha=$(git -C "$tmp" rev-parse HEAD)
+git -C "$tmp" tag -a "v$release_version" "$main_sha" -m fixture
 run_guard() {
   local ref_type=$1 ref_name=$2 sha=$3
-  (cd "$tmp" && GITHUB_REF_TYPE="$ref_type" GITHUB_REF_NAME="$ref_name" GITHUB_SHA="$sha" CLAWRIUM_RELEASE_MAIN_REF=main "$root/scripts/release-gate-guard.sh")
+  (cd "$tmp" && GITHUB_EVENT_NAME=push GITHUB_REF_TYPE="$ref_type" GITHUB_REF_NAME="$ref_name" GITHUB_SHA="$sha" CLAWRIUM_RELEASE_MAIN_REF=main "$root/scripts/release-gate-guard.sh")
 }
 run_guard tag "v$release_version" "$main_sha"
 if run_guard branch "v$release_version" "$main_sha"; then echo 'branch ref was accepted' >&2; exit 1; fi
 if run_guard tag v26.12.1 "$main_sha"; then echo 'wrong release version was accepted' >&2; exit 1; fi
 if run_guard tag "v$release_version" "$side_sha"; then echo 'non-main commit was accepted' >&2; exit 1; fi
+run_retry() {
+  local branch=$1 tag=$2 expected=$3 workflow_sha=$4
+  (cd "$tmp" && GITHUB_EVENT_NAME=workflow_dispatch GITHUB_REF_TYPE=branch GITHUB_REF_NAME="$branch" GITHUB_SHA="$workflow_sha" RETRY_TAG="$tag" RETRY_SHA="$expected" CLAWRIUM_RELEASE_MAIN_REF=main "$root/scripts/release-gate-guard.sh")
+}
+test "$(run_retry main "v$release_version" "$main_sha" "$main_sha")" = "$main_sha"
+if run_retry side "v$release_version" "$main_sha" "$side_sha"; then echo 'retry from side branch accepted' >&2; exit 1; fi
+if run_retry main "v$release_version" "$side_sha" "$main_sha"; then echo 'retry SHA mismatch accepted' >&2; exit 1; fi
+if run_retry main v26.12.1 "$main_sha" "$main_sha"; then echo 'retry of different tag accepted' >&2; exit 1; fi
+if run_retry main "v$release_version" "$main_sha" "$side_sha"; then echo 'unreviewed retry workflow accepted' >&2; exit 1; fi
+git -C "$tmp" tag -d "v$release_version" >/dev/null
+if run_retry main "v$release_version" "$main_sha" "$main_sha"; then echo 'retry without existing tag accepted' >&2; exit 1; fi
+git -C "$tmp" tag "v$release_version" "$main_sha"
+if run_retry main "v$release_version" "$main_sha" "$main_sha"; then echo 'lightweight retry tag accepted' >&2; exit 1; fi
+git -C "$tmp" tag -a -f "v$release_version" "$side_sha" -m side-fixture >/dev/null
+if run_guard tag "v$release_version" "$side_sha"; then echo 'tag outside main accepted' >&2; exit 1; fi
 # This is structural review of GitHub scheduling, not a local simulation.
+workflow="$root/.github/workflows/release.yml"
+grep -Fq 'ref: ${{ needs.gate.outputs.sha }}' "$workflow"
+grep -Fq 'gh release create "$RELEASE_TAG" dist/*' "$workflow"
+grep -Fq -- '--verify-tag' "$workflow"
+grep -Fq 'make NPM_CI=: test-unit test-api test-cli' "$workflow"
+grep -Fq 'make NPM_CI=: test-ui-frontend test-ui-hosts-initialize test-ui-hosts-update test-ui-hosts-delete test-ui-hosts-other' "$workflow"
+grep -Fq 'make NPM_CI=: test-release' "$workflow"
+
 grep -Fq 'needs: gate' "$root/.github/workflows/release.yml"
 if grep -A3 '^  publish:' "$root/.github/workflows/release.yml" | grep -Eq 'always\(|continue-on-error'; then
   echo 'publish dependency override found' >&2; exit 1
