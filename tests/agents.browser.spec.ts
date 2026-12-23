@@ -1,5 +1,5 @@
-// #1174 browser acceptance: an operator creates Codex agents in sandboxes and
-// gives them providers. Runs in an owned host-operations fixture with the test
+// Agent browser acceptance. #1174: an operator creates Codex agents in sandboxes
+// and gives them providers. #1175: the operator changes and deletes them. Runs in an owned host-operations fixture with the test
 // host; every credential is made up.
 import { expect, test, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
@@ -219,4 +219,147 @@ test("an operator creates Codex agents and gives them providers in the browser @
     harness("release");
   }
   sql("DELETE FROM sandboxes WHERE identifier LIKE 'agent-gui-%'; DELETE FROM providers WHERE name LIKE 'gui agent %'");
+});
+
+const needsSync = (page: Page) => page.locator("main").getByRole("status").filter({ hasText: "Hosts need a sync" });
+const editor = (page: Page, title: string) => page.getByRole("dialog", { name: title });
+async function edit(page: Page, button: string, title: string, label: string, value: string) {
+  await page.getByRole("button", { name: button, exact: true }).click();
+  await editor(page, title).getByLabel(label).fill(value);
+  await editor(page, title).getByRole("button", { name: "Save" }).click();
+}
+const confirmation = (page: Page) => page.getByRole("dialog", { name: /^Delete / });
+const openDelete = (page: Page) => named(page, "agents.settings.delete").click();
+const confirmDelete = (page: Page) => confirmation(page).getByRole("button", { name: /^Delete (agent|sandbox)$/ }).click();
+
+test("an operator changes and deletes agents in the browser @agent-1175", async ({ page }) => {
+  test.setTimeout(240_000);
+  await page.goto(`${base}/agents/gui-change/`);
+  await expect(page).toHaveURL(/\/sign-in/);
+  for (const method of ["PATCH", "DELETE"]) expect((await page.request.fetch(`${base}/api/agents/gui-change`, { method, data: {} })).status()).toBe(401);
+  await signIn(page);
+  harness("acquire");
+  try {
+    const command = "clawctl sandbox sync change-gui-one --host test-host";
+    const state = async () =>
+      (await api(page, "GET", "/api/sandboxes/change-gui-one")).sandbox.hosts.map((host: { state: string }) => host.state);
+    const run = async (kind: "install" | "sync") => {
+      const { operation } = await api(page, "POST", `/api/sandboxes/change-gui-one/${kind}`, { host: "test-host" });
+      await expect
+        .poll(async () => {
+          const logs = await api(page, "GET", "/api/sandboxes/change-gui-one/logs?host=test-host");
+          return logs.operations.find((candidate: { id: string }) => candidate.id === operation.id)?.status;
+        }, { timeout: 60_000 })
+        .toBe("succeeded");
+    };
+    for (const name of ["change gui one", "change gui two"]) await api(page, "POST", "/api/sandboxes", { name });
+    await api(page, "POST", "/api/providers", { name: "gui change key", type: "codex-api-key", credential: "sk-fixture-gui-change" });
+    await api(page, "POST", "/api/agents", { name: "Gui Change", type: "codex", sandbox: "change-gui-one", providers: ["gui change key"] });
+    await api(page, "POST", "/api/agents", { name: "Gui Other", type: "codex", sandbox: "change-gui-two" });
+    await run("install");
+    cli("", "server", "set", base!);
+    cli(password + "\n", "sign-in", "--password-stdin");
+
+    await page.goto(`${base}/agents/gui-change/`);
+    await expect(details(page)).toContainText("1 installed");
+    await expect(needsSync(page)).toHaveCount(0);
+    await captureScreen(page, "agent-settings", named(page, "agents.settings.danger"));
+
+    // A rename and a description change nothing on any host.
+    await edit(page, "Rename", "Rename agent", "Name", "Gui Other");
+    await expect(editor(page, "Rename agent").getByRole("alert")).toContainText("already exists");
+    await captureScreen(page, "agent-rename-dialog");
+    await editor(page, "Rename agent").getByLabel("Name").fill("Gui Renamed");
+    await editor(page, "Rename agent").getByRole("button", { name: "Save" }).click();
+    await expect(page.getByRole("heading", { name: "Gui Renamed" })).toBeVisible();
+    await expect(page).toHaveURL(/\/agents\/gui-change\/$/);
+    await page.getByRole("button", { name: "Edit description", exact: true }).click();
+    await captureScreen(page, "agent-description-dialog");
+    await editor(page, "Edit description").getByLabel("Description").fill("changed in the browser");
+    await editor(page, "Edit description").getByRole("button", { name: "Save" }).click();
+    await expect(named(page, "agents.detail.header")).toContainText("changed in the browser");
+    expect(await state()).toEqual(["installed"]);
+    await expect(needsSync(page)).toHaveCount(0);
+
+    // A new version needs a sync, and the page names the host and the command.
+    await edit(page, "Change version", "Change version", "Version", "latest");
+    await expect(editor(page, "Change version").getByRole("alert")).toContainText("agent version must look like");
+    await captureScreen(page, "agent-version-dialog");
+    await editor(page, "Change version").getByLabel("Version").fill("9.9.9");
+    await editor(page, "Change version").getByRole("button", { name: "Save" }).click();
+    await expect(details(page)).toContainText("9.9.9");
+    await expect(needsSync(page)).toContainText(`test-host: ${command}`);
+    expect(await state()).toEqual(["configured"]);
+
+    // Same result: what the browser changed reads the same elsewhere, and back.
+    const printed = cli("", "agent", "describe", "gui-change");
+    for (const line of ["Name: Gui Renamed", "Identifier: gui-change", "Version: 9.9.9", "Description: changed in the browser", "Host: test-host (configured)"])
+      expect(printed).toContain(line);
+    cli("", "agent", "edit", "gui-change", "--name", "Gui From Cli");
+    await expect(page.getByRole("heading", { name: "Gui From Cli" })).toBeVisible();
+    await run("sync");
+    await expect(needsSync(page)).toHaveCount(0);
+
+    // The confirmation names the hosts. A change while it is open is refused,
+    // shown, and asks for a fresh decision.
+    await openDelete(page);
+    await expect(confirmation(page)).toContainText("is installed on: test-host");
+    await api(page, "PATCH", "/api/agents/gui-change", { name: "Gui Change" });
+    await confirmDelete(page);
+    await expect(confirmation(page).getByRole("alert")).toContainText('must match the agent name "Gui Change"');
+    await expect(confirmation(page)).toContainText("Delete Gui Change?");
+    expect((await stored(page, "gui-change")).name).toBe("Gui Change");
+    await captureScreen(page, "agent-delete-dialog");
+    await confirmDelete(page);
+    await expect(page.getByText("Deleted agent Gui Change.")).toBeVisible();
+    await expect(needsSync(page)).toContainText(command);
+    expect(await state()).toEqual(["configured"]);
+    expect((await page.request.get(`${base}/api/agents/gui-change`)).status()).toBe(404);
+    expect(() => cli("", "agent", "describe", "gui-change")).toThrow(/agent not found/);
+    await page.goto(`${base}/sandboxes/change-gui-one/overview/`);
+    await expect(named(page, "sandboxes.agents.table")).toContainText("No agents in this sandbox.");
+    await expect(page.getByText("change gui one").first()).toBeVisible();
+    expect((await api(page, "GET", "/api/providers/gui%20change%20key")).provider.agents).toEqual([]);
+    await run("sync");
+
+    // On no host: changed and deleted at once, with nothing to sync.
+    await page.goto(`${base}/agents/gui-other/`);
+    await edit(page, "Change version", "Change version", "Version", "2.0.0");
+    await expect(details(page)).toContainText("2.0.0");
+    await expect(needsSync(page)).toHaveCount(0);
+    await openDelete(page);
+    await expect(confirmation(page)).toContainText("is on no host");
+    // Deleted by another client meanwhile: the reason is shown, then the page.
+    cli("", "agent", "delete", "gui-other", "--yes");
+    await confirmDelete(page);
+    await expect(confirmation(page).getByRole("alert")).toContainText("agent not found");
+    await confirmation(page).getByRole("button", { name: "Cancel" }).click();
+    await expect(alert(page)).toContainText("agent not found");
+    await expect(details(page)).toHaveCount(0);
+    await api(page, "POST", "/api/agents", { name: "Gui Again", type: "codex", sandbox: "change-gui-two" });
+    await page.goto(`${base}/agents/gui-again/`);
+    await openDelete(page);
+    await confirmDelete(page);
+    await expect(page.getByText("Deleted agent Gui Again.")).toBeVisible();
+    await expect(needsSync(page)).toHaveCount(0);
+
+    // Deleting a sandbox names its agents, and asks again if they change.
+    await api(page, "POST", "/api/agents", { name: "Gui Last", type: "codex", sandbox: "change-gui-one", providers: ["gui change key"] });
+    await page.goto(`${base}/sandboxes/change-gui-one/settings/`);
+    await named(page, "sandboxes.button.delete").click();
+    await expect(confirmation(page)).toContainText("Its agents are deleted with it: Gui Last. Providers are not affected.");
+    await api(page, "PATCH", "/api/agents/gui-last", { name: "Gui Final" });
+    await confirmDelete(page);
+    await expect(confirmation(page).getByRole("alert")).toContainText("confirm current agents: Gui Final");
+    await expect(confirmation(page)).toContainText("Its agents are deleted with it: Gui Final.");
+    await confirmDelete(page);
+    await expect(page).toHaveURL(/\/sandboxes\/$/, { timeout: 60_000 });
+    expect((await page.request.get(`${base}/api/agents/gui-last`)).status()).toBe(404);
+    expect((await api(page, "GET", "/api/providers/gui%20change%20key")).provider.name).toBe("gui change key");
+    await page.goto(`${base}/agents/`);
+    await expect(page.getByRole("link", { name: "Gui Final" })).toHaveCount(0);
+  } finally {
+    harness("release");
+  }
+  sql("DELETE FROM sandboxes WHERE identifier LIKE 'change-gui-%'; DELETE FROM providers WHERE name='gui change key'");
 });

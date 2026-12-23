@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # #1174 HTTP acceptance, run inside an owned host-operations Compose project:
 # creating Codex agents in sandboxes, giving and taking their providers, their
-# rejections, and the sandbox becoming Configured on the test host. Credentials
+# rejections, and the sandbox becoming Configured on the test host. Then #1175:
+# changing and deleting agents, and sandboxes with agents. Credentials
 # are made up; the model service is the shared stand-in.
 set -Eeuo pipefail
 trap 'printf "VERIFY_AGENT_API_ERROR line=%s\n" "$LINENO" >&2' ERR
@@ -160,6 +161,72 @@ ok 200 GET '/api/agents/api-second'
 body '.agent.sandbox=={name:"agent api two renamed",identifier:"agent-api-two"}'
 # Nothing has changed on the machine.
 test "$("$harness" exec sh -c 'getent passwd; ls -A /home; ls /etc/sudoers.d' | sha256sum)" = "$machine"
+
+# #1175: an operator changes or deletes an agent.
+for request in 'PATCH /api/agents/api-reviewer' 'DELETE /api/agents/api-reviewer'; do
+  test "$(curl -s -o /dev/null -w '%{http_code}' -X "${request% *}" "$base${request#* }")" = 401
+  test "$(curl -s -o /dev/null -w '%{http_code}' -X "${request% *}" -H 'Cookie: clawrium_session=invalid' "$base${request#* }")" = 401
+done
+needs='[{host:"test-host",command:"clawctl sandbox sync agent-api-one --host test-host"}]'
+apply sync
+
+# A rename or a description changes nothing on any host.
+patch '{"name":"Api Renamed","description":"renamed over HTTP"}'
+body '.needs_sync==[] and (.agent|.name=="Api Renamed" and .identifier=="api-reviewer" and .description=="renamed over HTTP" and [.hosts[].state]==["installed"])'
+patch '{"description":""}'
+body '.needs_sync==[] and .agent.description==""'
+pair installed
+refused 409 'already exists' PATCH /api/agents/api-reviewer '{"name":"api second"}'
+refused 400 'must not contain' PATCH /api/agents/api-reviewer '{"name":"a/b"}'
+refused 400 'name is required' PATCH /api/agents/api-reviewer '{"name":""}'
+refused 400 'version must look like' PATCH /api/agents/api-reviewer '{"version":"latest"}'
+refused 400 'at least one change' PATCH /api/agents/api-reviewer '{}'
+patch "{\"version\":\"$version\"}"
+body '.needs_sync==[]'
+pair installed
+# A new version: Configured, and the reply names the host and the command.
+patch '{"version":"9.9.9"}'
+body ".needs_sync==$needs and .agent.version==\"9.9.9\""
+pair configured
+apply sync
+
+# The delete repeats what the operator was shown; a stale answer is refused.
+refused 400 'invalid agent request' DELETE /api/agents/api-reviewer
+refused 409 'must match the agent name "Api Renamed"' DELETE /api/agents/api-reviewer '{"confirm_name":"Api Reviewer","hosts":["test-host"]}'
+refused 409 'confirm the current hosts: test-host' DELETE /api/agents/api-reviewer '{"confirm_name":"Api Renamed","hosts":[]}'
+refused 404 'agent not found' DELETE /api/agents/absent '{"confirm_name":"absent","hosts":[]}'
+pair installed
+ok 200 DELETE /api/agents/api-reviewer '{"confirm_name":"Api Renamed","hosts":["test-host"]}'
+body ".deleted and .agent.name==\"Api Renamed\" and [.agent.hosts[].state]==[\"configured\"] and .needs_sync==$needs"
+pair configured
+refused 404 'agent not found' GET /api/agents/api-reviewer
+ok 200 GET /api/agents
+body '[.agents[].name]==["api second"]'
+ok 200 GET /api/sandboxes/agent-api-one
+body '.sandbox.agents==[]'
+ok 200 GET /api/providers/agent%20api-key
+body '[.provider.agents[].name]==["api second"]'
+test "$("$harness" exec sh -c 'getent passwd; ls -A /home; ls /etc/sudoers.d' | sha256sum)" = "$machine"
+apply sync
+# The sandbox holds a new agent of the type.
+ok 201 POST /api/agents '{"name":"Api Reviewer","type":"codex","sandbox":"agent-api-one","providers":["agent api-key"]}'
+body ".needs_sync==$needs"
+
+# On no host, an agent is changed and deleted at once.
+ok 200 PATCH /api/agents/api-second '{"version":"2.0.0"}'
+body '.needs_sync==[] and .agent.hosts==[]'
+ok 200 DELETE /api/agents/api-second '{"confirm_name":"api second","hosts":[]}'
+body '.deleted and .needs_sync==[]'
+pair configured
+
+# Deleting the sandbox confirms its agents, uninstalls it and takes them with it.
+refused 409 'confirm current agents: Api Reviewer' DELETE /api/sandboxes/agent-api-one '{"confirm_name":"agent api one","hosts":["test-host"]}'
+ok 200 GET /api/agents/api-reviewer
+ok 200 DELETE /api/sandboxes/agent-api-one '{"confirm_name":"agent api one","hosts":["test-host"],"agents":["Api Reviewer"]}'
+refused 404 'agent not found' GET /api/agents/api-reviewer
+ok 200 GET /api/providers
+body '[.providers[].name|select(startswith("agent "))]|length==3'
+if "$harness" exec sh -c 'getent passwd | grep -q "^claw-"'; then echo 'a sandbox account survived its delete' >&2; exit 1; fi
 
 "$harness" release
 held=

@@ -52,6 +52,16 @@ func TestDefaultSuccession(t *testing.T) {
 	}
 }
 
+func TestSyncCommands(t *testing.T) {
+	got := agents.SyncCommands("dev-box", []string{"h1"})
+	if len(got) != 1 || got[0].Host != "h1" || got[0].Command != "clawctl sandbox sync dev-box --host h1" {
+		t.Fatalf("commands = %+v", got)
+	}
+	if empty := agents.SyncCommands("dev-box", nil); empty == nil || len(empty) != 0 {
+		t.Fatalf("no hosts = %#v", empty)
+	}
+}
+
 func TestPostgresAgents(t *testing.T) {
 	dsn := os.Getenv("CLAWRIUM_AGENT_TEST_DATABASE_URL")
 	if dsn == "" {
@@ -116,7 +126,11 @@ func TestPostgresAgents(t *testing.T) {
 		if req.Type == "" {
 			req.Type = "codex"
 		}
-		return s.Create(ctx, req)
+		change, err := s.Create(ctx, req)
+		if err != nil {
+			return nil, err
+		}
+		return &change.Agent, nil
 	}
 	refused := func(err error, reason string) {
 		t.Helper()
@@ -172,14 +186,17 @@ func TestPostgresAgents(t *testing.T) {
 	edit := func(req agents.EditRequest) *agents.Agent {
 		t.Helper()
 		installed()
-		a, err := s.Edit(ctx, "First Agent", req)
+		change, err := s.Edit(ctx, "First Agent", req)
 		if err != nil {
 			t.Fatal(err)
+		}
+		if want := agents.SyncCommands("one", []string{"h1", "h2"}); !slices.Equal(change.NeedsSync, want) {
+			t.Fatalf("needs sync after %+v = %v", req, change.NeedsSync)
 		}
 		if got := states("one"); !slices.Equal(got, changed) {
 			t.Fatalf("hosts after %+v = %v", req, got)
 		}
-		return a
+		return &change.Agent
 	}
 	if a := edit(agents.EditRequest{AddProviders: []string{"key", "sign-in", "spare"}}); a.DefaultProvider != "key" || a.State != "configured" || len(a.Providers) != 3 {
 		t.Fatalf("added = %+v", a)
@@ -233,8 +250,83 @@ func TestPostgresAgents(t *testing.T) {
 	if err != nil || len(record.Agents) != 1 || record.Agents[0].Name != "second" || record.Agents[0].State != "configured" {
 		t.Fatalf("sandbox agents = %+v %v", record, err)
 	}
-	// An agent goes with its sandbox; its providers stay.
-	exec("DELETE FROM sandboxes WHERE name='two'")
+	// A rename or a description changes nothing on any host.
+	installed()
+	text := func(v string) *string { return &v }
+	untouched := []string{"installed", "installed", "failed"}
+	change, err := s.Edit(ctx, "first-agent", agents.EditRequest{Name: text("Renamed Agent"), Description: text("described")})
+	if err != nil || change.Agent.Name != "Renamed Agent" || change.Agent.Identifier != "first-agent" || change.Agent.Description != "described" || len(change.NeedsSync) != 0 || !slices.Equal(states("one"), untouched) {
+		t.Fatalf("rename = %+v %v %v", change, err, states("one"))
+	}
+	change, err = s.Edit(ctx, "Renamed Agent", agents.EditRequest{Description: text(""), Version: text(change.Agent.Version)})
+	if err != nil || change.Agent.Description != "" || len(change.NeedsSync) != 0 || !slices.Equal(states("one"), untouched) {
+		t.Fatalf("same version = %+v %v %v", change, err, states("one"))
+	}
+	for _, test := range []struct {
+		req    agents.EditRequest
+		reason string
+	}{
+		{agents.EditRequest{Name: text("second")}, "already exists"},
+		{agents.EditRequest{Name: text("a/b")}, "must not contain"},
+		{agents.EditRequest{Name: text("")}, "name is required"},
+		{agents.EditRequest{Version: text("latest")}, "version must look like"},
+		// All or nothing: the name is not kept when the version is refused.
+		{agents.EditRequest{Name: text("kept"), Version: text("1")}, "version must look like"},
+	} {
+		_, err := s.Edit(ctx, "first-agent", test.req)
+		refused(err, test.reason)
+	}
+	_, err = create(agents.CreateRequest{Name: "Renamed Agent", Sandbox: "two"})
+	refused(err, "already exists")
+	if a, err := s.Get(ctx, "first-agent"); err != nil || a.Name != "Renamed Agent" {
+		t.Fatalf("a refused edit renamed: %+v %v", a, err)
+	}
+	change, err = s.Edit(ctx, "first-agent", agents.EditRequest{Version: text("9.9.9")})
+	if err != nil || change.Agent.Version != "9.9.9" || len(change.NeedsSync) != 2 || !slices.Equal(states("one"), changed) {
+		t.Fatalf("version = %+v %v %v", change, err, states("one"))
+	}
+
+	// The delete repeats what was shown: a stale name or host list is refused.
+	installed()
+	for _, test := range []struct {
+		req    agents.DeleteRequest
+		reason string
+	}{
+		{agents.DeleteRequest{ConfirmName: "First Agent", Hosts: []string{"h1", "h2", "h3"}}, `must match the agent name "Renamed Agent"`},
+		{agents.DeleteRequest{ConfirmName: "Renamed Agent", Hosts: []string{"h1"}}, "confirm the current hosts: h1, h2, h3"},
+	} {
+		_, err := s.Delete(ctx, "first-agent", test.req)
+		refused(err, test.reason)
+	}
+	if !slices.Equal(states("one"), untouched) {
+		t.Fatalf("a refused delete changed hosts: %v", states("one"))
+	}
+	change, err = s.Delete(ctx, "first-agent", agents.DeleteRequest{ConfirmName: "Renamed Agent", Hosts: []string{"h3", "h1", "h2"}})
+	if err != nil || change.Agent.Name != "Renamed Agent" || len(change.NeedsSync) != 2 || !slices.Equal(states("one"), changed) {
+		t.Fatalf("delete = %+v %v %v", change, err, states("one"))
+	}
+	_, err = s.Get(ctx, "first-agent")
+	refused(err, "agent not found")
+	// The sandbox is free for a new agent of the type.
+	if _, err := create(agents.CreateRequest{Name: "First Agent", Sandbox: "one"}); err != nil {
+		t.Fatal(err)
+	}
+	// On no host, a change and a delete touch nothing else.
+	change, err = s.Edit(ctx, "third", agents.EditRequest{Version: text("2.0.0")})
+	if err != nil || len(change.NeedsSync) != 0 {
+		t.Fatalf("no hosts edit = %+v %v", change, err)
+	}
+	if change, err = s.Delete(ctx, "third", agents.DeleteRequest{ConfirmName: "third"}); err != nil || len(change.NeedsSync) != 0 {
+		t.Fatalf("no hosts delete = %+v %v", change, err)
+	}
+
+	// Deleting a sandbox confirms its agents and takes them with it.
+	_, err = sandboxService.Delete(ctx, "two", "two", []string{"h1"}, nil)
+	refused(err, "confirm current agents: second")
+	exec("DELETE FROM sandbox_hosts WHERE sandbox_name='two'")
+	if _, err := sandboxService.Delete(ctx, "two", "two", []string{}, []string{"second"}); err != nil {
+		t.Fatal(err)
+	}
 	_, err = s.Get(ctx, "second")
 	refused(err, "agent not found")
 	var count int

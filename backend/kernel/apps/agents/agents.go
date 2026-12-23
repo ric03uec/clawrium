@@ -1,10 +1,12 @@
 // Package agents owns the agents defined inside sandboxes. An agent belongs to
 // one sandbox for its whole life and has any number of providers, one of them
-// the default. Nothing here acts on a host: a change marks the sandbox
-// Configured where it was Installed, and the next sync applies it.
+// the default. Nothing here acts on a host: a change that matters there marks
+// the sandbox Configured where it was Installed, the next sync applies it, and
+// the reply names those hosts with the command to run.
 package agents
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -82,12 +84,34 @@ type createRequest struct {
 	DefaultProvider string   `json:"default_provider"`
 }
 
-// editRequest changes an agent's providers. Additions are applied first, then
-// removals, then the default, all or nothing.
+// SyncNeeded is a host the agent's sandbox must be synced on, after a change.
+type SyncNeeded struct {
+	Host    string `json:"host"`
+	Command string `json:"command"`
+}
+
+// Change is an agent as a create, edit or delete left it.
+type Change struct {
+	Agent     Agent
+	NeedsSync []SyncNeeded
+}
+
+// editRequest changes an agent. Provider additions are applied first, then
+// removals, then the default, all or nothing with the rest. Only the version
+// and the providers matter on a host.
 type editRequest struct {
+	Name            *string  `json:"name"`
+	Version         *string  `json:"version"`
+	Description     *string  `json:"description"`
 	AddProviders    []string `json:"add_providers"`
 	RemoveProviders []string `json:"remove_providers"`
 	DefaultProvider string   `json:"default_provider"`
+}
+
+// deleteRequest is what the operator was shown and confirmed.
+type deleteRequest struct {
+	ConfirmName string   `json:"confirm_name"`
+	Hosts       []string `json:"hosts"`
 }
 
 // rejection is an error whose message is safe to show and has its own status.
@@ -171,6 +195,21 @@ func nextDefault(held []string, current string, removed []string) string {
 		}
 	}
 	return ""
+}
+
+func syncNeeded(sandbox string, hosts []string) []SyncNeeded {
+	out := make([]SyncNeeded, 0, len(hosts))
+	for _, host := range hosts {
+		out = append(out, SyncNeeded{host, "clawctl sandbox sync " + sandbox + " --host " + host})
+	}
+	return out
+}
+
+func validVersion(version, example string) error {
+	if !versionFormat.MatchString(version) || len(version) > 64 {
+		return reject(http.StatusBadRequest, "agent version must look like %s", example)
+	}
+	return nil
 }
 
 func twice(names []string) (string, bool) {
@@ -268,8 +307,23 @@ func lockSandbox(ctx context.Context, tx pgx.Tx, ref string) (name, identifier s
 	return name, identifier, err
 }
 
-func markConfigured(ctx context.Context, tx pgx.Tx, sandboxName string) error {
-	_, err := tx.Exec(ctx, "UPDATE sandbox_hosts SET state='configured', reason='' WHERE sandbox_name=$1 AND state='installed'", sandboxName)
+// markConfigured marks the sandbox where it was Installed, and returns every
+// host that now needs a sync to get the change.
+func markConfigured(ctx context.Context, tx pgx.Tx, sandboxName string) ([]string, error) {
+	if _, err := tx.Exec(ctx, "UPDATE sandbox_hosts SET state='configured', reason='' WHERE sandbox_name=$1 AND state='installed'", sandboxName); err != nil {
+		return nil, err
+	}
+	rows, err := tx.Query(ctx, "SELECT host_name FROM sandbox_hosts WHERE sandbox_name=$1 AND state='configured' ORDER BY host_name", sandboxName)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
+// lockAgentNames serializes creations and renames. A name and an identifier
+// share one namespace, so a reference is never ambiguous.
+func lockAgentNames(ctx context.Context, tx pgx.Tx) error {
+	_, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtext('clawrium.agents'))")
 	return err
 }
 
@@ -294,7 +348,7 @@ func addProvider(ctx context.Context, tx pgx.Tx, agent, agentType, provider stri
 	return err
 }
 
-func (s *Service) Create(ctx context.Context, req createRequest) (*Agent, error) {
+func (s *Service) Create(ctx context.Context, req createRequest) (*Change, error) {
 	types, err := s.Types(ctx)
 	if err != nil {
 		return nil, err
@@ -316,8 +370,8 @@ func (s *Service) Create(ctx context.Context, req createRequest) (*Agent, error)
 	if version == "" {
 		version = types[index].DefaultVersion
 	}
-	if !versionFormat.MatchString(version) || len(version) > 64 {
-		return nil, reject(http.StatusBadRequest, "agent version must look like %s", types[index].DefaultVersion)
+	if err := validVersion(version, types[index].DefaultVersion); err != nil {
+		return nil, err
 	}
 	if strings.TrimSpace(req.Sandbox) == "" {
 		return nil, reject(http.StatusBadRequest, "a sandbox is required")
@@ -341,9 +395,7 @@ func (s *Service) Create(ctx context.Context, req createRequest) (*Agent, error)
 	if err != nil {
 		return nil, err
 	}
-	// A name and an identifier share one namespace, so a reference is never
-	// ambiguous. Creations are rare enough to take one lock for all of them.
-	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtext('clawrium.agents'))"); err != nil {
+	if err := lockAgentNames(ctx, tx); err != nil {
 		return nil, err
 	}
 	duplicate := reject(http.StatusConflict, "an agent named %q or with the identifier %q already exists", name, id)
@@ -371,19 +423,76 @@ func (s *Service) Create(ctx context.Context, req createRequest) (*Agent, error)
 			return nil, err
 		}
 	}
-	if err := markConfigured(ctx, tx, sandboxName); err != nil {
+	hosts, err := markConfigured(ctx, tx, sandboxName)
+	if err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return nil, err
 	}
-	return s.Get(ctx, id)
+	return s.changed(ctx, id, sandboxID, hosts)
 }
 
-// Edit changes the providers of an agent. A request that leaves them and the
-// default as they were changes nothing on the sandbox either.
-func (s *Service) Edit(ctx context.Context, ref string, req editRequest) (*Agent, error) {
-	if len(req.AddProviders) == 0 && len(req.RemoveProviders) == 0 && req.DefaultProvider == "" {
+func (s *Service) changed(ctx context.Context, id, sandboxID string, hosts []string) (*Change, error) {
+	agent, err := s.Get(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return &Change{*agent, syncNeeded(sandboxID, hosts)}, nil
+}
+
+// locked is an agent held for a change, with the sandbox it belongs to.
+type locked struct {
+	id, name, kind, version, defaultProvider string
+	sandboxName, sandboxID                   string
+}
+
+// lockAgent finds an agent and holds it for the transaction. The sandbox is
+// locked before the agent, the order a sandbox delete takes.
+func (s *Service) lockAgent(ctx context.Context, tx pgx.Tx, ref string) (locked, error) {
+	var a locked
+	current, err := s.Get(ctx, ref)
+	if err != nil {
+		return a, err
+	}
+	a.id = current.Identifier
+	if a.sandboxName, a.sandboxID, err = lockSandbox(ctx, tx, current.Sandbox.Identifier); err != nil {
+		return a, err
+	}
+	err = tx.QueryRow(ctx, "SELECT name,type,version,coalesce(default_provider,'') FROM agents WHERE identifier=$1 FOR UPDATE", a.id).
+		Scan(&a.name, &a.kind, &a.version, &a.defaultProvider)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return a, reject(http.StatusNotFound, "agent not found")
+	}
+	return a, err
+}
+
+func rename(ctx context.Context, tx pgx.Tx, id, name string) error {
+	if err := lockAgentNames(ctx, tx); err != nil {
+		return err
+	}
+	duplicate := reject(http.StatusConflict, "an agent named %q or with the identifier %q already exists", name, name)
+	var exists bool
+	if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM agents WHERE identifier<>$1 AND (name=$2 OR identifier=$2))", id, name).Scan(&exists); err != nil {
+		return err
+	}
+	if exists {
+		return duplicate
+	}
+	_, err := tx.Exec(ctx, "UPDATE agents SET name=$2 WHERE identifier=$1", id, name)
+	var pg *pgconn.PgError
+	if errors.As(err, &pg) && pg.Code == "23505" {
+		return duplicate
+	}
+	return err
+}
+
+// Edit changes an agent. Only a new version or a change to its providers or
+// default marks the sandbox; a request that leaves them as they were, or only
+// renames or describes the agent, changes nothing on any host.
+func (s *Service) Edit(ctx context.Context, ref string, req editRequest) (*Change, error) {
+	if req.Name == nil && req.Version == nil && req.Description == nil &&
+		len(req.AddProviders) == 0 && len(req.RemoveProviders) == 0 && req.DefaultProvider == "" {
 		return nil, reject(http.StatusBadRequest, "agent edit requires at least one change")
 	}
 	for _, names := range [][]string{req.AddProviders, req.RemoveProviders} {
@@ -391,30 +500,51 @@ func (s *Service) Edit(ctx context.Context, ref string, req editRequest) (*Agent
 			return nil, reject(http.StatusBadRequest, "provider %q is given twice", repeated)
 		}
 	}
-	current, err := s.Get(ctx, ref)
-	if err != nil {
-		return nil, err
+	var name string
+	if req.Name != nil {
+		name = strings.TrimSpace(*req.Name)
+		if _, err := validName(name); err != nil {
+			return nil, err
+		}
 	}
-	id := current.Identifier
 	tx, err := s.DB.Begin(ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
-	// The sandbox is locked before the agent, the order a sandbox delete takes.
-	sandboxName, _, err := lockSandbox(ctx, tx, current.Sandbox.Identifier)
+	a, err := s.lockAgent(ctx, tx, ref)
 	if err != nil {
 		return nil, err
 	}
-	var agentType, previous string
-	err = tx.QueryRow(ctx, "SELECT type,coalesce(default_provider,'') FROM agents WHERE identifier=$1 FOR UPDATE", id).Scan(&agentType, &previous)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, reject(http.StatusNotFound, "agent not found")
+	if req.Name != nil && name != a.name {
+		if err := rename(ctx, tx, a.id, name); err != nil {
+			return nil, err
+		}
 	}
-	if err != nil {
-		return nil, err
+	if req.Description != nil {
+		if _, err := tx.Exec(ctx, "UPDATE agents SET description=$2 WHERE identifier=$1", a.id, *req.Description); err != nil {
+			return nil, err
+		}
 	}
-	rows, err := tx.Query(ctx, "SELECT provider_name FROM agent_providers WHERE agent_identifier=$1 ORDER BY position", id)
+	newVersion := false
+	if req.Version != nil {
+		types, err := s.Types(ctx)
+		if err != nil {
+			return nil, err
+		}
+		index := slices.IndexFunc(types, func(t Type) bool { return t.Type == a.kind })
+		if index < 0 {
+			return nil, fmt.Errorf("agent type %q is not held", a.kind)
+		}
+		if err := validVersion(*req.Version, types[index].DefaultVersion); err != nil {
+			return nil, err
+		}
+		newVersion = *req.Version != a.version
+		if _, err := tx.Exec(ctx, "UPDATE agents SET version=$2 WHERE identifier=$1", a.id, *req.Version); err != nil {
+			return nil, err
+		}
+	}
+	rows, err := tx.Query(ctx, "SELECT provider_name FROM agent_providers WHERE agent_identifier=$1 ORDER BY position", a.id)
 	if err != nil {
 		return nil, err
 	}
@@ -426,7 +556,7 @@ func (s *Service) Edit(ctx context.Context, ref string, req editRequest) (*Agent
 		if slices.Contains(held, provider) {
 			return nil, reject(http.StatusConflict, "the agent already has provider %q", provider)
 		}
-		if err := addProvider(ctx, tx, id, agentType, provider); err != nil {
+		if err := addProvider(ctx, tx, a.id, a.kind, provider); err != nil {
 			return nil, err
 		}
 		held = append(held, provider)
@@ -435,30 +565,76 @@ func (s *Service) Edit(ctx context.Context, ref string, req editRequest) (*Agent
 		if !slices.Contains(held, provider) {
 			return nil, reject(http.StatusNotFound, "the agent does not have provider %q", provider)
 		}
-		if _, err := tx.Exec(ctx, "DELETE FROM agent_providers WHERE agent_identifier=$1 AND provider_name=$2", id, provider); err != nil {
+		if _, err := tx.Exec(ctx, "DELETE FROM agent_providers WHERE agent_identifier=$1 AND provider_name=$2", a.id, provider); err != nil {
 			return nil, err
 		}
 	}
-	next := nextDefault(held, previous, req.RemoveProviders)
+	next := nextDefault(held, a.defaultProvider, req.RemoveProviders)
 	if req.DefaultProvider != "" {
 		if !slices.Contains(held, req.DefaultProvider) || slices.Contains(req.RemoveProviders, req.DefaultProvider) {
 			return nil, reject(http.StatusBadRequest, "default provider %q is not one of the agent's providers", req.DefaultProvider)
 		}
 		next = req.DefaultProvider
 	}
-	if _, err := tx.Exec(ctx, "UPDATE agents SET default_provider=nullif($2,'') WHERE identifier=$1", id, next); err != nil {
+	if _, err := tx.Exec(ctx, "UPDATE agents SET default_provider=nullif($2,'') WHERE identifier=$1", a.id, next); err != nil {
 		return nil, err
 	}
-	changed := len(req.AddProviders) > 0 || len(req.RemoveProviders) > 0 || next != previous
-	if changed {
-		if err := markConfigured(ctx, tx, sandboxName); err != nil {
+	var hosts []string
+	if newVersion || len(req.AddProviders) > 0 || len(req.RemoveProviders) > 0 || next != a.defaultProvider {
+		if hosts, err = markConfigured(ctx, tx, a.sandboxName); err != nil {
 			return nil, err
 		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return nil, err
 	}
-	return s.Get(ctx, id)
+	return s.changed(ctx, a.id, a.sandboxID, hosts)
+}
+
+// Delete removes an agent from Clawrium, and returns it as it last was. The
+// request repeats the name and the hosts the operator was shown; if either has
+// changed since, nothing is deleted and they decide again.
+func (s *Service) Delete(ctx context.Context, ref string, req deleteRequest) (*Change, error) {
+	tx, err := s.DB.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx)
+	a, err := s.lockAgent(ctx, tx, ref)
+	if err != nil {
+		return nil, err
+	}
+	if req.ConfirmName != a.name {
+		return nil, reject(http.StatusConflict, "agent delete confirmation must match the agent name %q", a.name)
+	}
+	rows, err := tx.Query(ctx, "SELECT host_name FROM sandbox_hosts WHERE sandbox_name=$1", a.sandboxName)
+	if err != nil {
+		return nil, err
+	}
+	actual, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, err
+	}
+	slices.Sort(actual)
+	slices.Sort(req.Hosts)
+	if !slices.Equal(actual, req.Hosts) {
+		return nil, reject(http.StatusConflict, "the hosts of the agent's sandbox changed; confirm the current hosts: %s", cmp.Or(strings.Join(actual, ", "), "none"))
+	}
+	hosts, err := markConfigured(ctx, tx, a.sandboxName)
+	if err != nil {
+		return nil, err
+	}
+	deleted, err := query(ctx, tx, "WHERE r.identifier=$1", a.id)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := tx.Exec(ctx, "DELETE FROM agents WHERE identifier=$1", a.id); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	return &Change{deleted[0], syncNeeded(a.sandboxID, hosts)}, nil
 }
 
 func write(w http.ResponseWriter, status int, body any) {
@@ -530,6 +706,17 @@ func (s *Service) Handler(w http.ResponseWriter, r *http.Request) {
 		}
 		write(w, status, map[string]any{key: body})
 	}
+	changed := func(status int, change *Change, err error) {
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		body := map[string]any{"agent": change.Agent, "needs_sync": change.NeedsSync}
+		if r.Method == http.MethodDelete {
+			body["deleted"] = true
+		}
+		write(w, status, body)
+	}
 	switch {
 	case strings.Contains(ref, "/"):
 		write(w, http.StatusNotFound, map[string]string{"error": "not found"})
@@ -542,8 +729,8 @@ func (s *Service) Handler(w http.ResponseWriter, r *http.Request) {
 			writeError(w, err)
 			return
 		}
-		agent, err := s.Create(r.Context(), req)
-		respond(http.StatusCreated, "agent", agent, err)
+		change, err := s.Create(r.Context(), req)
+		changed(http.StatusCreated, change, err)
 	case ref != "" && r.Method == http.MethodGet:
 		agent, err := s.Get(r.Context(), ref)
 		respond(http.StatusOK, "agent", agent, err)
@@ -553,8 +740,16 @@ func (s *Service) Handler(w http.ResponseWriter, r *http.Request) {
 			writeError(w, err)
 			return
 		}
-		agent, err := s.Edit(r.Context(), ref, req)
-		respond(http.StatusOK, "agent", agent, err)
+		change, err := s.Edit(r.Context(), ref, req)
+		changed(http.StatusOK, change, err)
+	case ref != "" && r.Method == http.MethodDelete:
+		var req deleteRequest
+		if err := decode(w, r, &req); err != nil {
+			writeError(w, err)
+			return
+		}
+		change, err := s.Delete(r.Context(), ref, req)
+		changed(http.StatusOK, change, err)
 	default:
 		write(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
 	}

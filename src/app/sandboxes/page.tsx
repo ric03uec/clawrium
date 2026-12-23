@@ -102,7 +102,7 @@ type Operation = {
 };
 type Removal =
   | { kind: "uninstall"; host: Host }
-  | { kind: "delete"; identifier: string; name: string; hosts: string[] };
+  | { kind: "delete"; identifier: string; name: string; hosts: string[]; agents: string[] };
 const blank: Form = { name: "", description: "", maximum: "", labels: "" };
 function subscribeLocation(notify: () => void) {
   window.addEventListener("popstate", notify);
@@ -464,6 +464,7 @@ export default function SandboxesPage() {
           body: JSON.stringify({
             confirm_name: remove.name,
             hosts: remove.hosts,
+            agents: remove.agents,
           }),
         },
       );
@@ -482,6 +483,7 @@ export default function SandboxesPage() {
               identifier: sandbox.identifier,
               name: sandbox.name,
               hosts: sandbox.hosts.map((host) => host.name).sort(),
+              agents: (sandbox.agents ?? []).map((agent) => agent.name),
             });
           }
         }
@@ -971,6 +973,7 @@ export default function SandboxesPage() {
                   identifier: selected.identifier,
                   name: selected.name,
                   hosts: selected.hosts.map((host) => host.name).sort(),
+                  agents: (selected.agents ?? []).map((agent) => agent.name),
                 })
               }
             >
@@ -1103,9 +1106,12 @@ export default function SandboxesPage() {
           }
           description={
             remove.kind === "delete"
-              ? remove.hosts.length
-                ? "Remove this sandbox from: " + remove.hosts.join(", ") + "."
-                : "This sandbox has no hosts."
+              ? (remove.hosts.length
+                  ? "Remove this sandbox from: " + remove.hosts.join(", ") + "."
+                  : "This sandbox has no hosts.") +
+                (remove.agents.length
+                  ? " Its agents are deleted with it: " + remove.agents.join(", ") + ". Providers are not affected."
+                  : "")
               : "Remove the " +
                 (selected?.user || "sandbox") +
                 " account and its files from " +

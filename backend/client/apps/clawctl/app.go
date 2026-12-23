@@ -696,7 +696,9 @@ Commands:
   agent get --types           list agent types and the provider types each accepts
   agent describe <agent>      show an agent by name or identifier
   agent create <name> --type codex --sandbox <sandbox> [--provider NAME]... [--default-provider NAME] [--version X.Y.Z] [--description TEXT]
-  agent edit <agent> [--add-provider NAME]... [--remove-provider NAME]... [--default-provider NAME]
+  agent edit <agent> [--name NAME] [--version X.Y.Z] [--description TEXT] [--add-provider NAME]... [--remove-provider NAME]... [--default-provider NAME]
+  agent delete <agent> [--yes]
+                              delete an agent; type its name to confirm, or --yes for scripts
   version
 
 Setup commands, help, and version are usable before sign-in. Status prints
@@ -1141,8 +1143,13 @@ func Run() {
 		} else {
 			fmt.Fprintln(os.Stderr, "Hosts: none")
 		}
+		agents := make([]string, 0, len(current.Sandbox.Agents))
+		for _, a := range current.Sandbox.Agents {
+			agents = append(agents, a.Name)
+		}
+		fmt.Fprintf(os.Stderr, "Agents deleted with it: %s\n", valueOr(strings.Join(agents, ", "), "none"))
 		confirmDeletion("sandbox", current.Sandbox.Name, confirmation)
-		r := mustReachWithin(c, http.MethodDelete, "/api/sandboxes/"+url.PathEscape(current.Sandbox.Identifier), map[string]any{"confirm_name": current.Sandbox.Name, "hosts": hosts}, true, hostDeleteTimeout+time.Duration(len(hosts))*uninstallAllowance)
+		r := mustReachWithin(c, http.MethodDelete, "/api/sandboxes/"+url.PathEscape(current.Sandbox.Identifier), map[string]any{"confirm_name": current.Sandbox.Name, "hosts": hosts, "agents": agents}, true, hostDeleteTimeout+time.Duration(len(hosts))*uninstallAllowance)
 		if r.StatusCode != http.StatusOK {
 			fail("sandbox delete failed: %s", message(r))
 		}

@@ -1,14 +1,17 @@
 "use client";
-// The agent list, the create page and one agent's page. The kernel decides what
+// The agent list, the create page and one agent's page, with its changes and
+// its delete. The kernel decides what
 // an agent may be; these pages show its records and its refusals.
 import { FormEvent, useEffect, useState, useSyncExternalStore } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
 import { PreviewShell } from "@/app/_components/preview-shell";
 import styles from "@/app/_components/narrow-shell.module.css";
+import { ActionList, ActionRow } from "@/design-system/action-list";
 import { Button } from "@/design-system/button";
 import { Badge } from "@/design-system/badge";
 import { Callout } from "@/design-system/callout";
 import { Card } from "@/design-system/card";
+import { ConfirmDialog } from "@/design-system/confirm-dialog";
 import { DataTable } from "@/design-system/data-table";
 import { Field, FieldGroup } from "@/design-system/field";
 import { Input } from "@/design-system/input";
@@ -16,9 +19,17 @@ import { KeyValueItem, KeyValueList } from "@/design-system/key-value-list";
 import { PageHeader } from "@/design-system/page-header";
 import { PickerDialog } from "@/design-system/picker-dialog";
 import { Textarea } from "@/design-system/textarea";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/design-system/ui/dialog";
 
 type AgentType = { type: string; label: string; default_version: string; provider_types: string[] };
-type Host = { name: string; state: string };
+type Host = { name: string; display_name: string; state: string };
 type Held = { name: string; type: string; default: boolean };
 type Agent = {
   name: string;
@@ -36,6 +47,8 @@ type Agent = {
 type Provider = { name: string; type: string };
 type Sandbox = { name: string; identifier: string; agents: { name: string; type: string }[] };
 type Change = { add_providers?: string[]; remove_providers?: string[]; default_provider?: string };
+type SyncNeeded = { host: string; command: string };
+type Editable = "name" | "version" | "description";
 
 const href = (identifier: string) => "/agents/" + encodeURIComponent(identifier) + "/";
 const go = (to: string) => location.assign(to);
@@ -60,10 +73,15 @@ function parseRoute(path: string) {
   const segment = index < 0 ? "" : parts[index + 1] || "";
   return segment === "new" ? { create: true, id: "" } : { create: false, id: segment };
 }
+class Refused extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+  }
+}
 async function call<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, { credentials: "same-origin", cache: "no-store", ...init });
   const body = await response.json().catch(() => ({}));
-  if (!response.ok) throw Error(body.error || "Request failed (" + response.status + ").");
+  if (!response.ok) throw new Refused(body.error || "Request failed (" + response.status + ").", response.status);
   return body as T;
 }
 const send = <T,>(url: string, method: string, body: unknown) =>
@@ -325,11 +343,157 @@ function CreateAgent() {
   );
 }
 
+// What a host still has to be told. The sync command is the same the kernel
+// names in its reply to a change.
+function SyncNotice({ needed }: { needed: SyncNeeded[] }) {
+  if (!needed.length) return null;
+  return (
+    <Callout trackingId="agents.callout.needs-sync" tone="warning" title="Hosts need a sync" role="status">
+      {needed.map(({ host, command }) => (
+        <div key={host} className="break-words">
+          {host}: <code>{command}</code>
+        </div>
+      ))}
+    </Callout>
+  );
+}
+const waiting = (agent: Agent): SyncNeeded[] =>
+  agent.hosts
+    .filter((host) => host.state === "configured")
+    .map((host) => ({ host: host.name, command: `clawctl sandbox sync ${agent.sandbox.identifier} --host ${host.name}` }));
+
+const editors: Record<Editable, { title: string; label: string; note: string }> = {
+  name: { title: "Rename agent", label: "Name", note: "The identifier stays the same and no host needs a sync." },
+  version: { title: "Change version", label: "Version", note: "Each host where the sandbox is installed needs a sync to get it." },
+  description: { title: "Edit description", label: "Description", note: "No host needs a sync." },
+};
+
+function Editor({
+  field,
+  initial,
+  onClose,
+  onSave,
+}: {
+  field: Editable;
+  initial: string;
+  onClose: () => void;
+  onSave: (value: string) => Promise<void>;
+}) {
+  const [value, setValue] = useState(initial);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const { title, label, note } = editors[field];
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    setError("");
+    setBusy(true);
+    try {
+      await onSave(value);
+    } catch (cause) {
+      setError(reason(cause));
+      setBusy(false);
+    }
+  };
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open && !busy) onClose();
+      }}
+    >
+      <DialogContent trackingId="agents.settings.editor-dialog">
+        <DialogHeader>
+          <DialogTitle>{title}</DialogTitle>
+          <DialogDescription>{note}</DialogDescription>
+        </DialogHeader>
+        <form onSubmit={(event) => void submit(event)} className="grid gap-4">
+          <Field trackingId="agents.editor.value" label={label} htmlFor="agent-editor-value">
+            {field === "description" ? (
+              <Textarea id="agent-editor-value" trackingId="agents.editor.textarea" value={value} onChange={(event) => setValue(event.target.value)} />
+            ) : (
+              <Input id="agent-editor-value" trackingId="agents.editor.input" value={value} onChange={(event) => setValue(event.target.value)} required />
+            )}
+          </Field>
+          <Problem message={error} />
+          <DialogFooter>
+            <Button trackingId="agents.editor.cancel" type="button" variant="outline" disabled={busy} onClick={onClose}>
+              Cancel
+            </Button>
+            <Button trackingId="agents.editor.save" type="submit" disabled={busy}>
+              Save
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+// The confirmation keeps what it showed when it opened. If the kernel says that
+// has changed, it shows the new scope and waits for a fresh decision.
+function DeleteAgent({
+  url,
+  shown,
+  onClose,
+  onDeleted,
+}: {
+  url: string;
+  shown: Agent;
+  onClose: () => void;
+  onDeleted: (name: string, needed: SyncNeeded[]) => void;
+}) {
+  const [agent, setAgent] = useState(shown);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const hosts = agent.hosts.map((host) => host.display_name).join(", ");
+  const confirm = async () => {
+    setError("");
+    setBusy(true);
+    try {
+      const body = await send<{ needs_sync: SyncNeeded[] }>(url, "DELETE", {
+        confirm_name: agent.name,
+        hosts: agent.hosts.map((host) => host.name),
+      });
+      onDeleted(agent.name, body.needs_sync);
+    } catch (cause) {
+      if (cause instanceof Refused && cause.status === 409) {
+        const latest = await call<{ agent: Agent }>(url).catch(() => null);
+        if (latest) setAgent(latest.agent);
+      }
+      setError(reason(cause));
+      setBusy(false);
+    }
+  };
+  return (
+    <ConfirmDialog
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+      trackingId="agents.confirm-dialog.delete"
+      tone="destructive"
+      pending={busy}
+      error={error}
+      title={`Delete ${agent.name}?`}
+      description={
+        (hosts
+          ? `Its sandbox ${agent.sandbox.name} is installed on: ${hosts}. Nothing changes on a machine now; the agent and its credentials are removed from a host by the next sync there, or when the sandbox is uninstalled.`
+          : `Its sandbox ${agent.sandbox.name} is on no host.`) + " Its providers and its sandbox are not affected."
+      }
+      confirmLabel="Delete agent"
+      onConfirm={() => void confirm()}
+    />
+  );
+}
+
 function AgentDetail({ id }: { id: string }) {
   const [agent, setAgent] = useState<Agent | null>(null);
   const [offered, setOffered] = useState<Provider[] | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [editor, setEditor] = useState<Editable | null>(null);
+  const [removal, setRemoval] = useState<Agent | null>(null);
+  const [deleted, setDeleted] = useState<{ name: string; needed: SyncNeeded[] } | null>(null);
   const url = "/api/agents/" + encodeURIComponent(id);
   // Another surface may change the agent, so the page keeps reading it.
   useEffect(() => {
@@ -340,7 +504,11 @@ function AgentDetail({ id }: { id: string }) {
         const body = await call<{ agent: Agent }>(url);
         if (live) setAgent(body.agent);
       } catch (cause) {
-        if (live) setError(reason(cause));
+        if (live) {
+          // Deleted from here or from another surface: show nothing stale.
+          if (cause instanceof Refused && cause.status === 404) setAgent(null);
+          setError(reason(cause));
+        }
       }
       if (live) timer = window.setTimeout(load, 2000);
     }
@@ -371,6 +539,13 @@ function AgentDetail({ id }: { id: string }) {
       setError(reason(cause));
     }
   };
+  if (deleted)
+    return (
+      <>
+        <Callout trackingId="agents.callout.deleted" tone="success" title={`Deleted agent ${deleted.name}.`} role="status" />
+        <SyncNotice needed={deleted.needed} />
+      </>
+    );
   if (!agent) return error ? <Problem message={error} /> : <p>Loading agent…</p>;
   return (
     <>
@@ -381,6 +556,7 @@ function AgentDetail({ id }: { id: string }) {
         </Callout>
       )}
       <Problem message={error} />
+      <SyncNotice needed={waiting(agent)} />
       <Card trackingId="agents.card.details" className="p-4">
         <KeyValueList trackingId="agents.key-value-list.details">
           <KeyValueItem className={stacked} label="Identifier">{agent.identifier}</KeyValueItem>
@@ -403,6 +579,69 @@ function AgentDetail({ id }: { id: string }) {
       />
       {offered && (
         <ProviderPicker offered={offered} pending={busy} onClose={() => setOffered(null)} onPick={(name) => void change({ add_providers: [name] })} />
+      )}
+      <ActionList trackingId="agents.settings.actions" title="Actions">
+        <ActionRow
+          title="Name"
+          description={`Currently ${agent.name}. Renaming changes nothing on any host; the identifier stays.`}
+          action={
+            <Button trackingId="agents.settings.rename" onClick={() => setEditor("name")}>
+              Rename
+            </Button>
+          }
+        />
+        <ActionRow
+          title="Version"
+          description={`Currently ${agent.version}. A new version reaches a host at its next sync.`}
+          action={
+            <Button trackingId="agents.settings.version" onClick={() => setEditor("version")}>
+              Change version
+            </Button>
+          }
+        />
+        <ActionRow
+          title="Description"
+          description={agent.description || "No description."}
+          action={
+            <Button trackingId="agents.settings.description" onClick={() => setEditor("description")}>
+              Edit description
+            </Button>
+          }
+        />
+      </ActionList>
+      <ActionList trackingId="agents.settings.danger" title="Danger zone" tone="danger">
+        <ActionRow
+          title="Delete agent"
+          description="Removes the agent from Clawrium. Its providers and its sandbox stay."
+          action={
+            <Button trackingId="agents.settings.delete" variant="destructive" onClick={() => setRemoval(agent)}>
+              Delete agent
+            </Button>
+          }
+        />
+      </ActionList>
+      {editor && (
+        <Editor
+          field={editor}
+          initial={agent[editor]}
+          onClose={() => setEditor(null)}
+          onSave={async (value) => {
+            setAgent((await send<{ agent: Agent }>(url, "PATCH", { [editor]: value })).agent);
+            setError("");
+            setEditor(null);
+          }}
+        />
+      )}
+      {removal && (
+        <DeleteAgent
+          url={url}
+          shown={removal}
+          onClose={() => setRemoval(null)}
+          onDeleted={(name, needed) => {
+            setRemoval(null);
+            setDeleted({ name, needed });
+          }}
+        />
       )}
     </>
   );

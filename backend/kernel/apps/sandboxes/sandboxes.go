@@ -721,13 +721,14 @@ func (s *Service) Handler(w http.ResponseWriter, r *http.Request) {
 		var q struct {
 			ConfirmName string   `json:"confirm_name"`
 			Hosts       []string `json:"hosts"`
+			Agents      []string `json:"agents"`
 		}
 		if json.NewDecoder(r.Body).Decode(&q) != nil {
 			write(w, 400, map[string]string{"error": "invalid sandbox delete confirmation"})
 			return
 		}
 		sort.Strings(q.Hosts)
-		name, e := s.Delete(r.Context(), p, q.ConfirmName, q.Hosts)
+		name, e := s.Delete(r.Context(), p, q.ConfirmName, q.Hosts, q.Agents)
 		if e != nil {
 			status := http.StatusUnprocessableEntity
 			if e.Error() == "sandbox not found" {

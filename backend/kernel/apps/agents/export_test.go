@@ -3,9 +3,11 @@ package agents
 type (
 	CreateRequest = createRequest
 	EditRequest   = editRequest
+	DeleteRequest = deleteRequest
 )
 
 var (
-	ValidName   = validName
-	NextDefault = nextDefault
+	ValidName    = validName
+	NextDefault  = nextDefault
+	SyncCommands = syncNeeded
 )
