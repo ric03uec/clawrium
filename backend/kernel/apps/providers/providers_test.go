@@ -7,9 +7,11 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -155,6 +157,11 @@ func TestHandlerRejectionsBeforeTheDatabase(t *testing.T) {
 		status             int
 	}{
 		{"POST", "/api/providers", `{"name":`, http.StatusBadRequest},
+		{"PATCH", "/api/providers/x", `{"credential":`, http.StatusBadRequest},
+		{"PATCH", "/api/providers/x", `{"name":"y"}`, http.StatusBadRequest},
+		{"PATCH", "/api/providers/x", `{"type":"codex-api-key"}`, http.StatusBadRequest},
+		{"PATCH", "/api/providers/x", `{"secret":"y"}`, http.StatusBadRequest},
+		{"PATCH", "/api/providers/x", `{}`, http.StatusBadRequest},
 		{"POST", "/api/providers", `{"name":"x","type":"claude"}`, http.StatusBadRequest},
 		{"POST", "/api/providers", `{"name":"x","type":"codex-api-key","model":"nope"}`, http.StatusBadRequest},
 		{"POST", "/api/providers", `{"credential":"` + strings.Repeat("k", maxRequest) + `"}`, http.StatusBadRequest},
@@ -189,7 +196,7 @@ func TestPostgresProviders(t *testing.T) {
 	}
 	defer pool.Close()
 	// A provider record lists the agents that use it, so reading one needs their tables.
-	for _, migration := range []string{"CREATE TABLE IF NOT EXISTS hosts (id text PRIMARY KEY)", sandboxes.Migration(), Migration(), agents.Migration()} {
+	for _, migration := range []string{"CREATE TABLE IF NOT EXISTS hosts (id text PRIMARY KEY)", sandboxes.Migration(), sandboxes.EditMigration(), sandboxes.InstallMigration(), sandboxes.SyncMigration(), sandboxes.UninstallMigration(), Migration(), agents.Migration()} {
 		if _, err := pool.Exec(ctx, migration); err != nil {
 			t.Fatal(err)
 		}
@@ -258,6 +265,146 @@ func TestPostgresProviders(t *testing.T) {
 	var count int
 	if err := pool.QueryRow(ctx, "SELECT count(*) FROM provider_credentials").Scan(&count); err != nil || count != 2 {
 		t.Fatalf("credential records = %d %v", count, err)
+	}
+	editContracts(t, ctx, s, stub)
+}
+
+// Changing a provider marks the sandboxes of the agents that have it, on the
+// hosts where they were Installed, and no others.
+func editContracts(t *testing.T, ctx context.Context, s *Service, stub *modelstub.Server) {
+	exec := func(statement string) {
+		t.Helper()
+		if _, err := s.DB.Exec(ctx, statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// "key" is the default of the agent in "default", only held by the one in
+	// "held", and not held in "other"; "empty" has no agent.
+	for _, name := range []string{"default", "held", "other", "empty"} {
+		exec("INSERT INTO sandboxes(name,identifier,max_install_count,user_name,key_fingerprint,private_key_ciphertext,public_key) VALUES('" + name + "','" + name + "',3,'" + name + "','f','x','k')")
+	}
+	exec("INSERT INTO hosts(id) VALUES('h1'),('h2'),('h3'),('h4')")
+	exec("INSERT INTO sandbox_hosts(sandbox_name,host_name,state,key_fingerprint) SELECT s.name,h.id,'installed','f' FROM sandboxes s CROSS JOIN hosts h")
+	exec("UPDATE sandbox_hosts SET state='failed' WHERE host_name='h3'")
+	exec("UPDATE sandbox_hosts SET state='installing' WHERE host_name='h4'")
+	exec("INSERT INTO agents(identifier,name,type,sandbox_identifier,version,default_provider) VALUES('a','a','codex','default','1.0.0','key'),('b','b','codex','held','1.0.0','sign in'),('c','c','codex','other','1.0.0','sign in')")
+	exec("INSERT INTO agent_providers(agent_identifier,provider_name) VALUES('a','key'),('b','sign in'),('b','key'),('c','sign in')")
+	states := func() map[string]string {
+		t.Helper()
+		rows, err := s.DB.Query(ctx, "SELECT sandbox_name, string_agg(state,',' ORDER BY host_name) FROM sandbox_hosts GROUP BY 1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]string{}
+		for rows.Next() {
+			var name, joined string
+			if err := rows.Scan(&name, &joined); err != nil {
+				t.Fatal(err)
+			}
+			out[name] = joined
+		}
+		return out
+	}
+	const before = "installed,installed,failed,installing"
+	const marked = "configured,configured,failed,installing"
+	untouched := map[string]string{"default": before, "held": before, "other": before, "empty": before}
+	affected := map[string]string{"default": marked, "held": marked, "other": before, "empty": before}
+	reinstall := func() { exec("UPDATE sandbox_hosts SET state='installed' WHERE state='configured'") }
+	text := func(value string) *string { return &value }
+	get := func() *Provider {
+		t.Helper()
+		p, err := s.Get(ctx, "key")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	stored := func(want string) {
+		t.Helper()
+		if got, err := s.Credential(ctx, "key"); err != nil || string(got) != want {
+			t.Fatalf("stored credential is not the expected one: %v", err)
+		}
+	}
+	added := get()
+
+	stub.Refuse("sk-fixture-db-next-refused", "fixture refusal")
+	for _, test := range []struct {
+		name   string
+		req    editRequest
+		status int
+		reason string
+	}{
+		{"key", editRequest{}, http.StatusBadRequest, "at least one change"},
+		{"absent", editRequest{Description: text("x")}, http.StatusNotFound, "not found"},
+		{"key", editRequest{Credential: text("sk-fixture-db-next-refused"), Model: text("gpt-6-sol"), Description: text("x")}, http.StatusUnprocessableEntity, "the previous credential stays in use"},
+		{"key", editRequest{Credential: text("")}, http.StatusBadRequest, "API key is required"},
+		{"key", editRequest{Model: text("gpt-unknown"), Description: text("x")}, http.StatusBadRequest, "does not offer model"},
+		{"key", editRequest{Labels: map[string]string{"a": ""}}, http.StatusBadRequest, "labels"},
+		{"sign in", editRequest{Credential: text("")}, http.StatusBadRequest, "must not be empty"},
+	} {
+		if _, err := s.Edit(ctx, test.name, test.req); statusOf(err) != test.status || !strings.Contains(err.Error(), test.reason) {
+			t.Errorf("%s: %v, want %d %q", test.name, err, test.status, test.reason)
+		}
+	}
+	stored("sk-fixture-db")
+	if p := get(); p.CredentialChangedAt != added.CredentialChangedAt || p.DefaultModel != added.DefaultModel || p.Description != "" || !maps.Equal(states(), untouched) {
+		t.Fatalf("a refused edit changed something: %+v %v", p, states())
+	}
+
+	// A description and labels act on nothing.
+	change, err := s.Edit(ctx, "key", editRequest{Description: text("renamed"), Labels: map[string]string{"team": "a"}})
+	if err != nil || change.Provider.Description != "renamed" || change.Provider.Labels["team"] != "a" || len(change.NeedsSync) != 0 || !maps.Equal(states(), untouched) {
+		t.Fatalf("details: %+v %v %v", change, err, states())
+	}
+	change, err = s.Edit(ctx, "key", editRequest{Description: text(""), Labels: map[string]string{}})
+	if err != nil || change.Provider.Description != "" || len(change.Provider.Labels) != 0 {
+		t.Fatalf("cleared details: %+v %v", change, err)
+	}
+	// The model it already has is not a change.
+	change, err = s.Edit(ctx, "key", editRequest{Model: text(added.DefaultModel)})
+	if err != nil || len(change.NeedsSync) != 0 || !maps.Equal(states(), untouched) {
+		t.Fatalf("same model: %+v %v", change, err)
+	}
+
+	needed := []SyncNeeded{
+		{"h1", "clawctl sandbox sync default --host h1"}, {"h2", "clawctl sandbox sync default --host h2"},
+		{"h1", "clawctl sandbox sync held --host h1"}, {"h2", "clawctl sandbox sync held --host h2"},
+	}
+	requestsBefore := len(stub.Requests())
+	change, err = s.Edit(ctx, "key", editRequest{Credential: text(" sk-fixture-db-next\n")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored("sk-fixture-db-next")
+	if change.Provider.CredentialChangedAt <= added.CredentialChangedAt || !slices.Equal(change.NeedsSync, needed) || !maps.Equal(states(), affected) {
+		t.Fatalf("replacement: %+v %v", change, states())
+	}
+	if got := stub.Requests(); len(got) != requestsBefore+1 || got[requestsBefore].Credential != "sk-fixture-db-next" {
+		t.Fatalf("a replacement is validated once: %d requests", len(got)-requestsBefore)
+	}
+	var count int
+	if err := s.DB.QueryRow(ctx, "SELECT count(*) FROM provider_credentials WHERE provider_name='key'").Scan(&count); err != nil || count != 1 {
+		t.Fatalf("credential records = %d %v", count, err)
+	}
+
+	reinstall()
+	change, err = s.Edit(ctx, "key", editRequest{Model: text("gpt-6.3-astra")})
+	if err != nil || change.Provider.DefaultModel != "gpt-6.3-astra" || !slices.Equal(change.NeedsSync, needed) || !maps.Equal(states(), affected) {
+		t.Fatalf("model: %+v %v %v", change, err, states())
+	}
+	// A sign-in file is replaced byte for byte, without a request.
+	reinstall()
+	requests := len(stub.Requests())
+	replacement := "{\"tokens\":\"fixture-sign-in-next\"}\n"
+	if _, err := s.Edit(ctx, "sign in", editRequest{Credential: &replacement}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.Credential(ctx, "sign in")
+	if err != nil || string(got) != replacement || len(stub.Requests()) != requests {
+		t.Fatalf("sign-in file: %v", err)
+	}
+	if want := (map[string]string{"default": before, "held": marked, "other": marked, "empty": before}); !maps.Equal(states(), want) {
+		t.Fatalf("states after the sign-in file = %v", states())
 	}
 }
 

@@ -1,6 +1,6 @@
-// #1173 browser acceptance: an operator adds Codex providers. Runs in an owned
-// host-operations fixture; the model service is the shared stand-in and every
-// credential is made up.
+// Provider browser acceptance. #1173: an operator adds Codex providers. #1176:
+// the operator updates them. Runs in an owned host-operations fixture; the model
+// service is the shared stand-in and every credential is made up.
 import { expect, test, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -177,4 +177,196 @@ test(`an operator adds both Codex provider types in the browser ${tag}`, async (
   // server's log.
   const surfaces = [await page.content(), await received(), compose("logs", "--no-color", "server")].join("\n");
   for (const value of [refresh, key, refused, cliKey, httpKey]) expect(surfaces).not.toContain(value);
+});
+
+// #1176: an operator replaces a provider's credential and changes its details.
+const harness = (...args: string[]) => execFileSync("scripts/test-host.sh", args, { encoding: "utf8" });
+const command = (sandbox: string) => `clawctl sandbox sync ${sandbox} --host test-host`;
+async function api(page: Page, method: string, path: string, data?: unknown) {
+  const response = await page.request.fetch(`${base}${path}`, { method, data });
+  expect(response.ok(), `${method} ${path}: ${response.status()} ${await response.text()}`).toBe(true);
+  return response.json();
+}
+const sandboxNames = ["edit-gui-one", "edit-gui-two", "edit-gui-three", "edit-gui-four"];
+async function states(page: Page) {
+  const host = (await api(page, "GET", "/api/hosts/test-host")).host;
+  return sandboxNames.map((id) => host.sandboxes.find((sandbox: { identifier: string }) => sandbox.identifier === id)?.state);
+}
+async function apply(page: Page, kind: "install" | "sync", sandbox: string) {
+  const { operation } = await api(page, "POST", `/api/sandboxes/${sandbox}/${kind}`, { host: "test-host" });
+  await expect
+    .poll(async () => {
+      const logs = await api(page, "GET", `/api/sandboxes/${sandbox}/logs?host=test-host`);
+      return logs.operations.find((candidate: { id: string }) => candidate.id === operation.id)?.status;
+    }, { timeout: 60_000 })
+    .toBe("succeeded");
+}
+const editDialog = (page: Page, title: string) => page.getByRole("dialog", { name: title });
+const needsSync = (page: Page) => page.locator('[data-i7n-name="providers.detail.needs-sync"]');
+const header = (page: Page) => page.locator('[data-i7n-name="providers.detail.header"]');
+const agentsTable = (page: Page) => page.locator('[data-i7n-name="providers.agents.table"]');
+
+test("an operator updates a provider in the browser @provider-1176", async ({ page }) => {
+  test.setTimeout(240_000);
+  const received = record(page);
+  await page.goto(`${base}/providers/edit%20gui%20key/`);
+  await expect(page).toHaveURL(/\/sign-in/);
+  expect((await page.request.patch(`${base}/api/providers/edit%20gui%20key`, { data: { description: "x" } })).status()).toBe(401);
+  await signIn(page);
+  harness("acquire");
+  const directory = mkdtempSync(join(tmpdir(), "provider-edit-"));
+  try {
+    const key = `sk-${secret("edit-key")}`;
+    const next = `sk-${secret("edit-next")}`;
+    const refused = `sk-${secret("edit-refused")}`;
+    const refresh = secret("edit-refresh");
+    const refreshNext = secret("edit-refresh-next");
+    await api(page, "POST", "/api/providers", { name: "edit gui key", type: "codex-api-key", credential: key });
+    await api(page, "POST", "/api/providers", { name: "edit gui file", type: "codex-chatgpt", credential: JSON.stringify({ refresh }) });
+    for (const id of sandboxNames) await api(page, "POST", "/api/sandboxes", { name: id.replaceAll("-", " ") });
+    // The default of one agent, only held by another; the rest do not have it.
+    for (const [name, sandbox, providers] of [
+      ["edit gui first", "edit-gui-one", ["edit gui key"]],
+      ["edit gui second", "edit-gui-two", ["edit gui file", "edit gui key"]],
+      ["edit gui third", "edit-gui-three", ["edit gui file"]],
+    ] as const)
+      await api(page, "POST", "/api/agents", { name, type: "codex", sandbox, providers });
+    for (const id of sandboxNames) await apply(page, "install", id);
+    const installed = ["installed", "installed", "installed", "installed"];
+    const marked = ["configured", "configured", "installed", "installed"];
+    expect(await states(page)).toEqual(installed);
+    const resync = async () => {
+      await apply(page, "sync", "edit-gui-one");
+      await apply(page, "sync", "edit-gui-two");
+      expect(await states(page)).toEqual(installed);
+    };
+
+    await page.goto(`${base}/providers/edit%20gui%20key/`);
+    await expect(agentsTable(page).getByRole("row").filter({ hasText: "edit gui second" })).toContainText("configured");
+    const added = await stored(page, "edit gui key");
+
+    // A description and labels change nothing on any host.
+    await page.getByRole("button", { name: "Edit details" }).click();
+    const form = editDialog(page, "Edit description and labels");
+    // Neither the name nor the type can be changed here.
+    await expect(form.getByLabel(/name|type/i)).toHaveCount(0);
+    await form.getByLabel("Description").fill("changed in the browser");
+    await captureScreen(page, "provider-edit-dialog");
+    await form.getByLabel("Labels (JSON object)").fill("not json");
+    await form.getByRole("button", { name: "Save" }).click();
+    await expect(form.getByRole("alert")).toContainText("Labels must be a JSON object.");
+    await form.getByLabel("Labels (JSON object)").fill('{"surface":""}');
+    await form.getByRole("button", { name: "Save" }).click();
+    await expect(form.getByRole("alert")).toContainText("non-empty keys and values");
+    await form.getByLabel("Labels (JSON object)").fill('{"surface":"gui"}');
+    await form.getByRole("button", { name: "Save" }).click();
+    await expect(form).toHaveCount(0);
+    await expect(header(page)).toContainText("changed in the browser");
+    await expect(details(page)).toContainText("surface=gui");
+    await expect(needsSync(page)).toHaveCount(0);
+    expect(await states(page)).toEqual(installed);
+    expect((await stored(page, "edit gui key")).credential_changed_at).toBe(added.credential_changed_at);
+
+    // A refused replacement shows why and leaves the previous credential.
+    expect(await model(page, key)).toHaveLength(1);
+    expect((await page.request.post(`${modelURL}/refuse`, { data: { credential: refused, reason: "fixture: this key is revoked" } })).ok()).toBe(true);
+    await page.getByRole("button", { name: "Replace credential" }).click();
+    const replace = editDialog(page, "Replace credential");
+    await expect(replace.getByLabel("API key")).toHaveAttribute("type", "password");
+    await replace.getByLabel("API key").fill(refused);
+    await replace.getByRole("button", { name: "Replace credential" }).click();
+    await expect(replace.getByRole("alert")).toContainText("this key is revoked; the previous credential stays in use");
+    await captureScreen(page, "provider-replace-credential-dialog");
+    expect((await stored(page, "edit gui key")).credential_changed_at).toBe(added.credential_changed_at);
+    expect(await states(page)).toEqual(installed);
+
+    // An accepted one shows its new time and the hosts that need a sync.
+    await replace.getByLabel("API key").fill(next);
+    await replace.getByRole("button", { name: "Replace credential" }).click();
+    await expect(replace).toHaveCount(0);
+    const replaced = await stored(page, "edit gui key");
+    expect(Date.parse(replaced.credential_changed_at)).toBeGreaterThan(Date.parse(added.credential_changed_at));
+    await expect(details(page)).toContainText(await local(page, replaced.credential_changed_at));
+    for (const sandbox of ["edit-gui-one", "edit-gui-two"]) await expect(needsSync(page)).toContainText(command(sandbox));
+    await expect(needsSync(page)).not.toContainText("edit-gui-three");
+    await expect(agentsTable(page).getByRole("row").filter({ hasText: "edit gui first" })).toContainText("configured");
+    expect(await states(page)).toEqual(marked);
+    expect(await model(page, next)).toHaveLength(1);
+    await captureScreen(page, "provider-detail", header(page));
+
+    // The sandbox, host and agent pages show what was affected.
+    await page.goto(`${base}/hosts/test-host/sandboxes/`);
+    for (const [index, id] of sandboxNames.entries())
+      await expect(page.getByRole("row").filter({ hasText: id.replaceAll("-", " ") })).toContainText(new RegExp(marked[index], "i"));
+    await page.goto(`${base}/sandboxes/edit-gui-two/hosts/`);
+    await expect(page.locator('[data-i7n-name="sandboxes.hosts.table"]')).toContainText(/configured/i);
+    await page.goto(`${base}/agents/edit-gui-second/`);
+    await expect(page.locator('[data-i7n-name="agents.callout.needs-sync"]')).toContainText(command("edit-gui-two"));
+    await resync();
+
+    // A new default model, from the provider's list.
+    await page.goto(`${base}/providers/edit%20gui%20key/`);
+    await page.getByRole("button", { name: "Change default model" }).click();
+    const picker = editDialog(page, "Change default model");
+    await expect(picker.getByRole("listitem").filter({ hasText: added.default_model })).toHaveCount(0);
+    await expect(picker.getByRole("listitem")).toHaveCount(added.models.length - 1);
+    await picker.getByRole("listitem").filter({ hasText: "gpt-6-sol" }).click();
+    await captureScreen(page, "provider-default-model-dialog");
+    await picker.getByRole("button", { name: "Change model" }).click();
+    await expect(picker).toHaveCount(0);
+    await expect(models(page).getByRole("row").filter({ hasText: "Default" })).toContainText("gpt-6-sol");
+    await expect(needsSync(page)).toContainText(command("edit-gui-two"));
+    expect(await states(page)).toEqual(marked);
+    await resync();
+
+    // A sign-in file is replaced by another file.
+    await page.goto(`${base}/providers/edit%20gui%20file/`);
+    await page.getByRole("button", { name: "Replace credential" }).click();
+    writeFileSync(join(directory, "empty.json"), "");
+    writeFileSync(join(directory, "auth.json"), JSON.stringify({ refresh: refreshNext }));
+    await replace.getByRole("button", { name: "Replace credential" }).click();
+    await expect(replace.getByRole("alert")).toContainText("Choose the sign-in file.");
+    await replace.getByLabel("Sign-in file").setInputFiles(join(directory, "empty.json"));
+    await replace.getByRole("button", { name: "Replace credential" }).click();
+    await expect(replace.getByRole("alert")).toContainText("must not be empty; the previous credential stays in use");
+    await replace.getByLabel("Sign-in file").setInputFiles(join(directory, "auth.json"));
+    await replace.getByRole("button", { name: "Replace credential" }).click();
+    await expect(replace).toHaveCount(0);
+    for (const sandbox of ["edit-gui-two", "edit-gui-three"]) await expect(needsSync(page)).toContainText(command(sandbox));
+    expect(await states(page)).toEqual(["installed", "configured", "configured", "installed"]);
+    await apply(page, "sync", "edit-gui-two");
+    await apply(page, "sync", "edit-gui-three");
+
+    // Same result: what the browser changed reads the same from clawctl, and a
+    // change made there or over HTTP reads the same in the browser.
+    const cli = (input: string, ...args: string[]) => execFileSync(clawctl!, args, { env, input, encoding: "utf8" });
+    cli("", "server", "set", base!);
+    cli(password + "\n", "sign-in", "--password-stdin");
+    const current = await stored(page, "edit gui key");
+    const printed = cli("", "provider", "describe", "edit gui key");
+    for (const line of [`Description: changed in the browser`, "Labels: surface=gui", "Default model: gpt-6-sol", `Credential changed: ${current.credential_changed_at}`])
+      expect(printed).toContain(line);
+    cli("", "provider", "edit", "edit gui key", "--description", "changed from clawctl", "--model", "gpt-6-luna");
+    await page.goto(`${base}/providers/edit%20gui%20key/`);
+    await expect(header(page)).toContainText("changed from clawctl");
+    await expect(models(page).getByRole("row").filter({ hasText: "Default" })).toContainText("gpt-6-luna");
+    await expect(agentsTable(page).getByRole("row").filter({ hasText: "edit gui first" })).toContainText("configured");
+    await resync();
+    const later = `sk-${secret("edit-later")}`;
+    const changed = await api(page, "PATCH", "/api/providers/edit%20gui%20key", { credential: later, labels: { surface: "http" } });
+    await page.reload();
+    await expect(details(page)).toContainText("surface=http");
+    await expect(details(page)).toContainText(await local(page, changed.provider.credential_changed_at));
+    await expect(agentsTable(page).getByRole("row").filter({ hasText: "edit gui second" })).toContainText("configured");
+
+    const surfaces = [await page.content(), await received(), compose("logs", "--no-color", "server")].join("\n");
+    for (const value of [key, next, refused, later, refresh, refreshNext]) expect(surfaces).not.toContain(value);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+    harness("release");
+  }
+  for (const id of sandboxNames) {
+    const { agents } = await api(page, "GET", `/api/agents?sandbox=${id}`);
+    await api(page, "DELETE", `/api/sandboxes/${id}`, { confirm_name: id.replaceAll("-", " "), hosts: [], agents: agents.map((agent: { name: string }) => agent.name) });
+  }
 });

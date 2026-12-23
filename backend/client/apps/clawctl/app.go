@@ -691,6 +691,7 @@ Commands:
   provider describe <provider>
   provider create <name> --type codex-chatgpt --file PATH [--model NAME] [--description TEXT] [--label KEY=VALUE]
   provider create <name> --type codex-api-key [--model NAME] [--description TEXT] [--label KEY=VALUE]
+  provider edit <provider> [--credential [--file PATH]] [--model NAME] [--description TEXT] [--label KEY=VALUE]
                               the API key comes from a prompt or standard input
   agent get [--sandbox <sandbox>] list agents
   agent get --types           list agent types and the provider types each accepts

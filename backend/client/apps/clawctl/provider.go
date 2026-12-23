@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -21,7 +22,7 @@ import (
 )
 
 const (
-	// Adding an API key waits for the kernel's request to the model service.
+	// Adding or replacing an API key waits for the kernel's request to the model service.
 	providerCreateTimeout = 30 * time.Second
 	maxCredential         = 64 << 10
 )
@@ -53,6 +54,96 @@ type provider struct {
 		State       string `json:"state"`
 		StateReason string `json:"state_reason"`
 	} `json:"agents"`
+}
+
+type providerEdit struct {
+	Credential  *string           `json:"credential,omitempty"`
+	Model       *string           `json:"model,omitempty"`
+	Description *string           `json:"description,omitempty"`
+	Labels      map[string]string `json:"labels,omitempty"`
+	replace     bool
+	file        string
+}
+
+const neverArgument = "an API key is read from a prompt or standard input, never from an argument"
+
+// providerEditArgs takes --credential without a value: the new credential is
+// given the way the first one was. Like create, it never repeats a value.
+func providerEditArgs(args []string) (string, providerEdit, error) {
+	var request providerEdit
+	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
+		return "", request, errors.New("provider is required")
+	}
+	for i := 1; i < len(args); i++ {
+		flag := args[i]
+		switch flag {
+		case "--credential":
+			request.replace = true
+			continue
+		case "--model", "--description", "--label", "--file":
+		case "--name":
+			return "", request, errors.New("a provider's name cannot be changed")
+		case "--type":
+			return "", request, errors.New("a provider's type cannot be changed; another way of authenticating is another provider")
+		default:
+			if option, _, _ := strings.Cut(flag, "="); strings.HasPrefix(option, "--") {
+				return "", request, fmt.Errorf("unknown option %s; %s", option, neverArgument)
+			}
+			return "", request, errors.New("unexpected argument; " + neverArgument)
+		}
+		i++
+		// An empty description clears it; every other flag needs a value.
+		if i >= len(args) || (args[i] == "" && flag != "--description") {
+			return "", request, fmt.Errorf("%s requires a value", flag)
+		}
+		value := args[i]
+		switch flag {
+		case "--model":
+			request.Model = &value
+		case "--description":
+			request.Description = &value
+		case "--file":
+			request.file = value
+		case "--label":
+			key, label, ok := strings.Cut(value, "=")
+			if !ok || key == "" || label == "" {
+				return "", request, errors.New("--label requires KEY=VALUE")
+			}
+			if request.Labels == nil {
+				request.Labels = map[string]string{}
+			}
+			request.Labels[key] = label
+		}
+	}
+	if request.file != "" && !request.replace {
+		return "", request, errors.New("--file is used with --credential")
+	}
+	if !request.replace && request.Model == nil && request.Description == nil && request.Labels == nil {
+		return "", request, errors.New("provide --credential, --model, --description or --label")
+	}
+	return args[0], request, nil
+}
+
+// readCredential reads a credential the way its type is given.
+func readCredential(kind providerType, file string) (string, error) {
+	switch kind.Credential {
+	case "file":
+		if file == "" {
+			return "", fmt.Errorf("--file PATH is required for %s", kind.Type)
+		}
+		content, path, err := readSignInFile(file)
+		if err != nil {
+			return "", err
+		}
+		fmt.Fprintf(os.Stderr, "Sending sign-in file: %s (%d bytes)\n", path, len(content))
+		return content, nil
+	case "api-key":
+		if file != "" {
+			return "", fmt.Errorf("--file is not used for %s; give the key at the prompt or on standard input", kind.Type)
+		}
+		return readAPIKey()
+	}
+	return "", fmt.Errorf("this clawctl cannot give a %q credential; upgrade clawctl", kind.Credential)
 }
 
 type providerCreate struct {
@@ -205,7 +296,7 @@ func printProvider(p provider) {
 
 func providerResponse(c *client, action, method, path string, body any, want int, into any) {
 	deadline := timeout
-	if method == http.MethodPost {
+	if method == http.MethodPost || method == http.MethodPatch {
 		deadline = providerCreateTimeout
 	}
 	response := mustReachWithin(c, method, path, body, true, deadline)
@@ -224,6 +315,34 @@ func providerTypes(c *client) []providerType {
 	}
 	providerResponse(c, "types", http.MethodGet, "/api/provider-types", nil, http.StatusOK, &v)
 	return v.Types
+}
+
+func editProvider(c *client, args []string) {
+	name, request, err := providerEditArgs(args)
+	if err != nil {
+		fail("provider edit: %v", err)
+	}
+	address := "/api/providers/" + url.PathEscape(name)
+	var v struct {
+		Provider  provider     `json:"provider"`
+		NeedsSync []syncNeeded `json:"needs_sync"`
+	}
+	if request.replace {
+		providerResponse(c, "edit", http.MethodGet, address, nil, http.StatusOK, &v)
+		types := providerTypes(c)
+		index := slices.IndexFunc(types, func(t providerType) bool { return t.Type == v.Provider.Type })
+		if index < 0 {
+			fail("provider edit: the server does not list the type %s", v.Provider.Type)
+		}
+		credential, err := readCredential(types[index], request.file)
+		if err != nil {
+			fail("provider edit: %v", err)
+		}
+		request.Credential = &credential
+	}
+	providerResponse(c, "edit", http.MethodPatch, address, request, http.StatusOK, &v)
+	printProvider(v.Provider)
+	printSyncNeeded(v.NeedsSync)
 }
 
 func runProvider(c *client, args []string) {
@@ -260,26 +379,8 @@ func runProvider(c *client, args []string) {
 			if kind.Type != request.Type {
 				continue
 			}
-			switch kind.Credential {
-			case "file":
-				if request.file == "" {
-					fail("provider create: --file PATH is required for %s", kind.Type)
-				}
-				content, path, err := readSignInFile(request.file)
-				if err != nil {
-					fail("provider create: %v", err)
-				}
-				fmt.Fprintf(os.Stderr, "Sending sign-in file: %s (%d bytes)\n", path, len(content))
-				request.Credential = content
-			case "api-key":
-				if request.file != "" {
-					fail("provider create: --file is not used for %s; give the key at the prompt or on standard input", kind.Type)
-				}
-				if request.Credential, err = readAPIKey(); err != nil {
-					fail("provider create: %v", err)
-				}
-			default:
-				fail("provider create: this clawctl cannot give a %q credential; upgrade clawctl", kind.Credential)
+			if request.Credential, err = readCredential(kind, request.file); err != nil {
+				fail("provider create: %v", err)
 			}
 		}
 		var v struct {
@@ -287,6 +388,8 @@ func runProvider(c *client, args []string) {
 		}
 		providerResponse(c, "create", http.MethodPost, "/api/providers", request, http.StatusCreated, &v)
 		printProvider(v.Provider)
+	case len(args) >= 1 && args[0] == "edit":
+		editProvider(c, args[1:])
 	default:
 		usage(os.Stderr)
 		os.Exit(2)

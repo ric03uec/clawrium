@@ -54,3 +54,27 @@ func TestReadSignInFile(t *testing.T) {
 		t.Error("accepted a missing file")
 	}
 }
+
+func TestProviderEditArguments(t *testing.T) {
+	name, request, err := providerEditArgs([]string{"p", "--credential", "--file", "auth.json", "--model", "m", "--description", "", "--label", "a=b"})
+	if err != nil || name != "p" || !request.replace || request.file != "auth.json" || *request.Model != "m" || *request.Description != "" || request.Labels["a"] != "b" {
+		t.Fatalf("parsed %q %+v %v", name, request, err)
+	}
+	for reason, args := range map[string][]string{
+		"provider is required":             {},
+		"provide --credential":             {"p"},
+		"--file is used with --credential": {"p", "--file", "auth.json"},
+		"--model requires a value":         {"p", "--model"},
+		"--label requires KEY=VALUE":       {"p", "--label", "a"},
+		"name cannot be changed":           {"p", "--name", "q"},
+		"type cannot be changed":           {"p", "--type", "codex-api-key"},
+		"unexpected argument":              {"p", "--credential", "sk-fixture-argument"},
+		"unknown option --key; an API key": {"p", "--key=sk-fixture-argument"},
+		"never from an argument":           {"p", "--credential=sk-fixture-argument"},
+	} {
+		_, _, err := providerEditArgs(args)
+		if err == nil || !strings.Contains(err.Error(), reason) || strings.Contains(err.Error(), "sk-fixture") {
+			t.Errorf("%v: %v, want %q", args, err, reason)
+		}
+	}
+}

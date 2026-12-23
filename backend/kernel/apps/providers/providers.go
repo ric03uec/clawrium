@@ -1,10 +1,13 @@
 // Package providers owns the model-service providers. A provider is one
 // credential for a model service and exists before any agent uses it. The
-// credential is validated when it is added, stored encrypted in a record apart
-// from the provider, and never returned, printed or logged.
+// credential is validated when it is added or replaced, stored encrypted in a
+// record apart from the provider, and never returned, printed or logged. A new
+// credential or default model acts on no host: it marks Configured every
+// sandbox with an agent that has the provider, and the next sync applies it.
 package providers
 
 import (
+	"bytes"
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
@@ -88,6 +91,27 @@ type createRequest struct {
 	Model       string            `json:"model"`
 	Description string            `json:"description"`
 	Labels      map[string]string `json:"labels"`
+}
+
+// editRequest changes a provider; what is absent stays as it is. The name and
+// the type are fixed. Labels are replaced as a whole, and {} removes them.
+type editRequest struct {
+	Credential  *string           `json:"credential"`
+	Model       *string           `json:"model"`
+	Description *string           `json:"description"`
+	Labels      map[string]string `json:"labels"`
+}
+
+// SyncNeeded is a host a sandbox must be synced on to get a change.
+type SyncNeeded struct {
+	Host    string `json:"host"`
+	Command string `json:"command"`
+}
+
+// Change is a provider as an edit left it.
+type Change struct {
+	Provider  Provider
+	NeedsSync []SyncNeeded
 }
 
 // rejection is an error whose message is safe to show and has its own status.
@@ -222,6 +246,17 @@ func validName(name string) error {
 	return nil
 }
 
+func offers(kind Type, model string) error {
+	var offered []string
+	for _, m := range kind.Models {
+		offered = append(offered, m.Name)
+	}
+	if !slices.Contains(offered, model) {
+		return reject(http.StatusBadRequest, "%s does not offer model %q; choose one of: %s", kind.Type, model, strings.Join(offered, ", "))
+	}
+	return nil
+}
+
 func validLabels(labels map[string]string) error {
 	for k, v := range labels {
 		if strings.TrimSpace(k) == "" || strings.TrimSpace(v) == "" {
@@ -313,12 +348,8 @@ func (s *Service) Create(ctx context.Context, req createRequest) (*Provider, err
 	if model == "" {
 		model = kind.DefaultModel
 	}
-	var offered []string
-	for _, m := range kind.Models {
-		offered = append(offered, m.Name)
-	}
-	if !slices.Contains(offered, model) {
-		return nil, reject(http.StatusBadRequest, "%s does not offer model %q; choose one of: %s", kind.Type, model, strings.Join(offered, ", "))
+	if err := offers(kind, model); err != nil {
+		return nil, err
 	}
 	duplicate := reject(http.StatusConflict, "a provider named %q already exists", name)
 	var exists bool
@@ -363,6 +394,126 @@ func (s *Service) Create(ctx context.Context, req createRequest) (*Provider, err
 		return nil, err
 	}
 	return s.Get(ctx, name)
+}
+
+// Edit changes a provider, all or nothing. A replacement credential is
+// validated first, so a refused one leaves the previous credential in use.
+func (s *Service) Edit(ctx context.Context, name string, req editRequest) (*Change, error) {
+	if req.Credential == nil && req.Model == nil && req.Description == nil && req.Labels == nil {
+		return nil, reject(http.StatusBadRequest, "provider edit requires at least one change")
+	}
+	if err := validLabels(req.Labels); err != nil {
+		return nil, err
+	}
+	current, err := s.Get(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	kind, err := lookup(current.Type)
+	if err != nil {
+		return nil, err
+	}
+	if req.Model != nil {
+		if err := offers(kind, *req.Model); err != nil {
+			return nil, err
+		}
+	}
+	var sealed []byte
+	if req.Credential != nil {
+		// Validated outside the transaction: it can wait for the model service.
+		credential, err := s.validCredential(ctx, kind, *req.Credential)
+		var refused rejection
+		if errors.As(err, &refused) {
+			return nil, reject(refused.status, "%s; the previous credential stays in use", refused.reason)
+		}
+		if err != nil {
+			return nil, err
+		}
+		if sealed, err = s.seal(name, []byte(credential)); err != nil {
+			return nil, err
+		}
+	}
+	tx, err := s.DB.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx)
+	// An agent being given this provider waits here, then marks its own
+	// sandbox; one already given it is seen below.
+	var model string
+	err = tx.QueryRow(ctx, "SELECT default_model FROM providers WHERE name=$1 FOR NO KEY UPDATE", name).Scan(&model)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, reject(http.StatusNotFound, "provider not found")
+	}
+	if err != nil {
+		return nil, err
+	}
+	onHosts := sealed != nil
+	if req.Model != nil && *req.Model != model {
+		onHosts = true
+		if _, err := tx.Exec(ctx, "UPDATE providers SET default_model=$2 WHERE name=$1", name, *req.Model); err != nil {
+			return nil, err
+		}
+	}
+	if sealed != nil {
+		if _, err := tx.Exec(ctx, "UPDATE provider_credentials SET ciphertext=$2 WHERE provider_name=$1", name, sealed); err != nil {
+			return nil, err
+		}
+		if _, err := tx.Exec(ctx, "UPDATE providers SET credential_changed_at=now() WHERE name=$1", name); err != nil {
+			return nil, err
+		}
+	}
+	if req.Description != nil {
+		if _, err := tx.Exec(ctx, "UPDATE providers SET description=$2 WHERE name=$1", name, *req.Description); err != nil {
+			return nil, err
+		}
+	}
+	if req.Labels != nil {
+		labels, err := json.Marshal(req.Labels)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := tx.Exec(ctx, "UPDATE providers SET labels=$2 WHERE name=$1", name, labels); err != nil {
+			return nil, err
+		}
+	}
+	needed := []SyncNeeded{}
+	if onHosts {
+		if needed, err = markConfigured(ctx, tx, name); err != nil {
+			return nil, err
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	p, err := s.Get(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	return &Change{*p, needed}, nil
+}
+
+// markConfigured marks, where it was Installed, every sandbox that holds an
+// agent with the provider, and returns every host of those sandboxes that now
+// needs a sync.
+func markConfigured(ctx context.Context, tx pgx.Tx, provider string) ([]SyncNeeded, error) {
+	const holding = ` FROM sandboxes s WHERE s.name=h.sandbox_name AND s.identifier IN
+	 (SELECT a.sandbox_identifier FROM agents a JOIN agent_providers x ON x.agent_identifier=a.identifier WHERE x.provider_name=$1)`
+	if _, err := tx.Exec(ctx, "UPDATE sandbox_hosts h SET state='configured', reason=''"+holding+" AND h.state='installed'", provider); err != nil {
+		return nil, err
+	}
+	rows, err := tx.Query(ctx, `SELECT s.identifier, h.host_name FROM sandbox_hosts h JOIN sandboxes s ON s.name=h.sandbox_name
+	 WHERE h.state='configured' AND s.identifier IN
+	 (SELECT a.sandbox_identifier FROM agents a JOIN agent_providers x ON x.agent_identifier=a.identifier WHERE x.provider_name=$1)
+	 ORDER BY 1,2`, provider)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (SyncNeeded, error) {
+		var sandbox, host string
+		err := row.Scan(&sandbox, &host)
+		return SyncNeeded{host, "clawctl sandbox sync " + sandbox + " --host " + host}, err
+	})
 }
 
 const projection = `SELECT name,type,description,labels,default_model,created_at,credential_changed_at,
@@ -429,6 +580,33 @@ func writeError(w http.ResponseWriter, err error) {
 	write(w, r.status, map[string]string{"error": r.reason})
 }
 
+// decodeEdit refuses fields it does not know, naming the two that can never
+// change. The decoder's error can quote the body, so it is never passed on.
+func decodeEdit(w http.ResponseWriter, r *http.Request) (editRequest, error) {
+	var req editRequest
+	invalid := reject(http.StatusBadRequest, "invalid provider request")
+	var raw map[string]json.RawMessage
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, maxRequest)).Decode(&raw) != nil {
+		return req, invalid
+	}
+	if _, ok := raw["name"]; ok {
+		return req, reject(http.StatusBadRequest, "a provider's name cannot be changed")
+	}
+	if _, ok := raw["type"]; ok {
+		return req, reject(http.StatusBadRequest, "a provider's type cannot be changed; another way of authenticating is another provider")
+	}
+	body, err := json.Marshal(raw)
+	if err != nil {
+		return req, err
+	}
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(&req) != nil {
+		return req, invalid
+	}
+	return req, nil
+}
+
 // TypesHandler serves the supported provider types and their models.
 func TypesHandler(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
@@ -471,6 +649,18 @@ func (s *Service) Handler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		write(w, http.StatusOK, map[string]any{"provider": p})
+	case name != "" && r.Method == http.MethodPatch:
+		req, err := decodeEdit(w, r)
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		change, err := s.Edit(r.Context(), name, req)
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		write(w, http.StatusOK, map[string]any{"provider": change.Provider, "needs_sync": change.NeedsSync})
 	default:
 		write(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
 	}
