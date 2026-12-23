@@ -286,7 +286,6 @@ function AddProvider() {
 
 // The frame of an edit dialog. A refusal is shown in it and it stays open.
 function EditDialog({
-  trackingId,
   title,
   note,
   confirmLabel,
@@ -295,7 +294,6 @@ function EditDialog({
   onSave,
   children,
 }: {
-  trackingId: string;
   title: string;
   note: string;
   confirmLabel: string;
@@ -324,7 +322,7 @@ function EditDialog({
         if (!open && !busy) onClose();
       }}
     >
-      <DialogContent trackingId={trackingId}>
+      <DialogContent trackingId="providers.dialog.edit">
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>{note}</DialogDescription>
@@ -355,9 +353,8 @@ function ReplaceCredential({ provider, onClose, onSave }: EditProps) {
   const bySignInFile = provider.type === "codex-chatgpt";
   return (
     <EditDialog
-      trackingId="providers.credential.dialog"
       title="Replace credential"
-      note="The new credential is checked like a new provider\u2019s. If it is refused, the previous one stays in use."
+      note="The new credential is checked like a new provider’s. If it is refused, the previous one stays in use."
       confirmLabel="Replace credential"
       changes={async () => {
         if (!bySignInFile) return { credential: key };
@@ -369,7 +366,7 @@ function ReplaceCredential({ provider, onClose, onSave }: EditProps) {
     >
       {bySignInFile ? (
         <Field
-          trackingId="providers.replace.field.file"
+          trackingId="providers.field.new-file"
           label="Sign-in file"
           htmlFor="provider-new-file"
           hint={file ? `File to send: ${file.name} (${file.size} bytes)` : "The auth.json that Codex writes when you sign in with ChatGPT."}
@@ -377,7 +374,7 @@ function ReplaceCredential({ provider, onClose, onSave }: EditProps) {
           <Input id="provider-new-file" trackingId="providers.replace.file" type="file" onChange={(event) => setFile(event.target.files?.[0] ?? null)} />
         </Field>
       ) : (
-        <Field trackingId="providers.replace.field.key" label="API key" htmlFor="provider-new-key">
+        <Field trackingId="providers.field.new-key" label="API key" htmlFor="provider-new-key">
           <Input id="provider-new-key" trackingId="providers.replace.key" type="password" autoComplete="off" value={key} onChange={(event) => setKey(event.target.value)} required />
         </Field>
       )}
@@ -396,7 +393,6 @@ function EditDetails({ provider, onClose, onSave }: EditProps) {
   const [labels, setLabels] = useState(shown.labels);
   return (
     <EditDialog
-      trackingId="providers.details.dialog"
       title="Edit description and labels"
       note="Nothing changes on any host."
       confirmLabel="Save"
@@ -412,10 +408,10 @@ function EditDetails({ provider, onClose, onSave }: EditProps) {
         else onClose();
       }}
     >
-      <Field trackingId="providers.edit.field.description" label="Description" htmlFor="provider-new-description">
+      <Field trackingId="providers.field.new-description" label="Description" htmlFor="provider-new-description">
         <Textarea id="provider-new-description" trackingId="providers.edit.description" value={description} onChange={(event) => setDescription(event.target.value)} />
       </Field>
-      <Field trackingId="providers.edit.field.labels" label="Labels (JSON object)" htmlFor="provider-new-labels">
+      <Field trackingId="providers.field.new-labels" label="Labels (JSON object)" htmlFor="provider-new-labels">
         <Input id="provider-new-labels" trackingId="providers.edit.labels" value={labels} onChange={(event) => setLabels(event.target.value)} />
       </Field>
     </EditDialog>

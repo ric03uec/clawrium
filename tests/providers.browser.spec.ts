@@ -251,6 +251,7 @@ test("an operator updates a provider in the browser @provider-1176", async ({ pa
     // Neither the name nor the type can be changed here.
     await expect(form.getByLabel(/name|type/i)).toHaveCount(0);
     await form.getByLabel("Description").fill("changed in the browser");
+    await captureScreen(page, "provider-edit-dialog");
     await form.getByLabel("Labels (JSON object)").fill("not json");
     await form.getByRole("button", { name: "Save" }).click();
     await expect(form.getByRole("alert")).toContainText("Labels must be a JSON object.");
@@ -258,7 +259,6 @@ test("an operator updates a provider in the browser @provider-1176", async ({ pa
     await form.getByRole("button", { name: "Save" }).click();
     await expect(form.getByRole("alert")).toContainText("non-empty keys and values");
     await form.getByLabel("Labels (JSON object)").fill('{"surface":"gui"}');
-    await captureScreen(page, "provider-edit-dialog");
     await form.getByRole("button", { name: "Save" }).click();
     await expect(form).toHaveCount(0);
     await expect(header(page)).toContainText("changed in the browser");
@@ -292,6 +292,7 @@ test("an operator updates a provider in the browser @provider-1176", async ({ pa
     await expect(agentsTable(page).getByRole("row").filter({ hasText: "edit gui first" })).toContainText("configured");
     expect(await states(page)).toEqual(marked);
     expect(await model(page, next)).toHaveLength(1);
+    await captureScreen(page, "provider-detail", header(page));
 
     // The sandbox, host and agent pages show what was affected.
     await page.goto(`${base}/hosts/test-host/sandboxes/`);
