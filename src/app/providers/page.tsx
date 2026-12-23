@@ -1,6 +1,6 @@
 "use client";
-// The provider list, the add page and one provider's page. A credential is only
-// ever sent; no response holds one, so none can be shown.
+// The provider list, the add page and one provider's page, with its changes. A
+// credential is only ever sent; no response holds one, so none can be shown.
 import { FormEvent, useEffect, useState, useSyncExternalStore } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
 import { PreviewShell } from "@/app/_components/preview-shell";
@@ -17,6 +17,14 @@ import { PageHeader } from "@/design-system/page-header";
 import { PickerDialog } from "@/design-system/picker-dialog";
 import { SegmentedControl } from "@/design-system/segmented-control";
 import { Textarea } from "@/design-system/textarea";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/design-system/ui/dialog";
 
 type Model = {
   name: string;
@@ -43,6 +51,9 @@ type Provider = {
   models: Model[];
   agents: Agent[];
 };
+
+type SyncNeeded = { host: string; command: string };
+type Changes = { credential?: string; model?: string; description?: string; labels?: unknown };
 
 const maxCredential = 64 * 1024;
 const stamp = (value: string) => new Date(value).toLocaleString();
@@ -84,6 +95,26 @@ async function fileText(file: File) {
   } catch {
     throw Error("The sign-in file is not a text file.");
   }
+}
+
+function parseLabels(text: string): unknown {
+  try {
+    return text.trim() ? JSON.parse(text) : {};
+  } catch {
+    throw Error("Labels must be a JSON object.");
+  }
+}
+const reason = (cause: unknown) => (cause instanceof Error ? cause.message : "The request failed.");
+async function save(name: string, changes: Changes): Promise<{ provider: Provider; needs_sync: SyncNeeded[] }> {
+  const response = await fetch("/api/providers/" + encodeURIComponent(name), {
+    method: "PATCH",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(changes),
+  });
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok) throw Error(body.error || "Request failed (" + response.status + ").");
+  return body;
 }
 
 const listColumns: ColumnDef<Provider>[] = [
@@ -154,12 +185,7 @@ function AddProvider() {
     setError("");
     setBusy(true);
     try {
-      let parsed: unknown = {};
-      try {
-        parsed = labels.trim() ? JSON.parse(labels) : {};
-      } catch {
-        throw Error("Labels must be a JSON object.");
-      }
+      const parsed = parseLabels(labels);
       if (kind.credential === "file" && !file) throw Error("Choose the sign-in file.");
       const credential = kind.credential === "file" ? await fileText(file!) : key;
       const response = await fetch("/api/providers", {
@@ -258,6 +284,240 @@ function AddProvider() {
   );
 }
 
+// The frame of an edit dialog. A refusal is shown in it and it stays open.
+function EditDialog({
+  trackingId,
+  title,
+  note,
+  confirmLabel,
+  changes,
+  onClose,
+  onSave,
+  children,
+}: {
+  trackingId: string;
+  title: string;
+  note: string;
+  confirmLabel: string;
+  changes: () => Promise<Changes>;
+  onClose: () => void;
+  onSave: (changes: Changes) => Promise<void>;
+  children: React.ReactNode;
+}) {
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    setError("");
+    setBusy(true);
+    try {
+      await onSave(await changes());
+    } catch (cause) {
+      setError(reason(cause));
+      setBusy(false);
+    }
+  };
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open && !busy) onClose();
+      }}
+    >
+      <DialogContent trackingId={trackingId}>
+        <DialogHeader>
+          <DialogTitle>{title}</DialogTitle>
+          <DialogDescription>{note}</DialogDescription>
+        </DialogHeader>
+        <form onSubmit={(event) => void submit(event)} className="grid gap-4">
+          {children}
+          {error && <Callout trackingId="providers.edit.error" tone="danger" title={error} role="alert" />}
+          <DialogFooter>
+            <Button trackingId="providers.edit.cancel" type="button" variant="outline" disabled={busy} onClick={onClose}>
+              Cancel
+            </Button>
+            <Button trackingId="providers.edit.save" type="submit" disabled={busy}>
+              {confirmLabel}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+type EditProps = { provider: Provider; onClose: () => void; onSave: (changes: Changes) => Promise<void> };
+
+// The new credential is of the provider's type, so the type says how it is given.
+function ReplaceCredential({ provider, onClose, onSave }: EditProps) {
+  const [key, setKey] = useState("");
+  const [file, setFile] = useState<File | null>(null);
+  const bySignInFile = provider.type === "codex-chatgpt";
+  return (
+    <EditDialog
+      trackingId="providers.credential.dialog"
+      title="Replace credential"
+      note="The new credential is checked like a new provider\u2019s. If it is refused, the previous one stays in use."
+      confirmLabel="Replace credential"
+      changes={async () => {
+        if (!bySignInFile) return { credential: key };
+        if (!file) throw Error("Choose the sign-in file.");
+        return { credential: await fileText(file) };
+      }}
+      onClose={onClose}
+      onSave={onSave}
+    >
+      {bySignInFile ? (
+        <Field
+          trackingId="providers.replace.field.file"
+          label="Sign-in file"
+          htmlFor="provider-new-file"
+          hint={file ? `File to send: ${file.name} (${file.size} bytes)` : "The auth.json that Codex writes when you sign in with ChatGPT."}
+        >
+          <Input id="provider-new-file" trackingId="providers.replace.file" type="file" onChange={(event) => setFile(event.target.files?.[0] ?? null)} />
+        </Field>
+      ) : (
+        <Field trackingId="providers.replace.field.key" label="API key" htmlFor="provider-new-key">
+          <Input id="provider-new-key" trackingId="providers.replace.key" type="password" autoComplete="off" value={key} onChange={(event) => setKey(event.target.value)} required />
+        </Field>
+      )}
+    </EditDialog>
+  );
+}
+
+// Only what the operator changed is sent, so a change made elsewhere to the
+// other field is kept.
+function EditDetails({ provider, onClose, onSave }: EditProps) {
+  const [shown] = useState(() => ({
+    description: provider.description,
+    labels: JSON.stringify(provider.labels),
+  }));
+  const [description, setDescription] = useState(shown.description);
+  const [labels, setLabels] = useState(shown.labels);
+  return (
+    <EditDialog
+      trackingId="providers.details.dialog"
+      title="Edit description and labels"
+      note="Nothing changes on any host."
+      confirmLabel="Save"
+      changes={async () => {
+        const changes: Changes = {};
+        if (description !== shown.description) changes.description = description;
+        if (labels !== shown.labels) changes.labels = parseLabels(labels);
+        return changes;
+      }}
+      onClose={onClose}
+      onSave={async (changes) => {
+        if (Object.keys(changes).length) await onSave(changes);
+        else onClose();
+      }}
+    >
+      <Field trackingId="providers.edit.field.description" label="Description" htmlFor="provider-new-description">
+        <Textarea id="provider-new-description" trackingId="providers.edit.description" value={description} onChange={(event) => setDescription(event.target.value)} />
+      </Field>
+      <Field trackingId="providers.edit.field.labels" label="Labels (JSON object)" htmlFor="provider-new-labels">
+        <Input id="provider-new-labels" trackingId="providers.edit.labels" value={labels} onChange={(event) => setLabels(event.target.value)} />
+      </Field>
+    </EditDialog>
+  );
+}
+
+function ChangeModel({ provider, onClose, onSave }: EditProps) {
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  return (
+    <PickerDialog
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+      trackingId="providers.default-model.picker"
+      title="Change default model"
+      description={`Currently ${provider.default_model}. Hosts with agents that have this provider need a sync.`}
+      confirmLabel="Change model"
+      pending={busy}
+      error={error}
+      items={provider.models
+        .filter((model) => !model.default)
+        .map((model) => ({
+          id: model.name,
+          label: model.name,
+          detail: `${tokens(model.context_window)} context · ${tokens(model.max_output_tokens)} output`,
+        }))}
+      onPick={(model) => {
+        setError("");
+        setBusy(true);
+        onSave({ model }).catch((cause) => {
+          setError(reason(cause));
+          setBusy(false);
+        });
+      }}
+    />
+  );
+}
+
+function ProviderDetail({ provider, onChanged }: { provider: Provider; onChanged: (provider: Provider) => void }) {
+  const [editing, setEditing] = useState<"credential" | "model" | "details" | null>(null);
+  const [needed, setNeeded] = useState<SyncNeeded[]>([]);
+  const labels = Object.entries(provider.labels).map(([k, v]) => k + "=" + v);
+  const dialog = {
+    provider,
+    onClose: () => setEditing(null),
+    onSave: async (changes: Changes) => {
+      const body = await save(provider.name, changes);
+      onChanged(body.provider);
+      // A change that needs no sync leaves an earlier notice standing.
+      if (body.needs_sync.length) setNeeded(body.needs_sync);
+      setEditing(null);
+    },
+  };
+  return (
+    <>
+      <PageHeader
+        trackingId="providers.detail.header"
+        eyebrow="Provider"
+        title={provider.name}
+        description={provider.description || "No description."}
+        actions={
+          <div className="flex flex-wrap gap-2">
+            <Button trackingId="providers.detail.replace" onClick={() => setEditing("credential")}>
+              Replace credential
+            </Button>
+            <Button trackingId="providers.detail.model" variant="outline" onClick={() => setEditing("model")}>
+              Change default model
+            </Button>
+            <Button trackingId="providers.detail.edit" variant="outline" onClick={() => setEditing("details")}>
+              Edit details
+            </Button>
+          </div>
+        }
+      />
+      {needed.length > 0 && (
+        <Callout trackingId="providers.detail.needs-sync" tone="warning" title="Hosts need a sync" role="status">
+          {needed.map(({ host, command }) => (
+            <div key={command} className="break-words">
+              {host}: <code>{command}</code>
+            </div>
+          ))}
+        </Callout>
+      )}
+      <Card trackingId="providers.card.details" className="p-4">
+        <KeyValueList trackingId="providers.key-value-list.details">
+          <KeyValueItem className={stacked} label="Type">{provider.type}</KeyValueItem>
+          <KeyValueItem className={stacked} label="Default model">{provider.default_model}</KeyValueItem>
+          <KeyValueItem className={stacked} label="Credential changed">{stamp(provider.credential_changed_at)}</KeyValueItem>
+          <KeyValueItem className={stacked} label="Labels">{labels.length ? labels.join(", ") : "None"}</KeyValueItem>
+        </KeyValueList>
+      </Card>
+      <DataTable trackingId="providers.models.table" title="Models" data={provider.models} columns={modelColumns} searchable={false} itemLabel={{ one: "model", other: "models" }} />
+      <DataTable trackingId="providers.agents.table" title="Agents" data={provider.agents} columns={agentColumns} searchable={false} emptyMessage="No agents use this provider." itemLabel={{ one: "agent", other: "agents" }} />
+      {editing === "credential" && <ReplaceCredential {...dialog} />}
+      {editing === "model" && <ChangeModel {...dialog} />}
+      {editing === "details" && <EditDetails {...dialog} />}
+    </>
+  );
+}
+
 export default function ProvidersPage() {
   const path = useSyncExternalStore(
     subscribeLocation,
@@ -285,7 +545,6 @@ export default function ProvidersPage() {
     return () => controller.abort();
   }, [route.create, route.name, reload]);
 
-  const labels = Object.entries(selected?.labels ?? {}).map(([k, v]) => k + "=" + v);
   return (
     <PreviewShell className={styles.shell} title="Providers" subtitle="Configuration" active="/providers">
       {error && !route.create && (
@@ -310,19 +569,7 @@ export default function ProvidersPage() {
         <>
           <a className="ds-link" href="/providers/">All providers</a>
           {selected ? (
-            <>
-              <PageHeader trackingId="providers.detail.header" eyebrow="Provider" title={selected.name} description={selected.description || "No description."} />
-              <Card trackingId="providers.card.details" className="p-4">
-                <KeyValueList trackingId="providers.key-value-list.details">
-                  <KeyValueItem className={stacked} label="Type">{selected.type}</KeyValueItem>
-                  <KeyValueItem className={stacked} label="Default model">{selected.default_model}</KeyValueItem>
-                  <KeyValueItem className={stacked} label="Credential changed">{stamp(selected.credential_changed_at)}</KeyValueItem>
-                  <KeyValueItem className={stacked} label="Labels">{labels.length ? labels.join(", ") : "None"}</KeyValueItem>
-                </KeyValueList>
-              </Card>
-              <DataTable trackingId="providers.models.table" title="Models" data={selected.models} columns={modelColumns} searchable={false} itemLabel={{ one: "model", other: "models" }} />
-              <DataTable trackingId="providers.agents.table" title="Agents" data={selected.agents} columns={agentColumns} searchable={false} emptyMessage="No agents use this provider." itemLabel={{ one: "agent", other: "agents" }} />
-            </>
+            <ProviderDetail key={selected.name} provider={selected} onChanged={setSelected} />
           ) : (
             !error && <p>Loading provider…</p>
           )}

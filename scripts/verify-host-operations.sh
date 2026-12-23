@@ -112,6 +112,7 @@ if test -z "$mode" || test "$mode" = api-rotation; then
   CLAWRIUM_HOSTOPS_URL="$base" CLAWRIUM_HOSTOPS_PROJECT="$project" CLAWRIUM_PROVIDER_TEST_BINARY="$tmp/provider-kernel-tests" "$root/scripts/verify-provider-api.sh"
   CGO_ENABLED=0 go test -c -o "$tmp/agent-kernel-tests" ./backend/kernel/apps/agents
   CLAWRIUM_HOSTOPS_URL="$base" CLAWRIUM_HOSTOPS_PROJECT="$project" CLAWRIUM_AGENT_TEST_BINARY="$tmp/agent-kernel-tests" "$root/scripts/verify-agent-api.sh"
+  CLAWRIUM_HOSTOPS_URL="$base" CLAWRIUM_HOSTOPS_PROJECT="$project" CLAWRIUM_PROVIDER_TEST_BINARY="$tmp/provider-kernel-tests" "$root/scripts/verify-provider-update-api.sh"
 fi
 if test "$mode" = api-enrollment-update || test "$mode" = api-rotation; then exit 0; fi
 if [[ "$mode" = cli* ]]; then
@@ -119,6 +120,7 @@ if [[ "$mode" = cli* ]]; then
     CLAWRIUM_HOSTOPS_URL="$base" CLAWRIUM_HOSTOPS_PASSWORD='isolated-operations-password' CLAWRIUM_HOSTOPS_PROJECT="$project" "$root/scripts/verify-host-operations-cli.sh"
     CLAWRIUM_HOSTOPS_URL="$base" CLAWRIUM_HOSTOPS_PASSWORD='isolated-operations-password' CLAWRIUM_HOSTOPS_PROJECT="$project" "$root/scripts/verify-provider-cli.sh"
     CLAWRIUM_HOSTOPS_URL="$base" CLAWRIUM_HOSTOPS_PASSWORD='isolated-operations-password' CLAWRIUM_HOSTOPS_PROJECT="$project" "$root/scripts/verify-agent-cli.sh"
+    CLAWRIUM_HOSTOPS_URL="$base" CLAWRIUM_HOSTOPS_PASSWORD='isolated-operations-password' CLAWRIUM_HOSTOPS_PROJECT="$project" "$root/scripts/verify-provider-update-cli.sh"
   fi
   if test "$mode" = cli || test "$mode" = cli-update; then
     CLAWRIUM_HOSTOPS_URL="$base" CLAWRIUM_HOSTOPS_PASSWORD='isolated-operations-password' CLAWRIUM_HOSTOPS_PROJECT="$project" "$root/scripts/verify-host-update-cli.sh"
@@ -146,7 +148,7 @@ if test "$mode" = browser; then
     done
     test -f "$CLAWRIUM_HOSTOPS_BROWSER_READY_FILE" || { echo 'STAGE=frontend-deps readiness timed out' >&2; exit 1; }
   fi
-  browser_args=(tests/live-http.browser.spec.ts tests/sandboxes.browser.spec.ts tests/host-routes.browser.spec.ts tests/providers.browser.spec.ts tests/agents.browser.spec.ts --grep "${CLAWRIUM_HOSTOPS_BROWSER_GREP:-follows host history|host queue|@host-initialize|@host-status|@host-update|@host-delete|@provider-1173|@agent-1174|@agent-1175}")
+  browser_args=(tests/live-http.browser.spec.ts tests/sandboxes.browser.spec.ts tests/host-routes.browser.spec.ts tests/providers.browser.spec.ts tests/agents.browser.spec.ts --grep "${CLAWRIUM_HOSTOPS_BROWSER_GREP:-follows host history|host queue|@host-initialize|@host-status|@host-update|@host-delete|@provider-1173|@provider-1176|@agent-1174|@agent-1175}")
   # The history case restarts the server every case here shares, so a selection
   # that includes it runs one worker; so does an unselected run.
   workers=${CLAWRIUM_HOSTOPS_BROWSER_WORKERS:-}
