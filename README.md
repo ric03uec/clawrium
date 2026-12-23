@@ -10,16 +10,13 @@ named, server-owned SSH identity and a dedicated unprivileged account that the
 kernel can install on one or more ready hosts. An **install** creates that
 account and verifies a connection with the sandbox key. A **sync** reconciles
 the sandbox's current key on an installed host. Providers, agents, and
-integrations are not manageable in this release; their browser pages are
-placeholders.
+integrations have placeholder pages.
 
 The legacy Python product is unsupported. Its source and history remain at the immutable [`legacy-v26.11.0`](https://github.com/ric03uec/clawrium/tree/legacy-v26.11.0) tag.
 
 ## Release status
 
-Build the server and `clawctl` from the same checkout of `main` to use the host
-and sandbox commands below. For source-free installation of the publicly
-released current version, follow [the v26.12.3 release runbook](docs/release.md).
+The sandbox walkthrough uses a server and `clawctl` built from the same checkout of `main`. The published v26.12.3 release covers host management. [v26.12.3 release runbook](docs/release.md)
 
 ## Install on Ubuntu x86_64
 
@@ -182,36 +179,32 @@ navigation pages are placeholders.
 
 ## Create and install a sandbox
 
-A sandbox is not a container or VM. It is a catalogue record in the control
-plane, an SSH key held by the kernel, and—after installation—one dedicated,
-unprivileged Ubuntu account on each associated host. The server creates and
-keeps the private key encrypted; neither the browser, `clawctl`, nor the host
-receives it. `clawctl sandbox describe` shows its public-key fingerprint,
-derived identifier, and account name without exposing key material.
+Creating a sandbox adds its name, immutable identifier, installation limit,
+and encrypted private key to the control plane. Its Ubuntu account and home
+directory are created when you install it on a host.
 
-There are two controller-managed access credentials. The **host access key**
-is generated and owned by the kernel when a host is enrolled; it authenticates
-the server to the enrolled controller/host SSH account for host operations and
-`host rotate-key` replaces it. The target's SSH server has its own host
-identity, which the kernel pins during validation and verifies on every later
-connection; it is not the host access key. The **sandbox key** is generated
-and owned by the kernel for each sandbox; it authenticates the server as that
-sandbox's dedicated account after installation. `sandbox edit --replace-keys`
-makes a new sandbox key, and `sandbox sync` puts the current key on each
-existing host. The enrolled controller/host SSH account—not a sandbox
-account—has passwordless `sudo` only for the two controller-installed sandbox
-provision/remove helpers. Sandbox accounts have no general sudo access.
+Clawrium uses two SSH credentials:
 
-The current default maximum is **3 hosts per new sandbox**. Installed,
-in-progress, configured, and failed associations reserve an installation slot
-until removed. Check the server setting; change it only if the default for
-future sandboxes should change:
+- **Host access key.** The kernel creates this key during enrollment. The
+  server uses it to sign in as the enrolled host user for initialization,
+  status checks, sandbox installation and removal. The setup block grants
+  that user permission to run the two sandbox account-management helpers
+  with `sudo`. The target SSH server also presents its own identity, which
+  the kernel pins during validation.
+- **Sandbox key.** Each sandbox has its own key. The kernel uses it to sign
+  in as the sandbox's unprivileged account to verify installation and sync a
+  replacement key. The control plane retains the private key and installs
+  only the public key on a host. `sandbox describe` reports the fingerprint.
+
+A fresh installation defaults to **three hosts per sandbox**. Failed and
+in-progress associations also occupy slots. To see the current default:
 
 ```bash
-export CLAWRIUM_CONFIG_DIR="$HOME/.config/clawrium-main"
 ./bin/clawctl settings get
-./bin/clawctl settings set default-max-install-count 3
 ```
+
+To change the default for future sandboxes, use Settings in the browser or
+`./bin/clawctl settings set default-max-install-count 3` with the desired count.
 
 Create a sandbox and install it on the ready host. The optional
 `--max-install-count` is a whole number of 1 or more and overrides the current
@@ -227,13 +220,58 @@ sandbox_name=build-sandbox
 ./bin/clawctl sandbox logs "$sandbox_name" --host "$host_name"
 ```
 
-Installing asks the kernel to use the host access key to create the dedicated
-account and its authorized key, then proves it can connect using the sandbox
-key. It creates that account's home directory and SSH authorization on the
-target; it does not copy application data, install an agent, or make
-providers, integrations, or agents available. The one-time host setup already
-installed the root helper, so no additional target packages or manual sandbox
-key copy are needed.
+After a successful install, `sandbox describe` lists the host as
+`installed`. The host-scoped log shows the operation ID and its outcome.
+
+### Sync, uninstall and delete
+
+After replacing the sandbox key, run a sync for each installed host listed by
+`sandbox describe`. Sync reaches the account with its own
+recorded sandbox key, updates that account's authorized keys, and verifies the
+current key. If it can no longer reach the account with that key, run install
+again to recover it. Check the operation log for the failed step before retrying.
+
+```bash
+./bin/clawctl sandbox edit "$sandbox_name" --replace-keys
+./bin/clawctl sandbox sync "$sandbox_name" --host "$host_name"
+./bin/clawctl sandbox logs "$sandbox_name" --host "$host_name"
+```
+
+Uninstalling a sandbox removes its dedicated account and home directory from
+one host, then removes that association from the server. It therefore removes
+data stored in that sandbox account's home directory. It does not remove the
+host, its enrolled user, other sandbox accounts, or unrelated host data.
+
+```bash
+./bin/clawctl sandbox uninstall "$sandbox_name" --host "$host_name"
+```
+
+To delete a sandbox entirely, `clawctl` accepts its display name or immutable
+identifier, displays the current host inventory, then asks you to type the
+exact current display name. The deletion uninstalls it from every associated
+host and deletes its catalogue record and operation history. If an uninstall
+fails, the sandbox remains so that you can correct the host and retry; there
+is no sandbox force-delete command.
+
+```bash
+./bin/clawctl sandbox delete "$sandbox_name"
+# At the prompt, type exactly: build-sandbox
+```
+
+For an already reviewed unattended deletion, add
+`--confirm-name "$sandbox_name"`; it must be the current display name even if
+the command used the immutable identifier.
+
+In the browser, use `http://127.0.0.1:8080/sandboxes` to create and select a
+sandbox. Its detail page has **Overview**, **Hosts**, and **Settings** tabs:
+the Hosts tab shows each association, offers install, sync, and uninstall
+actions, and exposes the matching operation details; Overview lets you edit the description and labels. Settings lets you rename
+the sandbox, change the limit, replace its key, or delete it. A host detail page has **Overview**,
+**Sandboxes**, **Logs**, and **Settings** tabs; its Sandboxes tab shows the same
+associations and its Logs tab includes their operation history. Browser
+deletion presents the host inventory for confirmation.
+
+## Optional host maintenance and retirement
 
 Update only the metadata you intend to change. Reinitialize reapplies the
 fixed workflow, rotate-key replaces only the kernel-managed SSH credential,
@@ -293,56 +331,6 @@ the controller-generated public-key lines from the enrolled user's
 `~/.config/clawrium/host-state.json`; it does not delete unrelated accounts,
 keys, or data. Forced deletion therefore leaves this targeted cleanup as the
 operator's responsibility.
-
-## Sandbox recovery, maintenance, and removal
-
-To recover an installed sandbox after replacing its key, run a sync for every
-host listed by `sandbox describe`. Sync reaches the account with its own
-recorded sandbox key, updates that account's authorized keys, and verifies the
-current key. If it can no longer reach the account with that key, run install
-again to recover it. A failed install or sync can be retried after correcting
-the stated condition; do not assume an interrupted remote operation did not
-make a change.
-
-```bash
-./bin/clawctl sandbox edit "$sandbox_name" --replace-keys
-./bin/clawctl sandbox sync "$sandbox_name" --host "$host_name"
-./bin/clawctl sandbox logs "$sandbox_name" --host "$host_name"
-```
-
-Uninstalling a sandbox removes its dedicated account and home directory from
-one host, then removes that association from the server. It therefore removes
-data stored in that sandbox account's home directory. It does not remove the
-host, its enrolled user, other sandbox accounts, or unrelated host data.
-
-```bash
-./bin/clawctl sandbox uninstall "$sandbox_name" --host "$host_name"
-```
-
-To delete a sandbox entirely, `clawctl` accepts its display name or immutable
-identifier, displays the current host inventory, then asks you to type the
-exact current display name. The deletion uninstalls it from every associated
-host and deletes its catalogue record and operation history. If an uninstall
-fails, the sandbox remains so that you can correct the host and retry; there
-is no sandbox force-delete command.
-
-```bash
-./bin/clawctl sandbox delete "$sandbox_name"
-# At the prompt, type exactly: build-sandbox
-```
-
-For an already reviewed unattended deletion, add
-`--confirm-name "$sandbox_name"`; it must be the current display name even if
-the command used the immutable identifier.
-
-In the browser, use `http://127.0.0.1:8080/sandboxes` to create and select a
-sandbox. Its detail page has **Overview**, **Hosts**, and **Settings** tabs:
-the Hosts tab shows each association, offers install, sync, and uninstall
-actions, and exposes the matching operation details; Settings changes metadata,
-limits, keys, or deletes the sandbox. A host detail page has **Overview**,
-**Sandboxes**, **Logs**, and **Settings** tabs; its Sandboxes tab shows the same
-associations and its Logs tab includes their operation history. Browser
-deletion presents the host inventory for confirmation.
 
 ## Recovery and lifecycle
 
