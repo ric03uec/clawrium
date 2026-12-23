@@ -489,6 +489,22 @@ test(`Install with the searchable picker and follow all three client origins ${t
     "overview",
     page.locator('[data-i7n-name="sandboxes.detail.header"]'),
   );
+});
+
+test(`Manage sandbox associations from the host page ${tags} @host-1151-sandboxes`, async ({page}) => {
+  await signIn(page);
+  // The catalogue contains a sandbox at capacity on a different inventory host.
+  cli("sandbox","edit",httpID,"--max-install-count","1");
+  try {
+    await page.goto(`${base}/hosts/ssh-target/sandboxes/`);
+    await page.getByRole("button",{name:"Install a sandbox",exact:true}).click();
+    const choices = page.getByRole("dialog");
+    await expect(choices.getByRole("listitem").filter({hasText:guiID})).toBeVisible();
+    await expect(choices.getByRole("listitem").filter({hasText:httpID})).toHaveCount(0);
+    await choices.getByRole("button",{name:"Cancel"}).click();
+  } finally {
+    cli("sandbox","edit",httpID,"--max-install-count","2");
+  }
   // Exercise the literal host address, not the retired host dialog. The
   // disposable CLI-created sandbox lets this page own install/sync/uninstall
   // without changing the later key-rotation fixture.
@@ -498,6 +514,7 @@ test(`Install with the searchable picker and follow all three client origins ${t
   await page.getByRole("button", { name: "Install a sandbox", exact: true }).click();
   const hostPicker = page.getByRole("dialog");
   await expect(hostPicker.getByRole("listitem").filter({ hasText: "new" })).toHaveCount(1);
+  await expect(hostPicker.getByRole("listitem").filter({hasText:httpID})).toHaveCount(0);
   await captureHost(page, "picker", hostPicker);
   await hostPicker.getByRole("listitem").filter({ hasText: "new" }).click();
   const hostInstall = page.waitForResponse((response) =>
@@ -539,6 +556,15 @@ test(`Install with the searchable picker and follow all three client origins ${t
   await retained.getByRole("button", { name: "Show log", exact: true }).click();
   await expect(page.getByLabel("Host sandbox logs")).toContainText("sandbox uninstall succeeded");
   expect(cli("sandbox", "logs", "new", "--host", host)).toContain(`${hostUninstallID} succeeded`);
+  const projection = await page.request.get(`${base}/api/hosts/${host}`);
+  expect(projection.ok()).toBe(true);
+  const count=(await projection.json()).host.sandboxes.length;
+  expect(count).toBe(3);
+  await page.goto(`${base}/hosts/`);
+  const inventory=page.locator('[data-i7n-name="hosts.table.list"]');
+  const matched=inventory.getByRole("row").filter({has:page.getByRole("link",{name:host,exact:true})});
+  await expect(matched.getByRole("cell").nth(3)).toHaveText(String(count));
+  await captureHost(page,"list-populated",inventory);
 });
 
 test(`Edit sandbox settings, keep its address, and update defaults ${tags}`, async ({
