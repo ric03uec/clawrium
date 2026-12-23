@@ -67,7 +67,7 @@ while True:
         break
     output += chunk
     if not sent and b"API key: " in output:
-        os.write(terminal, key + b"\n")
+        os.write(terminal, key + b"\r")
         sent = True
 sys.stdout.buffer.write(output)
 sys.exit(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]))

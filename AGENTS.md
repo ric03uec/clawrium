@@ -82,7 +82,7 @@ Tests run only when a pull request is opened or updated, not again after merge.
 
 10. **Wait for the state a concurrent test depends on.** Observe readiness before inducing
     a failure. Give parallel cases separate mutable fixtures and outputs. If a
-    suite exceeds its budget, measure end-to-end fixture times before splitting
+    test step exceeds its budget, measure end-to-end fixture times before splitting
     independent work. Verify any state passed between cases. [Queue timing](https://github.com/ric03uec/clawrium/issues/1120#issuecomment-7900962355),
     [suite timing and fixture split](https://github.com/ric03uec/clawrium/pull/1165).
 

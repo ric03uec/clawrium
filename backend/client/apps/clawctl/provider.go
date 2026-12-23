@@ -139,9 +139,7 @@ func readAPIKey() (string, error) {
 	var data []byte
 	var err error
 	if term.IsTerminal(int(os.Stdin.Fd())) {
-		fmt.Fprint(os.Stderr, "API key: ")
-		data, err = term.ReadPassword(int(os.Stdin.Fd()))
-		fmt.Fprintln(os.Stderr)
+		data, err = promptHidden("API key: ")
 	} else {
 		data, err = io.ReadAll(io.LimitReader(os.Stdin, maxCredential+1))
 	}
@@ -153,6 +151,25 @@ func readAPIKey() (string, error) {
 		return "", errors.New("no API key was given at the prompt or on standard input")
 	}
 	return key, nil
+}
+
+// promptHidden turns echo off before the prompt appears, so a key that arrives
+// as soon as it is asked for is not shown.
+func promptHidden(label string) ([]byte, error) {
+	fd := int(os.Stdin.Fd())
+	state, err := term.MakeRaw(fd)
+	if err != nil {
+		return nil, err
+	}
+	prompt := term.NewTerminal(struct {
+		io.Reader
+		io.Writer
+	}{os.Stdin, os.Stderr}, "")
+	line, err := prompt.ReadPassword(label)
+	if restored := term.Restore(fd, state); err == nil {
+		err = restored
+	}
+	return []byte(line), err
 }
 
 func modelLine(m providerModel) string {
