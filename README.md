@@ -208,8 +208,8 @@ To change the default for future sandboxes, use Settings in the browser or
 
 Create a sandbox and install it on the ready host. The optional
 `--max-install-count` is a whole number of 1 or more and overrides the current
-default. The operation prints an ID that can be matched in the host and
-sandbox operation history.
+default. Installation prints an operation ID. Use it to find the same run in the
+browser or in the sandbox log.
 
 ```bash
 export CLAWRIUM_CONFIG_DIR="$HOME/.config/clawrium-main"
@@ -237,10 +237,11 @@ again to recover it. Check the operation log for the failed step before retrying
 ./bin/clawctl sandbox logs "$sandbox_name" --host "$host_name"
 ```
 
-Uninstalling a sandbox removes its dedicated account and home directory from
-one host, then removes that association from the server. It therefore removes
-data stored in that sandbox account's home directory. It does not remove the
-host, its enrolled user, other sandbox accounts, or unrelated host data.
+Uninstall removes the sandbox account, its home directory and the association
+with the selected host. Save any files you need from that home directory
+first. End sessions and workloads running as the sandbox user. If removal
+fails immediately after a sync, let the host finish its user session and
+retry the same uninstall.
 
 ```bash
 ./bin/clawctl sandbox uninstall "$sandbox_name" --host "$host_name"
@@ -256,20 +257,20 @@ is no sandbox force-delete command.
 ```bash
 ./bin/clawctl sandbox delete "$sandbox_name"
 # At the prompt, type exactly: build-sandbox
+./bin/clawctl sandbox get
 ```
 
 For an already reviewed unattended deletion, add
 `--confirm-name "$sandbox_name"`; it must be the current display name even if
 the command used the immutable identifier.
 
-In the browser, use `http://127.0.0.1:8080/sandboxes` to create and select a
-sandbox. Its detail page has **Overview**, **Hosts**, and **Settings** tabs:
-the Hosts tab shows each association, offers install, sync, and uninstall
-actions, and exposes the matching operation details; Overview lets you edit the description and labels. Settings lets you rename
-the sandbox, change the limit, replace its key, or delete it. A host detail page has **Overview**,
-**Sandboxes**, **Logs**, and **Settings** tabs; its Sandboxes tab shows the same
-associations and its Logs tab includes their operation history. Browser
-deletion presents the host inventory for confirmation.
+In the browser, open `http://127.0.0.1:8080/sandboxes` and select a sandbox.
+**Overview** shows its key fingerprint and lets you edit the description and
+labels. **Hosts** offers install, sync, uninstall, and the log for each
+operation. **Settings** lets you rename the sandbox, change its limit,
+replace its key, or review the affected hosts before deleting it. On a host's
+page, **Sandboxes** shows the same associations and **Logs** includes their
+operation history.
 
 ## Optional host maintenance and retirement
 
