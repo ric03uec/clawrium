@@ -7,20 +7,21 @@ and required commands belong in code, tests, or task-specific documentation.
 
 Keep intermediate commits and handoffs between workers local. Never trigger
 hosted CI for a partial issue or individual subtask, including through a
-branch push, early PR, manual dispatch, or rerun. Integrate the full issue,
-run the relevant checks locally, then push the complete revision once for PR
-validation. If hosted checks fail, diagnose and batch corrections locally.
+branch push, early PR, manual dispatch, or rerun. One integrator collects the
+full issue, runs the relevant checks locally, then pushes the complete
+revision once for PR validation. If hosted checks fail, diagnose and batch corrections locally.
 Required checks on the merged revision still run on main.
+[Owner’s CI instruction](https://github.com/ric03uec/clawrium/commit/bf7dbe5b)
 
 ## Evidence-aware delivery
 
-1. **Prove the operator surface that changed.** When changing an operator
-   walkthrough, a CLI flow, or a browser UI, exercise the literal surface a
-   person uses (including interactive terminal behavior or a painted browser
-   check when relevant). API, static, DOM, or cross-build evidence can support
-   that result but must not be presented as a substitute. This follows the
-   [#1102 acceptance comment](https://github.com/ric03uec/clawrium/issues/1102#issuecomment-7880487407)
-   and [#1098 browser check](https://github.com/ric03uec/clawrium/issues/1098#issuecomment-7874548903).
+1. **Prove the operator surface that changed.** Exercise the interactive CLI or
+   painted browser through normal setup. A preconfigured account can hide
+   missing enrollment privileges. Test clean-machine walkthroughs on the
+   documented OS with its normal service manager.
+   [Operator-surface evidence](https://github.com/ric03uec/clawrium/issues/1102#issuecomment-7880487407),
+   [install fixture correction](https://github.com/ric03uec/clawrium/pull/1162),
+   [Ubuntu walkthrough](https://github.com/ric03uec/clawrium/pull/1168).
 
 2. **Keep validation evidence chronological and scoped.** When a test,
    verifier, or evidence capture fails, preserve the original outcome and say
@@ -44,11 +45,11 @@ Required checks on the merged revision still run on main.
    This is the architectural lesson from [#1095 / PR #1105](https://github.com/ric03uec/clawrium/pull/1105)
    and [#1097 / PR #1108](https://github.com/ric03uec/clawrium/pull/1108).
 
-5. **Compare rendered screens with the approved design.** Check populated
-   screens at desktop and narrow widths, including dialogs. Give the
-   maintainer the reference and matching captures when the issue calls for
-   visual review. [#1101 visual acceptance](https://github.com/ric03uec/clawrium/issues/1101#issuecomment-7873379162),
-   [#1137 desktop and mobile comparison](https://github.com/ric03uec/clawrium/pull/1137).
+5. **Compare rendered screens with the approved design.** Wait for navigation and dialog
+   transitions to settle. Open the captures linked for review beside the
+   reference. Verify the populated screen and usable controls at both widths.
+   [Narrow install controls](https://github.com/ric03uec/clawrium/pull/1162),
+   [host-page capture correction in PR #1167](https://github.com/ric03uec/clawrium/pull/1167/commits/4dea9025d14ad3ca642eec1cc1aa3077039d0682).
 
 6. **Name the trust boundary of every release or deployment claim.** When
    reporting portability, TLS, or release validation, separately label native
@@ -59,12 +60,11 @@ Required checks on the merged revision still run on main.
    and [#1100 review](https://github.com/ric03uec/clawrium/pull/1114#pullrequestreview-6427068449).
 
 7. **Treat an owner runtime as off-limits unless the task explicitly scopes an
-   action.** When validation needs local infrastructure, use uniquely owned,
-   isolated resources; verify ownership before cleanup, and do not read or
-   alter the owner's configuration, data, credentials, or releases. This was
-   reinforced by the [#1096 owner-runtime record](https://github.com/ric03uec/clawrium/issues/1096#issuecomment-7860493319),
-   [#1098 isolated-check record](https://github.com/ric03uec/clawrium/issues/1098#issuecomment-7874548903),
-   and [#1100 local-only record](https://github.com/ric03uec/clawrium/issues/1100#issuecomment-7878635170).
+   action.** Keep owner configuration, data, credentials and releases outside
+   fixtures. Verify ownership before cleanup. Move tests to an isolated
+   daemon when shared Docker networks are exhausted.
+   [Runtime ownership](https://github.com/ric03uec/clawrium/issues/1096#issuecomment-7860493319),
+   [exhausted shared network pool](https://github.com/ric03uec/clawrium/pull/1161).
 
 8. **Follow the same operation across clients.** When HTTP, `clawctl`,
    and the browser can all start a workflow, capture the operation ID where
@@ -72,15 +72,21 @@ Required checks on the merged revision still run on main.
    client. Row order and similar log text can identify the wrong operation.
    [#1120 cross-client rerun](https://github.com/ric03uec/clawrium/issues/1120#issuecomment-7899906362).
 
-9. **Plan for an interrupted remote change.** Before rotating credentials,
-   moving a host, or removing access, identify what can survive a failure
-   on the server and on the host. Interrupt the workflow at that point,
-   retry it, and verify the result independently, including access that
-   should still work. [#1123 rotation recovery](https://github.com/ric03uec/clawrium/issues/1123#issuecomment-7904857518),
-   [#1124 deletion and restart](https://github.com/ric03uec/clawrium/issues/1124#issuecomment-7907077685).
+9. **Plan for an interrupted remote change.** Identify what each host may have
+   applied before the server records completion. If another edit can arrive
+   before recovery, exercise it in that interval. Verify which old credentials
+   are still needed and which unrelated access must survive the retry.
+   [Rotation recovery](https://github.com/ric03uec/clawrium/issues/1123#issuecomment-7904857518),
+   [sync interrupted between key generations](https://github.com/ric03uec/clawrium/pull/1163).
 
-10. **Wait for the state a concurrent test depends on.** Observe the target
-    operation or readiness signal before triggering the next failure or
-    asserting queue order. Give parallel runs separate mutable fixtures and
-    output paths. [#1120 hosted fixture race](https://github.com/ric03uec/clawrium/issues/1120#issuecomment-7900962355),
-    [#1132 scheduler test correction](https://github.com/ric03uec/clawrium/pull/1132).
+10. **Wait for the state a concurrent test depends on.** Observe readiness before inducing
+    a failure. Give parallel cases separate mutable fixtures and outputs. If a
+    suite exceeds its budget, measure end-to-end fixture times before splitting
+    independent work. Verify any state passed between cases. [Queue timing](https://github.com/ric03uec/clawrium/issues/1120#issuecomment-7900962355),
+    [suite timing and fixture split](https://github.com/ric03uec/clawrium/pull/1165).
+
+11. **Review what the operator confirmed.** For an action affecting multiple
+    resources, test what happens when another client changes the target or
+    its membership while confirmation is open. Show the revised scope and
+    require a fresh decision before acting on it.
+    [Stale deletion inventory](https://github.com/ric03uec/clawrium/pull/1164).
