@@ -49,7 +49,7 @@ Required checks on the merged revision still run on main.
    transitions to settle. Open the captures linked for review beside the
    reference. Verify the populated screen and usable controls at both widths.
    [Narrow install controls](https://github.com/ric03uec/clawrium/pull/1162),
-   [host-page capture correction](https://github.com/ric03uec/clawrium/commit/4dea9025).
+   [host-page capture correction in PR #1167](https://github.com/ric03uec/clawrium/pull/1167/commits/4dea9025d14ad3ca642eec1cc1aa3077039d0682).
 
 6. **Name the trust boundary of every release or deployment claim.** When
    reporting portability, TLS, or release validation, separately label native
