@@ -37,11 +37,20 @@ async function captureHostEvidence(page: import("@playwright/test").Page, name: 
   const directory = process.env.CLAWRIUM_HOST_EVIDENCE_DIR;
   if (!directory) return;
   mkdirSync(directory, { recursive: true });
+  const original = page.viewportSize();
+  if (name === "list") {
+    await expect(page).toHaveURL(url => /^\/hosts\/?$/.test(url.pathname));
+    await expect(page.locator('[data-i7n-name="hosts.table.list"]').getByRole("link").first()).toBeVisible();
+  }
   for (const [suffix, width, height] of [["desktop", 1440, 960], ["narrow", 390, 844]] as const) {
     await page.setViewportSize({ width, height });
-    await page.screenshot({ path: join(directory, `${name}-${suffix}.png`), fullPage: false });
+    await page.evaluate(async () => {
+      await document.fonts.ready;
+      await new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done())));
+    });
+    await page.screenshot({ path: join(directory, `${name}-${suffix}.png`), animations:"disabled" });
   }
-  await page.setViewportSize({ width: 1440, height: 960 });
+  if (original) await page.setViewportSize(original);
 }
 
 async function expectHostTab(
