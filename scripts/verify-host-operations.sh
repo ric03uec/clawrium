@@ -9,7 +9,7 @@ case "$mode" in
   *) echo "unknown host operations verifier mode: $mode" >&2; exit 2 ;;
 esac
 id="ops1120-$(od -An -N6 -tx1 /dev/urandom | tr -d ' ')"
-tmp=$(mktemp -d); project="clawrium-${id}"; sandbox_tests_pid=
+tmp=$(mktemp -d); project="clawrium-${id}"; kernel_tests_pid=
 compose_files=(-f "$root/build/docker-compose.yml" -f "$root/build/docker-compose.test.yml" -f "$root/build/docker-compose.host-operations.yml")
 if test -n "${CLAWRIUM_VERIFIER_IMAGE:-}"; then compose_files+=(-f "$root/build/docker-compose.verifier.yml"); fi
 if test -n "${CLAWRIUM_HOSTOPS_COMPOSE_OVERRIDE:-}"; then
@@ -19,7 +19,7 @@ fi
 dc(){ docker compose -p "$project" "${compose_files[@]}" --env-file /dev/null "$@"; }
 free_port() { local port; while :; do port=$(shuf -i 20000-50000 -n 1); ss -ltn "sport = :$port" | grep -q LISTEN || { printf '%s\n' "$port"; return; }; done; }
 port=$(free_port); ssh_port=$(free_port)
-cleanup(){ test -z "$sandbox_tests_pid" || wait "$sandbox_tests_pid" >/dev/null 2>&1 || true; test "${CLAWRIUM_KEEP_HOSTOPS:-0}" = 1 || dc --profile test-host down -v --remove-orphans >/dev/null 2>&1 || true; test "${CLAWRIUM_KEEP_HOSTOPS:-0}" = 1 || rm -rf "$tmp"; }; trap cleanup EXIT
+cleanup(){ test -z "$kernel_tests_pid" || wait "$kernel_tests_pid" >/dev/null 2>&1 || true; test "${CLAWRIUM_KEEP_HOSTOPS:-0}" = 1 || dc --profile test-host down -v --remove-orphans >/dev/null 2>&1 || true; test "${CLAWRIUM_KEEP_HOSTOPS:-0}" = 1 || rm -rf "$tmp"; }; trap cleanup EXIT
 ssh-keygen -q -t ed25519 -N '' -f "$tmp/id_ed25519"
 export CLAWRIUM_TEST_SSH_AUTHORIZED_KEY CLAWRIUM_TEST_SSH_KEY_PATH CLAWRIUM_TEST_SSH_KNOWN_HOSTS
 CLAWRIUM_TEST_SSH_AUTHORIZED_KEY=$(<"$tmp/id_ed25519.pub"); CLAWRIUM_TEST_SSH_KEY_PATH="$tmp/id_ed25519"; CLAWRIUM_TEST_SSH_KNOWN_HOSTS="$tmp/known_hosts"; : >"$tmp/known_hosts"
@@ -53,9 +53,11 @@ elif test "$mode" = api-operations || test "$mode" = api-rotation; then
 fi
 dc up -d "${build_flag[@]}" --wait "${fixture_services[@]}"
 if test -z "$mode" || test "$mode" = api-operations; then
-  # Reuse this binary in the independent sandbox core verifier below.
-  sandbox_tests="$tmp/sandbox-kernel-tests"
-  CGO_ENABLED=0 go test -c -o "$sandbox_tests" ./backend/kernel/apps/sandboxes & sandbox_tests_pid=$!
+  # Reuse these binaries in the sandbox and provider verifiers below. One
+  # invocation compiles their shared dependencies once.
+  sandbox_tests="$tmp/kernel-tests/sandboxes.test"
+  provider_tests="$tmp/kernel-tests/providers.test"
+  CGO_ENABLED=0 go test -c -o "$tmp/kernel-tests/" ./backend/kernel/apps/sandboxes ./backend/kernel/apps/providers & kernel_tests_pid=$!
 fi
 for _ in $(seq 1 20); do
   if dc exec -T server sh -ec 'for host do ssh-keyscan -p 2222 "$host"; done' sh "${ssh_targets[@]}" >"$tmp/known_hosts" 2>/dev/null && test -s "$tmp/known_hosts"; then break; fi
@@ -68,9 +70,12 @@ test "$(curl -s -o /dev/null -w '%{http_code}' "$base/api/hosts/ssh-target/logs"
 for target in "${ssh_targets[@]}"; do
   curl -fsS -b "$cookie" -H 'Content-Type: application/json' --data "$(jq -nc --arg id "$target" '{id:$id,platform:"ubuntu/x86_64"}')" "$base/api/hosts/enroll" >/dev/null
 done
+wait_kernel_tests() {
+  test -z "$kernel_tests_pid" || wait "$kernel_tests_pid"
+  kernel_tests_pid=
+}
 run_sandbox_core() {
-  wait "$sandbox_tests_pid"
-  sandbox_tests_pid=
+  wait_kernel_tests
   CLAWRIUM_HOSTOPS_URL="$base" CLAWRIUM_HOSTOPS_PROJECT="$project" CLAWRIUM_SANDBOX_TEST_BINARY="$sandbox_tests" "$root/scripts/verify-sandbox-api-core.sh"
 }
 if test "$mode" = api-delete; then
@@ -79,7 +84,8 @@ if test "$mode" = api-delete; then
 fi
 if test -z "$mode"; then run_sandbox_core; fi
 if test -z "$mode" || test "$mode" = api-operations; then
-  CLAWRIUM_HOSTOPS_URL="$base" CLAWRIUM_HOSTOPS_PROJECT="$project" "$root/scripts/verify-provider-api.sh"
+  wait_kernel_tests
+  CLAWRIUM_HOSTOPS_URL="$base" CLAWRIUM_HOSTOPS_PROJECT="$project" CLAWRIUM_PROVIDER_TEST_BINARY="$provider_tests" "$root/scripts/verify-provider-api.sh"
 fi
 if test -z "$mode" || test "$mode" = api-enrollment-update; then
   CLAWRIUM_HOSTOPS_URL="$base" CLAWRIUM_HOSTOPS_PROJECT="$project" "$root/scripts/verify-host-enrollment-api.sh"
@@ -122,6 +128,11 @@ if test "$mode" = browser; then
     test -f "$CLAWRIUM_HOSTOPS_BROWSER_READY_FILE" || { echo 'STAGE=frontend-deps readiness timed out' >&2; exit 1; }
   fi
   browser_args=(tests/live-http.browser.spec.ts tests/sandboxes.browser.spec.ts tests/host-routes.browser.spec.ts tests/providers.browser.spec.ts --grep "${CLAWRIUM_HOSTOPS_BROWSER_GREP:-follows host history|host queue|@host-initialize|@host-status|@host-update|@host-delete|@provider-1173}")
+  # The history case restarts the server every case here shares, so a selection
+  # that includes it runs one worker; so does an unselected run.
+  workers=${CLAWRIUM_HOSTOPS_BROWSER_WORKERS:-}
+  test -n "${CLAWRIUM_HOSTOPS_BROWSER_GREP:-}" || workers=${workers:-1}
+  test -z "$workers" || browser_args+=("--workers=$workers")
   if test -n "${CLAWRIUM_HOSTOPS_BROWSER_GREP_INVERT:-}"; then browser_args+=(--grep-invert "$CLAWRIUM_HOSTOPS_BROWSER_GREP_INVERT"); fi
   PLAYWRIGHT_OUTPUT_DIR="$tmp/playwright-results" CLAWRIUM_LIVE_BASE_URL="$base" CLAWRIUM_HOSTOPS_URL="$base" CLAWRIUM_HOSTOPS_PASSWORD='isolated-operations-password' CLAWRIUM_HOSTOPS_CLAWCTL="$tmp/clawctl" CLAWRIUM_HOSTOPS_CONFIG_DIR="$tmp/clawctl-config" CLAWRIUM_HOSTOPS_PROJECT="$project" npx playwright test "${browser_args[@]}"
   exit $?

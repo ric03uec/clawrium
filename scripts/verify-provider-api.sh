@@ -6,7 +6,7 @@
 set -euo pipefail
 trap 'status=$?; printf "VERIFY_PROVIDER_API_ERROR line=%s status=%s\n" "$LINENO" "$status" >&2' ERR
 root=$(cd "$(dirname "$0")/.." && pwd)
-: "${CLAWRIUM_HOSTOPS_URL:?}" "${CLAWRIUM_HOSTOPS_PROJECT:?}"
+: "${CLAWRIUM_HOSTOPS_URL:?}" "${CLAWRIUM_HOSTOPS_PROJECT:?}" "${CLAWRIUM_PROVIDER_TEST_BINARY:?}"
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 umask 077
 base=$CLAWRIUM_HOSTOPS_URL; cookie=$tmp/cookie; seen=$tmp/responses
@@ -19,9 +19,7 @@ model=$("$root/scripts/test-host.sh" model-url)
 
 # Kernel contracts against a real database, in their own database.
 dc exec -T db createdb -U clawrium clawrium_provider_contracts
-CGO_ENABLED=0 go test -c -o "$tmp/provider-kernel-tests" ./backend/kernel/apps/providers
-chmod 755 "$tmp/provider-kernel-tests"
-dc cp "$tmp/provider-kernel-tests" db:/tmp/provider-kernel-tests
+dc cp "$CLAWRIUM_PROVIDER_TEST_BINARY" db:/tmp/provider-kernel-tests
 dc exec -T -e CLAWRIUM_PROVIDER_TEST_DATABASE_URL='postgres://clawrium:clawrium@127.0.0.1:5432/clawrium_provider_contracts?sslmode=disable' db /tmp/provider-kernel-tests -test.run '^TestPostgresProviders$' -test.count=1
 
 curl -fsS -c "$cookie" -H 'Content-Type: application/json' --data '{"username":"admin","password":"isolated-operations-password"}' "$base/api/auth/sign-in" >/dev/null
@@ -117,7 +115,7 @@ for stored in 'api sign-in:uploaded.json' 'api-key:key'; do
   test -s "$tmp/ciphertext"
   CLAWRIUM_PROVIDER_TEST_KEY_FILE="$tmp/installation.key" CLAWRIUM_PROVIDER_TEST_CIPHER_FILE="$tmp/ciphertext" \
     CLAWRIUM_PROVIDER_TEST_NAME="$name" CLAWRIUM_PROVIDER_TEST_EXPECTED_FILE="$tmp/${stored#*:}" \
-    "$tmp/provider-kernel-tests" -test.run '^TestRuntimeStoredProviderCredential$' -test.count=1
+    "$CLAWRIUM_PROVIDER_TEST_BINARY" -test.run '^TestRuntimeStoredProviderCredential$' -test.count=1
 done
 
 # No credential, plain or encoded, is in a response, the backup or a log.
