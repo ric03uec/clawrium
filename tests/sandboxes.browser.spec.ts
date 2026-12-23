@@ -2,7 +2,7 @@ import { expect, test, type Page, type Locator } from "@playwright/test";
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { composeArgs, openHostDetail } from "./browser-fixture";
+import { composeArgs } from "./browser-fixture";
 
 const base = process.env.CLAWRIUM_LIVE_BASE_URL;
 const password = process.env.CLAWRIUM_HOSTOPS_PASSWORD;
@@ -91,6 +91,40 @@ async function capture(page: Page, name: string, subject?: Locator) {
   }
   if (original) await page.setViewportSize(original);
 }
+async function captureHost(page: Page, name: string, subject?: Locator) {
+  const directory = process.env.CLAWRIUM_HOST_EVIDENCE_DIR;
+  if (!directory) return;
+  mkdirSync(directory, { recursive: true });
+  const original = page.viewportSize();
+  for (const viewport of [
+    { width: 1440, height: 960 },
+    { width: 390, height: 844 },
+  ]) {
+    await page.setViewportSize(viewport);
+    if (subject) await subject.scrollIntoViewIfNeeded();
+    await page.evaluate(() => document.fonts.ready);
+    await page.screenshot({
+      path: join(
+        directory,
+        `${name}-${viewport.width === 390 ? "narrow" : "desktop"}.png`,
+      ),
+      animations: "disabled",
+    });
+  }
+  if (original) await page.setViewportSize(original);
+}
+async function hostDetail(page: Page, tab: "overview" | "sandboxes" | "logs" = "sandboxes") {
+  await page.goto(`${base}/hosts/${encodeURIComponent(host)}/${tab}/`);
+  await expect(
+    page.locator(`[data-i7n-name="hosts.tab.${tab}"]`),
+  ).toHaveAttribute("aria-current", "page");
+}
+function hostSandboxRow(page: Page, id: string) {
+  return page
+    .locator('[data-i7n-name="hosts.table.sandboxes.table"]')
+    .getByRole("row")
+    .filter({ hasText: id });
+}
 function hostRow(page: Page) {
   return page
     .locator('[data-i7n-name="sandboxes.hosts.table"]')
@@ -144,13 +178,16 @@ test(`Create and inspect sandboxes on their own pages ${tags}`, async ({
     input: password!,
     encoding: "utf8",
   });
-  const listLoaded = page.waitForResponse(
-    (r) => r.url().endsWith("/api/sandboxes") && r.ok(),
-  );
   await page.goto(`${base}/sandboxes`);
-  assertPublicPayload(await (await listLoaded).json());
   const table = page.locator('[data-i7n-name="sandboxes.list.table"]');
   await expect(table).toBeVisible();
+  // Host-list polling also reads this endpoint for sandbox counts. Wait until
+  // the Sandboxes document is rendered, then inspect its own next poll rather
+  // than a response attached to the document we just left.
+  const listLoaded = page.waitForResponse(
+    (response) => response.url().endsWith("/api/sandboxes") && response.ok(),
+  );
+  assertPublicPayload(await (await listLoaded).json());
   const created = await page.request.post(`${base}/api/sandboxes`, {
     data: {
       name: httpID,
@@ -452,15 +489,82 @@ test(`Install with the searchable picker and follow all three client origins ${t
     "overview",
     page.locator('[data-i7n-name="sandboxes.detail.header"]'),
   );
-  await page.goto(`${base}/hosts`);
-  await openHostDetail(page, host);
-  const hostView = page.getByLabel("Host sandboxes");
-  await expect(hostView).toContainText(httpID);
-  await hostView
-    .locator(`[data-operation-id="${operationID}"]`)
-    .getByRole("button")
-    .click();
-  await expect(hostView).toContainText("sandbox install succeeded");
+});
+
+test(`Manage sandbox associations from the host page ${tags} @host-1151-sandboxes`, async ({page}) => {
+  await signIn(page);
+  // The catalogue contains a sandbox at capacity on a different inventory host.
+  cli("sandbox","edit",httpID,"--max-install-count","1");
+  try {
+    await page.goto(`${base}/hosts/ssh-target/sandboxes/`);
+    await page.getByRole("button",{name:"Install a sandbox",exact:true}).click();
+    const choices = page.getByRole("dialog");
+    await expect(choices.getByRole("listitem").filter({hasText:guiID})).toBeVisible();
+    await expect(choices.getByRole("listitem").filter({hasText:httpID})).toHaveCount(0);
+    await choices.getByRole("button",{name:"Cancel"}).click();
+  } finally {
+    cli("sandbox","edit",httpID,"--max-install-count","2");
+  }
+  // Exercise the literal host address, not the retired host dialog. The
+  // disposable CLI-created sandbox lets this page own install/sync/uninstall
+  // without changing the later key-rotation fixture.
+  await hostDetail(page);
+  await expect(hostSandboxRow(page, httpID)).toBeVisible();
+  await captureHost(page, "sandboxes", page.getByLabel("Host sandboxes"));
+  await page.getByRole("button", { name: "Install a sandbox", exact: true }).click();
+  const hostPicker = page.getByRole("dialog");
+  await expect(hostPicker.getByRole("listitem").filter({ hasText: "new" })).toHaveCount(1);
+  await expect(hostPicker.getByRole("listitem").filter({hasText:httpID})).toHaveCount(0);
+  await captureHost(page, "picker", hostPicker);
+  await hostPicker.getByRole("listitem").filter({ hasText: "new" }).click();
+  const hostInstall = page.waitForResponse((response) =>
+    response.request().method() === "POST" && response.url().endsWith("/api/sandboxes/new/install"),
+  );
+  await hostPicker.getByRole("button", { name: "Install", exact: true }).click();
+  const hostInstallResponse = await hostInstall;
+  expect(hostInstallResponse.status()).toBe(202);
+  const hostInstallID = (await hostInstallResponse.json()).operation.id as string;
+  const newRow = hostSandboxRow(page, "new");
+  await expect(newRow).toContainText("installed", { timeout: 30_000 });
+  await newRow.getByRole("button", { name: "Show details", exact: true }).click();
+  await expect(page.locator(`[data-operation-id="${hostInstallID}"]`)).toContainText("succeeded");
+  await captureHost(page, "details", page.locator(`[data-operation-id="${hostInstallID}"]`));
+  const hostSync = page.waitForResponse((response) =>
+    response.request().method() === "POST" && response.url().endsWith("/api/sandboxes/new/sync"),
+  );
+  await newRow.getByRole("button", { name: "Sync", exact: true }).click();
+  const hostSyncResponse = await hostSync;
+  expect(hostSyncResponse.status()).toBe(202);
+  const hostSyncID = (await hostSyncResponse.json()).operation.id as string;
+  await expect(page.locator(`[data-operation-id="${hostSyncID}"]`)).toContainText("succeeded", { timeout: 30_000 });
+  await captureHost(page, "sync-log", page.locator(`[data-operation-id="${hostSyncID}"]`));
+  expect(cli("sandbox", "logs", "new", "--host", host)).toContain(`${hostSyncID} succeeded`);
+  await newRow.getByRole("button", { name: "Uninstall", exact: true }).click();
+  const uninstallDialog = page.getByRole("dialog", { name: "Uninstall sandbox" });
+  await captureHost(page, "uninstall", uninstallDialog);
+  const hostUninstall = page.waitForResponse((response) =>
+    response.request().method() === "POST" && response.url().endsWith("/api/sandboxes/new/uninstall"),
+  );
+  await uninstallDialog.getByRole("button", { name: "Uninstall", exact: true }).click();
+  const hostUninstallResponse = await hostUninstall;
+  expect(hostUninstallResponse.status()).toBe(202);
+  const hostUninstallID = (await hostUninstallResponse.json()).operation.id as string;
+  await expect(newRow).toHaveCount(0, { timeout: 30_000 });
+  await hostDetail(page, "logs");
+  const retained = page.locator(`[data-operation-id="${hostUninstallID}"]`);
+  await expect(retained).toContainText("succeeded", { timeout: 30_000 });
+  await retained.getByRole("button", { name: "Show log", exact: true }).click();
+  await expect(page.getByLabel("Host sandbox logs")).toContainText("sandbox uninstall succeeded");
+  expect(cli("sandbox", "logs", "new", "--host", host)).toContain(`${hostUninstallID} succeeded`);
+  const projection = await page.request.get(`${base}/api/hosts/${host}`);
+  expect(projection.ok()).toBe(true);
+  const count=(await projection.json()).host.sandboxes.length;
+  expect(count).toBe(3);
+  await page.goto(`${base}/hosts/`);
+  const inventory=page.locator('[data-i7n-name="hosts.table.list"]');
+  const matched=inventory.getByRole("row").filter({has:page.getByRole("link",{name:host,exact:true})});
+  await expect(matched.getByRole("cell").nth(3)).toHaveText(String(count));
+  await captureHost(page,"list-populated",inventory);
 });
 
 test(`Edit sandbox settings, keep its address, and update defaults ${tags}`, async ({
