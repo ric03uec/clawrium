@@ -11,7 +11,7 @@ hosted CI for a partial issue or individual subtask, including through a
 branch push, early PR, manual dispatch, or rerun. One integrator collects the
 full issue, runs the relevant checks locally, then pushes the complete
 revision once for PR validation. If hosted checks fail, diagnose and batch corrections locally.
-Required checks on the merged revision still run on main.
+Tests run only when a pull request is opened or updated, not again after merge.
 [Owner’s CI instruction](https://github.com/ric03uec/clawrium/commit/bf7dbe5b)
 
 ## Evidence-aware delivery
