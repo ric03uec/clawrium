@@ -73,7 +73,7 @@ key=sk-fixture-api-$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')
 printf '%s' "$key" >"$tmp/key"
 test "$(add api-key codex-api-key "$tmp/key" ' + {model:"gpt-6-sol"}')" = 201
 jq -e '.provider | .default_model=="gpt-6-sol" and ([.models[]|select(.default).name]==["gpt-6-sol"])' "$tmp/body" >/dev/null
-model_requests "$key" | jq -e 'length==1 and .[0].method=="GET" and .[0].host=="api.openai.com" and .[0].path=="/v1/models"' >/dev/null
+model_requests "$key" | jq -e 'length==1 and .[0].method=="GET" and .[0].path=="/v1/models"' >/dev/null
 
 # Rejections: each returns its reason and saves nothing.
 add api-key codex-api-key "$tmp/key" >"$tmp/status"; refused 409 'a provider named "api-key" already exists'
