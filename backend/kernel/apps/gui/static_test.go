@@ -140,3 +140,14 @@ func TestProviderDocumentRoutes(t *testing.T) {
 		}
 	}
 }
+
+func TestAgentDocumentRoutes(t *testing.T) {
+	for route, want := range map[string]bool{
+		"agents/reviewer": true, "agents/codex-1": true,
+		"agents/new": false, "agents/": false, "agents/a/b": false, "agents": false, "agents/index.txt": false,
+	} {
+		if got := agentDocument(route); got != want {
+			t.Errorf("agentDocument(%q) = %v", route, got)
+		}
+	}
+}

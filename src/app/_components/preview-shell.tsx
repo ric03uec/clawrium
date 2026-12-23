@@ -50,7 +50,7 @@ export function PreviewShell({
   const narrow = useSyncExternalStore(subscribeToWidth, () => window.matchMedia?.(narrowScreen).matches ?? false, () => false);
   const stored = useSyncExternalStore(subscribeToWidth, readCompactPreference, () => undefined);
   const [preference, setPreference] = useState<boolean>();
-  const collapsed = preference ?? stored ?? (narrow && (active === "/hosts" || active === "/sandboxes" || active === "/providers" || active === "/settings"));
+  const collapsed = preference ?? stored ?? (narrow && (active === "/agents" || active === "/hosts" || active === "/sandboxes" || active === "/providers" || active === "/settings"));
   const signingOutRef = useRef(false);
   useEffect(() => {
     const verifySession = () => {

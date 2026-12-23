@@ -1,0 +1,167 @@
+#!/usr/bin/env bash
+# #1174 HTTP acceptance, run inside an owned host-operations Compose project:
+# creating Codex agents in sandboxes, giving and taking their providers, their
+# rejections, and the sandbox becoming Configured on the test host. Credentials
+# are made up; the model service is the shared stand-in.
+set -Eeuo pipefail
+trap 'printf "VERIFY_AGENT_API_ERROR line=%s\n" "$LINENO" >&2' ERR
+root=$(cd "$(dirname "$0")/.." && pwd)
+: "${CLAWRIUM_HOSTOPS_URL:?}" "${CLAWRIUM_HOSTOPS_PROJECT:?}" "${CLAWRIUM_AGENT_TEST_BINARY:?}"
+tmp=$(mktemp -d); held=
+finish() {
+  local status=$?
+  test -z "$held" || "$harness" release || status=1
+  rm -rf "$tmp"
+  exit "$status"
+}
+trap finish EXIT
+harness=$root/scripts/test-host.sh
+base=$CLAWRIUM_HOSTOPS_URL; cookie=$tmp/cookie
+compose=(docker compose -p "$CLAWRIUM_HOSTOPS_PROJECT" -f "$root/build/docker-compose.yml" -f "$root/build/docker-compose.test.yml" -f "$root/build/docker-compose.host-operations.yml")
+test -z "${CLAWRIUM_VERIFIER_IMAGE:-}" || compose+=(-f "$root/build/docker-compose.verifier.yml")
+test -z "${CLAWRIUM_HOSTOPS_COMPOSE_OVERRIDE:-}" || compose+=(-f "$CLAWRIUM_HOSTOPS_COMPOSE_OVERRIDE")
+compose+=(--env-file /dev/null)
+dc() { "${compose[@]}" "$@"; }
+sql() { dc exec -T db psql -v ON_ERROR_STOP=1 -U clawrium -d clawrium -Atqc "$1"; }
+
+# Kernel contracts against a real database, in their own database.
+dc exec -T db createdb -U clawrium clawrium_agent_contracts
+dc cp "$CLAWRIUM_AGENT_TEST_BINARY" db:/tmp/agent-kernel-tests
+dc exec -T -e CLAWRIUM_AGENT_TEST_DATABASE_URL='postgres://clawrium:clawrium@127.0.0.1:5432/clawrium_agent_contracts?sslmode=disable' db /tmp/agent-kernel-tests -test.run '^TestPostgresAgents$' -test.count=1
+
+curl -fsS -c "$cookie" -H 'Content-Type: application/json' --data '{"username":"admin","password":"isolated-operations-password"}' "$base/api/auth/sign-in" >/dev/null
+call() { # METHOD PATH [JSON]; prints the status, leaves the body in $tmp/body
+  local data=()
+  test -z "${3:-}" || data=(-H 'Content-Type: application/json' --data "$3")
+  curl -sS -o "$tmp/body" -w '%{http_code}' -b "$cookie" -X "$1" "${data[@]}" "$base$2"
+}
+ok() { local status; status=$(call "$2" "$3" "${4:-}"); test "$status" = "$1" || { echo "$2 $3: $status $(cat "$tmp/body")" >&2; return 1; }; }
+refused() { # STATUS REASON METHOD PATH [JSON]
+  local status reason=$2
+  status=$(call "$3" "$4" "${5:-}")
+  test "$status" = "$1" && jq -e --arg reason "$reason" '.error|contains($reason)' "$tmp/body" >/dev/null ||
+    { echo "$3 $4: expected $1 $reason, got $status $(cat "$tmp/body")" >&2; return 1; }
+}
+body() { jq -e "$@" "$tmp/body" >/dev/null || { echo "unexpected body: $(cat "$tmp/body")" >&2; return 1; }; }
+
+# Without a session every request is rejected.
+for request in 'GET /api/agents' 'GET /api/agents/anything' 'GET /api/agent-types' 'POST /api/agents' 'PATCH /api/agents/anything'; do
+  test "$(curl -s -o /dev/null -w '%{http_code}' -X "${request% *}" "$base${request#* }")" = 401
+  test "$(curl -s -o /dev/null -w '%{http_code}' -X "${request% *}" -H 'Cookie: clawrium_session=invalid' "$base${request#* }")" = 401
+done
+ok 200 GET /api/agent-types
+body '[.agent_types[].type]==["codex"] and .agent_types[0].provider_types==["codex-api-key","codex-chatgpt"] and (.agent_types[0].default_version|test("^[0-9.]+$"))'
+version=$(jq -r '.agent_types[0].default_version' "$tmp/body")
+
+"$harness" acquire
+held=1
+for name in 'agent api one' 'agent api two'; do
+  ok 201 POST /api/sandboxes "{\"name\":\"$name\"}"
+  body '.sandbox.agents==[]'
+done
+# The sandbox is Installed on the test host; only its state is changed here.
+apply() {
+  local operation status=running
+  ok 202 POST "/api/sandboxes/agent-api-one/$1" '{"host":"test-host"}'
+  operation=$(jq -er .operation.id "$tmp/body")
+  for _ in $(seq 1 300); do
+    ok 200 GET '/api/sandboxes/agent-api-one/logs?host=test-host'
+    status=$(jq -r --arg op "$operation" '.operations[]|select(.id==$op)|.status' "$tmp/body")
+    test "$status" = running || break
+    sleep 0.2
+  done
+  test "$status" = succeeded
+  pair installed
+}
+pair() {
+  ok 200 GET /api/sandboxes/agent-api-one
+  body --arg state "$1" '[.sandbox.hosts[]|select(.name=="test-host").state]==[$state]'
+}
+apply install
+
+for name in 'api sign-in' api-key spare; do
+  type=codex-api-key; credential=sk-fixture-agent-api-$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')
+  if test "$name" = 'api sign-in'; then type=codex-chatgpt; fi
+  ok 201 POST /api/providers "$(jq -nc --arg n "agent $name" --arg t "$type" --arg c "$credential" '{name:$n,type:$t,credential:$c}')"
+done
+
+# A name and a sandbox are enough; no host is named. No provider: Created, warned.
+machine=$("$harness" exec sh -c 'getent passwd; ls -A /home; ls /etc/sudoers.d' | sha256sum)
+ok 201 POST /api/agents '{"name":"Api Reviewer","type":"codex","sandbox":"agent api one","description":"over HTTP"}'
+body --arg v "$version" '.agent | .name=="Api Reviewer" and .identifier=="api-reviewer" and .type=="codex" and .version==$v
+  and .state=="created" and .state_reason=="it has no provider" and .default_provider=="" and .providers==[] and .description=="over HTTP"
+  and .sandbox=={name:"agent api one",identifier:"agent-api-one"} and ([.hosts[]|{name,state}]==[{name:"test-host",state:"configured"}])'
+pair configured
+
+refused 409 'already has a Codex agent' POST /api/agents '{"name":"second","type":"codex","sandbox":"agent-api-one"}'
+refused 409 'already exists' POST /api/agents '{"name":"Api Reviewer","type":"codex","sandbox":"agent-api-two"}'
+refused 400 'supported types: codex' POST /api/agents '{"name":"other","type":"claude","sandbox":"agent-api-two"}'
+refused 404 'sandbox not found' POST /api/agents '{"name":"other","type":"codex","sandbox":"absent"}'
+refused 400 'a sandbox is required' POST /api/agents '{"name":"other","type":"codex"}'
+refused 400 'invalid agent request' POST /api/agents '{"name":"other","type":"codex","sandbox":"agent-api-two","host":"test-host"}'
+refused 404 'provider "absent" not found' POST /api/agents '{"name":"other","type":"codex","sandbox":"agent-api-two","providers":["absent"]}'
+refused 400 'is not one of' POST /api/agents '{"name":"other","type":"codex","sandbox":"agent-api-two","default_provider":"agent api-key"}'
+ok 200 GET /api/agents
+body '[.agents[].name]==["Api Reviewer"]'
+
+# With providers it is Configured; the first given is the default unless named.
+ok 201 POST /api/agents '{"name":"api second","type":"codex","sandbox":"agent-api-two","version":"0.1.0","providers":["agent api-key","agent api sign-in"]}'
+body '.agent | .state=="configured" and .state_reason=="" and .version=="0.1.0" and .default_provider=="agent api-key"
+  and [.providers[]|[.name,.type,.default]]==[["agent api-key","codex-api-key",true],["agent api sign-in","codex-chatgpt",false]] and .hosts==[]'
+
+# Every change to an agent's providers or default makes the sandbox Configured.
+apply sync
+patch() { ok 200 PATCH /api/agents/api-reviewer "$1"; }
+patch '{"add_providers":["agent api-key","agent api sign-in","agent spare"]}'
+body '.agent | .state=="configured" and .default_provider=="agent api-key" and (.providers|length)==3'
+pair configured
+apply sync
+patch '{"default_provider":"agent api sign-in"}'
+body '.agent | .default_provider=="agent api sign-in" and [.providers[]|select(.default).name]==["agent api sign-in"]'
+pair configured
+apply sync
+refused 409 'already has provider' PATCH /api/agents/api-reviewer '{"add_providers":["agent spare"]}'
+refused 404 'provider "absent" not found' PATCH /api/agents/api-reviewer '{"add_providers":["absent"]}'
+refused 404 'does not have provider' PATCH /api/agents/api-reviewer '{"remove_providers":["absent"]}'
+refused 400 'cannot be moved to another sandbox' PATCH /api/agents/api-reviewer '{"sandbox":"agent-api-two"}'
+refused 400 'identifier cannot be changed' PATCH /api/agents/api-reviewer '{"identifier":"other"}'
+refused 404 'agent not found' PATCH /api/agents/absent '{"default_provider":"agent spare"}'
+pair installed
+# The default is taken off and the next one takes over.
+patch '{"remove_providers":["agent api sign-in"]}'
+body '.agent.default_provider=="agent spare" and (.agent.providers|length)==2'
+pair configured
+apply sync
+patch '{"remove_providers":["agent spare","agent api-key"]}'
+body '.agent | .state=="created" and .state_reason=="it has no provider" and .default_provider=="" and .providers==[]'
+pair configured
+
+# Which provider types the agent type accepts is data: without the row, refused.
+sql "DELETE FROM agent_type_providers WHERE provider_type='codex-api-key'"
+refused 422 'which a codex agent does not accept; accepted provider types: codex-chatgpt' PATCH /api/agents/api-reviewer '{"add_providers":["agent api-key"]}'
+sql "INSERT INTO agent_type_providers VALUES ('codex','codex-api-key')"
+patch '{"add_providers":["agent api-key"]}'
+
+# Shown with its state wherever it is: list, detail, sandbox and provider.
+ok 200 GET /api/agents
+body '[.agents[]|[.name,.type,.state,.default_provider,.sandbox.name,[.hosts[].state]]]
+  ==[["Api Reviewer","codex","configured","agent api-key","agent api one",["configured"]],["api second","codex","configured","agent api-key","agent api two",[]]]'
+ok 200 GET '/api/agents?sandbox=agent%20api%20two'
+body '[.agents[].name]==["api second"]'
+ok 200 GET '/api/agents/Api%20Reviewer'
+body '.agent.identifier=="api-reviewer"'
+ok 200 GET /api/sandboxes/agent-api-one
+body '[.sandbox.agents[]|[.name,.identifier,.type,.state,.state_reason,.default_provider]]==[["Api Reviewer","api-reviewer","codex","configured","","agent api-key"]]'
+ok 200 GET /api/providers/agent%20api-key
+body '[.provider.agents[]|[.name,.sandbox,.state]]==[["Api Reviewer","agent api one","configured"],["api second","agent api two","configured"]]'
+# A renamed sandbox keeps its agent.
+ok 200 PUT /api/sandboxes/agent-api-two '{"name":"agent api two renamed"}'
+ok 200 GET '/api/agents/api-second'
+body '.agent.sandbox=={name:"agent api two renamed",identifier:"agent-api-two"}'
+# Nothing has changed on the machine.
+test "$("$harness" exec sh -c 'getent passwd; ls -A /home; ls /etc/sudoers.d' | sha256sum)" = "$machine"
+
+"$harness" release
+held=
+sql "DELETE FROM sandboxes WHERE identifier IN ('agent-api-one','agent-api-two'); DELETE FROM providers WHERE name LIKE 'agent %'"
+printf 'agent API acceptance passed\n'

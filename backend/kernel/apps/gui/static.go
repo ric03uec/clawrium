@@ -29,6 +29,12 @@ func sandboxDocument(route string) bool {
 		(!hasTab || tab == "overview" || tab == "hosts" || tab == "settings")
 }
 
+// An agent's address is its identifier, which survives a rename.
+func agentDocument(route string) bool {
+	id, ok := strings.CutPrefix(route, "agents/")
+	return ok && id != "new" && len(id) <= 63 && sandboxID.MatchString(id)
+}
+
 // A provider's address is its name; "new" is the page that adds one.
 func providerDocument(route string) bool {
 	name, ok := strings.CutPrefix(route, "providers/")
@@ -68,6 +74,9 @@ func handler(files fs.FS) http.Handler {
 			switch {
 			case sandboxDocument(route):
 				name = "sandboxes/index.html"
+				data, err = fs.ReadFile(files, name)
+			case agentDocument(route):
+				name = "agents/index.html"
 				data, err = fs.ReadFile(files, name)
 			case providerDocument(route):
 				name = "providers/index.html"

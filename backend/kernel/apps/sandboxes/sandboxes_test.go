@@ -12,6 +12,8 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/ric03uec/clawrium/backend/kernel/apps/agents"
+	"github.com/ric03uec/clawrium/backend/kernel/apps/providers"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -81,6 +83,12 @@ func TestPostgresEditMigrationAndRetirement(t *testing.T) {
 	if _, err = pool.Exec(ctx, UninstallMigration()); err != nil {
 		t.Fatal(err)
 	}
+	// A sandbox record lists its agents, so reading one needs their tables.
+	for _, migration := range []string{providers.Migration(), agents.Migration()} {
+		if _, err = pool.Exec(ctx, migration); err != nil {
+			t.Fatal(err)
+		}
+	}
 	service, err := New(pool, []byte("01234567890123456789012345678901"))
 	if err != nil {
 		t.Fatal(err)
@@ -136,7 +144,7 @@ func TestPostgresUninstallReservationRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pool.Close()
-	for _, migration := range []string{Migration(), EditMigration(), InstallMigration(), SyncMigration(), UninstallMigration()} {
+	for _, migration := range []string{Migration(), EditMigration(), InstallMigration(), SyncMigration(), UninstallMigration(), providers.Migration(), agents.Migration()} {
 		if _, err = pool.Exec(ctx, migration); err != nil {
 			t.Fatal(err)
 		}
@@ -172,7 +180,7 @@ func TestPostgresInstallReservations(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pool.Close()
-	for _, migration := range []string{"CREATE TABLE IF NOT EXISTS hosts (id text PRIMARY KEY)", Migration(), EditMigration(), InstallMigration(), SyncMigration(), UninstallMigration()} {
+	for _, migration := range []string{"CREATE TABLE IF NOT EXISTS hosts (id text PRIMARY KEY)", Migration(), EditMigration(), InstallMigration(), SyncMigration(), UninstallMigration(), providers.Migration(), agents.Migration()} {
 		if _, err = pool.Exec(ctx, migration); err != nil {
 			t.Fatal(err)
 		}
@@ -255,7 +263,7 @@ func TestPostgresSyncGenerationRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pool.Close()
-	for _, migration := range []string{"CREATE TABLE IF NOT EXISTS hosts (id text PRIMARY KEY)", Migration(), EditMigration(), InstallMigration(), SyncMigration(), UninstallMigration()} {
+	for _, migration := range []string{"CREATE TABLE IF NOT EXISTS hosts (id text PRIMARY KEY)", Migration(), EditMigration(), InstallMigration(), SyncMigration(), UninstallMigration(), providers.Migration(), agents.Migration()} {
 		if _, err = pool.Exec(ctx, migration); err != nil {
 			t.Fatal(err)
 		}

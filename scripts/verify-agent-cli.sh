@@ -1,0 +1,137 @@
+#!/usr/bin/env bash
+# #1174 clawctl acceptance with the compiled client, run inside an owned
+# host-operations Compose project: Codex agents in sandboxes, their providers,
+# the rejections and the sandbox becoming Configured on the test host.
+set -Eeuo pipefail
+trap 'printf "VERIFY_AGENT_CLI_ERROR line=%s\n" "$LINENO" >&2' ERR
+root=$(cd "$(dirname "$0")/.." && pwd)
+: "${CLAWRIUM_HOSTOPS_URL:?}" "${CLAWRIUM_HOSTOPS_PASSWORD:?}" "${CLAWRIUM_HOSTOPS_PROJECT:?}"
+tmp=$(mktemp -d); held=
+finish() {
+  local status=$?
+  test -z "$held" || "$harness" release || status=1
+  rm -rf "$tmp"
+  exit "$status"
+}
+trap finish EXIT
+harness=$root/scripts/test-host.sh
+bin=$tmp/clawctl; export CLAWRIUM_CONFIG_DIR=$tmp/config
+go build -o "$bin" "$root/backend/client/cmd/clawctl"; cli(){ "$bin" "$@"; }
+# run NAME ARGS... keeps the output of a command that must succeed.
+run() { local name=$1; shift; cli "$@" >"$tmp/$name" 2>&1 || { cat "$tmp/$name" >&2; return 1; }; }
+has() { grep -Fxq -- "$2" "$tmp/$1" || { echo "missing line: $2" >&2; cat "$tmp/$1" >&2; return 1; }; }
+rejected() { # REASON ARGS...
+  local reason=$1; shift
+  if cli "$@" >"$tmp/rejected" 2>&1; then echo "expected a non-zero exit: $*" >&2; return 1; fi
+  grep -Fq -- "$reason" "$tmp/rejected" || { echo "$*: missing reason $reason" >&2; cat "$tmp/rejected" >&2; return 1; }
+}
+
+cli server set "$CLAWRIUM_HOSTOPS_URL" >/dev/null
+rejected 'not signed in' agent get
+rejected 'not signed in' agent create x --type codex --sandbox y
+printf '%s\n' "$CLAWRIUM_HOSTOPS_PASSWORD" | cli sign-in --password-stdin >/dev/null
+
+run types agent get --types
+grep -Eq '^codex Codex default-version=[0-9.]+ provider-types=codex-api-key,codex-chatgpt$' "$tmp/types"
+version=$(sed -n 's/.*default-version=\([0-9.]*\) .*/\1/p' "$tmp/types")
+
+"$harness" acquire
+held=1
+run one sandbox create 'agent cli one'; has one 'Agents: none'
+run two sandbox create 'agent cli two'
+run install sandbox install agent-cli-one --host test-host
+apply() { run sync sandbox sync agent-cli-one --host test-host; pair installed; }
+pair() { run pair sandbox describe agent-cli-one; grep -Eq "^Host: test-host \($1( at [^)]*)?\)\$" "$tmp/pair" || { cat "$tmp/pair" >&2; return 1; }; }
+pair installed
+
+printf '{"tokens":{"refresh_token":"fixture-agent-cli"}}\n' >"$tmp/auth.json"
+run p1 provider create 'agent cli sign-in' --type codex-chatgpt --file "$tmp/auth.json"
+printf 'sk-fixture-agent-cli-1\n' | run p2 provider create 'agent cli-key' --type codex-api-key
+printf 'sk-fixture-agent-cli-2\n' | run p3 provider create 'agent cli spare' --type codex-api-key
+
+run create agent create 'Cli Reviewer' --type codex --sandbox 'agent cli one' --description 'from clawctl'
+for line in 'Name: Cli Reviewer' 'Identifier: cli-reviewer' 'Type: codex' "Version: $version" 'Description: from clawctl' \
+  'State: created (it has no provider)' 'Sandbox: agent cli one (agent-cli-one)' 'Default provider: none' \
+  'Warning: this agent has no provider' 'Sandbox on hosts: 1 configured' 'Host: test-host (configured)'; do
+  has create "$line"
+done
+pair configured
+
+rejected 'already has a Codex agent' agent create second --type codex --sandbox agent-cli-one
+rejected 'already exists' agent create 'Cli Reviewer' --type codex --sandbox agent-cli-two
+rejected 'supported types: codex' agent create other --type claude --sandbox agent-cli-two
+rejected 'sandbox not found' agent create other --type codex --sandbox absent
+rejected '--sandbox is required' agent create other --type codex
+rejected 'unknown option --host' agent create other --type codex --sandbox agent-cli-two --host test-host
+rejected 'provider "absent" not found' agent create other --type codex --sandbox agent-cli-two --provider absent
+rejected 'is not one of' agent create other --type codex --sandbox agent-cli-two --default-provider 'agent cli-key'
+rejected 'agent not found' agent describe other
+
+run second agent create 'cli second' --type codex --sandbox agent-cli-two --version 0.1.0 --provider 'agent cli-key' --provider 'agent cli sign-in'
+for line in 'Version: 0.1.0' 'State: configured' 'Default provider: agent cli-key' 'Provider: agent cli-key (codex-api-key) (default)' \
+  'Provider: agent cli sign-in (codex-chatgpt)' 'Sandbox on hosts: no hosts'; do
+  has second "$line"
+done
+
+apply
+run edit agent edit cli-reviewer --add-provider 'agent cli-key' --add-provider 'agent cli sign-in' --add-provider 'agent cli spare'
+has edit 'State: configured'; has edit 'Default provider: agent cli-key'
+pair configured
+apply
+run edit agent edit 'Cli Reviewer' --default-provider 'agent cli sign-in'
+has edit 'Provider: agent cli sign-in (codex-chatgpt) (default)'
+pair configured
+apply
+rejected 'already has provider' agent edit cli-reviewer --add-provider 'agent cli spare'
+rejected 'provider "absent" not found' agent edit cli-reviewer --add-provider absent
+rejected 'does not have provider' agent edit cli-reviewer --remove-provider absent
+rejected 'is not one of' agent edit cli-reviewer --default-provider absent
+rejected 'cannot be moved to another sandbox' agent edit cli-reviewer --sandbox agent-cli-two
+pair installed
+run edit agent edit cli-reviewer --remove-provider 'agent cli sign-in'
+has edit 'Default provider: agent cli spare'
+pair configured
+apply
+run edit agent edit cli-reviewer --remove-provider 'agent cli spare' --remove-provider 'agent cli-key'
+has edit 'State: created (it has no provider)'; has edit 'Warning: this agent has no provider'
+pair configured
+
+compose=(docker compose -p "$CLAWRIUM_HOSTOPS_PROJECT" -f "$root/build/docker-compose.yml" -f "$root/build/docker-compose.test.yml" -f "$root/build/docker-compose.host-operations.yml")
+test -z "${CLAWRIUM_VERIFIER_IMAGE:-}" || compose+=(-f "$root/build/docker-compose.verifier.yml")
+test -z "${CLAWRIUM_HOSTOPS_COMPOSE_OVERRIDE:-}" || compose+=(-f "$CLAWRIUM_HOSTOPS_COMPOSE_OVERRIDE")
+sql() { "${compose[@]}" --env-file /dev/null exec -T db psql -v ON_ERROR_STOP=1 -U clawrium -d clawrium -Atqc "$1"; }
+sql "DELETE FROM agent_type_providers WHERE provider_type='codex-api-key'"
+rejected 'does not accept; accepted provider types: codex-chatgpt' agent edit cli-reviewer --add-provider 'agent cli-key'
+sql "INSERT INTO agent_type_providers VALUES ('codex','codex-api-key')"
+run edit agent edit cli-reviewer --add-provider 'agent cli-key'
+
+# Shown with its state wherever it is.
+run list agent get
+has list 'Cli Reviewer type=codex state=configured default-provider=agent cli-key sandbox=agent cli one hosts=1 configured'
+has list 'cli second type=codex state=configured default-provider=agent cli-key sandbox=agent cli two hosts=no hosts'
+run filtered agent get --sandbox 'agent cli two'
+test "$(wc -l <"$tmp/filtered")" = 1; grep -Fq 'cli second ' "$tmp/filtered"
+rejected 'sandbox not found' agent get --sandbox absent
+run sandbox sandbox describe agent-cli-one
+has sandbox 'Agent: Cli Reviewer (codex, configured, default provider agent cli-key)'
+run provider provider describe 'agent cli-key'
+has provider 'Agent: Cli Reviewer (sandbox agent cli one, configured)'
+has provider 'Agent: cli second (sandbox agent cli two, configured)'
+
+# Same result: each agent reads the same over HTTP as from clawctl.
+printf '%s\n' "$CLAWRIUM_HOSTOPS_PASSWORD" | jq -Rc '{username:"admin",password:.}' |
+  curl -fsS -c "$tmp/cookie" -H 'Content-Type: application/json' --data @- "$CLAWRIUM_HOSTOPS_URL/api/auth/sign-in" >/dev/null
+for id in cli-reviewer cli-second; do
+  curl -fsS -b "$tmp/cookie" "$CLAWRIUM_HOSTOPS_URL/api/agents/$id" >"$tmp/http"
+  run same agent describe "$id"
+  jq -r '.agent | "Name: \(.name)", "Identifier: \(.identifier)", "Type: \(.type)", "Sandbox: \(.sandbox.name) (\(.sandbox.identifier))",
+    "Version: \(.version)", "State: \(.state)", "Default provider: \(.default_provider)",
+    (.providers[] | "Provider: \(.name) (\(.type))" + (if .default then " (default)" else "" end))' "$tmp/http" >"$tmp/expected"
+  while IFS= read -r line; do has same "$line"; done <"$tmp/expected"
+  test "$(grep -c '^Provider: ' "$tmp/same")" = "$(jq '.agent.providers|length' "$tmp/http")"
+done
+
+"$harness" release
+held=
+sql "DELETE FROM sandboxes WHERE identifier IN ('agent-cli-one','agent-cli-two'); DELETE FROM providers WHERE name LIKE 'agent %'"
+printf 'agent CLI acceptance passed\n'

@@ -17,8 +17,29 @@ if test -n "${CLAWRIUM_HOSTOPS_COMPOSE_OVERRIDE:-}"; then
   compose_files+=(-f "$CLAWRIUM_HOSTOPS_COMPOSE_OVERRIDE")
 fi
 dc(){ docker compose -p "$project" "${compose_files[@]}" --env-file /dev/null "$@"; }
-free_port() { local port; while :; do port=$(shuf -i 20000-50000 -n 1); ss -ltn "sport = :$port" | grep -q LISTEN || { printf '%s\n' "$port"; return; }; done; }
-port=$(free_port); ssh_port=$(free_port)
+# Fixtures that run side by side each own a fixed host port pair (the server and
+# the first SSH target), so no two can ever choose the same one.
+fixture=${CLAWRIUM_HOSTOPS_FIXTURE:-${mode:-api}}
+case "$fixture" in
+  api) port=21000 ;;
+  api-enrollment-update) port=21010 ;;
+  api-rotation) port=21020 ;;
+  api-operations) port=21030 ;;
+  api-delete) port=21040 ;;
+  cli) port=21100 ;;
+  cli-operations) port=21110 ;;
+  cli-update) port=21120 ;;
+  cli-enrollment) port=21130 ;;
+  cli-delete) port=21140 ;;
+  browser) port=21200 ;;
+  browser-initialize) port=21210 ;;
+  browser-update) port=21220 ;;
+  browser-sandbox) port=21230 ;;
+  browser-delete) port=21240 ;;
+  browser-other) port=21250 ;;
+  *) echo "no host ports are reserved for fixture: $fixture" >&2; exit 2 ;;
+esac
+ssh_port=$((port + 1))
 cleanup(){ test -z "$sandbox_tests_pid" || wait "$sandbox_tests_pid" >/dev/null 2>&1 || true; test "${CLAWRIUM_KEEP_HOSTOPS:-0}" = 1 || dc --profile test-host down -v --remove-orphans >/dev/null 2>&1 || true; test "${CLAWRIUM_KEEP_HOSTOPS:-0}" = 1 || rm -rf "$tmp"; }; trap cleanup EXIT
 ssh-keygen -q -t ed25519 -N '' -f "$tmp/id_ed25519"
 export CLAWRIUM_TEST_SSH_AUTHORIZED_KEY CLAWRIUM_TEST_SSH_KEY_PATH CLAWRIUM_TEST_SSH_KNOWN_HOSTS
@@ -89,12 +110,15 @@ if test -z "$mode" || test "$mode" = api-rotation; then
   # others. Its contract binary is built late so dependencies are cached.
   CGO_ENABLED=0 go test -c -o "$tmp/provider-kernel-tests" ./backend/kernel/apps/providers
   CLAWRIUM_HOSTOPS_URL="$base" CLAWRIUM_HOSTOPS_PROJECT="$project" CLAWRIUM_PROVIDER_TEST_BINARY="$tmp/provider-kernel-tests" "$root/scripts/verify-provider-api.sh"
+  CGO_ENABLED=0 go test -c -o "$tmp/agent-kernel-tests" ./backend/kernel/apps/agents
+  CLAWRIUM_HOSTOPS_URL="$base" CLAWRIUM_HOSTOPS_PROJECT="$project" CLAWRIUM_AGENT_TEST_BINARY="$tmp/agent-kernel-tests" "$root/scripts/verify-agent-api.sh"
 fi
 if test "$mode" = api-enrollment-update || test "$mode" = api-rotation; then exit 0; fi
 if [[ "$mode" = cli* ]]; then
   if test "$mode" = cli || test "$mode" = cli-operations; then
     CLAWRIUM_HOSTOPS_URL="$base" CLAWRIUM_HOSTOPS_PASSWORD='isolated-operations-password' CLAWRIUM_HOSTOPS_PROJECT="$project" "$root/scripts/verify-host-operations-cli.sh"
     CLAWRIUM_HOSTOPS_URL="$base" CLAWRIUM_HOSTOPS_PASSWORD='isolated-operations-password' CLAWRIUM_HOSTOPS_PROJECT="$project" "$root/scripts/verify-provider-cli.sh"
+    CLAWRIUM_HOSTOPS_URL="$base" CLAWRIUM_HOSTOPS_PASSWORD='isolated-operations-password' CLAWRIUM_HOSTOPS_PROJECT="$project" "$root/scripts/verify-agent-cli.sh"
   fi
   if test "$mode" = cli || test "$mode" = cli-update; then
     CLAWRIUM_HOSTOPS_URL="$base" CLAWRIUM_HOSTOPS_PASSWORD='isolated-operations-password' CLAWRIUM_HOSTOPS_PROJECT="$project" "$root/scripts/verify-host-update-cli.sh"
@@ -122,7 +146,7 @@ if test "$mode" = browser; then
     done
     test -f "$CLAWRIUM_HOSTOPS_BROWSER_READY_FILE" || { echo 'STAGE=frontend-deps readiness timed out' >&2; exit 1; }
   fi
-  browser_args=(tests/live-http.browser.spec.ts tests/sandboxes.browser.spec.ts tests/host-routes.browser.spec.ts tests/providers.browser.spec.ts --grep "${CLAWRIUM_HOSTOPS_BROWSER_GREP:-follows host history|host queue|@host-initialize|@host-status|@host-update|@host-delete|@provider-1173}")
+  browser_args=(tests/live-http.browser.spec.ts tests/sandboxes.browser.spec.ts tests/host-routes.browser.spec.ts tests/providers.browser.spec.ts tests/agents.browser.spec.ts --grep "${CLAWRIUM_HOSTOPS_BROWSER_GREP:-follows host history|host queue|@host-initialize|@host-status|@host-update|@host-delete|@provider-1173|@agent-1174}")
   # The history case restarts the server every case here shares, so a selection
   # that includes it runs one worker; so does an unselected run.
   workers=${CLAWRIUM_HOSTOPS_BROWSER_WORKERS:-}

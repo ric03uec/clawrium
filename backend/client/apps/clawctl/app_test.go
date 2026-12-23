@@ -123,7 +123,7 @@ func TestCLICommandBehavior(t *testing.T) {
 	if out, code := run("old-password\nnew-password-value\n", "password", "change", "--password-stdin"); code != 0 || !strings.Contains(out, "password changed") {
 		t.Fatalf("password: %d %s", code, out)
 	}
-	if out, code := run("", "agents"); code == 0 || !strings.Contains(out, "not available") {
+	if out, code := run("", "agents"); code != 2 || !strings.Contains(out, "agent create") {
 		t.Fatalf("agents: %d %s", code, out)
 	}
 	if _, code := run("", "sign-out"); code != 0 {

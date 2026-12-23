@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/ric03uec/clawrium/backend/kernel/apps/access"
+	"github.com/ric03uec/clawrium/backend/kernel/apps/agents"
 	"github.com/ric03uec/clawrium/backend/kernel/apps/gui"
 	"github.com/ric03uec/clawrium/backend/kernel/apps/health"
 	"github.com/ric03uec/clawrium/backend/kernel/apps/operations"
@@ -26,7 +27,7 @@ import (
 	"github.com/ric03uec/clawrium/backend/system/version"
 )
 
-var schemaVersion = "16" // Set at image build time; a server never accepts a newer database schema.
+var schemaVersion = "17" // Set at image build time; a server never accepts a newer database schema.
 
 var errNewerSchema = errors.New("database schema is newer than this server")
 
@@ -110,6 +111,7 @@ var migrations = []string{
 	sandboxes.SyncMigration(),
 	sandboxes.UninstallMigration(),
 	providers.Migration(),
+	agents.Migration(),
 }
 
 func targetSchema() (int, error) {
@@ -303,6 +305,7 @@ func main() {
 	var hostOperations *operations.Service
 	var sandboxService *sandboxes.Service
 	var providerService *providers.Service
+	var agentService *agents.Service
 	if accessService != nil {
 		persisted, persistErr := operations.NewPersistent(operationLimit, operations.PlaybookRunner{}, accessService.DB)
 		if persistErr != nil {
@@ -323,6 +326,7 @@ func main() {
 		} else {
 			providerService = persisted
 		}
+		agentService = &agents.Service{DB: accessService.DB}
 	}
 	hostsHandler := func(w http.ResponseWriter, r *http.Request) {
 		if hostOperations == nil {
@@ -362,6 +366,20 @@ func main() {
 		}
 		providerService.Handler(w, r)
 	}
+	agentRoute := func(serve func(*agents.Service, http.ResponseWriter, *http.Request)) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			if agentService == nil {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusServiceUnavailable)
+				_, _ = w.Write([]byte(`{"error":"agents temporarily unavailable"}`))
+				return
+			}
+			serve(agentService, w, r)
+		}
+	}
+	mux.HandleFunc("/api/agents", agentRoute((*agents.Service).Handler))
+	mux.HandleFunc("/api/agents/", agentRoute((*agents.Service).Handler))
+	mux.HandleFunc("/api/agent-types", agentRoute((*agents.Service).TypesHandler))
 	mux.HandleFunc("/api/providers", providerHandler)
 	mux.HandleFunc("/api/providers/", providerHandler)
 	mux.HandleFunc("/api/provider-types", providers.TypesHandler)
