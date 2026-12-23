@@ -42,7 +42,7 @@ hostops_write_image_override() {
   file="$tmp/$name.compose.yml"
   {
     printf 'services:\n'
-    for service in ssh-target ssh-target-2 ssh-unsupported ssh-failing ssh-identity; do
+    for service in ssh-target ssh-target-2 ssh-unsupported ssh-failing ssh-identity model-service test-host; do
       printf '  %s:\n    image: %s\n    pull_policy: never\n' "$service" "$ssh_image"
     done
     if test -n "$prefix"; then

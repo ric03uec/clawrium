@@ -1,0 +1,54 @@
+# Shared test fixtures
+
+Use these for provider, agent and sandbox tests. Each is exercised by
+`scripts/verify-test-host.sh` (in `make test-cli`), the Go tests of
+`backend/kernel/system/modelstub` (`make test-unit`) or
+`tests/screen-captures.test.tsx` (`make test-ui`).
+
+## Model service stand-in
+
+No automated test calls the real service.
+
+- **Kernel Go tests:** `stub := modelstub.Start(t)`, give `stub.Client()` to the
+  code under test, then `stub.Refuse(credential, reason)` and `stub.Requests()`.
+- **API, CLI and browser tests:** every host-operations Compose project runs it
+  as `model-service`, answering for `api.openai.com`, `chatgpt.com` and
+  `auth.openai.com` from the server and the test hosts. `scripts/test-host.sh
+  model-url` prints its control address: `POST /refuse` `{credential,reason}`,
+  `POST /accept` `{credential}`, `GET /requests`, `POST /reset`.
+
+It accepts any credential it was not told to refuse, and records each request
+unchanged, so use made-up credentials only.
+
+## The test host
+
+`scripts/test-host.sh` needs `CLAWRIUM_HOSTOPS_URL` and
+`CLAWRIUM_HOSTOPS_PROJECT`, which `scripts/verify-host-operations.sh` provides.
+Call it from a verifier script there, or with `execFileSync` from Playwright.
+
+| Command | Effect |
+| --- | --- |
+| `run -- CMD` | `acquire`, run CMD, `release` |
+| `acquire` | wait until no other test holds the host, then create a clean Ubuntu machine and enroll it as `test-host` |
+| `release` | uninstall every sandbox on it, remove the host record, destroy the machine |
+| `exec ARGS` | run a command on the machine as root |
+
+`acquire` can take longer than Playwright's default 30 seconds; raise the
+timeout of a test that calls it.
+
+### Acting during an install or sync
+
+1. `hold [--before] TARGET [PATTERN]` pauses a host command whose arguments
+   match PATTERN. For example, `hold /usr/local/libexec/clawrium-provision-sandbox`
+   (install) or `hold mv '*.ssh/authorized_keys'` (sync). For the model request
+   use `hold-model /responses`.
+2. Start the operation, then `reached` (or `model-reached`).
+3. Change the provider or agent, or interrupt: `interrupt restart` restarts the
+   server; `interrupt disconnect` drops the SSH connections.
+4. `unhold` (or `release-model`), then assert the operation by its ID.
+
+## Screen captures
+
+`tests/screen-captures.ts` names the set. Call `captureScreen(page, name)` from
+the Playwright test, run it with `CLAWRIUM_CAPTURE_DIR` set, and attach the
+images to the pull request beside the design reference.
