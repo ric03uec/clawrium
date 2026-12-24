@@ -121,6 +121,7 @@ var migrations = []string{
 	sandboxes.TerminalMigration(),
 	agents.CompatibilityMigration(),
 	agents.PiMigration(),
+	agents.ClaudeCodeMigration(),
 }
 
 func targetSchema() (int, error) {

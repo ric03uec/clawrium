@@ -325,8 +325,7 @@ test("a Codex and a Pi agent in one sandbox work from the browser @agent-1204", 
     await expect(taken).toHaveText("gui mixed (already has a Pi agent: Gui Mixed Pi)");
     await expect(taken).toBeDisabled();
     await page.goto(`${base}/sandboxes/gui-mixed/agents/`);
-    await expect(named(page, "sandboxes.agents.add")).toBeDisabled();
-    await expect(page.getByText("This sandbox already has a Codex and a Pi agent.", { exact: true })).toBeVisible();
+    await expect(named(page, "sandboxes.agents.add")).toBeEnabled();
 
     // Both lists show each agent with its logo.
     for (const [path, table] of [["/sandboxes/gui-mixed/agents/", "sandboxes.agents.table"], ["/agents/", "agents.list.table"]]) {
@@ -489,6 +488,166 @@ test("a Codex and a Pi agent in one sandbox work from the browser @agent-1204", 
     await finished(page, "gui-mixed", await start(page, "Sync"), "succeeded");
     expect(holding(piKey)).toEqual([]);
     expect(onHost(`test ! -e ${home}/.pi && test ! -e ${home}/.local/bin/pi && test -x ${home}/.local/bin/codex && echo gone`)).toBe("gone");
+    await noCredential();
+  } finally {
+    harness("release");
+  }
+});
+
+// #1205: a Claude Code agent, alone in a sandbox and beside Codex and Pi. It is
+// created in the browser, takes a Claude API key alone, and follows its
+// providers as a Codex agent does. Every credential is made up.
+test("a Claude Code agent works from the browser, alone and beside Codex and Pi @agent-1205", async ({ page }) => {
+  test.setTimeout(480_000);
+  await signIn(page);
+  harness("acquire");
+  try {
+    const claude = "sk-fixture-gui-cc-claude";
+    const spare = "sk-fixture-gui-cc-spare";
+    const codexKey = "sk-fixture-gui-cc-codex";
+    const piKey = "sk-fixture-gui-cc-pi";
+    const claudeNext = "sk-fixture-gui-next-cc-claude";
+    const noCredential = async () => {
+      const content = await page.content();
+      for (const value of [claude, spare, codexKey, piKey, claudeNext]) expect(content).not.toContain(value);
+    };
+    for (const [name, type, credential, model] of [
+      ["gui cc claude", "claude-api-key", claude, "claude-fixture-opus"],
+      ["gui cc spare", "claude-api-key", spare, "claude-fixture-haiku"],
+      ["gui cc codex", "codex-api-key", codexKey, "gpt-6-sol"],
+      ["gui cc pi", "codex-api-key", piKey, "gpt-6-sol"],
+    ])
+      await api(page, "POST", "/api/providers", { name, type, credential, model });
+    await api(page, "POST", "/api/sandboxes", { name: "gui trio" });
+
+    // Created in the browser, with its logo; only Claude API keys are offered.
+    await page.goto(`${base}/agents/new/?sandbox=gui-trio`);
+    await page.getByRole("radio", { name: /Claude Code$/ }).check();
+    await expect(page.getByRole("group", { name: "Agent" }).locator('img[data-kind="claude-code"]')).toHaveAttribute("src", "/agents/claude.svg");
+    await expect(page.getByRole("checkbox", { name: /gui cc codex/ })).toHaveCount(0);
+    await page.getByLabel("Name").fill("Gui Claude");
+    for (const provider of ["claude", "spare"]) await page.getByRole("checkbox", { name: new RegExp(`gui cc ${provider}`) }).check();
+    const asDefault = page.getByRole("button", { name: "Set gui cc claude as default", exact: true });
+    if (await asDefault.count()) await asDefault.click();
+    await captureScreen(page, "agent-create-claude-code");
+    await named(page, "agents.create.button").click();
+    await expect(page).toHaveURL(/\/agents\/gui-claude\/$/);
+    for (const value of ["Claude Code", "2.1.352", "configured", "gui trio"]) await expect(named(page, "agents.key-value-list.details")).toContainText(value);
+    // Read the same with clawctl and over HTTP.
+    cli("", "server", "set", base!);
+    cli(password + "\n", "sign-in", "--password-stdin");
+    const described = cli("", "agent", "describe", "gui-claude");
+    for (const line of ["Type: claude-code", "Version: 2.1.352", "Default provider: gui cc claude"]) expect(described).toContain(line);
+    expect((await api(page, "GET", "/api/agents/gui-claude")).agent).toMatchObject({ type: "claude-code", version: "2.1.352", default_provider: "gui cc claude" });
+
+    // Alone in the sandbox, it is installed and asks its default provider.
+    await openHosts(page, "gui-trio");
+    await page.getByRole("button", { name: "Install on host", exact: true }).click();
+    const hostPicker = page.getByRole("dialog", { name: "Install gui trio on a host" });
+    await pickerChoices(hostPicker).filter({ hasText: "test-host" }).click();
+    await hostPicker.getByRole("button", { name: "Install" }).click();
+    for (const text of ["agent Gui Claude: installed claude 2.1.352", "agent Gui Claude: requesting model claude-fixture-opus through provider gui cc claude", "agent Gui Claude: the model answered"])
+      await expect(card(page)).toContainText(text, { timeout: 120_000 });
+    await expect(hostRow(page)).toContainText("installed", { timeout: 30_000 });
+    const home = "/home/claw-gui-trio";
+    const auth = `${home}/.claude/clawrium/api-key`;
+    expect(holding(claude)).toEqual([auth]);
+    expect(holding(spare)).toEqual([`${home}/.claude/clawrium/providers/gui cc spare.key`]);
+    await noCredential();
+
+    // Codex and Pi join it; each list shows all three with their logos.
+    await api(page, "POST", "/api/agents", { name: "Gui Trio Codex", type: "codex", sandbox: "gui-trio", providers: ["gui cc codex"] });
+    await page.goto(`${base}/sandboxes/gui-trio/agents/`);
+    await expect(named(page, "sandboxes.agents.add")).toBeEnabled();
+    await api(page, "POST", "/api/agents", { name: "Gui Trio Pi", type: "pi", sandbox: "gui-trio", providers: ["gui cc pi"] });
+    await page.reload();
+    await expect(named(page, "sandboxes.agents.add")).toBeDisabled();
+    await expect(page.getByText("This sandbox already has a Codex, a Pi and a Claude Code agent.", { exact: true })).toBeVisible();
+    for (const [path, table] of [["/sandboxes/gui-trio/agents/", "sandboxes.agents.table"], ["/agents/", "agents.list.table"]]) {
+      await page.goto(`${base}${path}`);
+      for (const [name, type, label] of [["Gui Claude", "claude-code", "Claude Code"], ["Gui Trio Codex", "codex", "Codex"], ["Gui Trio Pi", "pi", "Pi"]]) {
+        const row = named(page, table).getByRole("row").filter({ has: page.getByRole("link", { name, exact: true }) });
+        await expect(row).toContainText(label);
+        await expect(row.locator(`img[data-kind="${type}"]`)).toBeVisible();
+      }
+    }
+    await captureScreen(page, "agents-list-trio");
+
+    // One that fails names itself next to the host and hides nobody else.
+    await api(page, "PATCH", "/api/agents/gui-claude", { version: "9.9.9" });
+    await openHosts(page, "gui-trio");
+    const failed = await start(page, "Sync");
+    const reason = "agent Gui Claude: installing: claude 9.9.9 was not found among its published releases";
+    await expect(hostRow(page)).toContainText("failed", { timeout: 90_000 });
+    for (const other of ["Gui Trio Codex", "Gui Trio Pi"]) await expect(shown(page, failed)).toContainText(`agent ${other}: the model answered`);
+    await expect(shown(page, failed).locator('[data-result="failed"]')).toContainText("claude 9.9.9 was not found among its published releases");
+    expect((await operation(page, "gui-trio", failed)).reason).toBe(reason);
+    await openHostDetail(page, "test-host", "sandboxes");
+    await expect(named(page, "hosts.sandboxes.failed")).toContainText(`gui trio: ${reason}`);
+    expect(cli("", "sandbox", "describe", "gui-trio")).toContain(reason);
+    await api(page, "PATCH", "/api/agents/gui-claude", { version: "2.1.352" });
+    await openHosts(page, "gui-trio");
+    await finished(page, "gui-trio", await start(page, "Sync"), "succeeded");
+
+    // Replacing the credential of, updating and removing its Claude provider:
+    // the pages ask for the same sync as for a Codex agent's provider.
+    const syncAgain = async () => {
+      await openHosts(page, "gui-trio");
+      await expect(hostRow(page)).toContainText("configured");
+      await finished(page, "gui-trio", await start(page, "Sync"), "succeeded");
+      await expect(hostRow(page)).toContainText("installed");
+    };
+    const needsSync = page.locator('[data-i7n-name="providers.detail.needs-sync"]');
+    const command = "clawctl sandbox sync gui-trio --host test-host";
+    const address = `${base}/providers/${encodeURIComponent("gui cc claude")}/`;
+    await page.goto(address);
+    await page.getByRole("button", { name: "Replace credential" }).click();
+    const replace = page.getByRole("dialog", { name: /^Replace the credential of / });
+    await replace.getByLabel("API key").fill(claudeNext);
+    await replace.getByRole("button", { name: "Replace credential" }).click();
+    await expect(replace).toHaveCount(0);
+    await expect(needsSync).toContainText(command);
+    await expect(page.locator('[data-i7n-name="providers.agents.table"]').getByRole("row").filter({ hasText: "Gui Claude" })).toContainText("configured");
+    await syncAgain();
+    await page.goto(address);
+    await page.getByRole("button", { name: "Edit default model", exact: true }).click();
+    const editing = page.getByRole("dialog", { name: "Edit default model" });
+    await editing.getByLabel("Default model").fill("claude-fixture-sonnet");
+    await editing.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(editing).toHaveCount(0);
+    await expect(needsSync).toContainText(command);
+    await syncAgain();
+    expect(holding(claude)).toEqual([]);
+    expect(holding(claudeNext)).toEqual([auth]);
+    await page.goto(address);
+    await page.getByRole("button", { name: "Delete provider" }).click();
+    const dialog = page.getByRole("dialog", { name: "Delete gui cc claude?" });
+    await expect(dialog).toContainText("Gui Claude (sandbox gui trio)");
+    await dialog.getByRole("button", { name: "Delete provider" }).click();
+    await expect(needsSync).toContainText(command);
+    await page.goto(`${base}/agents/gui-claude/`);
+    await expect(named(page, "agents.key-value-list.details")).toContainText("provider gui cc claude was removed");
+    await syncAgain();
+    expect(holding(claudeNext)).toEqual([]);
+    expect(onHost(`cat ${auth}`)).toBe(spare);
+
+    // A format character in a name is shown as an escape, and nowhere raw.
+    await api(page, "PATCH", "/api/agents/gui-claude", { name: "Claude\u202eGui" });
+    for (const path of ["/agents/", "/agents/gui-claude/", "/sandboxes/gui-trio/agents/"]) {
+      await page.goto(`${base}${path}`);
+      await expect(page.getByText("Claude\\u202eGui").first()).toBeVisible();
+      expect(await page.locator("body").innerText()).not.toContain("\u202e");
+    }
+
+    // Deleting it takes what it put on the host and leaves the others.
+    await page.goto(`${base}/agents/gui-claude/settings/`);
+    await named(page, "agents.settings.delete").click();
+    await page.getByRole("dialog", { name: /^Delete / }).getByRole("button", { name: "Delete agent" }).click();
+    await expect(page).toHaveURL(/\/agents\/$/);
+    await openHosts(page, "gui-trio");
+    await finished(page, "gui-trio", await start(page, "Sync"), "succeeded");
+    expect(holding(spare)).toEqual([]);
+    expect(onHost(`test ! -e ${home}/.claude && test ! -e ${home}/.claude.json && test ! -e ${home}/.local/bin/claude && test -x ${home}/.local/bin/codex && test -x ${home}/.local/bin/pi && echo gone`)).toBe("gone");
     await noCredential();
   } finally {
     harness("release");

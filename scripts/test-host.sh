@@ -67,6 +67,9 @@ packages() {
   for version in 0.180.0 0.179.0; do
     package "codex-$version-linux-x64.tgz" "https://registry.npmjs.org/@openai/codex/-/codex-$version-linux-x64.tgz"
   done
+  for version in 2.1.352 2.1.351; do
+    package "claude-$version-linux-x64" "https://downloads.claude.ai/claude-code-releases/$version/linux-x64/claude"
+  done
   for version in 1.11.0 1.10.0; do
     package "pi-$version-linux-x64.tar.gz" "https://github.com/earendil-works/pi/releases/download/v$version/pi-linux-x64.tar.gz"
   done

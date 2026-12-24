@@ -33,10 +33,6 @@ var (
 	versionFormat  = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$`)
 )
 
-// The agent types this release can deploy. The database also holds the types a
-// later release creates, so what they accept can already be read.
-var creatableTypes = []string{"codex", "pi"}
-
 // Type is an agent type as held in the database, with the provider types it
 // accepts.
 type Type struct {
@@ -44,7 +40,6 @@ type Type struct {
 	Label          string   `json:"label"`
 	DefaultVersion string   `json:"default_version"`
 	ProviderTypes  []string `json:"provider_types"`
-	Creatable      bool     `json:"creatable" db:"-"`
 }
 
 type Provider struct {
@@ -236,6 +231,11 @@ func PiMigration() string {
 	return `UPDATE agent_types SET default_version='1.11.0' WHERE type='pi';`
 }
 
+// ClaudeCodeMigration pins the version a new Claude Code agent gets.
+func ClaudeCodeMigration() string {
+	return `UPDATE agent_types SET default_version='2.1.352' WHERE type='claude-code';`
+}
+
 // Names are shown and typed by operators; the identifier derived from one is
 // the agent's address.
 func validName(name string) (string, error) {
@@ -315,11 +315,7 @@ func (s *Service) Types(ctx context.Context) ([]Type, error) {
 	if err != nil {
 		return nil, err
 	}
-	types, err := pgx.CollectRows(rows, pgx.RowToStructByPos[Type])
-	for i := range types {
-		types[i].Creatable = slices.Contains(creatableTypes, types[i].Type)
-	}
-	return types, err
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[Type])
 }
 
 const projection = `SELECT r.name, r.identifier, r.type, r.version, r.description, r.state, r.state_reason,
@@ -452,10 +448,11 @@ func (s *Service) Create(ctx context.Context, req createRequest) (*Change, error
 	}
 	index := slices.IndexFunc(types, func(t Type) bool { return t.Type == req.Type })
 	if index < 0 {
-		return nil, reject(http.StatusBadRequest, "unsupported agent type %q; supported types: %s", req.Type, strings.Join(creatableTypes, ", "))
-	}
-	if !types[index].Creatable {
-		return nil, reject(http.StatusBadRequest, "a %s agent cannot be created yet; types that can be created: %s", types[index].Label, strings.Join(creatableTypes, ", "))
+		supported := make([]string, len(types))
+		for i, t := range types {
+			supported[i] = t.Type
+		}
+		return nil, reject(http.StatusBadRequest, "unsupported agent type %q; supported types: %s", req.Type, strings.Join(supported, ", "))
 	}
 	name := strings.TrimSpace(req.Name)
 	id, err := validName(name)

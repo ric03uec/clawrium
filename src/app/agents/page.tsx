@@ -273,11 +273,10 @@ function CreateAgent() {
       call<{ providers: Provider[] }>("/api/providers"),
     ])
       .then(([kinds, boxes, offered]) => {
-        const creatable = kinds.agent_types.filter((candidate) => candidate.creatable);
-        setTypes(creatable);
+        setTypes(kinds.agent_types);
         setSandboxes(boxes.sandboxes);
         setProviders(offered.providers);
-        setType(creatable[0]?.type ?? "");
+        setType(kinds.agent_types[0]?.type ?? "");
         // "Add agent" on a sandbox's page opens this page with that sandbox chosen.
         const wanted = new URLSearchParams(location.search).get("sandbox");
         const found = boxes.sandboxes.find((box) => box.identifier === wanted);
@@ -762,7 +761,6 @@ function AcceptedProviders() {
         {types.map((kind) => (
           <KeyValueItem key={kind.type} label={<AgentKind type={kind.type} />}>
             {acceptedNames(kind)}
-            {!kind.creatable && <span className="text-muted-foreground"> · cannot be created yet</span>}
           </KeyValueItem>
         ))}
       </KeyValueList>

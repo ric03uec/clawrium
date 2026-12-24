@@ -179,6 +179,8 @@ function parseRoute(path: string) {
     create,
   };
 }
+// "a, b and c"
+const listed = (items: string[]) => [items.slice(0, -1).join(", "), items.at(-1)].filter(Boolean).join(" and ");
 const stamp = (x?: string) => formatTime(x, "Not recorded");
 // A terminal needs the sandbox on the host; a warning or a waiting sync does not stop one.
 const noTerminal = (host: Host) =>
@@ -267,7 +269,7 @@ export default function SandboxesPage() {
   useEffect(() => {
     if (route.tab !== "agents") return;
     call<{ agent_types: AgentType[] }>("/api/agent-types")
-      .then((body) => setAgentTypes(body.agent_types.filter((kind) => kind.creatable)))
+      .then((body) => setAgentTypes(body.agent_types))
       .catch((cause) => setError(reason(cause)));
   }, [route.tab]);
   // The confirmation names the hosts, so it starts from the agent as it is now.
@@ -995,7 +997,7 @@ export default function SandboxesPage() {
           <span className="flex flex-wrap items-center justify-end gap-2">
             {full && (
               <span className="text-sm text-muted-foreground sm:whitespace-nowrap">
-                This sandbox already has a {agentTypes.map((kind) => kind.label).join(" and a ")} agent.
+                This sandbox already has {listed(agentTypes.map((kind) => `a ${kind.label}`))} agent.
               </span>
             )}
           <Button

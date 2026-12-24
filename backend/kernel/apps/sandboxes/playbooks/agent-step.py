@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 import select
+import shlex
 import shutil
 import signal
 import subprocess
@@ -120,6 +121,7 @@ class Agent:
 
     program = ""  # the command, and the name of its versions directory
     executable = ""  # inside a version's directory
+    held_suffix = ".json"  # of each credential kept beside the one in use
 
     def __init__(self):
         self.versions = os.path.join(DATA, self.program)
@@ -135,7 +137,11 @@ class Agent:
                                  timeout=60, env=self.environment())
         except (OSError, subprocess.TimeoutExpired):
             return False
-        return out.returncode == 0 and out.stdout.split()[-1:] == [version]
+        return out.returncode == 0 and self.reported(out.stdout.split()) == version
+
+    def reported(self, words):
+        """The version in the words `--version` printed."""
+        return words[-1] if words else ""
 
     def environment(self):
         return {"HOME": HOME, "PATH": PATH}
@@ -180,7 +186,7 @@ class Agent:
         private_directory(self.home)
         private_directory(os.path.dirname(self.auth))
         held_in = os.path.join(os.path.dirname(self.auth), "providers")
-        held = {name + ".json": base64.b64decode(value) for name, value in (payload["held"] or {}).items()}
+        held = {name + self.held_suffix: base64.b64decode(value) for name, value in (payload["held"] or {}).items()}
         for directory in (os.path.dirname(self.auth), held_in):
             remove(os.path.join(directory, ".clawrium-partial"))
         if held:
@@ -200,20 +206,21 @@ class Agent:
             write(self.auth, base64.b64decode(payload["auth"]))
             self.configure(agent, payload)
 
-    def ask(self, command):
-        """Run the program once; returns its exit status and error output."""
+    def ask(self, command, extra=None):
+        """Run the program once; returns its exit status, its error output's
+        lines and its output."""
         global child
         workspace = os.path.join(DATA, "check")
         private_directory(workspace)
-        child = subprocess.Popen(command, cwd=workspace, env=self.environment(), stdin=subprocess.DEVNULL,
-                                 stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, start_new_session=True)
+        child = subprocess.Popen(command, cwd=workspace, env=dict(self.environment(), **(extra or {})),
+                                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
         try:
-            _, errors = child.communicate(timeout=MODEL_TIMEOUT)
+            output, errors = child.communicate(timeout=MODEL_TIMEOUT)
         except subprocess.TimeoutExpired:
             os.killpg(child.pid, signal.SIGKILL)
             child.communicate()
             raise Unanswered("the model did not answer within %d seconds" % MODEL_TIMEOUT)
-        return child.returncode, errors.decode(errors="replace").splitlines()
+        return child.returncode, errors.decode(errors="replace").splitlines(), output.decode(errors="replace")
 
 
 class Codex(Agent):
@@ -257,7 +264,7 @@ class Codex(Agent):
         write(self.config, ("model = %s\n" % json.dumps(payload["model"])).encode())
 
     def check(self, agent, payload):
-        status, lines = self.ask([self.binary(agent["version"]), "exec", "--skip-git-repo-check", "--ephemeral",
+        status, lines, _ = self.ask([self.binary(agent["version"]), "exec", "--skip-git-repo-check", "--ephemeral",
                                   "--color", "never", "--disable", "apps", "--disable", "plugins",
                                   "--disable", "enable_request_compression", PROMPT])
         if status != 0:
@@ -335,7 +342,7 @@ class Pi(Agent):
             write(self.models, (json.dumps(added) + "\n").encode())
 
     def check(self, agent, payload):
-        status, lines = self.ask([self.binary(agent["version"]), "--print", "--no-session", "--no-tools",
+        status, lines, _ = self.ask([self.binary(agent["version"]), "--print", "--no-session", "--no-tools",
                                   "--no-extensions", "--no-skills", "--no-prompt-templates",
                                   "--no-context-files", "--no-themes", "--no-approve",
                                   "--provider", payload["provider"], "--model", payload["model"], PROMPT])
@@ -344,8 +351,119 @@ class Pi(Agent):
             raise Unanswered(reason[:600] or "pi exited with status %d" % status)
 
 
+class ClaudeCode(Agent):
+    # Anthropic's native Linux build, from the releases its installer
+    # (https://claude.ai/install.sh) downloads. Settings are those of
+    # https://code.claude.com/docs/en/env-vars and .../settings-reference.
+    program = "claude"
+    executable = "claude"
+    held_suffix = ".key"
+    releases = "https://downloads.claude.ai/claude-code-releases/%s/"
+    platform = "linux-x64"
+    # Claude Code takes these from its settings file, so they hold however the
+    # operator starts it: no update, telemetry, error report, feedback or other
+    # request that is not to the model.
+    quiet = {
+        "DISABLE_UPDATES": "1",
+        "DISABLE_AUTOUPDATER": "1",
+        "DISABLE_TELEMETRY": "1",
+        "DISABLE_ERROR_REPORTING": "1",
+        "DISABLE_FEEDBACK_COMMAND": "1",
+        "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+        "CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY": "1",
+        "CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL": "1",
+        # A session title is a model request of its own.
+        "CLAUDE_CODE_DISABLE_TERMINAL_TITLE": "1",
+        # The program is kept where Clawrium keeps agents, not by its installer.
+        "DISABLE_INSTALLATION_CHECKS": "1",
+    }
+
+    def __init__(self):
+        super().__init__()
+        self.home = os.path.join(HOME, ".claude")
+        self.auth = os.path.join(self.home, "clawrium", "api-key")
+        self.settings = os.path.join(self.home, "settings.json")
+        self.state = os.path.join(HOME, ".claude.json")
+        self.configuration = (self.settings,)
+
+    def reported(self, words):
+        # "2.1.0 (Claude Code)"
+        return words[0] if words[1:] == ["(Claude", "Code)"] else ""
+
+    def forget(self):
+        super().forget()
+        for path in (self.state, os.path.join(HOME, ".cache/claude-cli-nodejs")):
+            remove(path)
+        # What it leaves in /tmp; the second directory may be another account's.
+        remove("/tmp/claude-%d" % os.getuid())
+        sockets = "/tmp/cc-socks"
+        try:
+            if os.lstat(sockets).st_uid == os.getuid():
+                remove(sockets)
+        except FileNotFoundError:
+            pass
+
+    def download(self, version, archive, tree):
+        missing = "claude %s was not found among its published releases" % version
+        manifest = archive + ".manifest"
+        fetch(self.releases % version + "manifest.json", manifest, hashlib.sha256(), missing, "claude " + version)
+        try:
+            with open(manifest, "rb") as listed:
+                expected = json.load(listed)["platforms"][self.platform]["checksum"]
+        except (ValueError, KeyError, TypeError):
+            raise Failed("claude %s has no published checksum for this platform" % version)
+        # The release is the program itself, not an archive of it.
+        os.mkdir(tree, 0o700)
+        program = os.path.join(tree, self.executable)
+        digest = hashlib.sha256()
+        fetch(self.releases % version + self.platform + "/claude", program, digest, missing, "claude " + version)
+        if digest.hexdigest() != expected:
+            raise Failed("the downloaded claude %s does not match its published checksum" % version)
+        os.chmod(program, 0o700)
+
+    def configure(self, agent, payload):
+        model = payload["model"]
+        settings = {
+            # The key stays in its own file; Claude Code reads it through this.
+            "apiKeyHelper": "cat " + shlex.quote(self.auth),
+            "model": model,
+            # Background work also goes to the provider's default model.
+            "env": dict(self.quiet, ANTHROPIC_DEFAULT_HAIKU_MODEL=model),
+            "skipWebFetchPreflight": True,
+            "disableDeepLinkRegistration": "disable",
+        }
+        write(self.settings, (json.dumps(settings, indent=2) + "\n").encode())
+        # Without this a first start asks for a theme and a sign-in. The rest of
+        # the file is Claude Code's own.
+        try:
+            with open(self.state, "rb") as current:
+                state = json.load(current)
+        except (OSError, ValueError):
+            state = {}
+        if not isinstance(state, dict):
+            state = {}
+        if state.get("hasCompletedOnboarding") is not True:
+            state["hasCompletedOnboarding"] = True
+            write(self.state, (json.dumps(state) + "\n").encode())
+
+    def check(self, agent, payload):
+        # One attempt: a model that does not answer is reported, not retried.
+        status, lines, output = self.ask([self.binary(agent["version"]), "--print", "--no-session-persistence",
+                                          "--tools=", "--strict-mcp-config", "--setting-sources", "user",
+                                          "--output-format", "json", PROMPT], {"CLAUDE_CODE_MAX_RETRIES": "0"})
+        try:
+            reply = json.loads(output)
+            failed, reason = bool(reply["is_error"]), str(reply.get("result") or "")
+            if reply.get("api_error_status"):
+                reason += " (HTTP %s)" % reply["api_error_status"]
+        except (ValueError, KeyError, TypeError, AttributeError):
+            failed, reason = True, ""
+        if status != 0 or failed:
+            raise Unanswered(reason[:600] or "claude exited with status %d" % status)
+
+
 # One entry per agent type Clawrium deploys, by the type's name.
-KINDS = {"codex": Codex(), "pi": Pi()}
+KINDS = {"codex": Codex(), "pi": Pi(), "claude-code": ClaudeCode()}
 
 
 def prune(payload):

@@ -1,9 +1,9 @@
 // The model-service container of the Compose test fixtures. It serves the
 // modelstub stand-in over TLS for the real service names, publishes the CA the
 // fixtures trust, and exposes its control surface over plain HTTP. It also
-// answers for the package registry and for Pi's releases, from packages the
-// harness fetched once, so that installing an agent on a test host does not
-// download it every time.
+// answers for the package registry and for the releases of Pi and Claude Code,
+// from packages the harness fetched once, so that installing an agent on a test
+// host does not download it every time.
 package main
 
 import (
@@ -37,7 +37,7 @@ func main() {
 		}
 		return
 	}
-	certificate, ca, err := modelstub.Certificate(registryHost, releaseHost)
+	certificate, ca, err := modelstub.Certificate(registryHost, releaseHost, claudeHost)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -50,7 +50,7 @@ func main() {
 		log.Fatal(err)
 	}
 	stub := modelstub.New()
-	service := &http.Server{Addr: ":443", Handler: withReleases(*packages, withRegistry(*packages, stub)), ReadHeaderTimeout: 5 * time.Second, TLSConfig: &tls.Config{Certificates: []tls.Certificate{certificate}, MinVersion: tls.VersionTLS12}}
+	service := &http.Server{Addr: ":443", Handler: withClaude(*packages, withReleases(*packages, withRegistry(*packages, stub))), ReadHeaderTimeout: 5 * time.Second, TLSConfig: &tls.Config{Certificates: []tls.Certificate{certificate}, MinVersion: tls.VersionTLS12}}
 	go func() { log.Fatal(service.ListenAndServeTLS("", "")) }()
 	control := &http.Server{Addr: ":9000", Handler: stub.Control(), ReadHeaderTimeout: 5 * time.Second}
 	log.Fatal(control.ListenAndServe())
@@ -60,7 +60,46 @@ const (
 	registryHost = "registry.npmjs.org"
 	releaseHost  = "github.com"
 	piArchive    = "pi-linux-x64.tar.gz"
+	claudeHost   = "downloads.claude.ai"
 )
+
+// withClaude answers, for Claude Code's Linux build only, the two requests an
+// install makes of a release: its manifest and its program. A release with no
+// program in dir does not exist.
+func withClaude(dir string, service http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Host != claudeHost {
+			service.ServeHTTP(w, r)
+			return
+		}
+		tail, ok := strings.CutPrefix(r.URL.Path, "/claude-code-releases/")
+		version, file, found := strings.Cut(tail, "/")
+		if !ok || !found || (file != "manifest.json" && file != "linux-x64/claude") {
+			http.NotFound(w, r)
+			return
+		}
+		program := filepath.Join(dir, "claude-"+filepath.Base(version)+"-linux-x64")
+		if file != "manifest.json" {
+			http.ServeFile(w, r, program)
+			return
+		}
+		content, err := os.Open(program)
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		defer content.Close()
+		digest := sha256.New()
+		if _, err = io.Copy(digest, content); err != nil {
+			http.Error(w, "unreadable package", http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"version": version, "platforms": map[string]any{
+			"linux-x64": map[string]string{"checksum": fmt.Sprintf("%x", digest.Sum(nil))},
+		}})
+	})
+}
 
 // withReleases answers, for Pi's Linux build only, the two requests an install
 // makes of a release: its checksums and its archive. A release with no archive

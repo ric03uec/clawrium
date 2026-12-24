@@ -236,11 +236,11 @@ test("an operator creates Codex agents and gives them providers in the browser @
     const kinds: Record<string, string> = { "codex-chatgpt": "Codex (ChatGPT sign-in)", "codex-api-key": "Codex (API key)",
       "openrouter-api-key": "OpenRouter (API key)", "claude-api-key": "Claude (API key)" };
     const accepted = named(page, "agents.key-value-list.accepted-providers").locator(":scope > div");
-    const types = (await api(page, "GET", "/api/agent-types")).agent_types as { type: string; label: string; creatable: boolean; provider_types: string[] }[];
+    const types = (await api(page, "GET", "/api/agent-types")).agent_types as { type: string; label: string; provider_types: string[] }[];
     await expect(accepted).toHaveText(types.map((kind) =>
-      new RegExp(`${kind.label}\\s*${kind.provider_types.map((type) => kinds[type]).join(", ").replace(/[()]/g, "\\$&")}${kind.creatable ? "$" : " · cannot be created yet$"}`)));
+      new RegExp(`${kind.label}\\s*${kind.provider_types.map((type) => kinds[type]).join(", ").replace(/[()]/g, "\\$&")}$`)));
     const printedTypes = cli("", "agent", "get", "--types");
-    for (const kind of types) expect(printedTypes).toContain(`provider-types=${kind.provider_types.join(",")}${kind.creatable ? "" : " (cannot be created yet)"}`);
+    for (const kind of types) expect(printedTypes).toContain(`provider-types=${kind.provider_types.join(",")}`);
     await expect(page.getByRole("button", { name: /provider type/i })).toHaveCount(0);
     await captureScreen(page, "agents-list");
 

@@ -24,8 +24,11 @@ An agent exists on the server as soon as you create it. It **reaches a host only
 when its sandbox is installed or synced there**. Creating or editing a provider
 or agent changes no machine.
 
-This version has one agent type, Codex, and two provider types:
-`codex-chatgpt` (a ChatGPT sign-in file) and `codex-api-key` (an API key). The
+This version has three agent types, Codex, Pi and Claude Code, and four provider
+types: `codex-chatgpt` (a ChatGPT sign-in file), `codex-api-key`,
+`openrouter-api-key` and `claude-api-key`. Each agent type accepts only some of
+them; `clawctl agent get --types` shows which. A Claude Code agent accepts
+`claude-api-key` alone. The steps below use Codex. The
 only supported host platform is Ubuntu x86_64. Clawrium installs agents; it
 does not start or stop them. **Integrations** is marked as later and does nothing yet.
 
@@ -161,6 +164,10 @@ A sandbox with an agent also needs outbound HTTPS from the host: to
 `registry.npmjs.org` to download Codex, and to the model service
 (`api.openai.com` for an API key; `chatgpt.com` and `auth.openai.com` for a
 ChatGPT sign-in file). The server needs `api.openai.com` to check an API key.
+Pi is downloaded from `github.com` (which redirects to
+`*.githubusercontent.com`) and Claude Code from `downloads.claude.ai`; their
+model services are those of the provider, such as `api.anthropic.com` for a
+Claude API key, which the server also needs to check it.
 
 On the host, an administrator runs:
 
@@ -291,7 +298,8 @@ clawctl agent create build-agent --type codex --sandbox "$sandbox_name" --provid
 clawctl agent describe build-agent
 ```
 
-A sandbox holds at most one agent of each type, so one Codex agent. An agent
+A sandbox holds at most one agent of each type, so one Codex agent beside one Pi
+agent and one Claude Code agent. An agent
 cannot move to another sandbox. To give it both providers, repeat `--provider`;
 the first is the default provider unless you add `--default-provider NAME`.
 `--version X.Y.Z` picks a Codex version; `clawctl agent get --types` shows

@@ -56,14 +56,14 @@ for request in 'GET /api/agents' 'GET /api/agents/anything' 'GET /api/agent-type
   test "$(curl -s -o /dev/null -w '%{http_code}' -X "${request% *}" -H 'Cookie: clawrium_session=invalid' "$base${request#* }")" = 401
 done
 ok 200 GET /api/agent-types
-body '[.agent_types[]|[.type,.label,.creatable,.provider_types]]==[["codex","Codex",true,["codex-api-key","codex-chatgpt"]],
-  ["pi","Pi",true,["claude-api-key","codex-api-key","openrouter-api-key"]],["claude-code","Claude Code",false,["claude-api-key"]]] and (.agent_types[0].default_version|test("^[0-9.]+$")) and .agent_types[1].default_version=="1.11.0"'
+body '[.agent_types[]|[.type,.label,.provider_types]]==[["codex","Codex",["codex-api-key","codex-chatgpt"]],
+  ["pi","Pi",["claude-api-key","codex-api-key","openrouter-api-key"]],["claude-code","Claude Code",["claude-api-key"]]] and (.agent_types[0].default_version|test("^[0-9.]+$"))
+  and [.agent_types[1,2].default_version]==["1.11.0","2.1.352"] and ([.agent_types[]|has("creatable")]|any|not)'
 version=$(jq -r '.agent_types[0].default_version' "$tmp/body")
-# No route changes what is accepted, and Claude Code cannot be created yet.
+# No route changes what is accepted.
 for method in POST PUT PATCH DELETE; do
   refused 405 'method not allowed' "$method" /api/agent-types '{}'
 done
-refused 400 'a Claude Code agent cannot be created yet' POST /api/agents '{"name":"x","type":"claude-code","sandbox":"x"}'
 
 "$harness" acquire
 held=1
@@ -107,7 +107,7 @@ pair configured
 
 refused 409 'already has a Codex agent' POST /api/agents '{"name":"second","type":"codex","sandbox":"agent-api-one"}'
 refused 409 'already exists' POST /api/agents '{"name":"Api Reviewer","type":"codex","sandbox":"agent-api-two"}'
-refused 400 'supported types: codex, pi' POST /api/agents '{"name":"other","type":"claude","sandbox":"agent-api-two"}'
+refused 400 'supported types: codex, pi, claude-code' POST /api/agents '{"name":"other","type":"claude","sandbox":"agent-api-two"}'
 refused 404 'sandbox not found' POST /api/agents '{"name":"other","type":"codex","sandbox":"absent"}'
 refused 400 'a sandbox is required' POST /api/agents '{"name":"other","type":"codex"}'
 refused 400 'invalid agent request' POST /api/agents '{"name":"other","type":"codex","sandbox":"agent-api-two","host":"test-host"}'
@@ -255,6 +255,32 @@ body '[.sandbox.agents[]|[.name,.type]]|sort==[["Api Pi Renamed","pi"],["Api Rev
 ok 200 DELETE /api/agents/api-pi '{"confirm_name":"Api Pi Renamed","hosts":["test-host"]}'
 body ".deleted and .needs_sync==$needs"
 for name in 'agent%20pi%20router' 'agent%20pi%20claude'; do
+  ok 200 DELETE "/api/providers/$name" "$(curl -fsS -b "$cookie" "$base/api/providers/$name" | jq -c '.provider|{confirm_name:.name,agents:[],hosts:[]}')"
+done
+
+# #1205: a Claude Code agent is created, changed and deleted the same way. It
+# takes a Claude API key and nothing else.
+ok 201 POST /api/providers '{"name":"agent claude","type":"claude-api-key","credential":"sk-fixture-agent-claude","model":"claude-fixture-opus"}'
+ok 201 POST /api/providers '{"name":"agent claude spare","type":"claude-api-key","credential":"sk-fixture-agent-claude-spare","model":"claude-fixture-haiku"}'
+ok 201 POST /api/providers '{"name":"agent router","type":"openrouter-api-key","credential":"sk-fixture-agent-router","model":"fixture/alpha"}'
+for each in 'agent api-key|codex-api-key' 'agent api sign-in|codex-chatgpt' 'agent router|openrouter-api-key'; do
+  IFS='|' read -r name type <<<"$each"
+  reason="provider \"$name\" is of type $type, which a claude-code agent does not accept; accepted provider types: claude-api-key"
+  refused 422 "$reason" POST /api/agents "{\"name\":\"Api Claude\",\"type\":\"claude-code\",\"sandbox\":\"agent-api-one\",\"providers\":[\"$name\"]}"
+done
+ok 201 POST /api/agents '{"name":"Api Claude","type":"claude-code","sandbox":"agent-api-one","providers":["agent claude","agent claude spare"]}'
+body ".needs_sync==$needs and (.agent|.type==\"claude-code\" and .version==\"2.1.352\" and .state==\"configured\" and .default_provider==\"agent claude\")"
+refused 409 'already has a Claude Code agent' POST /api/agents '{"name":"second claude","type":"claude-code","sandbox":"agent-api-one"}'
+refused 422 "$reason" PATCH /api/agents/api-claude '{"add_providers":["agent router"]}'
+ok 200 PATCH /api/agents/api-claude '{"default_provider":"agent claude spare","remove_providers":["agent claude"]}'
+body '.agent | .default_provider=="agent claude spare" and (.providers|length)==1'
+ok 200 PATCH /api/agents/api-claude '{"name":"Api Claude Renamed","description":"over HTTP"}'
+body '.needs_sync==[] and (.agent|.identifier=="api-claude" and .name=="Api Claude Renamed")'
+ok 200 GET /api/sandboxes/agent-api-one
+body '[.sandbox.agents[]|[.name,.type]]|sort==[["Api Claude Renamed","claude-code"],["Api Reviewer","codex"]]'
+ok 200 DELETE /api/agents/api-claude '{"confirm_name":"Api Claude Renamed","hosts":["test-host"]}'
+body ".deleted and .needs_sync==$needs"
+for name in 'agent%20claude' 'agent%20claude%20spare' 'agent%20router'; do
   ok 200 DELETE "/api/providers/$name" "$(curl -fsS -b "$cookie" "$base/api/providers/$name" | jq -c '.provider|{confirm_name:.name,agents:[],hosts:[]}')"
 done
 

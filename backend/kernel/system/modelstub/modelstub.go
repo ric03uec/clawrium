@@ -8,6 +8,7 @@ package modelstub
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -29,8 +30,8 @@ import (
 	"time"
 )
 
-// Its model requests are the three Codex and Pi make: responses, Claude's
-// messages and OpenRouter's chat completions.
+// Its model requests are the three Codex, Pi and Claude Code make: responses,
+// Claude's messages and OpenRouter's chat completions.
 
 // Hosts are the real service names the stand-in answers for. The Compose
 // overlay aliases each of them to the model-service container.
@@ -145,7 +146,18 @@ func (s *Stub) Reset() {
 
 // ServeHTTP is the model service itself.
 func (s *Stub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	body, err := io.ReadAll(io.LimitReader(r.Body, 8<<20))
+	// Claude Code compresses its request to Claude, so it is recorded and
+	// answered as what it says.
+	var sent io.Reader = r.Body
+	if r.Header.Get("Content-Encoding") == "gzip" {
+		unzipped, err := gzip.NewReader(r.Body)
+		if err != nil {
+			http.Error(w, "unreadable request", http.StatusBadRequest)
+			return
+		}
+		sent = unzipped
+	}
+	body, err := io.ReadAll(io.LimitReader(sent, 8<<20))
 	if err != nil {
 		http.Error(w, "unreadable request", http.StatusBadRequest)
 		return
