@@ -58,9 +58,9 @@ test("the provider, agent, sandbox and host pages work together @gui-1179", asyn
     await api(page, "POST", "/api/providers", { name: "pages gui key", type: "codex-api-key", credential: key });
 
     // The navigation leads to real pages; Integrations is still a placeholder.
-    for (const [link, heading] of [["Agents", "Agents"], ["Providers", "Providers"]]) {
+    for (const link of ["Agents", "Providers"]) {
       await page.getByRole("link", { name: link, exact: true }).click();
-      await expect(page.getByRole("heading", { name: heading, level: 1 })).toBeVisible();
+      await expect(named(page, `${link.toLowerCase()}.list.header`)).toContainText(link);
       await expect(page.getByText("Coming soon")).toHaveCount(0);
     }
     await page.goto(`${base}/integrations/`);
