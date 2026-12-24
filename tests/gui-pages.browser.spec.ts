@@ -119,6 +119,11 @@ test("the provider, agent, sandbox and host pages work together @gui-1179", asyn
     await expect(named(page, "sandboxes.agents.full")).toContainText("already has an agent of every available type (Codex)");
     await expect(needsSync(page)).toHaveCount(0);
     await captureScreen(page, "sandbox-agents");
+    // On a narrow screen every tab is still on it.
+    const desktop = page.viewportSize()!;
+    await page.setViewportSize({ width: 390, height: 844 });
+    for (const tab of await tabs(page, "sandboxes").all()) await expect(tab).toBeInViewport({ ratio: 1 });
+    await page.setViewportSize(desktop);
 
     // A change made in clawctl shows here while the page is open, and a sandbox
     // that needs a sync says so and links to the Hosts tab.
