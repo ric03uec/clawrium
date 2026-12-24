@@ -69,8 +69,8 @@ rejected 'is not one of' agent create other --type codex --sandbox agent-cli-two
 rejected 'agent not found' agent describe other
 
 run second agent create 'cli second' --type codex --sandbox agent-cli-two --version 0.1.0 --provider 'agent cli-key' --provider 'agent cli sign-in'
-for line in 'Version: 0.1.0' 'State: configured' 'Default provider: agent cli-key' 'Provider: agent cli-key (codex-api-key) (default)' \
-  'Provider: agent cli sign-in (codex-chatgpt)' 'Sandbox on hosts: no hosts'; do
+for line in 'Version: 0.1.0' 'State: configured' 'Default provider: agent cli-key' 'Provider: agent cli-key (codex-api-key) (default) model gpt-6.3-astra, status not tested' \
+  'Provider: agent cli sign-in (codex-chatgpt) model gpt-6.3-astra, status not tested' 'Sandbox on hosts: no hosts'; do
   has second "$line"
 done
 
@@ -80,7 +80,7 @@ has edit 'State: configured'; has edit 'Default provider: agent cli-key'
 pair configured
 apply
 run edit agent edit 'Cli Reviewer' --default-provider 'agent cli sign-in'
-has edit 'Provider: agent cli sign-in (codex-chatgpt) (default)'
+has edit 'Provider: agent cli sign-in (codex-chatgpt) (default) model gpt-6.3-astra, status not tested'
 pair configured
 apply
 rejected 'already has provider' agent edit cli-reviewer --add-provider 'agent cli spare'
@@ -127,7 +127,8 @@ for id in cli-reviewer cli-second; do
   run same agent describe "$id"
   jq -r '.agent | "Name: \(.name)", "Identifier: \(.identifier)", "Type: \(.type)", "Sandbox: \(.sandbox.name) (\(.sandbox.identifier))",
     "Version: \(.version)", "State: \(.state)", "Default provider: \(.default_provider)",
-    (.providers[] | "Provider: \(.name) (\(.type))" + (if .default then " (default)" else "" end))' "$tmp/http" >"$tmp/expected"
+    (.providers[] | "Provider: \(.name) (\(.type))" + (if .default then " (default)" else "" end)
+      + (if (.model // "") == "" then "" else " model \(.model), status \(if (.status // "") == "" then "not tested" else .status end)" end))' "$tmp/http" >"$tmp/expected"
   while IFS= read -r line; do has same "$line"; done <"$tmp/expected"
   test "$(grep -c '^Provider: ' "$tmp/same")" = "$(jq '.agent.providers|length' "$tmp/http")"
 done

@@ -104,7 +104,7 @@ run list provider get
 if grep -q '^remove cli-key ' "$tmp/list"; then echo 'the provider is still listed' >&2; exit 1; fi
 states configured configured installed
 run first agent describe remove-cli-first
-has first "State: $reason"; has first 'Provider: remove cli-key (codex-api-key) (default) (removed)'
+has first "State: $reason"; has first 'Provider: remove cli-key (codex-api-key) (default) (deleted)'
 run sandbox sandbox describe remove-cli-one; has sandbox "Agent: remove-cli-first (codex, $reason, default provider remove cli-key)"
 run third agent describe remove-cli-third; has third 'State: configured'
 on_machine "$key"

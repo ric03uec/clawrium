@@ -177,7 +177,7 @@ require_pending unsupported http-unsupported
 stage=missing-setup
 api -H 'Content-Type: application/json' --data '{"name":"http-missing","address":"ssh-target-2:2222","user":"clawrium"}' "$base/api/hosts/setup" >"$tmp/http-missing"
 test "$(code -X POST -H 'Content-Type: application/json' --data "{\"enrollment_id\":\"$(id http-missing)\"}" "$base/api/hosts/http-missing/validate")" = 422
-grep -Fq 'setup block was not run' "$tmp/body"
+grep -Fq 'setup script was not run' "$tmp/body"
 require_pending missing http-missing
 
 stage=unreachable-host

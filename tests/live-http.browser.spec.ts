@@ -856,7 +856,7 @@ test("a signed-in browser @host-initialize shows enrollment rejection reasons", 
   await page.getByRole("button", { name: "Request setup block" }).click();
   await expect(page.getByTestId("host-setup-block")).toBeVisible();
   await page.getByRole("button", { name: "Validate host" }).click();
-  await expect(page.getByRole("status")).toHaveText("host unreachable or setup block was not run");
+  await expect(page.getByRole("status")).toHaveText("host unreachable or setup script was not run");
 });
 
 test("a signed-in browser @host-initialize rejects a setup block that was not run", async ({ page }) => {
@@ -890,7 +890,7 @@ test("a signed-in browser @host-initialize rejects a setup block that was not ru
   expect(setup.setup).toEqual(expect.any(String));
   await expect(page.getByTestId("host-setup-block")).toBeVisible();
   await page.getByRole("button", { name: "Validate host" }).click();
-  await expect(page.getByRole("status")).toHaveText("host unreachable or setup block was not run");
+  await expect(page.getByRole("status")).toHaveText("host unreachable or setup script was not run");
   await expect(page.getByLabel("Hosts")).not.toContainText("browser-1121-skipped-setup");
 });
 
