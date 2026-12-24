@@ -185,6 +185,15 @@ jq -nc --arg c "$key" '{credential:$c}' | curl -fsS --data @- "$model/accept" >/
 apply sync agents-two
 state agents-two installed
 
+# A credential that cannot be placed fails at that step.
+on_host sh -c "rm $two/.codex/auth.json && mkdir -p $two/.codex/auth.json/blocked"
+start sync agents-two; finished failed
+record '.reason|startswith("agent Keyed: placing credentials: ")'
+state agents-two failed; state agents-one installed
+on_host rm -r "$two/.codex/auth.json"
+apply sync agents-two
+state agents-two installed
+
 # A version that cannot be installed fails at that step; the retry applies the
 # version the agent has by then and removes the previous one.
 ok 200 PATCH /api/agents/keyed '{"version":"9.9.9"}'
