@@ -32,7 +32,7 @@ func (s dashboardSummary) print(w io.Writer) {
 	fmt.Fprintf(w, "Providers: %d (%d valid)\n", s.Providers.Total, s.Providers.Valid)
 	fmt.Fprintf(w, "Sandboxes: %d (%d installed)\n", s.Sandboxes.Total, s.Sandboxes.Installed)
 	for _, a := range s.Activity {
-		line := fmt.Sprintf("%s  %s %s  %s  %s", a.At.Format(time.RFC3339), a.Kind, a.Subject, a.Action, a.Status)
+		line := fmt.Sprintf("%s  %s %s  %s  %s", a.At.Format(time.RFC3339), a.Kind, printable(a.Subject), a.Action, a.Status)
 		if a.HostName != "" {
 			line += "  on " + a.HostName
 		}

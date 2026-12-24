@@ -194,12 +194,12 @@ func hostSummary(hosts []agentHost) string {
 func printAgent(a agent) {
 	fmt.Printf("Name: %s\nIdentifier: %s\nType: %s\nVersion: %s\nDescription: %s\nState: %s\nSandbox: %s (%s)\nDefault provider: %s\n",
 		a.Name, a.Identifier, a.Type, a.Version, valueOr(a.Description, "none"), stateText(a.State, a.StateReason),
-		a.Sandbox.Name, a.Sandbox.Identifier, valueOr(a.DefaultProvider, "none"))
+		a.Sandbox.Name, a.Sandbox.Identifier, valueOr(printable(a.DefaultProvider), "none"))
 	if len(a.Providers) == 0 {
 		fmt.Println("Warning: this agent has no provider")
 	}
 	for _, p := range a.Providers {
-		line := fmt.Sprintf("Provider: %s (%s)", p.Name, p.Type)
+		line := fmt.Sprintf("Provider: %s (%s)", printable(p.Name), p.Type)
 		if p.Default {
 			line += " (default)"
 		}
@@ -207,7 +207,7 @@ func printAgent(a agent) {
 			line += " (deleted)"
 		}
 		if p.Model != "" {
-			line += " model " + p.Model + ", status " + valueOr(p.Status, "not tested")
+			line += " model " + printable(p.Model) + ", status " + valueOr(p.Status, "not tested")
 		}
 		fmt.Println(line)
 	}
@@ -277,7 +277,7 @@ func listAgents(c *client, sandbox string) {
 	agentResponse(c, "get", http.MethodGet, path, nil, http.StatusOK, &v)
 	for _, a := range v.Agents {
 		fmt.Printf("%s type=%s state=%s default-provider=%s sandbox=%s hosts=%s\n",
-			a.Name, a.Type, stateText(a.State, a.StateReason), valueOr(a.DefaultProvider, "none"), a.Sandbox.Name, hostSummary(a.Hosts))
+			a.Name, a.Type, stateText(a.State, a.StateReason), valueOr(printable(a.DefaultProvider), "none"), a.Sandbox.Name, hostSummary(a.Hosts))
 	}
 }
 

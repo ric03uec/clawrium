@@ -75,7 +75,7 @@ random() { od -An -N8 -tx1 /dev/urandom | tr -d ' \n'; }
 key=sk-host-api-$(random); spare=sk-host-spare-$(random); next_key=sk-host-next-$(random)
 "$harness" signin "first-$(random)" >"$tmp/signin"; "$harness" signin "second-$(random)" >"$tmp/signin-next"
 token=$(jq -r .tokens.access_token "$tmp/signin"); next_token=$(jq -r .tokens.access_token "$tmp/signin-next")
-add() { jq -nc --arg n "$1" --arg t "$2" --rawfile c "$3" --arg m "${4:-}" '{name:$n,type:$t,credential:$c,model:$m}'; }
+add() { jq -nc --arg n "$1" --arg t "$2" --rawfile c "$3" --arg m "${4:-gpt-6.3-astra}" '{name:$n,type:$t,credential:$c,model:$m}'; }
 ok 201 POST /api/providers "$(add 'host sign-in' codex-chatgpt "$tmp/signin")"
 ok 201 POST /api/providers "$(add 'host key' codex-api-key <(printf '%s' "$key") gpt-6-sol)"
 ok 201 POST /api/providers "$(add 'host spare' codex-api-key <(printf '%s' "$spare"))"

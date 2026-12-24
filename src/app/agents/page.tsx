@@ -2,6 +2,7 @@
 // The agent list, the create page and one agent's page with its Overview,
 // Providers and Settings tabs. The kernel decides what
 // an agent may be; these pages show its records and its refusals.
+import { printable } from "@/lib/printable";
 import { FormEvent, useEffect, useState, useSyncExternalStore } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
 import { BackLink } from "@/app/_components/design-system-pending/back-link";
@@ -85,15 +86,15 @@ const listColumns: ColumnDef<Agent>[] = [
   {
     id: "providers",
     header: "Providers",
-    accessorFn: (agent) => agent.providers.map((provider) => provider.name).join(", ") || "none",
+    accessorFn: (agent) => agent.providers.map((provider) => printable(provider.name)).join(", ") || "none",
     cell: ({ row }) =>
       row.original.providers.length ? (
         <span className="flex flex-wrap gap-2">
           {row.original.providers.map((provider) =>
             provider.removed ? (
-              <span key={provider.name}>{provider.name}</span>
+              <span key={provider.name}>{printable(provider.name)}</span>
             ) : (
-              <a key={provider.name} className="ds-link" href={`/providers/${encodeURIComponent(provider.name)}/`}>{provider.name}</a>
+              <a key={provider.name} className="ds-link" href={`/providers/${encodeURIComponent(provider.name)}/`}>{printable(provider.name)}</a>
             ),
           )}
         </span>
@@ -104,10 +105,10 @@ const listColumns: ColumnDef<Agent>[] = [
   {
     id: "default",
     header: "Default provider",
-    accessorFn: (agent) => agent.default_provider || "None",
+    accessorFn: (agent) => printable(agent.default_provider) || "None",
     cell: ({ row }) =>
       row.original.default_provider ? (
-        <a className="ds-link" href={`/providers/${encodeURIComponent(row.original.default_provider)}/`}>{row.original.default_provider}</a>
+        <a className="ds-link" href={`/providers/${encodeURIComponent(row.original.default_provider)}/`}>{printable(row.original.default_provider)}</a>
       ) : (
         "None"
       ),
@@ -149,11 +150,11 @@ function ProviderTable({
       cell: ({ row }) =>
         row.original.removed ? (
           <span className="flex flex-wrap items-center gap-2">
-            {row.original.name}
+            {printable(row.original.name)}
             <Badge trackingId="agents.provider.removed">Deleted</Badge>
           </span>
         ) : (
-          <a className="ds-link" href={`/providers/${encodeURIComponent(row.original.name)}/`}>{row.original.name}</a>
+          <a className="ds-link" href={`/providers/${encodeURIComponent(row.original.name)}/`}>{printable(row.original.name)}</a>
         ),
     },
     { id: "kind", header: "Kind", accessorFn: (held) => kindName(held.type) },
@@ -181,11 +182,11 @@ function ProviderTable({
       cell: ({ row }) => (
         <div className="flex flex-wrap gap-2">
           {!row.original.default && !row.original.removed && (
-            <Button trackingId="agents.provider.make-default" type="button" size="sm" variant="outline" disabled={busy} aria-label={`Set ${row.original.name} as default`} onClick={() => onDefault(row.original.name)}>
+            <Button trackingId="agents.provider.make-default" type="button" size="sm" variant="outline" disabled={busy} aria-label={`Set ${printable(row.original.name)} as default`} onClick={() => onDefault(row.original.name)}>
               Set as default
             </Button>
           )}
-          <Button trackingId="agents.provider.remove" type="button" size="sm" variant="outline" className="text-destructive!" disabled={busy} aria-label={`Remove ${row.original.name}`} onClick={() => onRemove(row.original)}>
+          <Button trackingId="agents.provider.remove" type="button" size="sm" variant="outline" className="text-destructive!" disabled={busy} aria-label={`Remove ${printable(row.original.name)}`} onClick={() => onRemove(row.original)}>
             Remove
           </Button>
         </div>
@@ -244,7 +245,7 @@ function ProviderPicker({
       confirmLabel="Add"
       emptyMessage={`No compatible providers are left to add. Accepted provider types: ${accepted}.`}
       pending={pending}
-      items={offered.map((provider) => ({ id: provider.name, label: provider.name, detail: kindName(provider.type) }))}
+      items={offered.map((provider) => ({ id: provider.name, label: printable(provider.name), detail: kindName(provider.type) }))}
       onPick={onPick}
     />
   );
@@ -390,13 +391,13 @@ function CreateAgent() {
                 hint="The agent uses the default provider."
                 choices={usable.map((provider) => ({
                   id: provider.name,
-                  label: provider.name,
+                  label: printable(provider.name),
                   detail: kindName(provider.type),
                   extra:
                     provider.name === defaultName ? (
                       <Badge trackingId="agents.create.default">Default</Badge>
                     ) : (
-                      <Button trackingId="agents.create.make-default" type="button" variant="ghost" size="sm" aria-label={`Set ${provider.name} as default`} onClick={() => setPreferred(provider.name)}>
+                      <Button trackingId="agents.create.make-default" type="button" variant="ghost" size="sm" aria-label={`Set ${printable(provider.name)} as default`} onClick={() => setPreferred(provider.name)}>
                         Set as default
                       </Button>
                     ),
@@ -621,7 +622,7 @@ function AgentDetail({ id, tab }: { id: string; tab: Tab }) {
               <KeyValueItem label="Version"><CodeText>{agent.version}</CodeText></KeyValueItem>
               <KeyValueItem label="Default provider">
                 {agent.default_provider ? (
-                  <a className="ds-link" href={`/providers/${encodeURIComponent(agent.default_provider)}/`}>{agent.default_provider}</a>
+                  <a className="ds-link" href={`/providers/${encodeURIComponent(agent.default_provider)}/`}>{printable(agent.default_provider)}</a>
                 ) : (
                   "None"
                 )}
@@ -663,7 +664,7 @@ function AgentDetail({ id, tab }: { id: string; tab: Tab }) {
           )}
           {taking && (
             <ConfirmDialog
-              title={`Remove ${taking.name} from ${agent.name}?`}
+              title={`Remove ${printable(taking.name)} from ${agent.name}?`}
               description={
                 (agent.providers.length === 1
                   ? "It is the only provider. Without it the agent cannot use a model."

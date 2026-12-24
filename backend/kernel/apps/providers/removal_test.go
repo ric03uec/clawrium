@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ric03uec/clawrium/backend/kernel/apps/agents"
 )
@@ -115,7 +116,7 @@ func removalContracts(t *testing.T, ctx context.Context, s *Service) {
 		t.Fatalf("a refused removal changed something: %v", states())
 	}
 
-	if _, err := s.Create(ctx, createRequest{Name: "spare", Type: "codex-chatgpt", Credential: "fixture-spare"}); err != nil {
+	if _, err := s.Create(ctx, createRequest{Name: "spare", Type: "codex-chatgpt", Credential: signInFile(time.Now().Add(time.Hour)), Model: "gpt-6-sol"}); err != nil {
 		t.Fatal(err)
 	}
 	if change := remove("spare", nil, nil); len(change.NeedsSync) != 0 || !maps.Equal(states(), untouched) {
@@ -143,7 +144,7 @@ func removalContracts(t *testing.T, ctx context.Context, s *Service) {
 	}
 
 	// A later provider of the same name is another provider.
-	if _, err := s.Create(ctx, createRequest{Name: "key", Type: "codex-chatgpt", Credential: "fixture-again"}); err != nil {
+	if _, err := s.Create(ctx, createRequest{Name: "key", Type: "codex-chatgpt", Credential: signInFile(time.Now().Add(time.Hour)), Model: "gpt-6-sol"}); err != nil {
 		t.Fatal(err)
 	}
 	if p, err := s.Get(ctx, "key"); err != nil || len(p.Agents) != 0 {
@@ -167,7 +168,7 @@ func removalContracts(t *testing.T, ctx context.Context, s *Service) {
 	is("b", "configured", "", "sign in")
 
 	for _, name := range []string{"first", "second", "third"} {
-		if _, err := s.Create(ctx, createRequest{Name: name, Type: "codex-chatgpt", Credential: "fixture-" + name}); err != nil {
+		if _, err := s.Create(ctx, createRequest{Name: name, Type: "codex-chatgpt", Credential: signInFile(time.Now().Add(time.Hour)), Model: "gpt-6-sol"}); err != nil {
 			t.Fatal(err)
 		}
 		if name == "first" {

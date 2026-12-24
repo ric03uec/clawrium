@@ -2,6 +2,7 @@
 // The fleet at a glance: four totals and the latest recorded activity, both as
 // the server reports them.
 
+import { printable } from "@/lib/printable";
 import { useEffect, useState, type ReactNode } from "react";
 import { PendingIcon } from "@/app/_components/design-system-pending/icon";
 import styles from "@/app/_components/narrow-shell.module.css";
@@ -161,7 +162,7 @@ export default function Dashboard() {
                   </span>
                   <span className="min-w-0 flex-1 basis-56 break-words">
                     {actions[item.action] ?? item.action}{" "}
-                    <a className="ds-link" href={to.object}>{item.subject}</a>
+                    <a className="ds-link" href={to.object}>{printable(item.subject)}</a>
                     {item.host_name && (
                       <>
                         {" "}on <a className="ds-link" href={`/hosts/${encodeURIComponent(item.host_name)}/overview/`}>{item.host_name}</a>

@@ -1,4 +1,5 @@
 "use client";
+import { printable } from "@/lib/printable";
 import { BackLink } from "@/app/_components/design-system-pending/back-link";
 import {
   FormEvent,
@@ -96,15 +97,15 @@ const agentColumns: ColumnDef<SandboxAgent>[] = [
   {
     id: "providers",
     header: "Providers",
-    accessorFn: (a) => (a.providers ?? []).map((provider) => provider.name).join(", ") || "none",
+    accessorFn: (a) => (a.providers ?? []).map((provider) => printable(provider.name)).join(", ") || "none",
     cell: ({ row }) =>
       row.original.providers?.length ? (
         <span className="flex flex-wrap gap-2">
           {row.original.providers.map((provider) =>
             provider.removed ? (
-              <span key={provider.name}>{provider.name}</span>
+              <span key={provider.name}>{printable(provider.name)}</span>
             ) : (
-              <a key={provider.name} className="ds-link" href={`/providers/${encodeURIComponent(provider.name)}/`}>{provider.name}</a>
+              <a key={provider.name} className="ds-link" href={`/providers/${encodeURIComponent(provider.name)}/`}>{printable(provider.name)}</a>
             ),
           )}
         </span>
@@ -115,10 +116,10 @@ const agentColumns: ColumnDef<SandboxAgent>[] = [
   {
     id: "default",
     header: "Default provider",
-    accessorFn: (a) => a.default_provider || "None",
+    accessorFn: (a) => printable(a.default_provider) || "None",
     cell: ({ row }) =>
       row.original.default_provider ? (
-        <a className="ds-link" href={`/providers/${encodeURIComponent(row.original.default_provider)}/`}>{row.original.default_provider}</a>
+        <a className="ds-link" href={`/providers/${encodeURIComponent(row.original.default_provider)}/`}>{printable(row.original.default_provider)}</a>
       ) : (
         "None"
       ),

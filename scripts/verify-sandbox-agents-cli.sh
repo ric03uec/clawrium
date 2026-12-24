@@ -53,8 +53,8 @@ model=$("$harness" model-url)
 random() { od -An -N8 -tx1 /dev/urandom | tr -d ' \n'; }
 key=sk-host-cli-$(random); next=sk-host-next-$(random)
 "$harness" signin "cli-$(random)" >"$tmp/auth.json"; token=$(jq -r .tokens.access_token "$tmp/auth.json")
-printf '%s\n' "$key" | run p1 provider create 'cli host key' --type codex-api-key
-run p2 provider create 'cli host sign-in' --type codex-chatgpt --file "$tmp/auth.json"
+printf '%s\n' "$key" | run p1 provider create 'cli host key' --type codex-api-key --model gpt-6.3-astra
+run p2 provider create 'cli host sign-in' --type codex-chatgpt --model gpt-6.3-astra --file "$tmp/auth.json"
 for name in one two three; do run sandbox sandbox create "agents cli $name"; done
 run a1 agent create 'Cli Both' --type codex --sandbox agents-cli-one --provider 'cli host key' --provider 'cli host sign-in' --default-provider 'cli host sign-in'
 run a2 agent create 'Cli Bare' --type codex --sandbox agents-cli-two
@@ -123,7 +123,7 @@ only_in "$next"
 
 # A change while an install runs leaves the sandbox Configured; an
 # interruption leaves it Failed, and clawctl exits non-zero for it.
-printf '%s\n' "$key" | run p3 provider create 'cli host again' --type codex-api-key
+printf '%s\n' "$key" | run p3 provider create 'cli host again' --type codex-api-key --model gpt-6.3-astra
 run edit agent edit cli-both --remove-provider 'cli host key' --add-provider 'cli host again'
 "$harness" hold-model /responses
 cli sandbox sync agents-cli-one --host test-host >"$tmp/during" 2>&1 & syncing=$!

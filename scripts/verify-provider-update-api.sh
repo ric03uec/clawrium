@@ -67,8 +67,8 @@ held=1
 key=sk-$(secret key); next=sk-$(secret next); bad=sk-$(secret bad)
 file_first=$("$harness" signin "$(secret file)")
 file_next=$("$harness" signin "$(secret file-next)")
-ok 201 POST /api/providers "$(jq -nc --arg c "$key" '{name:"update key",type:"codex-api-key",credential:$c}')"
-ok 201 POST /api/providers "$(jq -nc --arg c "$file_first" '{name:"update sign-in",type:"codex-chatgpt",credential:$c}')"
+ok 201 POST /api/providers "$(jq -nc --arg c "$key" '{name:"update key",type:"codex-api-key",credential:$c,model:"gpt-6.3-astra"}')"
+ok 201 POST /api/providers "$(jq -nc --arg c "$file_first" '{name:"update sign-in",type:"codex-chatgpt",credential:$c,model:"gpt-6.3-astra"}')"
 # "update key" is the default of the agent in the first sandbox and only held by
 # the one in the second; the third's agent and the empty fourth do not have it.
 for name in one two three four; do ok 201 POST /api/sandboxes "{\"name\":\"update api $name\"}"; done
@@ -125,7 +125,7 @@ refused 400 'API key is required' PATCH "$key_path" '{"credential":""}'
 refused 400 'must not be empty' PATCH "$file_path" '{"credential":""}'
 refused 400 'name cannot be changed' PATCH "$key_path" '{"name":"other"}'
 refused 400 'type cannot be changed' PATCH "$key_path" '{"type":"codex-chatgpt"}'
-refused 400 'does not offer model' PATCH "$key_path" '{"model":"gpt-unknown"}'
+refused 400 'cannot be left out or cleared' PATCH "$key_path" '{"model":""}'
 refused 400 'at least one change' PATCH "$key_path" '{}'
 refused 400 'invalid provider request' PATCH "$key_path" '{"credential_changed_at":"2000-01-01T00:00:00Z"}'
 refused 400 'non-empty keys and values' PATCH "$key_path" '{"labels":{"a":""}}'
@@ -160,9 +160,9 @@ stored 'update sign-in' "$tmp/file-next"
 states installed configured configured installed
 apply sync update-api-two; apply sync update-api-three
 
-# A new default model from the list: the same sandboxes are Configured.
+# A new default model, by name: the same sandboxes are Configured.
 ok 200 PATCH "$key_path" '{"model":"gpt-6-sol"}'
-body ".needs_sync==$needs and .provider.default_model==\"gpt-6-sol\" and [.provider.models[]|select(.default).name]==[\"gpt-6-sol\"]"
+body ".needs_sync==$needs and .provider.default_model==\"gpt-6-sol\""
 states configured configured installed installed
 reapply
 ok 200 PATCH "$key_path" '{"model":"gpt-6-sol"}'

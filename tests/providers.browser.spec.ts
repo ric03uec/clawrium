@@ -7,7 +7,7 @@ import { randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { composeArgs, pickerChoices } from "./browser-fixture";
+import { composeArgs } from "./browser-fixture";
 import { captureScreen } from "./screen-captures";
 
 const base = process.env.CLAWRIUM_LIVE_BASE_URL;
@@ -47,16 +47,34 @@ async function openAdd(page: Page) {
   await expect(page.getByRole("heading", { name: "Add provider" })).toBeVisible();
 }
 // The first step offers the types; choosing one opens its form.
-const kindName = { "codex-chatgpt": "Codex (ChatGPT sign-in)", "codex-api-key": "Codex (API key)" } as const;
-async function choose(page: Page, type: keyof typeof kindName) {
+const kindName = {
+  "codex-chatgpt": "Codex (ChatGPT sign-in)",
+  "codex-api-key": "Codex (API key)",
+  "openrouter-api-key": "OpenRouter (API key)",
+  "claude-api-key": "Claude (API key)",
+} as const;
+type Kind = keyof typeof kindName;
+// What the stand-in lists for each, in its order and paged two at a time.
+const listed: Record<Kind, string[]> = {
+  "codex-chatgpt": ["gpt-6.3-astra", "gpt-6-sol", "gpt-6-luna", "fixture-hidden"],
+  "codex-api-key": ["gpt-6.3-astra", "gpt-6.1-sol", "gpt-6-sol", "gpt-6-luna", "fixture-embedding"],
+  "openrouter-api-key": ["fixture/alpha", "fixture/beta:free", "fixture/gamma", "~fixture/latest", "fixture/embedding"],
+  "claude-api-key": ["claude-fixture-opus", "claude-fixture-sonnet", "claude-fixture-haiku"],
+};
+async function choose(page: Page, type: Kind) {
   await page.locator('[data-i7n-name="providers.create.kind"]').filter({ hasText: kindName[type] }).click();
-  await expect(page.getByLabel("Default model")).toHaveValue("gpt-6.3-astra");
+  // No model is picked for the operator, and none can be before the list is.
+  await expect(page.getByLabel("Default model")).toBeDisabled();
+  await expect(page.getByLabel("Default model")).toHaveValue("");
 }
+const testConnection = (page: Page) => page.getByRole("button", { name: "Test connection" }).click();
+const addButton = (page: Page) => page.getByRole("button", { name: "Add provider" });
+const result = (page: Page) => page.locator("main form").getByRole("status");
+const actions = (page: Page) => page.locator('[data-i7n-name="providers.detail.actions"]');
 const submit = (page: Page) => page.getByRole("button", { name: "Add provider" }).click();
 const alert = (page: Page) => page.locator("main").getByRole("alert");
 const details = (page: Page) => page.locator('[data-i7n-name="providers.card.credential"]');
 const described = (page: Page) => page.locator('[data-i7n-name="description-card.card.root"]');
-const models = (page: Page) => page.locator('[data-i7n-name="providers.models.table"]');
 const rows = (page: Page) => page.locator('[data-i7n-name="providers.list.table"]').getByRole("row");
 async function stored(page: Page, name: string) {
   const response = await page.request.get(`${base}/api/providers/${encodeURIComponent(name)}`);
@@ -65,35 +83,85 @@ async function stored(page: Page, name: string) {
 }
 const local = (page: Page, value: string) => page.evaluate((x) => new Date(x).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" }).replace(/\s/g, " "), value);
 
-test(`an operator adds both Codex provider types in the browser ${tag}`, async ({ page }) => {
-  test.setTimeout(90_000);
+test(`an operator adds a provider of every type in the browser ${tag}`, async ({ page }) => {
+  test.setTimeout(150_000);
   const received = record(page);
   // Without a session the pages lead to sign-in and the API refuses.
   await page.goto(`${base}/providers/`);
   await expect(page).toHaveURL(/\/sign-in/);
   expect((await page.request.get(`${base}/api/providers`)).status()).toBe(401);
+  expect((await page.request.post(`${base}/api/provider-tests`, { data: {} })).status()).toBe(401);
   await signIn(page);
   await page.getByRole("link", { name: "Providers" }).click();
   await expect(page.locator('[data-i7n-name="providers.list.header"]')).toBeVisible();
 
-  const refresh = secret("refresh");
-  const directory = mkdtempSync(join(tmpdir(), "provider-gui-"));
-  const content = JSON.stringify({ tokens: { refresh_token: refresh } }) + "\n";
-  writeFileSync(join(directory, "auth.json"), content);
+  // All four types are offered, each with its service's mark, and nothing can
+  // be added before one is chosen. Claude shows a letter until the owner
+  // decides on its logo's terms.
   await openAdd(page);
-  // Only the two Codex types are offered, and nothing can be added before one is chosen.
-  await expect(page.locator('[data-i7n-name="providers.create.kind"]')).toHaveText([/^Codex \(ChatGPT sign-in\)/, /^Codex \(API key\)/]);
-  await expect(page.getByRole("button", { name: "Add provider" })).toHaveCount(0);
-  await choose(page, "codex-chatgpt");
-  await expect(page.getByRole("button", { name: "Add provider" })).toBeDisabled();
-  await page.getByLabel("Name").fill("gui sign-in");
-  await page.getByLabel(/Upload the sign-in file/).setInputFiles(join(directory, "auth.json"));
-  await page.getByLabel("Description").fill("added in the browser");
-  await captureScreen(page, "provider-add-chatgpt");
-  await submit(page);
-  await expect(page).toHaveURL(/\/providers\/gui%20sign-in\/$/);
+  const tiles = page.locator('[data-i7n-name="providers.create.kind"]');
+  await expect(tiles).toHaveCount(4);
+  for (const [index, [type, logo]] of [["codex-chatgpt", "codex"], ["codex-api-key", "codex"], ["openrouter-api-key", "openrouter"], ["claude-api-key", "claude"]].entries()) {
+    await expect(tiles.nth(index)).toContainText(kindName[type as Kind]);
+    await expect(tiles.nth(index).locator('[data-i7n-name="providers.create.logo"]')).toHaveAttribute("data-kind", logo);
+  }
+  await expect(tiles.nth(1).locator("img")).toHaveAttribute("src", "/agents/openai.svg");
+  await expect(tiles.nth(2).locator('img[data-on="light"]')).toHaveAttribute("src", "/agents/openrouter.svg");
+  await expect(tiles.nth(3).locator("img")).toHaveCount(0);
+  await expect(addButton(page)).toHaveCount(0);
+  await captureScreen(page, "provider-add-types");
+
+  // The two steps: the credential and its test, then the model and Add.
+  const directory = mkdtempSync(join(tmpdir(), "provider-gui-"));
+  const content = harness("signin", "gui-add");
+  const signed = JSON.parse(content).tokens;
+  writeFileSync(join(directory, "auth.json"), content);
+  const keys: Record<string, string> = {
+    "codex-api-key": `sk-${secret("key")}`,
+    "openrouter-api-key": `sk-or-${secret("router")}`,
+    "claude-api-key": `sk-ant-${secret("claude")}`,
+  };
+  const added: [string, Kind, string][] = [
+    ["gui sign-in", "codex-chatgpt", "fixture-hidden"],
+    ["gui-key", "codex-api-key", "gpt-6-sol"],
+    ["gui-router", "openrouter-api-key", "fixture/beta:free"],
+    ["gui-claude", "claude-api-key", "claude-fixture-haiku"],
+  ];
+  const requests: Record<Kind, number> = { "codex-chatgpt": 1, "codex-api-key": 3, "openrouter-api-key": 4, "claude-api-key": 2 };
+  for (const [name, type, picked] of added) {
+    await openAdd(page);
+    await choose(page, type);
+    await page.getByLabel("Name").fill(name);
+    await expect(addButton(page)).toBeDisabled();
+    if (type === "codex-chatgpt") {
+      await page.getByLabel(/Upload the sign-in file/).setInputFiles(join(directory, "auth.json"));
+      await page.getByLabel("Description").fill("added in the browser");
+    } else {
+      await page.getByLabel("API key").fill(keys[type]);
+      await expect(page.getByLabel("API key")).toHaveAttribute("type", "password");
+    }
+    await testConnection(page);
+    await expect(result(page)).toContainText("valid");
+    await expect(page.getByLabel("Default model").locator("option")).toHaveText(["Choose a model", ...listed[type]]);
+    // Testing adds nothing, and Add waits for a model.
+    expect((await page.request.get(`${base}/api/providers/${encodeURIComponent(name)}`)).status()).toBe(404);
+    await expect(addButton(page)).toBeDisabled();
+    await page.getByLabel("Default model").selectOption(picked);
+    if (type === "codex-chatgpt") await captureScreen(page, "provider-add-chatgpt");
+    if (type === "codex-api-key") await captureScreen(page, "provider-add-api-key");
+    if (type === "openrouter-api-key") await captureScreen(page, "provider-add-openrouter", addButton(page));
+    await submit(page);
+    await expect(page).toHaveURL(new RegExp(`/providers/${encodeURIComponent(name)}/$`));
+    await expect(details(page)).toContainText(kindName[type]);
+    await expect(actions(page)).toContainText(`Currently ${picked}`);
+    await expect(header(page)).toContainText("valid");
+    // One fetch of the list, however many pages it takes.
+    expect(await model(page, type === "codex-chatgpt" ? signed.access_token : keys[type])).toHaveLength(requests[type]);
+  }
   rmSync(directory, { recursive: true, force: true });
+
   // Labels are edited on the provider's page.
+  await page.goto(`${base}/providers/gui%20sign-in/`);
   await page.getByRole("button", { name: "Edit description", exact: true }).click();
   const labelled = page.getByRole("dialog", { name: "Edit description and labels" });
   await labelled.getByLabel("Label 1 key").fill("surface");
@@ -104,49 +172,51 @@ test(`an operator adds both Codex provider types in the browser ${tag}`, async (
   const file = await stored(page, "gui sign-in");
   await expect(page.getByRole("heading", { name: "gui sign-in" })).toBeVisible();
   await expect(page.getByText("added in the browser")).toBeVisible();
-  await expect(details(page)).toContainText(kindName["codex-chatgpt"]);
   await expect(described(page)).toContainText("Labels: surface=gui");
   await expect(details(page)).toContainText(await local(page, file.credential_changed_at));
   await expect(page.getByText("No agents use this provider.")).toBeVisible();
-  await expect(models(page).getByRole("row").filter({ hasText: "Default" })).toContainText("gpt-6.3-astra");
-  for (const offered of file.models) {
-    const row = models(page).getByRole("row").filter({ hasText: offered.name });
-    const tokens = new Intl.NumberFormat("en-US", { notation: "compact" });
-    await expect(row).toContainText(`${tokens.format(offered.context_window)} tokens`);
-    await expect(row).toContainText(`${tokens.format(offered.max_output_tokens)} tokens`);
-    await expect(row).toContainText(offered.thinking_modes.join(", "));
-  }
   await captureScreen(page, "provider-detail", page.getByText("No agents use this provider."));
 
-  const key = `sk-${secret("key")}`;
+  // A duplicate name shows its reason and saves nothing.
   await openAdd(page);
   await choose(page, "codex-api-key");
   await page.getByLabel("Name").fill("gui-key");
-  await page.getByLabel("API key").fill(key);
-  await expect(page.getByLabel("API key")).toHaveAttribute("type", "password");
-  await page.getByLabel("Default model").selectOption("gpt-6-sol");
-  await captureScreen(page, "provider-add-api-key");
-  await submit(page);
-  await expect(page).toHaveURL(/\/providers\/gui-key\/$/);
-  await expect(details(page)).toContainText(kindName["codex-api-key"]);
-  await expect(models(page).getByRole("row").filter({ hasText: "Default" })).toContainText("gpt-6-sol");
-  expect((await model(page, key)).map((request: { path: string }) => request.path)).toEqual(["/v1/models"]);
-
-  // A duplicate name and a refused key show their reasons and save nothing.
-  await openAdd(page);
-  await choose(page, "codex-api-key");
-  await page.getByLabel("Name").fill("gui-key");
-  await page.getByLabel("API key").fill(key);
+  await page.getByLabel("API key").fill(keys["codex-api-key"]);
+  await testConnection(page);
+  await page.getByLabel("Default model").selectOption("gpt-6-luna");
   await submit(page);
   await expect(alert(page)).toContainText('a provider named "gui-key" already exists');
-  const refused = `sk-${secret("refused")}`;
-  expect((await page.request.post(`${modelURL}/refuse`, { data: { credential: refused, reason: "fixture: this key is revoked" } })).ok()).toBe(true);
-  await page.getByLabel("Name").fill("gui-refused");
-  await page.getByLabel("API key").fill(refused);
-  await submit(page);
-  await expect(alert(page)).toContainText("this key is revoked");
-  await expect(page).toHaveURL(/\/providers\/new\/?$/);
-  await page.goto(`${base}/providers/gui-refused/`);
+
+  // A rejected credential and a list that cannot be fetched, for every type,
+  // show their reason; there is no model to pick and nothing can be added.
+  modelURL ||= harness("model-url").trim();
+  const control = async (path: string, credential: string, reason?: string) =>
+    expect((await page.request.post(`${modelURL}/${path}`, { data: { credential, reason } })).ok()).toBe(true);
+  const unusable: string[] = [];
+  for (const type of Object.keys(kindName) as Kind[]) {
+    const byFile = type === "codex-chatgpt";
+    const contents = byFile ? harness("signin", `gui-unusable`) : `sk-${secret("unusable")}`;
+    const credential = byFile ? JSON.parse(contents).tokens.access_token : contents;
+    unusable.push(credential);
+    for (const [path, reason, shown] of [
+      ["refuse", "stand-in: this credential is revoked", "was not accepted"],
+      ["unlist", "stand-in: the list is out", "the list of models could not be fetched"],
+    ]) {
+      await control(path, credential, reason);
+      await openAdd(page);
+      await choose(page, type);
+      await page.getByLabel("Name").fill("gui-unusable");
+      if (byFile) await page.getByLabel(/Upload the sign-in file/).setInputFiles({ name: "auth.json", mimeType: "application/json", buffer: Buffer.from(contents) });
+      else await page.getByLabel("API key").fill(contents);
+      await testConnection(page);
+      await expect(result(page)).toContainText(shown);
+      await expect(result(page)).toContainText(reason);
+      await expect(page.getByLabel("Default model")).toBeDisabled();
+      await expect(addButton(page)).toBeDisabled();
+      await control("accept", credential);
+    }
+  }
+  await page.goto(`${base}/providers/gui-unusable/`);
   await expect(alert(page)).toContainText("provider not found");
 
   // Same result: what the browser added reads the same over HTTP and clawctl,
@@ -154,38 +224,51 @@ test(`an operator adds both Codex provider types in the browser ${tag}`, async (
   const cli = (input: string, ...args: string[]) => execFileSync(clawctl!, args, { env, input, encoding: "utf8" });
   cli("", "server", "set", base!);
   cli(password + "\n", "sign-in", "--password-stdin");
-  for (const name of ["gui sign-in", "gui-key"]) {
-    const added = await stored(page, name);
+  for (const [name] of added) {
+    const kept = await stored(page, name);
     const printed = cli("", "provider", "describe", name);
-    for (const line of [`Name: ${name}`, `Type: ${added.type}`, `Default model: ${added.default_model}`, `Credential changed: ${added.credential_changed_at}`])
+    for (const line of [`Name: ${name}`, `Type: ${kept.type}`, `Default model: ${kept.default_model}`, `Credential changed: ${kept.credential_changed_at}`])
       expect(printed).toContain(line);
-    for (const offered of added.models) expect(printed).toContain(`Model: ${offered.name} `);
   }
   const cliKey = `sk-${secret("cli")}`;
-  cli(cliKey + "\n", "provider", "create", "cli-for-gui", "--type", "codex-api-key", "--model", "gpt-6-luna");
+  cli(cliKey + "\n", "provider", "create", "cli-for-gui", "--type", "openrouter-api-key", "--model", "fixture/gamma");
   const httpKey = `sk-${secret("http")}`;
-  const created = await page.request.post(`${base}/api/providers`, { data: { name: "http-for-gui", type: "codex-api-key", credential: httpKey } });
+  const created = await page.request.post(`${base}/api/providers`, {
+    data: { name: "http-for-gui", type: "claude-api-key", credential: httpKey, model: "claude-fixture-sonnet" },
+  });
   expect(created.status()).toBe(201);
+  // A name with a format character is painted with it shown, never raw.
+  const bidi = "gui\u202egpj";
+  const printed = "gui\\u202egpj";
+  expect((await page.request.post(`${base}/api/providers`, { data: { name: bidi, type: "codex-api-key", credential: httpKey, model: "gpt-6-sol" } })).status()).toBe(201);
   await page.goto(`${base}/providers/`);
-  for (const [name, type, chosen] of [
-    ["gui sign-in", "codex-chatgpt", "gpt-6.3-astra"],
-    ["gui-key", "codex-api-key", "gpt-6-sol"],
-    ["cli-for-gui", "codex-api-key", "gpt-6-luna"],
-    ["http-for-gui", "codex-api-key", "gpt-6.3-astra"],
+  for (const [name, type, picked] of [
+    ...added,
+    ["cli-for-gui", "openrouter-api-key", "fixture/gamma"],
+    ["http-for-gui", "claude-api-key", "claude-fixture-sonnet"],
+    [printed, "codex-api-key", "gpt-6-sol"],
   ]) {
-    const added = await stored(page, name);
+    const kept = await stored(page, name === printed ? bidi : name);
     const row = rows(page).filter({ has: page.getByRole("link", { name, exact: true }) });
-    for (const value of [kindName[type as keyof typeof kindName], chosen, await local(page, added.credential_changed_at)]) await expect(row).toContainText(value);
+    for (const value of [kindName[type as Kind], picked, await local(page, kept.credential_changed_at)]) await expect(row).toContainText(value);
   }
+  await expect(page.locator("main")).not.toContainText("\u202e");
   await captureScreen(page, "providers-list");
+  await page.getByRole("link", { name: printed, exact: true }).click();
+  await expect(page.getByRole("heading", { name: printed })).toBeVisible();
+  await page.getByRole("button", { name: "Delete provider" }).click();
+  const removing = page.getByRole("dialog", { name: `Delete ${printed}?` });
+  await expect(removing).toBeVisible();
+  await removing.getByRole("button", { name: "Delete provider" }).click();
+  await expect(page.getByText(`Deleted provider ${printed}.`)).toBeVisible();
   await page.getByRole("link", { name: "cli-for-gui", exact: true }).click();
-  await expect(models(page).getByRole("row").filter({ hasText: "Default" })).toContainText("gpt-6-luna");
+  await expect(actions(page)).toContainText("Currently fixture/gamma");
   await expect(page.getByText("No agents use this provider.")).toBeVisible();
 
   // No credential is on the page, in anything the browser received, or in the
   // server's log.
   const surfaces = [await page.content(), await received(), compose("logs", "--no-color", "server")].join("\n");
-  for (const value of [refresh, key, refused, cliKey, httpKey]) expect(surfaces).not.toContain(value);
+  for (const value of [signed.access_token, signed.refresh_token, ...Object.values(keys), ...unusable, cliKey, httpKey]) expect(surfaces).not.toContain(value);
 });
 
 // #1176: an operator replaces a provider's credential and changes its details.
@@ -231,8 +314,8 @@ test("an operator updates a provider in the browser @provider-1176", async ({ pa
     const refused = `sk-${secret("edit-refused")}`;
     const refresh = secret("edit-refresh");
     const refreshNext = secret("edit-refresh-next");
-    await api(page, "POST", "/api/providers", { name: "edit gui key", type: "codex-api-key", credential: key });
-    await api(page, "POST", "/api/providers", { name: "edit gui file", type: "codex-chatgpt", credential: harness("signin", refresh) });
+    await api(page, "POST", "/api/providers", { name: "edit gui key", type: "codex-api-key", credential: key, model: "gpt-6.3-astra" });
+    await api(page, "POST", "/api/providers", { name: "edit gui file", type: "codex-chatgpt", credential: harness("signin", refresh), model: "gpt-6.3-astra" });
     for (const id of sandboxNames) await api(page, "POST", "/api/sandboxes", { name: id.replaceAll("-", " ") });
     // The default of one agent, only held by another; the rest do not have it.
     for (const [name, sandbox, providers] of [
@@ -313,17 +396,19 @@ test("an operator updates a provider in the browser @provider-1176", async ({ pa
     await expect(page.locator("main").getByRole("status").filter({ hasText: "Changes are not yet on" })).toContainText("1 host");
     await resync();
 
-    // A new default model, from the provider's list.
+    // A new default model, by name; it cannot be cleared.
     await page.goto(`${base}/providers/edit%20gui%20key/`);
     await page.getByRole("button", { name: "Edit default model", exact: true }).click();
-    const picker = editDialog(page, "Edit default model");
-    await expect(pickerChoices(picker).filter({ hasText: added.default_model })).toHaveCount(0);
-    await expect(pickerChoices(picker)).toHaveCount(added.models.length - 1);
-    await pickerChoices(picker).filter({ hasText: "gpt-6-sol" }).click();
+    const editing = editDialog(page, "Edit default model");
+    await expect(editing.getByLabel("Default model")).toHaveValue(added.default_model);
+    await editing.getByLabel("Default model").fill("");
+    await editing.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(editing.getByRole("alert")).toContainText("it cannot be left out or cleared");
+    await editing.getByLabel("Default model").fill("gpt-6-sol");
     await captureScreen(page, "provider-default-model-dialog");
-    await picker.getByRole("button", { name: "Save", exact: true }).click();
-    await expect(picker).toHaveCount(0);
-    await expect(models(page).getByRole("row").filter({ hasText: "Default" })).toContainText("gpt-6-sol");
+    await editing.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(editing).toHaveCount(0);
+    await expect(actions(page)).toContainText("Currently gpt-6-sol");
     await expect(needsSync(page)).toContainText(command("edit-gui-two"));
     expect(await states(page)).toEqual(marked);
     await resync();
@@ -358,7 +443,7 @@ test("an operator updates a provider in the browser @provider-1176", async ({ pa
     cli("", "provider", "edit", "edit gui key", "--description", "changed from clawctl", "--model", "gpt-6-luna");
     await page.goto(`${base}/providers/edit%20gui%20key/`);
     await expect(described(page)).toContainText("changed from clawctl");
-    await expect(models(page).getByRole("row").filter({ hasText: "Default" })).toContainText("gpt-6-luna");
+    await expect(actions(page)).toContainText("Currently gpt-6-luna");
     await expect(agentsTable(page).getByRole("row").filter({ hasText: "edit gui first" })).toContainText("configured");
     await resync();
     const later = `sk-${secret("edit-later")}`;
@@ -410,7 +495,7 @@ test("an operator removes a provider in the browser @provider-1177", async ({ pa
       ["remove gui other", "codex-chatgpt", harness("signin", "remove-gui-other")],
       ["remove gui spare", "codex-chatgpt", harness("signin", "remove-gui-spare")],
     ])
-      await api(page, "POST", "/api/providers", { name, type, credential });
+      await api(page, "POST", "/api/providers", { name, type, credential, model: "gpt-6.3-astra" });
     for (const id of sandboxes) await api(page, "POST", "/api/sandboxes", { name: id.replaceAll("-", " ") });
     const agent = (name: string, sandbox: string, providers: string[]) =>
       api(page, "POST", "/api/agents", { name, type: "codex", sandbox, providers });

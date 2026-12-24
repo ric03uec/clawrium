@@ -2,6 +2,7 @@
 // The provider list, the two steps of adding one, and one provider's page with
 // its changes and its removal. A credential is only ever sent; no response holds
 // one, so none can be shown.
+import { printable } from "@/lib/printable";
 import { FormEvent, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
 import { AgentState, call, kindName, reason, Refused, send } from "@/app/agents/shared";
@@ -18,7 +19,7 @@ import { PreviewShell } from "@/app/_components/preview-shell";
 import { formatTime } from "@/app/_components/time";
 import styles from "@/app/_components/narrow-shell.module.css";
 import { ActionList, ActionRow } from "@/design-system/action-list";
-import { Badge } from "@/design-system/badge";
+import { AgentLogo } from "@/design-system/agent-logo";
 import { Button } from "@/design-system/button";
 import { Callout } from "@/design-system/callout";
 import { Card } from "@/design-system/card";
@@ -28,21 +29,12 @@ import { Icon } from "@/design-system/icon";
 import { Input } from "@/design-system/input";
 import { KeyValueItem, KeyValueList } from "@/design-system/key-value-list";
 import { PageHeader } from "@/design-system/page-header";
-import { PickerDialog } from "@/design-system/picker-dialog";
 import { Terminal } from "@/design-system/terminal";
 import { Textarea } from "@/design-system/textarea";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/design-system/ui/dialog";
-import { type Check, ConnectionState, connectionWord, TestConnectionButton, testOnArrival, useConnectionTest } from "./connection";
+import { type Check, ConnectionState, connectionWord, TestConnectionButton, useConnectionTest } from "./connection";
 
-type Model = {
-  name: string;
-  context_window: number;
-  max_output_tokens: number;
-  thinking_modes: string[];
-  input: string[];
-  default: boolean;
-};
-type ProviderType = { type: string; credential: "file" | "api-key"; default_model: string; models: Model[] };
+type ProviderType = { type: string; credential: "file" | "api-key" };
 type Host = { name: string; display_name: string };
 type Agent = { name: string; identifier: string; type: string; sandbox: string; state: string; warning?: string; hosts: Host[] };
 type Provider = {
@@ -53,7 +45,6 @@ type Provider = {
   default_model: string;
   created_at: string;
   credential_changed_at: string;
-  models: Model[];
   agents: Agent[];
   not_applied: (Host & { sandbox: string })[];
   check?: Check;
@@ -66,7 +57,6 @@ const maxCredential = 64 * 1024;
 const removedKey = "clawrium.provider-removed";
 const href = (name: string) => "/providers/" + encodeURIComponent(name) + "/";
 const url = (name: string) => "/api/providers/" + encodeURIComponent(name);
-const tokens = (value: number) => new Intl.NumberFormat("en-US", { notation: "compact" }).format(value);
 const go = (to: string) => location.assign(to);
 // Label over value on a narrow screen, so values are not broken mid-word.
 const stacked = "max-sm:grid-cols-1! max-sm:gap-1!";
@@ -103,9 +93,9 @@ const agentHref = (identifier: string) => "/agents/" + encodeURIComponent(identi
 const sandboxHref = (name: string, tab = "overview") => `/sandboxes/${encodeURIComponent(name)}/${tab}/`;
 
 const listColumns: ColumnDef<Provider>[] = [
-  { accessorKey: "name", header: "Name", cell: ({ row }) => <a className="ds-link" href={href(row.original.name)}>{row.original.name}</a> },
+  { accessorKey: "name", header: "Name", cell: ({ row }) => <a className="ds-link" href={href(row.original.name)}>{printable(row.original.name)}</a> },
   { id: "kind", header: "Provider", accessorFn: (provider) => kindName(provider.type) },
-  { accessorKey: "default_model", header: "Default model", cell: ({ row }) => <CodeText>{row.original.default_model}</CodeText> },
+  { accessorKey: "default_model", header: "Default model", cell: ({ row }) => <CodeText>{printable(row.original.default_model)}</CodeText> },
   {
     id: "agents",
     header: "Agents",
@@ -127,22 +117,6 @@ const listColumns: ColumnDef<Provider>[] = [
   },
   { accessorKey: "credential_changed_at", header: "Credential changed", cell: ({ row }) => formatTime(row.original.credential_changed_at) },
 ];
-const modelColumns: ColumnDef<Model>[] = [
-  {
-    accessorKey: "name",
-    header: "Model",
-    cell: ({ row }) => (
-      <span className="inline-flex flex-wrap items-center gap-2">
-        <CodeText>{row.original.name}</CodeText>
-        {row.original.default && <Badge trackingId="providers.model.default">DEFAULT</Badge>}
-      </span>
-    ),
-  },
-  { accessorKey: "context_window", header: "Context window", cell: ({ row }) => `${tokens(row.original.context_window)} tokens` },
-  { accessorKey: "max_output_tokens", header: "Max output", cell: ({ row }) => `${tokens(row.original.max_output_tokens)} tokens` },
-  { id: "thinking", header: "Thinking mode", accessorFn: (model) => model.thinking_modes.join(", ") },
-  { id: "input", header: "Input", accessorFn: (model) => model.input?.join(", ") || "—" },
-];
 const agentColumns: ColumnDef<Agent>[] = [
   { accessorKey: "name", header: "Agent", cell: ({ row }) => <a className="ds-link" href={agentHref(row.original.identifier)}>{row.original.name}</a> },
   { accessorKey: "type", header: "Type" },
@@ -150,14 +124,21 @@ const agentColumns: ColumnDef<Agent>[] = [
   { accessorKey: "sandbox", header: "Sandbox", cell: ({ row }) => <a className="ds-link" href={sandboxHref(row.original.sandbox)}>{row.original.sandbox}</a> },
 ];
 
+// Each supported type, with the mark of the service it is a credential for.
 const kinds = [
   {
     type: "codex-chatgpt",
+    logo: "codex",
     note: "Upload the sign-in file that codex login creates on your machine. Uses your ChatGPT plan.",
   },
-  { type: "codex-api-key", note: "Paste an OpenAI API key. Billed by usage." },
+  { type: "codex-api-key", logo: "codex", note: "Paste an OpenAI API key. Billed by usage." },
+  { type: "openrouter-api-key", logo: "openrouter", note: "Paste an OpenRouter API key. Billed by usage.", placeholder: "sk-or-…" },
+  { type: "claude-api-key", logo: "claude", note: "Paste a Claude API key. Billed by usage.", placeholder: "sk-ant-…" },
 ];
 
+// Adding is two steps: the credential, whose connection test brings the models
+// the service lists, then the default picked from them. The credential stays in
+// this form between the two.
 function AddProvider() {
   const [types, setTypes] = useState<ProviderType[]>([]);
   const [chosen, setChosen] = useState("");
@@ -165,6 +146,7 @@ function AddProvider() {
   const [description, setDescription] = useState("");
   const [key, setKey] = useState("");
   const [file, setFile] = useState<File | null>(null);
+  const [models, setModels] = useState<string[]>([]);
   const [model, setModel] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -175,6 +157,8 @@ function AddProvider() {
   const changed = () => {
     asked.current += 1;
     setTested(null);
+    setModels([]);
+    setModel("");
     setTesting(false);
     setError("");
   };
@@ -184,28 +168,27 @@ function AddProvider() {
       .catch(() => setError("Unable to load the provider types. Reload to retry."));
   }, []);
   const kind = types.find((candidate) => candidate.type === chosen);
+  const option = kinds.find((candidate) => candidate.type === chosen);
   const byFile = kind?.credential === "file";
   const given = Boolean(byFile ? file : key.trim());
-  const ready = Boolean(kind && name.trim() && given);
+  const ready = Boolean(kind && name.trim() && given && model);
   const choose = (next: string) => {
     setChosen(next);
-    setModel("");
     setKey("");
     setFile(null);
     changed();
   };
-  const input = async () => ({
-    type: kind!.type,
-    credential: byFile ? await fileText(file!) : key,
-    model: model || kind!.default_model,
-  });
+  const input = async () => ({ type: kind!.type, credential: byFile ? await fileText(file!) : key });
   const test = async () => {
     changed();
     setTesting(true);
     const mine = asked.current;
     try {
-      const body = await send<{ check: Check }>("/api/provider-tests", "POST", await input());
-      if (mine === asked.current) setTested(body.check);
+      const body = await send<{ check: Check; models: string[] }>("/api/provider-tests", "POST", await input());
+      if (mine === asked.current) {
+        setTested(body.check);
+        setModels(body.models);
+      }
     } catch (cause) {
       if (mine === asked.current) setError(reason(cause));
     } finally {
@@ -218,13 +201,11 @@ function AddProvider() {
     setError("");
     setBusy(true);
     try {
-      const body = await send<{ provider: Provider }>("/api/providers", "POST", { name, description, ...(await input()) });
-      // Nothing has asked the service about this sign-in file yet, so its page does.
-      if (byFile && !body.provider.check) testOnArrival(body.provider.name);
+      const body = await send<{ provider: Provider }>("/api/providers", "POST", { name, description, model, ...(await input()) });
       go(href(body.provider.name));
     } catch (cause) {
       const why = reason(cause);
-      setError(why.includes("nothing was saved") ? `The ${why.replace(/^the /, "")}` : `Nothing was saved: ${why}`);
+      setError(why.includes("nothing was saved") ? why.charAt(0).toUpperCase() + why.slice(1) : `Nothing was saved: ${why}`);
       setBusy(false);
     }
   };
@@ -239,23 +220,27 @@ function AddProvider() {
         {!kind ? (
           <div className="grid gap-4">
             <div className="grid gap-4 sm:grid-cols-2">
-              {kinds.map((option) => (
+              {kinds.map((offered) => (
                 <Button
-                  key={option.type}
+                  key={offered.type}
                   trackingId="providers.create.kind"
                   type="button"
                   variant="outline"
                   className="h-auto! flex-col! items-start! justify-start! gap-2! whitespace-normal! p-5! text-left!"
                   disabled={!types.length}
-                  onClick={() => choose(option.type)}
+                  onClick={() => choose(offered.type)}
                 >
-                  <span className="text-base font-bold">{kindName(option.type)}</span>
-                  <span className="font-normal text-muted-foreground">{option.note}</span>
+                  <span className="flex items-center gap-2 text-base font-bold">
+                    <span aria-hidden="true">
+                      <AgentLogo trackingId="providers.create.logo" kind={offered.logo} size={20} />
+                    </span>
+                    {kindName(offered.type)}
+                  </span>
+                  <span className="font-normal text-muted-foreground">{offered.note}</span>
                 </Button>
               ))}
             </div>
             {error && <Callout trackingId="providers.create.types-error" tone="danger" title={error} role="alert" />}
-            <p className="text-sm text-muted-foreground">Other providers come later.</p>
             <Button trackingId="providers.create.cancel" type="button" variant="ghost" className="justify-self-start" onClick={() => go("/providers/")}>
               Cancel
             </Button>
@@ -302,7 +287,7 @@ function AddProvider() {
                     trackingId="providers.key.input"
                     type="password"
                     autoComplete="off"
-                    placeholder="sk-…"
+                    placeholder={option?.placeholder ?? "sk-…"}
                     value={key}
                     onChange={(event) => {
                       changed();
@@ -312,18 +297,19 @@ function AddProvider() {
                   />
                 </Field>
               )}
-              <Field trackingId="providers.field.model" label="Default model" htmlFor="provider-model" hint="Can be changed later.">
-                <Select
-                  id="provider-model"
-                  value={model || kind.default_model}
-                  onChange={(event) => {
-                    changed();
-                    setModel(event.target.value);
-                  }}
-                >
-                  {kind.models.map((offered) => (
-                    <option key={offered.name} value={offered.name}>
-                      {offered.name}
+              <Field
+                trackingId="providers.field.model"
+                label="Default model"
+                htmlFor="provider-model"
+                hint={models.length ? "As the service lists them. Can be changed later." : "Test the connection to get the models the service lists."}
+              >
+                <Select id="provider-model" value={model} disabled={!models.length} onChange={(event) => setModel(event.target.value)} required>
+                  <option value="" disabled>
+                    Choose a model
+                  </option>
+                  {models.map((offered) => (
+                    <option key={offered} value={offered}>
+                      {printable(offered)}
                     </option>
                   ))}
                 </Select>
@@ -343,7 +329,7 @@ function AddProvider() {
                   )}
                 </div>
               )}
-              {busy && <p role="status">{byFile ? "Adding the provider…" : "Checking the key with the service…"}</p>}
+              {busy && <p role="status">Adding the provider…</p>}
               {error && <Callout trackingId="providers.create.error" tone="danger" title={error} role="alert" />}
               <DividedDialogFooter trackingId="providers.create.footer" className="sm:justify-between!">
                 <Button trackingId="providers.create.back" type="button" variant="ghost" disabled={busy} onClick={() => choose("")}>
@@ -434,7 +420,7 @@ function ReplaceCredential({ provider, onClose, onSave }: EditProps) {
   const bySignInFile = provider.type === "codex-chatgpt";
   return (
     <EditDialog
-      title={`Replace the credential of ${provider.name}`}
+      title={`Replace the credential of ${printable(provider.name)}`}
       note="The new credential is checked first. If it is refused, the current one stays in use."
       confirmLabel="Replace credential"
       changes={async () => {
@@ -494,38 +480,30 @@ function EditDetails({ provider, onClose, onSave }: EditProps) {
   );
 }
 
+// No list of models is kept, so the new default is given by name.
 function ChangeModel({ provider, onClose, onSave }: EditProps) {
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [model, setModel] = useState(provider.default_model);
   return (
-    <PickerDialog
-      open
-      onOpenChange={(open) => {
-        if (!open) onClose();
-      }}
-      trackingId="providers.default-model.picker"
+    <EditDialog
       title="Edit default model"
-      searchPlaceholder="Search models…"
-      description={`Currently ${provider.default_model}. Hosts with agents that use this provider need a sync.`}
+      note="Hosts with agents that use this provider need a sync."
       confirmLabel="Save"
-      pending={busy}
-      error={error}
-      items={provider.models
-        .filter((model) => !model.default)
-        .map((model) => ({
-          id: model.name,
-          label: model.name,
-          detail: `${tokens(model.context_window)} context · ${tokens(model.max_output_tokens)} output`,
-        }))}
-      onPick={(model) => {
-        setError("");
-        setBusy(true);
-        onSave({ model }).catch((cause) => {
-          setError(reason(cause));
-          setBusy(false);
-        });
+      changes={async () => (model === provider.default_model ? {} : { model: model.trim() })}
+      onClose={onClose}
+      onSave={async (changes) => {
+        if (Object.keys(changes).length) await onSave(changes);
+        else onClose();
       }}
-    />
+    >
+      <Field
+        trackingId="providers.field.new-model"
+        label="Default model"
+        htmlFor="provider-new-model"
+        hint="The model's name as the service lists it. Test connection says whether the service lists it."
+      >
+        <Input id="provider-new-model" trackingId="providers.edit.model" value={model} onChange={(event) => setModel(event.target.value)} />
+      </Field>
+    </EditDialog>
   );
 }
 
@@ -591,7 +569,7 @@ function RemoveProvider({
       destructive
       pending={busy}
       error={error}
-      title={`Delete ${provider.name}?`}
+      title={`Delete ${printable(provider.name)}?`}
       description={removalNotice(provider.agents)}
       confirmLabel="Delete provider"
       onCancel={onClose}
@@ -667,7 +645,7 @@ function ProviderDetail({
       <PageHeader
         trackingId="providers.detail.header"
         eyebrow="Providers"
-        title={provider.name}
+        title={printable(provider.name)}
         description={
           <span className="flex flex-wrap items-center gap-2">
             <span>{kindName(provider.type)}</span>
@@ -717,14 +695,6 @@ function ProviderDetail({
         </div>
       </Card>
       <DataTable
-        trackingId="providers.models.table"
-        title="Models"
-        data={provider.models}
-        columns={modelColumns}
-        searchPlaceholder="Search models…"
-        itemLabel={{ one: "model", other: "models" }}
-      />
-      <DataTable
         trackingId="providers.agents.table"
         title="Agents using this provider"
         data={provider.agents}
@@ -747,7 +717,7 @@ function ProviderDetail({
           title="Default model"
           description={
             <>
-              Currently <CodeText>{provider.default_model}</CodeText>. Changing it needs a host sync.
+              Currently <CodeText>{printable(provider.default_model)}</CodeText>. Changing it needs a host sync.
             </>
           }
           action={
@@ -812,7 +782,7 @@ function ProviderList({ items, loading }: { items: Provider[] | null; loading: b
       />
       {removed && (
         <>
-          <Callout trackingId="providers.list.removed" tone="success" title={`Deleted provider ${removed.name}.`} role="status" />
+          <Callout trackingId="providers.list.removed" tone="success" title={`Deleted provider ${printable(removed.name)}.`} role="status" />
           <SyncNotice needed={removed.needed} />
         </>
       )}

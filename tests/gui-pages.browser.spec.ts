@@ -68,7 +68,7 @@ test("the provider, agent, sandbox and host pages work together @gui-1179", asyn
   try {
     const key = "sk-fixture-gui-pages-key";
     for (const name of ["pages gui one", "pages gui empty"]) await api(page, "POST", "/api/sandboxes", { name });
-    await api(page, "POST", "/api/providers", { name: "pages gui key", type: "codex-api-key", credential: key });
+    await api(page, "POST", "/api/providers", { name: "pages gui key", type: "codex-api-key", credential: key, model: "gpt-6.3-astra" });
 
     // The navigation leads to real pages; Integrations is still a placeholder.
     for (const link of ["Agents", "Providers"]) {

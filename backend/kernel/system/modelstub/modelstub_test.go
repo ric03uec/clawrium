@@ -70,8 +70,61 @@ func TestAnswersModelRequestsForEveryRealHost(t *testing.T) {
 	if status != 200 || !strings.Contains(body, `"status":"completed"`) {
 		t.Fatalf("plain response: %d %s", status, body)
 	}
-	if last := s.Requests()[3]; last.Body != `{"input":"hello"}` {
-		t.Fatalf("body %q", last.Body)
+	if got := s.Requests(); got[len(got)-1].Body != `{"input":"hello"}` {
+		t.Fatalf("body %q", got[len(got)-1].Body)
+	}
+}
+
+func TestListsArePagedAsEachServiceDoesAndCanFail(t *testing.T) {
+	s := Start(t)
+	get := func(url string) (int, string) {
+		t.Helper()
+		req, err := http.NewRequest("GET", url, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer fixture-key")
+		req.Header.Set("Anthropic-Version", "2026-10-21")
+		res, err := s.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		out, err := io.ReadAll(res.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.StatusCode, string(out)
+	}
+	for url, want := range map[string]string{
+		"https://api.openai.com/v1/models":                                    `"has_more":true,"last_id":"gpt-6.1-sol"`,
+		"https://api.openai.com/v1/models?after=gpt-6-luna":                   `"has_more":false,"last_id":"fixture-embedding"`,
+		"https://api.anthropic.com/v1/models?after_id=claude-fixture-sonnet":  `"has_more":false,"last_id":"claude-fixture-haiku"`,
+		"https://openrouter.ai/api/v1/models":                                 `"next":"/api/v1/models?offset=2"`,
+		"https://openrouter.ai/api/v1/models?offset=4":                        `"next":null`,
+		"https://chatgpt.com/backend-api/codex/models?client_version=0.180.0": `{"slug":"fixture-hidden"}`,
+		"https://openrouter.ai/api/v1/key":                                    `"label":"fixture key"`,
+	} {
+		if status, body := get(url); status != 200 || !strings.Contains(body, want) {
+			t.Errorf("%s = %d %s, want %s", url, status, body, want)
+		}
+	}
+	// A list that cannot be fetched leaves the key itself good.
+	s.Unlist("fixture-key", "the list is out")
+	if status, body := get("https://openrouter.ai/api/v1/models"); status != 503 || !strings.Contains(body, "the list is out") {
+		t.Fatalf("unlisted = %d %s", status, body)
+	}
+	if status, _ := get("https://openrouter.ai/api/v1/key"); status != 200 {
+		t.Fatalf("key check of an unlisted credential = %d", status)
+	}
+	// OpenRouter's list is public, so only its key check refuses a key.
+	s.Accept("fixture-key")
+	s.Refuse("fixture-key", "revoked")
+	if status, _ := get("https://openrouter.ai/api/v1/models"); status != 200 {
+		t.Fatalf("public list = %d", status)
+	}
+	if status, _ := get("https://openrouter.ai/api/v1/key"); status != 401 {
+		t.Fatalf("refused key = %d", status)
 	}
 }
 

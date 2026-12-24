@@ -43,8 +43,8 @@ held=1
 key=sk-$(secret key); next=sk-$(secret next); prompted=sk-$(secret prompted); bad=sk-$(secret bad)
 file_refresh=$(secret file); file_next=$(secret file-next)
 "$harness" signin "$file_refresh" >"$tmp/auth.json"
-printf '%s\n' "$key" | run p1 provider create 'update cli-key' --type codex-api-key
-run p2 provider create 'update cli sign-in' --type codex-chatgpt --file "$tmp/auth.json"
+printf '%s\n' "$key" | run p1 provider create 'update cli-key' --type codex-api-key --model gpt-6.3-astra
+run p2 provider create 'update cli sign-in' --type codex-chatgpt --model gpt-6.3-astra --file "$tmp/auth.json"
 for name in one two three four; do run sandbox sandbox create "update cli $name"; done
 run a1 agent create 'update cli first' --type codex --sandbox update-cli-one --provider 'update cli-key'
 run a2 agent create 'update cli second' --type codex --sandbox update-cli-two --provider 'update cli sign-in' --provider 'update cli-key'
@@ -84,7 +84,7 @@ rejected '--file PATH is required' provider edit 'update cli sign-in' --credenti
 rejected 'is empty' provider edit 'update cli sign-in' --credential --file "$tmp/empty"
 rejected 'name cannot be changed' provider edit 'update cli-key' --name other
 rejected 'type cannot be changed' provider edit 'update cli-key' --type codex-chatgpt
-rejected 'does not offer model' provider edit 'update cli-key' --model gpt-unknown
+rejected '--model requires a value' provider edit 'update cli-key' --model ''
 rejected 'provide --credential' provider edit 'update cli-key'
 rejected 'provider not found' provider edit absent --description x
 run same provider describe 'update cli-key'

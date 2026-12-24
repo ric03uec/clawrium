@@ -94,14 +94,15 @@ acquire() {
 fresh_host() {
   dc rm -sf "$host" >/dev/null 2>&1
   dc up -d --no-deps --wait "$host" >/dev/null
-  local found
-  found=$(leftovers)
-  test -z "$found" || { printf 'test host did not start clean: %s\n' "$found" >&2; return 1; }
-  # sshd needs a moment after the container is reported running.
+  # The entrypoint removes the image's account before it starts sshd, so both
+  # are done once sshd answers, a moment after the container is running.
   for _ in $(seq 1 100); do
     dc exec -T server ssh-keyscan -p 2222 "$host" 2>/dev/null | grep -q . && break
     sleep 0.1
   done
+  local found
+  found=$(leftovers)
+  test -z "$found" || { printf 'test host did not start clean: %s\n' "$found" >&2; return 1; }
   enroll
 }
 
@@ -242,7 +243,12 @@ restart_step() {
 interrupt() {
   case "${1:-}" in
     restart)
+      # Compose can return before the killed container has stopped, and `up`
+      # would then wait on it as a running one.
+      local server
+      server=$(dc ps -q server)
       restart_step kill kill server
+      docker wait "$server" >/dev/null
       restart_step up up -d --no-deps --wait server
       sign_in || { local status=$?; echo "interrupt restart: the harness sign-in failed (exit $status)" >&2; return "$status"; }
       ;;

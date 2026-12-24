@@ -79,8 +79,8 @@ test("installing and syncing a sandbox in the browser puts its agents on the hos
     const token: string = JSON.parse(signin).tokens.access_token;
     const nextToken: string = JSON.parse(nextSignin).tokens.access_token;
     for (const name of ["gui host one", "gui host two"]) await api(page, "POST", "/api/sandboxes", { name });
-    await api(page, "POST", "/api/providers", { name: "gui host sign-in", type: "codex-chatgpt", credential: signin });
-    await api(page, "POST", "/api/providers", { name: "gui host key", type: "codex-api-key", credential: key });
+    await api(page, "POST", "/api/providers", { name: "gui host sign-in", type: "codex-chatgpt", credential: signin, model: "gpt-6.3-astra" });
+    await api(page, "POST", "/api/providers", { name: "gui host key", type: "codex-api-key", credential: key, model: "gpt-6.3-astra" });
     await api(page, "POST", "/api/agents", { name: "Gui Host", type: "codex", sandbox: "gui-host-one", providers: ["gui host sign-in", "gui host key"] });
     await api(page, "POST", "/api/agents", { name: "Gui Bare", type: "codex", sandbox: "gui-host-two" });
     const noCredential = async () => {
@@ -205,7 +205,7 @@ test("installing and syncing a sandbox in the browser puts its agents on the hos
     // A sandbox with no agents, and one with no provider, sync as they should.
     // An agent with an API key alone, added later, is installed by the next sync.
     const lateKey = "sk-fixture-gui-host-late";
-    await api(page, "POST", "/api/providers", { name: "gui host late", type: "codex-api-key", credential: lateKey });
+    await api(page, "POST", "/api/providers", { name: "gui host late", type: "codex-api-key", credential: lateKey, model: "gpt-6.3-astra" });
     await api(page, "POST", "/api/sandboxes", { name: "gui host three" });
     await openHosts(page, "gui-host-three");
     await page.getByRole("button", { name: "Install on host", exact: true }).click();

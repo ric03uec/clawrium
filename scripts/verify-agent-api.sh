@@ -65,8 +65,6 @@ for method in POST PUT PATCH DELETE; do
 done
 refused 400 'a Pi agent cannot be created yet' POST /api/agents '{"name":"x","type":"pi","sandbox":"x"}'
 refused 400 'a Claude Code agent cannot be created yet' POST /api/agents '{"name":"x","type":"claude-code","sandbox":"x"}'
-refused 400 'cannot be created yet' POST /api/providers '{"name":"x","type":"openrouter-api-key","credential":"sk-fixture"}'
-refused 400 'cannot be created yet' POST /api/providers '{"name":"x","type":"claude-api-key","credential":"sk-fixture"}'
 
 "$harness" acquire
 held=1
@@ -97,7 +95,7 @@ apply install
 for name in 'api sign-in' api-key spare; do
   type=codex-api-key; credential=sk-fixture-agent-api-$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')
   if test "$name" = 'api sign-in'; then type=codex-chatgpt; credential=$("$harness" signin agent-api); fi
-  ok 201 POST /api/providers "$(jq -nc --arg n "agent $name" --arg t "$type" --arg c "$credential" '{name:$n,type:$t,credential:$c}')"
+  ok 201 POST /api/providers "$(jq -nc --arg n "agent $name" --arg t "$type" --arg c "$credential" '{name:$n,type:$t,credential:$c,model:"gpt-6.3-astra"}')"
 done
 
 # A name and a sandbox are enough; no host is named. No provider: Created, warned.
@@ -151,13 +149,13 @@ patch '{"remove_providers":["agent spare","agent api-key"]}'
 body '.agent | .state=="created" and .state_reason=="it has no provider" and .default_provider=="" and .providers==[]'
 pair configured
 
-# A provider of a type Codex does not accept, stored as a later release would.
-sql "INSERT INTO providers(name,type,default_model) VALUES('agent router','openrouter-api-key','m')"
+# A provider of a type Codex does not accept.
+ok 201 POST /api/providers '{"name":"agent router","type":"openrouter-api-key","credential":"sk-fixture-agent-router","model":"fixture/alpha"}'
 reason='provider "agent router" is of type openrouter-api-key, which a codex agent does not accept; accepted provider types: codex-api-key, codex-chatgpt'
 refused 422 "$reason" PATCH /api/agents/api-reviewer '{"add_providers":["agent router"]}'
 ok 200 GET /api/providers/agent%20router
-body '.provider|.type=="openrouter-api-key" and .models==[]'
-sql "DELETE FROM providers WHERE name='agent router'"
+body '.provider|.type=="openrouter-api-key" and .default_model=="fixture/alpha" and .agents==[]'
+ok 200 DELETE /api/providers/agent%20router '{"confirm_name":"agent router","agents":[],"hosts":[]}'
 patch '{"add_providers":["agent api-key"]}'
 
 # Shown with its state wherever it is: list, detail, sandbox and provider.
