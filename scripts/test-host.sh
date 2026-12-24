@@ -94,7 +94,9 @@ acquire() {
 fresh_host() {
   dc rm -sf "$host" >/dev/null 2>&1
   dc up -d --no-deps --wait "$host" >/dev/null
-  test -z "$(leftovers)" || { echo 'test host did not start clean' >&2; return 1; }
+  local found
+  found=$(leftovers)
+  test -z "$found" || { printf 'test host did not start clean: %s\n' "$found" >&2; return 1; }
   # sshd needs a moment after the container is reported running.
   for _ in $(seq 1 100); do
     dc exec -T server ssh-keyscan -p 2222 "$host" 2>/dev/null | grep -q . && break

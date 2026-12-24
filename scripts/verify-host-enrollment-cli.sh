@@ -100,7 +100,7 @@ retry=$(cli host initialize ready-host)
 require_text idempotent-retry 'workflow initialize' "$retry"
 require_text idempotent-describe 'Actual state: ready' "$(cli host describe ready-host)"
 
-# Validation failures do not register a record. The response text is part of
+# A host that fails validation stays saved and pending. The response text is part of
 # the operator contract, so every expected rejection checks both exit status
 # and a stable reason fragment supplied by the kernel fixture.
 create_setup skipped-host "$CLAWRIUM_1121_SKIPPED_ADDRESS"
@@ -108,12 +108,12 @@ must_fail skipped-setup 'setup' host validate skipped-host "$enrollment_id"
 create_setup unreachable-host "$CLAWRIUM_1121_UNREACHABLE_ADDRESS"
 must_fail unreachable 'unreachable' host validate unreachable-host "$enrollment_id"
 
-# An unsupported target can run the operator block, but validation rejects its
-# discovered platform before registration and identifies the unsupported fact.
+# An unsupported target can run the setup script, but validation rejects its
+# discovered platform, names the unsupported fact and leaves the host pending.
 create_setup unsupported-host "$unsupported_address"
 run_setup_on unsupported-setup "$CLAWRIUM_1121_UNSUPPORTED_TARGET"
 must_fail unsupported 'unsupported' host validate unsupported-host "$enrollment_id"
-must_fail unsupported-not-registered 'not found' host describe unsupported-host
+require_text unsupported-pending 'Actual state: pending' "$(cli host describe unsupported-host)"
 
 # A second claim on a record name is rejected, even if it points elsewhere.
 must_fail duplicate 'already' host create ready-host "$failure_address"

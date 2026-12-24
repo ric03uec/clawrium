@@ -109,7 +109,7 @@ for name in cli-signin cli-key; do
   curl -fsS -b "$tmp/cookie" "$CLAWRIUM_HOSTOPS_URL/api/providers/$name" >"$tmp/http"
   run same provider describe "$name"
   jq -r '.provider | "Name: \(.name)", "Type: \(.type)", "Default model: \(.default_model)", "Credential changed: \(.credential_changed_at)",
-    (.models[] | "Model: \(.name) context-window=\(.context_window) max-output=\(.max_output_tokens) thinking=\(.thinking_modes|join(","))" + (if .default then " (default)" else "" end))' "$tmp/http" >"$tmp/expected"
+    (.models[] | "Model: \(.name) context-window=\(.context_window) max-output=\(.max_output_tokens) thinking=\(.thinking_modes|join(",")) input=\(.input|join(","))" + (if .default then " (default)" else "" end))' "$tmp/http" >"$tmp/expected"
   while IFS= read -r line; do grep -Fxq -- "$line" "$tmp/same"; done <"$tmp/expected"
   test "$(grep -c '^Model: ' "$tmp/same")" = "$(jq '.provider.models|length' "$tmp/http")"
 done

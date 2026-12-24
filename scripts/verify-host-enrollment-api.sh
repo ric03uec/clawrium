@@ -26,9 +26,12 @@ reject_private_markers(){
     fi
   done
 }
-require_unregistered(){
-  local stage=$1 name=$2
-  test "$(code "$base/api/hosts/$name")" = 404 || { echo "STAGE=$stage host remained registered" >&2; return 1; }
+# A host that failed validation stays saved and pending.
+require_pending(){
+  local stage=$1 name=$2 got
+  got=$(api "$base/api/hosts/$name")
+  jq -e '.host.actual_state=="pending" and (.host.enrollment_id|length)>0' <<<"$got" >/dev/null ||
+    { echo "STAGE=$stage host is not pending: $(jq -c '.host|{actual_state,readiness,enrollment_id}' <<<"$got")" >&2; return 1; }
 }
 setup(){
   local name=$1 address=$2 service=$3
@@ -169,19 +172,19 @@ setup http-unsupported ssh-unsupported:2222 ssh-unsupported
 test "$(code -X POST -H 'Content-Type: application/json' --data "{\"enrollment_id\":\"$(id http-unsupported)\"}" "$base/api/hosts/http-unsupported/validate")" = 422
 grep -Fq 'unsupported platform found' "$tmp/body"
 grep -Fq 'supported platforms: ubuntu/x86_64' "$tmp/body"
-require_unregistered unsupported http-unsupported
+require_pending unsupported http-unsupported
 
 stage=missing-setup
 api -H 'Content-Type: application/json' --data '{"name":"http-missing","address":"ssh-target-2:2222","user":"clawrium"}' "$base/api/hosts/setup" >"$tmp/http-missing"
 test "$(code -X POST -H 'Content-Type: application/json' --data "{\"enrollment_id\":\"$(id http-missing)\"}" "$base/api/hosts/http-missing/validate")" = 422
 grep -Fq 'setup block was not run' "$tmp/body"
-require_unregistered missing http-missing
+require_pending missing http-missing
 
 stage=unreachable-host
 api -H 'Content-Type: application/json' --data '{"name":"http-unreachable","address":"ssh-target:2223","user":"clawrium"}' "$base/api/hosts/setup" >"$tmp/http-unreachable"
 test "$(code -X POST -H 'Content-Type: application/json' --data "{\"enrollment_id\":\"$(id http-unreachable)\"}" "$base/api/hosts/http-unreachable/validate")" = 422
 grep -Fq 'host unreachable' "$tmp/body"
-require_unregistered unreachable http-unreachable
+require_pending unreachable http-unreachable
 
 stage=durable-enrollment
 setup http-durable ssh-target-2:2222 ssh-target-2
