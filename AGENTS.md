@@ -9,10 +9,21 @@ Provider, agent and sandbox tests use the [shared fixtures](docs/testing.md).
 Keep intermediate commits and handoffs between workers local. Never trigger
 hosted CI for a partial issue or individual subtask, including through a
 branch push, early PR, manual dispatch, or rerun. One integrator collects the
-full issue, runs the relevant checks locally, then pushes the complete
-revision once for PR validation. If hosted checks fail, diagnose and batch corrections locally.
-Tests run only when a pull request is opened or updated, not again after merge.
-[Owner’s CI instruction](https://github.com/ric03uec/clawrium/commit/bf7dbe5b)
+full issue, runs each required tier once locally, then pushes the complete
+revision once for PR validation. At the first failed hosted run, report the
+failing job, error line and proposed fix to the owner or coordinator, and wait;
+do not push again on your own.
+[Owner’s CI instruction](https://github.com/ric03uec/clawrium/commit/bf7dbe5b),
+[four hosted runs for one issue](https://github.com/ric03uec/clawrium/pull/1185).
+
+Tests run only on pull requests. Do not add a post-merge run, a suite wall-time
+check or a failing step-time budget unless the owner asks.
+[Post-merge run and suite budget removed](https://github.com/ric03uec/clawrium/pull/1185),
+[step budget made a warning](https://github.com/ric03uec/clawrium/pull/1191).
+
+When a check fails, read its log, fix the cause and rerun that test once. Do not
+use repetition loops or stress runs to prove the fix.
+[Proof far larger than its test-script fix](https://github.com/ric03uec/clawrium/pull/1183).
 
 ## Evidence-aware delivery
 
@@ -35,8 +46,10 @@ Tests run only when a pull request is opened or updated, not again after merge.
 3. **Keep credentials out of command arguments and durable artifacts.** When
    authoring operator instructions, scripts, or validation evidence, use the
    product's interactive/stdin or private-file paths; never put a real secret
-   in argv, generated reports, Docker build inputs, or review text. The
-   sources are the [#1096 access follow-up](https://github.com/ric03uec/clawrium/issues/1096#issuecomment-7860493319)
+   in argv, generated reports, Docker build inputs, or review text. At a secret
+   prompt, turn terminal echo off before printing the prompt
+   ([key echoed to output](https://github.com/ric03uec/clawrium/pull/1185)). The
+   other sources are the [#1096 access follow-up](https://github.com/ric03uec/clawrium/issues/1096#issuecomment-7860493319)
    and [PR #1107](https://github.com/ric03uec/clawrium/pull/1107).
 
 4. **Preserve the declared client/server ownership boundary.** When adding a
@@ -49,6 +62,8 @@ Tests run only when a pull request is opened or updated, not again after merge.
 5. **Compare rendered screens with the approved design.** Wait for navigation and dialog
    transitions to settle. Open the captures linked for review beside the
    reference. Verify the populated screen and usable controls at both widths.
+   If the repository has no approved design for a screen, say so and leave that
+   comparison to the maintainer ([#1179](https://github.com/ric03uec/clawrium/pull/1191)).
    [Narrow install controls](https://github.com/ric03uec/clawrium/pull/1162),
    [host-page capture correction in PR #1167](https://github.com/ric03uec/clawrium/pull/1167/commits/4dea9025d14ad3ca642eec1cc1aa3077039d0682).
 
@@ -62,10 +77,15 @@ Tests run only when a pull request is opened or updated, not again after merge.
 
 7. **Treat an owner runtime as off-limits unless the task explicitly scopes an
    action.** Keep owner configuration, data, credentials and releases outside
-   fixtures. Verify ownership before cleanup. Move tests to an isolated
-   daemon when shared Docker networks are exhausted.
+   fixtures. Other work shares the Docker daemon: remove only Compose projects,
+   containers, networks and volumes that you have confirmed your own run
+   created. When the address pool is exhausted, set
+   `CLAWRIUM_API_NETWORK_PREFIX` or `CLAWRIUM_CLI_NETWORK_PREFIX`, or rerun a
+   failed UI shard alone (`make test-ui-hosts-*`); if that is not enough, use an
+   isolated daemon.
    [Runtime ownership](https://github.com/ric03uec/clawrium/issues/1096#issuecomment-7860493319),
-   [exhausted shared network pool](https://github.com/ric03uec/clawrium/pull/1161).
+   [network prefixes](https://github.com/ric03uec/clawrium/pull/1191),
+   [shards run alone](https://github.com/ric03uec/clawrium/pull/1182).
 
 8. **Follow the same operation across clients.** When HTTP, `clawctl`,
    and the browser can all start a workflow, capture the operation ID where
@@ -81,13 +101,39 @@ Tests run only when a pull request is opened or updated, not again after merge.
    [sync interrupted between key generations](https://github.com/ric03uec/clawrium/pull/1163).
 
 10. **Wait for the state a concurrent test depends on.** Observe readiness before inducing
-    a failure. Give parallel cases separate mutable fixtures and outputs. A step
-    over its time budget warns and does not fail. Measure end-to-end fixture times
-    before splitting independent work. Verify any state passed between cases. [Queue timing](https://github.com/ric03uec/clawrium/issues/1120#issuecomment-7900962355),
-    [suite timing and fixture split](https://github.com/ric03uec/clawrium/pull/1165).
+    a failure. Give parallel cases separate mutable fixtures and outputs; a
+    second browser worker must not share a server that another case restarts.
+    Measure end-to-end fixture times before splitting independent work. Verify
+    any state passed between cases.
+    [Queue timing](https://github.com/ric03uec/clawrium/issues/1120#issuecomment-7900962355),
+    [suite timing and fixture split](https://github.com/ric03uec/clawrium/pull/1165),
+    [restart under a second worker](https://github.com/ric03uec/clawrium/pull/1185).
 
 11. **Review what the operator confirmed.** For an action affecting multiple
     resources, test what happens when another client changes the target or
     its membership while confirmation is open. Show the revised scope and
     require a fresh decision before acting on it.
     [Stale deletion inventory](https://github.com/ric03uec/clawrium/pull/1164).
+
+12. **Make a failed check explain itself.** When a test or verifier asserts, print
+    the underlying error or the differing values to the job log. A file left on
+    the runner or a generic message cannot be diagnosed.
+    [TLS key check](https://github.com/ric03uec/clawrium/pull/1189),
+    [history route](https://github.com/ric03uec/clawrium/pull/1190),
+    [host comparison](https://github.com/ric03uec/clawrium/pull/1191).
+
+13. **Capture output before matching it under `pipefail`.** In a shell verifier,
+    `command | grep -q` can turn a match into a failure, or a negated match into
+    a false pass, when the writer takes SIGPIPE.
+    [Red main after a green PR](https://github.com/ric03uec/clawrium/pull/1183).
+
+14. **Carry deferred acceptance explicitly.** When an issue cannot show a
+    criterion because a later issue delivers what it needs, name it in that
+    later issue's criteria and in both pull requests.
+    [Removal not yet observable](https://github.com/ric03uec/clawrium/pull/1189),
+    [shown once delivery existed](https://github.com/ric03uec/clawrium/pull/1190).
+
+15. **Neutralize format characters in operator-entered text.** When accepting or
+    printing a name, rejecting control characters (Unicode `Cc`) is not enough:
+    bidi controls such as U+202E also reach terminal output.
+    [#1178 review finding](https://github.com/ric03uec/clawrium/pull/1190).
