@@ -36,7 +36,7 @@ import { Textarea } from "@/design-system/textarea";
 import { StatusLegend } from "@/design-system/status-legend";
 import { Topology } from "./topology";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/design-system/ui/dialog";
-import { AgentState, call, DeleteAgent, kindName, reason, Refused, send, type Agent, type AgentType, type Change, type Held, type Host, type Provider, type Sandbox } from "./shared";
+import { acceptedNames, agentName, AgentState, call, DeleteAgent, kindName, reason, Refused, send, type Agent, type AgentType, type Change, type Held, type Host, type Provider, type Sandbox } from "./shared";
 
 type Editable = "name" | "version" | "description";
 type Tab = "overview" | "providers" | "settings";
@@ -74,7 +74,7 @@ function AgentKind({ type }: { type: string }) {
   return (
     <span className="inline-flex items-center gap-2">
       <AgentLogo kind={type} trackingId="agents.agent-logo.type" />
-      {type === "codex" ? "Codex" : type}
+      {agentName(type)}
     </span>
   );
 }
@@ -221,11 +221,13 @@ function ProviderTable({
 // Only providers the agent type accepts, and not already held, are offered.
 function ProviderPicker({
   offered,
+  accepted,
   onClose,
   onPick,
   pending,
 }: {
   offered: Provider[];
+  accepted: string;
   onClose: () => void;
   onPick: (name: string) => void;
   pending: boolean;
@@ -240,7 +242,7 @@ function ProviderPicker({
       title="Add provider"
       searchPlaceholder="Search providers…"
       confirmLabel="Add"
-      emptyMessage="No compatible providers are left to add."
+      emptyMessage={`No compatible providers are left to add. Accepted provider types: ${accepted}.`}
       pending={pending}
       items={offered.map((provider) => ({ id: provider.name, label: provider.name, detail: kindName(provider.type) }))}
       onPick={onPick}
@@ -253,8 +255,11 @@ async function compatible(type: string, held: string[]) {
     call<{ agent_types: AgentType[] }>("/api/agent-types"),
     call<{ providers: Provider[] }>("/api/providers"),
   ]);
-  const accepted = types.agent_types.find((candidate) => candidate.type === type)?.provider_types ?? [];
-  return providers.providers.filter((provider) => accepted.includes(provider.type) && !held.includes(provider.name));
+  const kind = types.agent_types.find((candidate) => candidate.type === type);
+  return {
+    accepted: acceptedNames(kind),
+    offered: providers.providers.filter((provider) => kind?.provider_types.includes(provider.type) && !held.includes(provider.name)),
+  };
 }
 
 function CreateAgent() {
@@ -277,10 +282,11 @@ function CreateAgent() {
       call<{ providers: Provider[] }>("/api/providers"),
     ])
       .then(([kinds, boxes, offered]) => {
-        setTypes(kinds.agent_types);
+        const creatable = kinds.agent_types.filter((candidate) => candidate.creatable);
+        setTypes(creatable);
         setSandboxes(boxes.sandboxes);
         setProviders(offered.providers);
-        setType(kinds.agent_types[0]?.type ?? "");
+        setType(creatable[0]?.type ?? "");
         // "Add agent" on a sandbox's page opens this page with that sandbox chosen.
         const wanted = new URLSearchParams(location.search).get("sandbox");
         const found = boxes.sandboxes.find((box) => box.identifier === wanted);
@@ -373,7 +379,8 @@ function CreateAgent() {
             </Field>
             {providers && usable.length === 0 ? (
               <p>
-                No providers exist. An agent needs one to use a model. <a className="ds-link" href="/providers/new/">Add provider</a>
+                {providers.length ? `No provider of a type ${kind?.label} accepts exists.` : "No providers exist."} An agent needs one to use a model.
+                Accepted provider types: {acceptedNames(kind)}. <a className="ds-link" href="/providers/new/">Add provider</a>
               </p>
             ) : (
               <ChoiceList
@@ -499,7 +506,7 @@ function Editor({
 
 function AgentDetail({ id, tab }: { id: string; tab: Tab }) {
   const [agent, setAgent] = useState<Agent | null>(null);
-  const [offered, setOffered] = useState<Provider[] | null>(null);
+  const [offered, setOffered] = useState<{ offered: Provider[]; accepted: string } | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [editor, setEditor] = useState<Editable | null>(null);
@@ -652,7 +659,7 @@ function AgentDetail({ id, tab }: { id: string; tab: Tab }) {
             onRemove={setTaking}
           />
           {offered && (
-            <ProviderPicker offered={offered} pending={busy} onClose={() => setOffered(null)} onPick={(name) => void change({ add_providers: [name] })} />
+            <ProviderPicker offered={offered.offered} accepted={offered.accepted} pending={busy} onClose={() => setOffered(null)} onPick={(name) => void change({ add_providers: [name] })} />
           )}
           {taking && (
             <ConfirmDialog
@@ -744,6 +751,32 @@ function AgentDetail({ id, tab }: { id: string; tab: Tab }) {
   );
 }
 
+// What each agent type accepts, as the kernel holds it. It ships with
+// Clawrium, so there is nothing here to change.
+function AcceptedProviders() {
+  const [types, setTypes] = useState<AgentType[]>([]);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    call<{ agent_types: AgentType[] }>("/api/agent-types")
+      .then((body) => setTypes(body.agent_types))
+      .catch((cause) => setError(reason(cause)));
+  }, []);
+  return (
+    <Card trackingId="agents.card.accepted-providers" className="p-4">
+      <CardHeading>Accepted provider types</CardHeading>
+      <Problem message={error} />
+      <KeyValueList trackingId="agents.key-value-list.accepted-providers">
+        {types.map((kind) => (
+          <KeyValueItem key={kind.type} label={<AgentKind type={kind.type} />}>
+            {acceptedNames(kind)}
+            {!kind.creatable && <span className="text-muted-foreground"> · cannot be created yet</span>}
+          </KeyValueItem>
+        ))}
+      </KeyValueList>
+    </Card>
+  );
+}
+
 function AgentList({ view }: { view: "list" | "topology" }) {
   const [items, setItems] = useState<Agent[] | null>(null);
   const [error, setError] = useState("");
@@ -802,6 +835,7 @@ function AgentList({ view }: { view: "list" | "topology" }) {
       ) : (
         !error && <p>Loading agents…</p>
       )}
+      {view === "list" && <AcceptedProviders />}
     </>
   );
 }

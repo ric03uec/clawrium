@@ -101,9 +101,17 @@ compose=(docker compose -p "$CLAWRIUM_HOSTOPS_PROJECT" -f "$root/build/docker-co
 test -z "${CLAWRIUM_VERIFIER_IMAGE:-}" || compose+=(-f "$root/build/docker-compose.verifier.yml")
 test -z "${CLAWRIUM_HOSTOPS_COMPOSE_OVERRIDE:-}" || compose+=(-f "$CLAWRIUM_HOSTOPS_COMPOSE_OVERRIDE")
 sql() { "${compose[@]}" --env-file /dev/null exec -T db psql -v ON_ERROR_STOP=1 -U clawrium -d clawrium -Atqc "$1"; }
-sql "DELETE FROM agent_type_providers WHERE provider_type='codex-api-key'"
-rejected 'does not accept; accepted provider types: codex-chatgpt' agent edit cli-reviewer --add-provider 'agent cli-key'
-sql "INSERT INTO agent_type_providers VALUES ('codex','codex-api-key')"
+# A provider of a type Codex does not accept, stored as a later release would.
+sql "INSERT INTO providers(name,type,default_model) VALUES('agent router','openrouter-api-key','m')"
+reason='provider "agent router" is of type openrouter-api-key, which a codex agent does not accept; accepted provider types: codex-api-key, codex-chatgpt'
+rejected "$reason" agent edit cli-reviewer --add-provider 'agent router'
+sql "DELETE FROM providers WHERE name='agent router'"
+run types agent get --types
+has types 'codex Codex default-version=0.180.0 provider-types=codex-api-key,codex-chatgpt'
+has types 'pi Pi default-version=none provider-types=claude-api-key,codex-api-key,openrouter-api-key (cannot be created yet)'
+has types 'claude-code Claude Code default-version=none provider-types=claude-api-key (cannot be created yet)'
+test "$(wc -l <"$tmp/types")" = 3
+rejected 'a Pi agent cannot be created yet' agent create other --type pi --sandbox agent-cli-two
 run edit agent edit cli-reviewer --add-provider 'agent cli-key'
 
 # Shown with its state wherever it is.

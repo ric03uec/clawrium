@@ -186,6 +186,10 @@ func markDefault(models []Model, name string) {
 	}
 }
 
+// Provider types the database holds that this release cannot yet create. Such a
+// provider is listed without models.
+var notYetCreatable = []string{"openrouter-api-key", "claude-api-key"}
+
 func lookup(name string) (Type, error) {
 	var supported []string
 	for _, kind := range Types() {
@@ -193,6 +197,9 @@ func lookup(name string) (Type, error) {
 			return kind, nil
 		}
 		supported = append(supported, kind.Type)
+	}
+	if slices.Contains(notYetCreatable, name) {
+		return Type{}, reject(http.StatusBadRequest, "a provider of type %q cannot be created yet; supported types: %s", name, strings.Join(supported, ", "))
 	}
 	return Type{}, reject(http.StatusBadRequest, "unsupported provider type %q; supported types: %s", name, strings.Join(supported, ", "))
 }
@@ -677,6 +684,9 @@ func scan(row pgx.CollectableRow) (Provider, error) {
 	p.CreatedAt = created.UTC().Format(time.RFC3339Nano)
 	p.CredentialChangedAt = changed.UTC().Format(time.RFC3339Nano)
 	kind, err := lookup(p.Type)
+	if slices.Contains(notYetCreatable, p.Type) {
+		kind, err = Type{Models: []Model{}}, nil
+	}
 	if err != nil {
 		return p, err
 	}

@@ -5,7 +5,7 @@ import { StatusChip } from "@/design-system/status-chip";
 import { useState } from "react";
 import { ConfirmDialog } from "@/app/_components/design-system-pending/confirm-dialog";
 
-export type AgentType = { type: string; label: string; default_version: string; provider_types: string[] };
+export type AgentType = { type: string; label: string; default_version: string; provider_types: string[]; creatable: boolean };
 export type Host = { name: string; display_name: string; state: string; warning?: string };
 export type Held = { name: string; type: string; default: boolean; removed?: boolean; model?: string; status?: string };
 export type Agent = {
@@ -24,7 +24,16 @@ export type Agent = {
   created_at?: string;
 };
 export type Provider = { name: string; type: string; default_model?: string };
-export const kindName = (type: string) => (type === "codex-chatgpt" ? "Codex (ChatGPT sign-in)" : type === "codex-api-key" ? "Codex (API key)" : type);
+const providerKinds: Record<string, string> = {
+  "codex-chatgpt": "Codex (ChatGPT sign-in)",
+  "codex-api-key": "Codex (API key)",
+  "openrouter-api-key": "OpenRouter (API key)",
+  "claude-api-key": "Claude (API key)",
+};
+export const kindName = (type: string) => providerKinds[type] ?? type;
+const agentKinds: Record<string, string> = { codex: "Codex", pi: "Pi", "claude-code": "Claude Code" };
+export const agentName = (type: string) => agentKinds[type] ?? type;
+export const acceptedNames = (kind?: AgentType) => (kind?.provider_types ?? []).map(kindName).join(", ");
 export type Sandbox = { name: string; identifier: string; agents: { name: string; type: string }[] };
 export type Change = { add_providers?: string[]; remove_providers?: string[]; default_provider?: string };
 export type SyncNeeded = { host: string; command: string };

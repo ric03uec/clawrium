@@ -7,7 +7,7 @@
 set -Eeuo pipefail
 trap 'printf "VERIFY_AGENT_API_ERROR line=%s\n" "$LINENO" >&2' ERR
 root=$(cd "$(dirname "$0")/.." && pwd)
-: "${CLAWRIUM_HOSTOPS_URL:?}" "${CLAWRIUM_HOSTOPS_PROJECT:?}" "${CLAWRIUM_AGENT_TEST_BINARY:?}"
+: "${CLAWRIUM_HOSTOPS_URL:?}" "${CLAWRIUM_HOSTOPS_PROJECT:?}" "${CLAWRIUM_AGENT_TEST_BINARY:?}" "${CLAWRIUM_SERVER_TEST_BINARY:?}"
 tmp=$(mktemp -d); held=
 finish() {
   local status=$?
@@ -30,6 +30,11 @@ dc exec -T db createdb -U clawrium clawrium_agent_contracts
 dc cp "$CLAWRIUM_AGENT_TEST_BINARY" db:/tmp/agent-kernel-tests
 dc exec -T -e CLAWRIUM_AGENT_TEST_DATABASE_URL='postgres://clawrium:clawrium@127.0.0.1:5432/clawrium_agent_contracts?sslmode=disable' db /tmp/agent-kernel-tests -test.run '^TestPostgresAgents$' -test.count=1
 
+# The database's own refusals, and the upgrade of one with Codex records.
+dc exec -T db createdb -U clawrium clawrium_compatibility_contracts
+dc cp "$CLAWRIUM_SERVER_TEST_BINARY" db:/tmp/server-kernel-tests
+dc exec -T -e CLAWRIUM_COMPATIBILITY_TEST_DATABASE_URL='postgres://clawrium:clawrium@127.0.0.1:5432/clawrium_compatibility_contracts?sslmode=disable' db /tmp/server-kernel-tests -test.run '^TestPostgresCompatibility$' -test.count=1 -test.v
+
 curl -fsS -c "$cookie" -H 'Content-Type: application/json' --data '{"username":"admin","password":"isolated-operations-password"}' "$base/api/auth/sign-in" >/dev/null
 call() { # METHOD PATH [JSON]; prints the status, leaves the body in $tmp/body
   local data=()
@@ -51,8 +56,17 @@ for request in 'GET /api/agents' 'GET /api/agents/anything' 'GET /api/agent-type
   test "$(curl -s -o /dev/null -w '%{http_code}' -X "${request% *}" -H 'Cookie: clawrium_session=invalid' "$base${request#* }")" = 401
 done
 ok 200 GET /api/agent-types
-body '[.agent_types[].type]==["codex"] and .agent_types[0].provider_types==["codex-api-key","codex-chatgpt"] and (.agent_types[0].default_version|test("^[0-9.]+$"))'
+body '[.agent_types[]|[.type,.label,.creatable,.provider_types]]==[["codex","Codex",true,["codex-api-key","codex-chatgpt"]],
+  ["pi","Pi",false,["claude-api-key","codex-api-key","openrouter-api-key"]],["claude-code","Claude Code",false,["claude-api-key"]]] and (.agent_types[0].default_version|test("^[0-9.]+$"))'
 version=$(jq -r '.agent_types[0].default_version' "$tmp/body")
+# No route changes what is accepted, and the later types cannot be created yet.
+for method in POST PUT PATCH DELETE; do
+  refused 405 'method not allowed' "$method" /api/agent-types '{}'
+done
+refused 400 'a Pi agent cannot be created yet' POST /api/agents '{"name":"x","type":"pi","sandbox":"x"}'
+refused 400 'a Claude Code agent cannot be created yet' POST /api/agents '{"name":"x","type":"claude-code","sandbox":"x"}'
+refused 400 'cannot be created yet' POST /api/providers '{"name":"x","type":"openrouter-api-key","credential":"sk-fixture"}'
+refused 400 'cannot be created yet' POST /api/providers '{"name":"x","type":"claude-api-key","credential":"sk-fixture"}'
 
 "$harness" acquire
 held=1
@@ -137,10 +151,13 @@ patch '{"remove_providers":["agent spare","agent api-key"]}'
 body '.agent | .state=="created" and .state_reason=="it has no provider" and .default_provider=="" and .providers==[]'
 pair configured
 
-# Which provider types the agent type accepts is data: without the row, refused.
-sql "DELETE FROM agent_type_providers WHERE provider_type='codex-api-key'"
-refused 422 'which a codex agent does not accept; accepted provider types: codex-chatgpt' PATCH /api/agents/api-reviewer '{"add_providers":["agent api-key"]}'
-sql "INSERT INTO agent_type_providers VALUES ('codex','codex-api-key')"
+# A provider of a type Codex does not accept, stored as a later release would.
+sql "INSERT INTO providers(name,type,default_model) VALUES('agent router','openrouter-api-key','m')"
+reason='provider "agent router" is of type openrouter-api-key, which a codex agent does not accept; accepted provider types: codex-api-key, codex-chatgpt'
+refused 422 "$reason" PATCH /api/agents/api-reviewer '{"add_providers":["agent router"]}'
+ok 200 GET /api/providers/agent%20router
+body '.provider|.type=="openrouter-api-key" and .models==[]'
+sql "DELETE FROM providers WHERE name='agent router'"
 patch '{"add_providers":["agent api-key"]}'
 
 # Shown with its state wherever it is: list, detail, sandbox and provider.

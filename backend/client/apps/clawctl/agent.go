@@ -17,6 +17,7 @@ type agentType struct {
 	Label          string   `json:"label"`
 	DefaultVersion string   `json:"default_version"`
 	ProviderTypes  []string `json:"provider_types"`
+	Creatable      bool     `json:"creatable"`
 }
 type agentHost struct {
 	Name    string `json:"name"`
@@ -293,7 +294,11 @@ func runAgent(c *client, args []string) {
 		}
 		agentResponse(c, "types", http.MethodGet, "/api/agent-types", nil, http.StatusOK, &types)
 		for _, t := range types.Types {
-			fmt.Printf("%s %s default-version=%s provider-types=%s\n", t.Type, t.Label, t.DefaultVersion, strings.Join(t.ProviderTypes, ","))
+			note := ""
+			if !t.Creatable {
+				note = " (cannot be created yet)"
+			}
+			fmt.Printf("%s %s default-version=%s provider-types=%s%s\n", t.Type, t.Label, valueOr(t.DefaultVersion, "none"), strings.Join(t.ProviderTypes, ","), note)
 		}
 	case len(args) == 3 && args[0] == "get" && args[1] == "--sandbox" && args[2] != "":
 		listAgents(c, args[2])

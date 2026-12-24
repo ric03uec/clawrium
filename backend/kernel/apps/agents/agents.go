@@ -33,6 +33,10 @@ var (
 	versionFormat  = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$`)
 )
 
+// The only agent type this release can deploy. The database also holds the
+// types a later release creates, so what they accept can already be read.
+const creatableType = "codex"
+
 // Type is an agent type as held in the database, with the provider types it
 // accepts.
 type Type struct {
@@ -40,6 +44,7 @@ type Type struct {
 	Label          string   `json:"label"`
 	DefaultVersion string   `json:"default_version"`
 	ProviderTypes  []string `json:"provider_types"`
+	Creatable      bool     `json:"creatable" db:"-"`
 }
 
 type Provider struct {
@@ -195,6 +200,37 @@ CREATE OR REPLACE VIEW agent_records AS
 `
 }
 
+// CompatibilityMigration fixes which agent types, provider types and pairs
+// exist. Every provider an agent lists carries both types, tied by foreign keys
+// to the agent, to the provider while it exists, and to the allowed pairs, so no
+// write can store a pair that is not allowed. live_name is null once a provider
+// is removed, which releases only the tie to the removed provider.
+func CompatibilityMigration() string {
+	return `
+CREATE TABLE provider_types (type text PRIMARY KEY);
+INSERT INTO provider_types(type) VALUES ('codex-chatgpt'),('codex-api-key'),('openrouter-api-key'),('claude-api-key');
+INSERT INTO agent_types(type,label,default_version) VALUES ('pi','Pi',''),('claude-code','Claude Code','') ON CONFLICT DO NOTHING;
+INSERT INTO agent_type_providers(agent_type,provider_type) VALUES
+ ('codex','codex-chatgpt'),('codex','codex-api-key'),
+ ('pi','codex-api-key'),('pi','openrouter-api-key'),('pi','claude-api-key'),
+ ('claude-code','claude-api-key') ON CONFLICT DO NOTHING;
+ALTER TABLE agent_type_providers ADD CONSTRAINT agent_type_providers_provider_type_fkey FOREIGN KEY (provider_type) REFERENCES provider_types(type);
+ALTER TABLE providers ADD CONSTRAINT providers_type_fkey FOREIGN KEY (type) REFERENCES provider_types(type),
+ ADD CONSTRAINT providers_name_type_key UNIQUE (name,type);
+ALTER TABLE agents ADD CONSTRAINT agents_identifier_type_key UNIQUE (identifier,type);
+ALTER TABLE agent_providers ADD COLUMN agent_type text, ADD COLUMN provider_type text,
+ ADD COLUMN live_name text GENERATED ALWAYS AS (CASE WHEN removed_type IS NULL THEN provider_name END) STORED;
+UPDATE agent_providers x SET agent_type=a.type,
+ provider_type=coalesce(x.removed_type, (SELECT p.type FROM providers p WHERE p.name=x.provider_name))
+ FROM agents a WHERE a.identifier=x.agent_identifier;
+ALTER TABLE agent_providers ALTER COLUMN agent_type SET NOT NULL, ALTER COLUMN provider_type SET NOT NULL,
+ ADD CONSTRAINT agent_providers_removed_type_check CHECK (removed_type IS NULL OR removed_type=provider_type),
+ ADD CONSTRAINT agent_providers_agent_fkey FOREIGN KEY (agent_identifier,agent_type) REFERENCES agents(identifier,type) ON UPDATE CASCADE ON DELETE CASCADE,
+ ADD CONSTRAINT agent_providers_provider_fkey FOREIGN KEY (live_name,provider_type) REFERENCES providers(name,type),
+ ADD CONSTRAINT agent_providers_accepted_fkey FOREIGN KEY (agent_type,provider_type) REFERENCES agent_type_providers(agent_type,provider_type);
+`
+}
+
 // Names are shown and typed by operators; the identifier derived from one is
 // the agent's address.
 func validName(name string) (string, error) {
@@ -270,11 +306,15 @@ type queryer interface {
 func (s *Service) Types(ctx context.Context) ([]Type, error) {
 	rows, err := s.DB.Query(ctx, `SELECT t.type, t.label, t.default_version,
 	 ARRAY(SELECT p.provider_type FROM agent_type_providers p WHERE p.agent_type=t.type ORDER BY 1)
-	 FROM agent_types t ORDER BY t.type`)
+	 FROM agent_types t ORDER BY array_position(ARRAY['codex','pi','claude-code'], t.type), t.type`)
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, pgx.RowToStructByPos[Type])
+	types, err := pgx.CollectRows(rows, pgx.RowToStructByPos[Type])
+	for i := range types {
+		types[i].Creatable = types[i].Type == creatableType
+	}
+	return types, err
 }
 
 const projection = `SELECT r.name, r.identifier, r.type, r.version, r.description, r.state, r.state_reason,
@@ -396,7 +436,7 @@ func addProvider(ctx context.Context, tx pgx.Tx, agent, agentType, provider stri
 		return reject(http.StatusUnprocessableEntity, "provider %q is of type %s, which a %s agent does not accept; accepted provider types: %s",
 			provider, providerType, agentType, strings.Join(accepted, ", "))
 	}
-	_, err = tx.Exec(ctx, "INSERT INTO agent_providers(agent_identifier,provider_name) VALUES($1,$2)", agent, provider)
+	_, err = tx.Exec(ctx, "INSERT INTO agent_providers(agent_identifier,provider_name,agent_type,provider_type) VALUES($1,$2,$3,$4)", agent, provider, agentType, providerType)
 	return err
 }
 
@@ -407,11 +447,10 @@ func (s *Service) Create(ctx context.Context, req createRequest) (*Change, error
 	}
 	index := slices.IndexFunc(types, func(t Type) bool { return t.Type == req.Type })
 	if index < 0 {
-		var supported []string
-		for _, t := range types {
-			supported = append(supported, t.Type)
-		}
-		return nil, reject(http.StatusBadRequest, "unsupported agent type %q; supported types: %s", req.Type, strings.Join(supported, ", "))
+		return nil, reject(http.StatusBadRequest, "unsupported agent type %q; supported types: %s", req.Type, creatableType)
+	}
+	if !types[index].Creatable {
+		return nil, reject(http.StatusBadRequest, "a %s agent cannot be created yet; types that can be created: %s", types[index].Label, creatableType)
 	}
 	name := strings.TrimSpace(req.Name)
 	id, err := validName(name)
