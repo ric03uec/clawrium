@@ -61,6 +61,7 @@ type sandbox struct {
 		Reason      string `json:"reason"`
 		Warning     string `json:"warning"`
 		InstalledAt string `json:"installed_at"`
+		KeyOnHost   string `json:"key_fingerprint"`
 	} `json:"hosts"`
 	Agents []agent `json:"agents"`
 }
@@ -127,6 +128,9 @@ func printSandbox(s sandbox) {
 				suffix += " at " + h.InstalledAt
 			}
 			fmt.Printf("Host: %s (%s%s)\n", h.Name, h.State, suffix)
+			if h.InstalledAt != "" && h.KeyOnHost != "" {
+				fmt.Printf("Key on %s: %s\n", h.Name, h.KeyOnHost)
+			}
 			if h.Warning != "" {
 				fmt.Printf("Warning on %s: %s\n", h.Name, h.Warning)
 			}

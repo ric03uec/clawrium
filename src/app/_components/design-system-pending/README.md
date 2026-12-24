@@ -12,6 +12,10 @@ components and tokens only. `src/design-system` is not edited.
 | `back-link.tsx` | "All ..." link with an arrow | `.ds-link` |
 | `code-text.tsx` | Code style for values in tables and details | none |
 | `data-table-narrow.css` | Keeps a table's search box and actions inside it on narrow screens | `DataTable` |
+| `page-frame.css` | A line under every page header; compact details rows | `PageHeader`, `KeyValueList` |
+| `select.tsx` | A native drop-down | `Input` |
+| `create-layout.tsx` | Create page with "How it works" beside the form | `Card`, `Eyebrow` |
 | `confirm-dialog.tsx` | Confirmation with a ghost Cancel; destructive only for a final delete | `ui/dialog`, `Button` |
+| `choice-list.tsx` | Radio buttons or checkboxes with a detail line, a disabled row saying why | `Badge`, `Button` |
 | `narrow-pages.css` | Stacks page titles and key-value lists on narrow screens | `PageHeader`, `KeyValueList` |
 | `label-rows.tsx` | Labels edited as key and value rows | `Input`, `Button` |

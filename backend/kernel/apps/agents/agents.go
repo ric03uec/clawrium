@@ -47,6 +47,8 @@ type Provider struct {
 	Type    string `json:"type"`
 	Default bool   `json:"default"`
 	Removed bool   `json:"removed"`
+	Model   string `json:"model,omitempty"`
+	Status  string `json:"status,omitempty"`
 }
 
 type Sandbox struct {
@@ -277,7 +279,8 @@ func (s *Service) Types(ctx context.Context) ([]Type, error) {
 
 const projection = `SELECT r.name, r.identifier, r.type, r.version, r.description, r.state, r.state_reason,
  r.default_provider, r.created_at, r.sandbox_name, r.sandbox_identifier,
- COALESCE((SELECT jsonb_agg(jsonb_build_object('name', x.provider_name, 'type', coalesce(x.removed_type, p.type), 'default', x.provider_name=r.default_provider, 'removed', x.removed_type IS NOT NULL) ORDER BY x.position)
+ COALESCE((SELECT jsonb_agg(jsonb_build_object('name', x.provider_name, 'type', coalesce(x.removed_type, p.type), 'default', x.provider_name=r.default_provider, 'removed', x.removed_type IS NOT NULL,
+   'model', coalesce(p.default_model,''), 'status', coalesce(p.check_status,'')) ORDER BY x.position)
    FROM agent_providers x LEFT JOIN providers p ON p.name=x.provider_name AND x.removed_type IS NULL WHERE x.agent_identifier=r.identifier), '[]'::jsonb),
  COALESCE((SELECT jsonb_agg(jsonb_build_object('name', h.host_name, 'display_name', coalesce(nullif(m.name,''), h.host_name), 'state', h.state, 'reason', h.reason, 'warning', h.warning) ORDER BY h.host_name)
    FROM sandbox_hosts h JOIN hosts m ON m.id=h.host_name WHERE h.sandbox_name=r.sandbox_name), '[]'::jsonb)

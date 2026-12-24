@@ -4,6 +4,7 @@ import "@/design-system/shadcn.css";
 import "@/design-system/styles.css";
 import "./_components/design-system-pending/data-table-narrow.css";
 import "./_components/design-system-pending/narrow-pages.css";
+import "./_components/design-system-pending/page-frame.css";
 export const metadata: Metadata = { title: "Clawrium design system catalogue" };
 export default function Layout({
   children,

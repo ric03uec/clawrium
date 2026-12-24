@@ -298,7 +298,7 @@ function HostInventory() {
     <>
       <PageHeader
         trackingId="hosts.page-header.root"
-        eyebrow="Operations"
+        eyebrow="Fleet"
         title="Hosts"
         description="Manage host connectivity, initialization, and recorded operations."
       />

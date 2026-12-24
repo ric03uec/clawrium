@@ -1,0 +1,3 @@
+/* A thin line closes every page header, and rows of a details card are compact. */
+.iteration-design-system .ds-page-header { padding-bottom: 16px; border-bottom: 1px solid var(--border); }
+.iteration-design-system .ds-kv-item { padding: 7px 0; }

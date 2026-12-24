@@ -1,3 +1,4 @@
+import { PendingIcon } from "@/app/_components/design-system-pending/icon";
 import { osName } from "./os-name";
 import { formatTime } from "@/app/_components/time";
 import { Button } from "@/design-system/button";
@@ -94,7 +95,7 @@ export function HostOverview({
   const problem = observationReason(host.observation);
   return (
     <div className="space-y-4">
-      <Card trackingId="hosts.card.description" className="p-4 space-y-2">
+      <Card trackingId="hosts.card.description" className="bg-muted p-4 space-y-2">
         <div className="flex items-center justify-between gap-2">
           <CardTitle>
             <h2>Description</h2>
@@ -104,6 +105,7 @@ export function HostOverview({
             type="button"
             variant="ghost"
             size="sm"
+            icon={<PendingIcon name="pencil" size={16} trackingId="hosts.icon.edit" />}
             onClick={editDescription}
           >
             Edit

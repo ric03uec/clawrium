@@ -42,6 +42,8 @@ type agent struct {
 		Type    string `json:"type"`
 		Default bool   `json:"default"`
 		Removed bool   `json:"removed"`
+		Model   string `json:"model"`
+		Status  string `json:"status"`
 	} `json:"providers"`
 	Hosts []agentHost `json:"hosts"`
 }
@@ -202,6 +204,9 @@ func printAgent(a agent) {
 		}
 		if p.Removed {
 			line += " (removed)"
+		}
+		if p.Model != "" {
+			line += " model " + p.Model + ", status " + valueOr(p.Status, "not tested")
 		}
 		fmt.Println(line)
 	}

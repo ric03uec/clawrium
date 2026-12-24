@@ -67,6 +67,8 @@ type Host struct {
 	Reason      string `json:"reason,omitempty"`
 	Warning     string `json:"warning,omitempty"`
 	InstalledAt string `json:"installed_at,omitempty"`
+	// The key last applied to this host.
+	KeyFingerprint string `json:"key_fingerprint,omitempty"`
 }
 type Operation struct {
 	SandboxIdentifier string         `json:"sandbox_identifier"`
@@ -559,7 +561,7 @@ const sandboxProjection = `SELECT s.name, s.identifier, s.description, s.labels,
    SELECT jsonb_agg(jsonb_build_object(
      'name', h.host_name, 'display_name', coalesce(nullif(machine.name,''), h.host_name),
      'address', machine.address, 'state', h.state, 'reason', h.reason, 'warning', h.warning,
-     'installed_at', h.installed_at
+     'installed_at', h.installed_at, 'key_fingerprint', h.key_fingerprint
    ) ORDER BY h.host_name)
    FROM sandbox_hosts h JOIN hosts machine ON machine.id=h.host_name
    WHERE h.sandbox_name=s.name

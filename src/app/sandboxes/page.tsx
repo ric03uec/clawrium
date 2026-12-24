@@ -10,7 +10,7 @@ import {
 } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
 import { PreviewShell } from "@/app/_components/preview-shell";
-import { call, DeleteAgent, reason, type Agent, type AgentType } from "@/app/agents/shared";
+import { AgentState, call, DeleteAgent, reason, type Agent, type AgentType } from "@/app/agents/shared";
 import styles from "@/app/_components/narrow-shell.module.css";
 import { ActionList, ActionRow } from "@/design-system/action-list";
 import { Button } from "@/design-system/button";
@@ -21,7 +21,9 @@ import { ConfirmDialog } from "@/app/_components/design-system-pending/confirm-d
 import { CodeText } from "@/app/_components/design-system-pending/code-text";
 import { DividedDialogFooter } from "@/app/_components/design-system-pending/dialog-footer";
 import { fromRows, LabelRows, toRows, type LabelRow } from "@/app/_components/design-system-pending/label-rows";
-import { formatTime } from "@/app/_components/time";
+import { CreateLayout } from "@/app/_components/design-system-pending/create-layout";
+import { PendingIcon } from "@/app/_components/design-system-pending/icon";
+import { formatDate, formatTime } from "@/app/_components/time";
 import { Icon } from "@/design-system/icon";
 import { DataTable } from "@/design-system/data-table";
 import { Field } from "@/design-system/field";
@@ -48,6 +50,7 @@ type Host = {
   reason?: string;
   warning?: string;
   installed_at?: string;
+  key_fingerprint?: string;
 };
 type Sandbox = {
   name: string;
@@ -78,38 +81,48 @@ const agentColumns: ColumnDef<SandboxAgent>[] = [
     accessorKey: "name",
     header: "Agent",
     cell: ({ row }) => (
-      <a href={"/agents/" + encodeURIComponent(row.original.identifier) + "/"}>
+      <a className="ds-link" href={"/agents/" + encodeURIComponent(row.original.identifier) + "/"}>
         {row.original.name}
       </a>
     ),
   },
   { accessorKey: "type", header: "Type" },
-  { accessorKey: "version", header: "Version" },
+  { accessorKey: "version", header: "Version", cell: ({ row }) => <CodeText>{row.original.version}</CodeText> },
   {
     id: "providers",
     header: "Providers",
     accessorFn: (a) => (a.providers ?? []).map((provider) => provider.name).join(", ") || "none",
-    cell: ({ getValue }) => (getValue() === "none" ? <span className="text-destructive">none</span> : String(getValue())),
-  },
-  {
-    id: "state",
-    header: "State",
-    accessorFn: (a) =>
-      a.state_reason ? `${a.state} (${a.state_reason})` : a.state,
-    cell: ({ row, getValue }) =>
-      row.original.warning ? (
-        <span className="grid gap-1">
-          <StatusChip trackingId="sandboxes.status.agent-warning" status="degraded" label="warning" />
-          <span className="max-w-56 whitespace-normal break-words text-sm">{row.original.warning}</span>
+    cell: ({ row }) =>
+      row.original.providers?.length ? (
+        <span className="flex flex-wrap gap-2">
+          {row.original.providers.map((provider) =>
+            provider.removed ? (
+              <span key={provider.name}>{provider.name}</span>
+            ) : (
+              <a key={provider.name} className="ds-link" href={`/providers/${encodeURIComponent(provider.name)}/`}>{provider.name}</a>
+            ),
+          )}
         </span>
       ) : (
-        String(getValue())
+        <span className="text-destructive">none</span>
       ),
   },
   {
     id: "default",
     header: "Default provider",
     accessorFn: (a) => a.default_provider || "None",
+    cell: ({ row }) =>
+      row.original.default_provider ? (
+        <a className="ds-link" href={`/providers/${encodeURIComponent(row.original.default_provider)}/`}>{row.original.default_provider}</a>
+      ) : (
+        "None"
+      ),
+  },
+  {
+    id: "state",
+    header: "State",
+    accessorFn: (a) => (a.warning ? "warning" : a.state),
+    cell: ({ row }) => <AgentState agent={row.original} />,
   },
 ];
 type Form = {
@@ -214,7 +227,13 @@ export default function SandboxesPage() {
   );
   const [editorValue, setEditorValue] = useState("");
   const [metadata, setMetadata] = useState<{ description: string; labels: LabelRow[] }>({ description: "", labels: [] });
-  const [addingLabels, setAddingLabels] = useState(false);
+  // Read once, on the page an agent's deletion returns to.
+  const [deletedAgent] = useState(() => {
+    if (typeof window === "undefined") return "";
+    const name = window.sessionStorage.getItem("clawrium.agent-deleted") ?? "";
+    window.sessionStorage.removeItem("clawrium.agent-deleted");
+    return name;
+  });
   // Read once, on the page a deletion returns to.
   const [deleted] = useState(() => {
     if (typeof window === "undefined") return "";
@@ -580,11 +599,10 @@ export default function SandboxesPage() {
         accessorKey: "name",
         header: "Name",
         cell: ({ row }) => (
-          <a href={href(row.original.identifier)}>{row.original.name}</a>
+          <a className="ds-link" href={href(row.original.identifier)}>{row.original.name}</a>
         ),
       },
-      { accessorKey: "identifier", header: "Identifier" },
-      { accessorKey: "user", header: "User", cell: ({ row }) => <CodeText>{row.original.user}</CodeText> },
+      { accessorKey: "identifier", header: "Identifier", cell: ({ row }) => <CodeText>{row.original.identifier}</CodeText> },
       {
         id: "hosts",
         header: "Hosts",
@@ -595,7 +613,7 @@ export default function SandboxesPage() {
       {
         accessorKey: "created_at",
         header: "Created",
-        cell: ({ row }) => stamp(row.original.created_at),
+        cell: ({ row }) => <span title={stamp(row.original.created_at)}>{formatDate(row.original.created_at)}</span>,
       },
     ],
     [],
@@ -615,7 +633,7 @@ export default function SandboxesPage() {
       {
         accessorKey: "address",
         header: "Address",
-        cell: ({ row }) => row.original.address || "Not recorded",
+        cell: ({ row }) => (row.original.address ? <CodeText>{row.original.address}</CodeText> : "Not recorded"),
       },
       {
         accessorKey: "installed_at",
@@ -690,6 +708,7 @@ export default function SandboxesPage() {
       {announcing && (
         <Callout trackingId="sandboxes.callout.started" tone="info" title={announced.text} role="status" />
       )}
+      {deletedAgent && <Callout trackingId="sandboxes.callout.agent-deleted" tone="success" title={`Deleted agent ${deletedAgent}.`} role="status" />}
       {notice && (
         <Callout
           trackingId="sandboxes.callout.notice"
@@ -720,12 +739,16 @@ export default function SandboxesPage() {
   const header = (
     <PageHeader
       trackingId="sandboxes.detail.header"
-      eyebrow="Sandbox"
+      eyebrow="Sandboxes"
       title={selected?.name || "Sandboxes"}
       description={
-        selected
-          ? selected.identifier + " · " + summary(selected.hosts)
-          : "Create a sandbox once, then install it on hosts later."
+        selected ? (
+          <>
+            <CodeText>{selected.identifier}</CodeText> · {summary(selected.hosts)}
+          </>
+        ) : (
+          "Create a sandbox once, then install it on hosts later."
+        )
       }
     />
   );
@@ -776,10 +799,18 @@ export default function SandboxesPage() {
         description="Nothing is put on any host yet."
       />
       {messages}
+      <CreateLayout
+        current={0}
+        steps={[
+          "Create the sandbox here. It gets its own SSH key.",
+          "Add an agent to it and give the agent a provider.",
+          "Install it on a host. Sync the host after later changes.",
+        ]}
+      >
       <Card trackingId="sandboxes.card.create" className="p-4">
         <form className="grid gap-4" onSubmit={(e) => void submit(e)}>
           <Field trackingId="sandboxes.field.name" label="Name" htmlFor="sandbox-name" hint="How you refer to it. You can rename it later.">
-            <Input id="sandbox-name" trackingId="sandboxes.name.input" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required />
+            <Input id="sandbox-name" trackingId="sandboxes.name.input" placeholder="build-tools" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required />
           </Field>
           <Field
             trackingId="sandboxes.field.maximum"
@@ -787,43 +818,27 @@ export default function SandboxesPage() {
             htmlFor="sandbox-max"
             hint={`The most hosts it may be on. Leave empty for the default${defaultMax === null ? "" : `, ${defaultMax}`}.`}
           >
-            <Input id="sandbox-max" trackingId="sandboxes.maximum.input" type="number" min="1" value={form.maximum} onChange={(e) => setForm({ ...form, maximum: e.target.value })} />
+            <Input id="sandbox-max" trackingId="sandboxes.maximum.input" type="number" min="1" placeholder={defaultMax === null ? undefined : String(defaultMax)} value={form.maximum} onChange={(e) => setForm({ ...form, maximum: e.target.value })} />
           </Field>
-          <Field trackingId="sandboxes.field.description" label="Description" htmlFor="sandbox-description" hint="Optional. What this sandbox is for.">
-            <Textarea id="sandbox-description" trackingId="sandboxes.description.input" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
+          <Field trackingId="sandboxes.field.description" label="Description (optional)" htmlFor="sandbox-description" hint="What this sandbox is for.">
+            <Textarea id="sandbox-description" trackingId="sandboxes.description.input" placeholder="Tools for code review" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
           </Field>
-          {addingLabels ? (
-            <LabelRows initial={form.labels} onChange={(labels) => setForm({ ...form, labels })} />
-          ) : (
-            <Button trackingId="sandboxes.create.add-labels" type="button" variant="ghost" size="sm" className="justify-self-start" onClick={() => setAddingLabels(true)}>
-              Add labels
-            </Button>
-          )}
           <DividedDialogFooter trackingId="sandboxes.create.footer">
             <Button trackingId="sandboxes.create.cancel" type="button" variant="ghost" onClick={() => go("/sandboxes/")}>
               Cancel
             </Button>
-            <Button trackingId="sandboxes.create.button" type="submit" variant="primary" disabled={busy}>
+            <Button trackingId="sandboxes.create.button" type="submit" variant="primary" disabled={busy || !form.name.trim()}>
               {busy ? "Creating…" : "Create sandbox"}
             </Button>
           </DividedDialogFooter>
         </form>
       </Card>
-      <Card trackingId="sandboxes.card.how" className="p-4">
-        <Eyebrow trackingId="sandboxes.eyebrow.how" tone="muted">
-          How it works
-        </Eyebrow>
-        <ol className="grid list-decimal gap-1 pl-6">
-          <li>Create the sandbox here. It gets its own SSH key.</li>
-          <li>Add an agent to it and give the agent a provider.</li>
-          <li>Install it on a host. Sync the host after later changes.</li>
-        </ol>
-      </Card>
+      </CreateLayout>
     </>
   );
   const overview = selected && (
     <>
-      <Card trackingId="sandboxes.card.description" className="p-4">
+      <Card trackingId="sandboxes.card.description" className="bg-muted p-4">
         <div className="flex items-center justify-between gap-3">
           <Eyebrow trackingId="sandboxes.eyebrow.description" tone="muted">
             Description
@@ -832,6 +847,7 @@ export default function SandboxesPage() {
             trackingId="sandboxes.overview.edit-description"
             size="sm"
             variant="ghost"
+            icon={<PendingIcon name="pencil" size={16} trackingId="sandboxes.icon.edit" />}
             onClick={() => openEditor("metadata")}
           >
             Edit
@@ -845,20 +861,24 @@ export default function SandboxesPage() {
         </Eyebrow>
         <KeyValueList trackingId="sandboxes.key-value-list.details">
           <KeyValueItem label="Name">{selected.name}</KeyValueItem>
-          <KeyValueItem label="Identifier">{selected.identifier}</KeyValueItem>
+          <KeyValueItem label="Identifier">
+            <span>
+              <CodeText>{selected.identifier}</CodeText> <span className="text-muted-foreground">never changes</span>
+            </span>
+          </KeyValueItem>
           <KeyValueItem label="User on hosts"><CodeText>{selected.user}</CodeText></KeyValueItem>
           <KeyValueItem label="SSH key">
-            {selected.key_fingerprint +
-              " — generated " +
-              stamp(selected.key_generated_at)}
+            <span>
+              <CodeText>{selected.key_fingerprint}</CodeText> generated {stamp(selected.key_generated_at)}
+            </span>
           </KeyValueItem>
           <KeyValueItem label="Hosts">
-            <a href={href(selected.identifier, "hosts")}>
+            <a className="ds-link" href={href(selected.identifier, "hosts")}>
               {`${selected.hosts.length} ${selected.hosts.length === 1 ? "host" : "hosts"} of ${selected.max_install_count} allowed`}
             </a>
           </KeyValueItem>
           <KeyValueItem label="Agents">
-            <a href={href(selected.identifier, "agents")}>
+            <a className="ds-link" href={href(selected.identifier, "agents")}>
               {`${selected.agents?.length ?? 0} ${selected.agents?.length === 1 ? "agent" : "agents"}`}
             </a>
           </KeyValueItem>
@@ -886,14 +906,14 @@ export default function SandboxesPage() {
         title="Agents"
         data={selected.agents ?? []}
         columns={agentRowColumns}
-        searchable={false}
+        searchPlaceholder="Search agents…"
         emptyMessage="No agents in this sandbox."
         itemLabel={{ one: "agent", other: "agents" }}
         headerActions={
           <span className="flex flex-wrap items-center justify-end gap-2">
             {full && (
-              <span className="max-w-72 text-sm text-muted-foreground">
-                Add agent is unavailable: this sandbox already has an agent of every available type ({agentTypes.map((kind) => kind.label).join(", ")}).
+              <span className="text-sm text-muted-foreground sm:whitespace-nowrap">
+                This sandbox already has a {agentTypes.map((kind) => kind.label).join(" and a ")} agent.
               </span>
             )}
           <Button
@@ -938,9 +958,14 @@ export default function SandboxesPage() {
       />
       {detailHost && (
         <Card trackingId="sandboxes.card.host-details" className="grid gap-4 p-4" data-operation-id={detail?.id} aria-label={(detailHost.display_name || detailHost.name) + " details"}>
-          <Eyebrow trackingId="sandboxes.eyebrow.host-details" tone="muted">
-            Host details
-          </Eyebrow>
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="min-w-0 break-words font-bold">
+              Details: {selected.name} on {detailHost.display_name || detailHost.name}
+            </h2>
+            <Button trackingId="sandboxes.host.close" size="sm" variant="ghost" onClick={() => setExpanded("")}>
+              Close
+            </Button>
+          </div>
           <KeyValueList trackingId="sandboxes.key-value-list.host">
             <KeyValueItem label="Host">
               <a className="ds-link" href={`/hosts/${encodeURIComponent(detailHost.name)}/overview/`}>{detailHost.display_name || detailHost.name}</a>
@@ -965,6 +990,11 @@ export default function SandboxesPage() {
                 </span>
               </span>
             </KeyValueItem>
+            {detailHost.warning && <KeyValueItem label="Warning">{detailHost.warning}</KeyValueItem>}
+            <KeyValueItem label="Key on this host">
+              {detailHost.installed_at && detailHost.key_fingerprint ? <CodeText>{detailHost.key_fingerprint}</CodeText> : "Not applied yet"}
+            </KeyValueItem>
+            <KeyValueItem label="Sandbox's current key"><CodeText>{selected.key_fingerprint}</CodeText></KeyValueItem>
             <KeyValueItem label="Last applied">{stamp(detailHost.installed_at)}</KeyValueItem>
             <KeyValueItem label="Last error">
               {!detailHost.reason || detailHost.state !== "failed"
@@ -975,9 +1005,6 @@ export default function SandboxesPage() {
             </KeyValueItem>
           </KeyValueList>
           {detail && <StepLog title={detail.type + " operation log"} entries={detail.entries} />}
-          <Button trackingId="sandboxes.host.done" variant="outline" className="justify-self-start" onClick={() => setExpanded("")}>
-            Done
-          </Button>
         </Card>
       )}
     </>
@@ -988,9 +1015,9 @@ export default function SandboxesPage() {
         <ActionRow
           title="Name"
           description={
-            "Currently " +
-            selected.name +
-            ". Renaming changes nothing on any host; the identifier stays."
+            <>
+              Currently <CodeText>{selected.name}</CodeText>. Renaming changes nothing on any host; the identifier stays.
+            </>
           }
           action={
             <Button
@@ -1005,11 +1032,10 @@ export default function SandboxesPage() {
         <ActionRow
           title="Max install count"
           description={
-            "The most hosts this sandbox may be installed on. Currently " +
-            selected.max_install_count +
-            "; installed on " +
-            selected.hosts.length +
-            "."
+            <>
+              The most hosts this sandbox may be installed on. Currently <CodeText>{selected.max_install_count}</CodeText>; installed on{" "}
+              <CodeText>{selected.hosts.length}</CodeText>.
+            </>
           }
           action={
             <Button
@@ -1024,9 +1050,9 @@ export default function SandboxesPage() {
         <ActionRow
           title="SSH keys"
           description={
-            "Fingerprint " +
-            selected.key_fingerprint +
-            ". Hosts need a sync after replacement."
+            <>
+              Fingerprint <CodeText>{selected.key_fingerprint}</CodeText>. Hosts need a sync after replacement.
+            </>
           }
           action={
             <Button
@@ -1047,7 +1073,7 @@ export default function SandboxesPage() {
       >
         <ActionRow
           title="Delete sandbox"
-          description="Uninstalls the sandbox from every host it is on, then removes it from Clawrium."
+          description="Uninstalls the sandbox from every host it is on, then removes it from Clawrium. The agents in the sandbox are removed too."
           action={
             <Button
               trackingId="sandboxes.button.delete"
@@ -1185,7 +1211,7 @@ export default function SandboxesPage() {
       )}
       {remove && (selected || remove.kind === "delete") && (
         <ConfirmDialog
-          destructive={remove.kind === "delete"}
+          destructive
           onCancel={() => setRemove(null)}
           pending={busy}
           error={removeError}

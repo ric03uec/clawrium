@@ -1,12 +1,13 @@
 "use client";
 // What the agent pages and the sandbox's Agents tab share: the agent as the
 // kernel returns it, the calls to it and the confirmation that deletes it.
+import { StatusChip } from "@/design-system/status-chip";
 import { useState } from "react";
-import { ConfirmDialog } from "@/design-system/confirm-dialog";
+import { ConfirmDialog } from "@/app/_components/design-system-pending/confirm-dialog";
 
 export type AgentType = { type: string; label: string; default_version: string; provider_types: string[] };
 export type Host = { name: string; display_name: string; state: string; warning?: string };
-export type Held = { name: string; type: string; default: boolean; removed?: boolean };
+export type Held = { name: string; type: string; default: boolean; removed?: boolean; model?: string; status?: string };
 export type Agent = {
   name: string;
   identifier: string;
@@ -20,8 +21,10 @@ export type Agent = {
   providers: Held[];
   hosts: Host[];
   warning?: string;
+  created_at?: string;
 };
-export type Provider = { name: string; type: string };
+export type Provider = { name: string; type: string; default_model?: string };
+export const kindName = (type: string) => (type === "codex-chatgpt" ? "ChatGPT sign-in" : type === "codex-api-key" ? "API key" : type);
 export type Sandbox = { name: string; identifier: string; agents: { name: string; type: string }[] };
 export type Change = { add_providers?: string[]; remove_providers?: string[]; default_provider?: string };
 export type SyncNeeded = { host: string; command: string };
@@ -79,12 +82,8 @@ export function DeleteAgent({
   };
   return (
     <ConfirmDialog
-      open
-      onOpenChange={(open) => {
-        if (!open) onClose();
-      }}
-      trackingId="agents.confirm-dialog.delete"
-      tone="destructive"
+      onCancel={onClose}
+      destructive
       pending={busy}
       error={error}
       title={`Delete ${agent.name}?`}
@@ -97,4 +96,11 @@ export function DeleteAgent({
       onConfirm={() => void confirm()}
     />
   );
+}
+
+export function AgentState({ agent }: { agent: { state: string; warning?: string } }) {
+  const [tone, word] = agent.warning
+    ? ["degraded", "warning"]
+    : [agent.state === "configured" ? "online" : agent.state === "failed" ? "error" : "unknown", agent.state];
+  return <StatusChip trackingId="agents.status.state" status={tone} label={word} />;
 }

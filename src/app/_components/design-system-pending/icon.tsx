@@ -1,8 +1,8 @@
 // Glyphs the bundle's Icon does not have, drawn the way it draws its own.
 
-import { ArrowLeft, Settings, type LucideProps } from "lucide-react";
+import { ArrowLeft, Pencil, Settings, type LucideProps } from "lucide-react";
 
-const icons = { "arrow-left": ArrowLeft, settings: Settings };
+const icons = { "arrow-left": ArrowLeft, settings: Settings, pencil: Pencil };
 
 export function PendingIcon({
   name,
