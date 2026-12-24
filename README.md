@@ -44,8 +44,9 @@ Docker and serves the GUI on `127.0.0.1:8080`. The **host** is the Ubuntu
 machine where the agent will be installed, reached from the server over SSH.
 Run commands on the control-plane machine unless a step names the host. The
 Docker build provides Go, Node, Ansible and the kernel's SSH client; the host
-does not need Docker, Go, Ansible, Node, Codex, or `clawctl`. If using a cloud image, give the control-plane VM a 30
-GB system disk so Docker has room to pull images and build the server.
+does not need Docker, Go, Ansible, Node, Codex, or `clawctl`. If using a cloud
+image, give the control-plane VM a 30 GB system disk so Docker has room to pull
+images and build the server.
 
 On a clean Ubuntu machine, install the required local tools, start Docker, and
 open a new login shell after adding yourself to the Docker group. If your
