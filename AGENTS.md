@@ -140,9 +140,11 @@ the application displays: `public/clawrium-logo.png` and the files in
     [Removal not yet observable](https://github.com/ric03uec/clawrium/pull/1189),
     [shown once delivery existed](https://github.com/ric03uec/clawrium/pull/1190).
 
-15. **Neutralize format characters in operator-entered text.** When accepting or
-    printing a name, rejecting control characters (Unicode `Cc`) is not enough:
-    bidi controls such as U+202E also reach terminal output.
+15. **Neutralize format characters in operator-entered text.** Rejecting control
+    characters (Unicode `Cc`) leaves format characters (`Cf`), including bidi
+    controls such as U+202E. Neutralize them wherever a name is printed, and
+    test with such a name. Do not start refusing them at input unless the issue
+    asks.
     [#1178 review finding](https://github.com/ric03uec/clawrium/pull/1190).
 
 16. **Assert only what the behaviour controls.** A check for "nothing answers"
