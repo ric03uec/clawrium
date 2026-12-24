@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -199,16 +200,18 @@ func TestObserveAddressStartsWithAbsentCandidatePin(t *testing.T) {
 type statusRunner struct {
 	observation *Observation
 	started     chan struct{}
+	skip        *atomic.Int32
 }
 
 type blockingStatusRunner struct {
 	started chan struct{}
 	release chan struct{}
 	err     error
+	once    *sync.Once
 }
 
 func (r blockingStatusRunner) Check(_ context.Context, _ Host) (*Observation, error) {
-	close(r.started)
+	r.once.Do(func() { close(r.started) })
 	<-r.release
 	if r.err != nil {
 		return nil, r.err
@@ -226,7 +229,9 @@ func (r canceledStatusRunner) Check(ctx context.Context, _ Host) (*Observation, 
 }
 
 func (r statusRunner) Check(_ context.Context, _ Host) (*Observation, error) {
-	if r.started != nil {
+	// Initialization reads the details with a check of its own, which comes
+	// first when skip is set.
+	if r.started != nil && (r.skip == nil || r.skip.Add(1) > 1) {
 		close(r.started)
 	}
 	return cloneObservation(r.observation), nil
@@ -290,7 +295,7 @@ func TestCheckSerializesWithSameHostOperation(t *testing.T) {
 		t.Fatal("operation did not start")
 	}
 	statusStarted := make(chan struct{})
-	s.checker = statusRunner{observation: observedStatus(1, 1, 1), started: statusStarted}
+	s.checker = statusRunner{observation: observedStatus(1, 1, 1), started: statusStarted, skip: &atomic.Int32{}}
 	done := make(chan error, 1)
 	go func() { _, err := s.Check(context.Background(), "same-host"); done <- err }()
 	select {
@@ -317,7 +322,7 @@ func TestCheckTerminalSchedulesQueuedWorkflow(t *testing.T) {
 			if err := s.Enroll("queued-after-check", "ubuntu/x86_64"); err != nil {
 				t.Fatal(err)
 			}
-			status := blockingStatusRunner{started: make(chan struct{}), release: make(chan struct{}), err: checkErr}
+			status := blockingStatusRunner{started: make(chan struct{}), release: make(chan struct{}), err: checkErr, once: &sync.Once{}}
 			s.checker = status
 			checkDone := make(chan error, 1)
 			go func() { _, err := s.Check(context.Background(), "queued-after-check"); checkDone <- err }()
@@ -355,7 +360,7 @@ func TestInterruptedCheckCannotPublishLateSuccess(t *testing.T) {
 	if err := s.Enroll("interrupted-check", "ubuntu/x86_64"); err != nil {
 		t.Fatal(err)
 	}
-	status := blockingStatusRunner{started: make(chan struct{}), release: make(chan struct{})}
+	status := blockingStatusRunner{started: make(chan struct{}), release: make(chan struct{}), once: &sync.Once{}}
 	s.checker = status
 	done := make(chan error, 1)
 	go func() { _, err := s.Check(context.Background(), "interrupted-check"); done <- err }()

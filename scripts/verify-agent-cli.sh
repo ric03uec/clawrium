@@ -69,8 +69,8 @@ rejected 'is not one of' agent create other --type codex --sandbox agent-cli-two
 rejected 'agent not found' agent describe other
 
 run second agent create 'cli second' --type codex --sandbox agent-cli-two --version 0.1.0 --provider 'agent cli-key' --provider 'agent cli sign-in'
-for line in 'Version: 0.1.0' 'State: configured' 'Default provider: agent cli-key' 'Provider: agent cli-key (codex-api-key) (default)' \
-  'Provider: agent cli sign-in (codex-chatgpt)' 'Sandbox on hosts: no hosts'; do
+for line in 'Version: 0.1.0' 'State: configured' 'Default provider: agent cli-key' 'Provider: agent cli-key (codex-api-key) (default) model gpt-6.3-astra, status not tested' \
+  'Provider: agent cli sign-in (codex-chatgpt) model gpt-6.3-astra, status not tested' 'Sandbox on hosts: no hosts'; do
   has second "$line"
 done
 
@@ -80,7 +80,7 @@ has edit 'State: configured'; has edit 'Default provider: agent cli-key'
 pair configured
 apply
 run edit agent edit 'Cli Reviewer' --default-provider 'agent cli sign-in'
-has edit 'Provider: agent cli sign-in (codex-chatgpt) (default)'
+has edit 'Provider: agent cli sign-in (codex-chatgpt) (default) model gpt-6.3-astra, status not tested'
 pair configured
 apply
 rejected 'already has provider' agent edit cli-reviewer --add-provider 'agent cli spare'
@@ -114,10 +114,10 @@ run filtered agent get --sandbox 'agent cli two'
 test "$(wc -l <"$tmp/filtered")" = 1; grep -Fq 'cli second ' "$tmp/filtered"
 rejected 'sandbox not found' agent get --sandbox absent
 run sandbox sandbox describe agent-cli-one
-has sandbox 'Agent: Cli Reviewer (codex, configured, default provider agent cli-key)'
+has sandbox 'Agent: Cli Reviewer (codex, configured, default provider agent cli-key) version 0.180.0, providers agent cli-key'
 run provider provider describe 'agent cli-key'
-has provider 'Agent: Cli Reviewer (sandbox agent cli one, configured)'
-has provider 'Agent: cli second (sandbox agent cli two, configured)'
+has provider 'Agent: Cli Reviewer (sandbox agent cli one, configured) type codex'
+has provider 'Agent: cli second (sandbox agent cli two, configured) type codex'
 
 # Same result: each agent reads the same over HTTP as from clawctl.
 printf '%s\n' "$CLAWRIUM_HOSTOPS_PASSWORD" | jq -Rc '{username:"admin",password:.}' |
@@ -127,7 +127,8 @@ for id in cli-reviewer cli-second; do
   run same agent describe "$id"
   jq -r '.agent | "Name: \(.name)", "Identifier: \(.identifier)", "Type: \(.type)", "Sandbox: \(.sandbox.name) (\(.sandbox.identifier))",
     "Version: \(.version)", "State: \(.state)", "Default provider: \(.default_provider)",
-    (.providers[] | "Provider: \(.name) (\(.type))" + (if .default then " (default)" else "" end))' "$tmp/http" >"$tmp/expected"
+    (.providers[] | "Provider: \(.name) (\(.type))" + (if .default then " (default)" else "" end)
+      + (if (.model // "") == "" then "" else " model \(.model), status \(if (.status // "") == "" then "not tested" else .status end)" end))' "$tmp/http" >"$tmp/expected"
   while IFS= read -r line; do has same "$line"; done <"$tmp/expected"
   test "$(grep -c '^Provider: ' "$tmp/same")" = "$(jq '.agent.providers|length' "$tmp/http")"
 done
@@ -165,7 +166,7 @@ pair configured
 rejected 'agent not found' agent describe cli-reviewer
 test "$(curl -s -o /dev/null -w '%{http_code}' -b "$tmp/cookie" "$CLAWRIUM_HOSTOPS_URL/api/agents/cli-reviewer")" = 404
 run sandbox sandbox describe agent-cli-one; has sandbox 'Agents: none'
-run provider provider describe 'agent cli-key'; has provider 'Agent: cli second (sandbox agent cli two, configured)'
+run provider provider describe 'agent cli-key'; has provider 'Agent: cli second (sandbox agent cli two, configured) type codex'
 apply
 
 # Another client changes the agent while the confirmation is open.

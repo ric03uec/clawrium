@@ -1,22 +1,34 @@
 "use client";
+import { BackLink } from "@/app/_components/design-system-pending/back-link";
 import {
   FormEvent,
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
+  type MouseEvent as ReactMouseEvent,
   useSyncExternalStore,
 } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
 import { PreviewShell } from "@/app/_components/preview-shell";
-import { call, DeleteAgent, reason, type Agent, type AgentType } from "@/app/agents/shared";
+import { AgentState, call, DeleteAgent, reason, type Agent, type AgentType } from "@/app/agents/shared";
 import styles from "@/app/_components/narrow-shell.module.css";
 import { ActionList, ActionRow } from "@/design-system/action-list";
 import { Button } from "@/design-system/button";
 import { Card } from "@/design-system/card";
-import { Eyebrow } from "@/design-system/eyebrow";
 import { Callout } from "@/design-system/callout";
-import { ConfirmDialog } from "@/design-system/confirm-dialog";
+import { ConfirmDialog } from "@/app/_components/design-system-pending/confirm-dialog";
+import { CodeText } from "@/app/_components/design-system-pending/code-text";
+import { CardHeading } from "@/app/_components/design-system-pending/card-heading";
+import { DescriptionCard } from "@/app/_components/design-system-pending/description-card";
+import { Fingerprint } from "@/app/_components/design-system-pending/fingerprint";
+import { DividedDialogFooter } from "@/app/_components/design-system-pending/dialog-footer";
+import { fromRows, LabelRows, toRows, type LabelRow } from "@/app/_components/design-system-pending/label-rows";
+import { CreateLayout } from "@/app/_components/design-system-pending/create-layout";
+import { formatTime } from "@/app/_components/time";
+import { useFlash } from "@/app/_components/flash";
+import { Icon } from "@/design-system/icon";
 import { DataTable } from "@/design-system/data-table";
 import { Field } from "@/design-system/field";
 import { Input } from "@/design-system/input";
@@ -25,13 +37,13 @@ import { PageHeader } from "@/design-system/page-header";
 import { PickerDialog } from "@/design-system/picker-dialog";
 import { StatusChip } from "@/design-system/status-chip";
 import { TabNav, TabNavItem } from "@/design-system/tab-nav";
-import { Terminal } from "@/design-system/terminal";
+import { StepLog, type LogEntry } from "@/app/_components/step-log";
+import { SshSession } from "./ssh-session";
 import { Textarea } from "@/design-system/textarea";
 import {
   Dialog,
   DialogContent,
   DialogDescription,
-  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/design-system/ui/dialog";
@@ -43,6 +55,7 @@ type Host = {
   reason?: string;
   warning?: string;
   installed_at?: string;
+  key_fingerprint?: string;
 };
 type Sandbox = {
   name: string;
@@ -64,35 +77,64 @@ type SandboxAgent = {
   state: string;
   state_reason: string;
   default_provider: string;
+  warning?: string;
+  version?: string;
+  providers?: { name: string; removed?: boolean }[];
 };
 const agentColumns: ColumnDef<SandboxAgent>[] = [
   {
     accessorKey: "name",
     header: "Agent",
     cell: ({ row }) => (
-      <a href={"/agents/" + encodeURIComponent(row.original.identifier) + "/"}>
+      <a className="ds-link" href={"/agents/" + encodeURIComponent(row.original.identifier) + "/"}>
         {row.original.name}
       </a>
     ),
   },
   { accessorKey: "type", header: "Type" },
+  { accessorKey: "version", header: "Version", cell: ({ row }) => <CodeText>{row.original.version}</CodeText> },
   {
-    id: "state",
-    header: "State",
-    accessorFn: (a) =>
-      a.state_reason ? `${a.state} (${a.state_reason})` : a.state,
+    id: "providers",
+    header: "Providers",
+    accessorFn: (a) => (a.providers ?? []).map((provider) => provider.name).join(", ") || "none",
+    cell: ({ row }) =>
+      row.original.providers?.length ? (
+        <span className="flex flex-wrap gap-2">
+          {row.original.providers.map((provider) =>
+            provider.removed ? (
+              <span key={provider.name}>{provider.name}</span>
+            ) : (
+              <a key={provider.name} className="ds-link" href={`/providers/${encodeURIComponent(provider.name)}/`}>{provider.name}</a>
+            ),
+          )}
+        </span>
+      ) : (
+        <span className="text-destructive">none</span>
+      ),
   },
   {
     id: "default",
     header: "Default provider",
     accessorFn: (a) => a.default_provider || "None",
+    cell: ({ row }) =>
+      row.original.default_provider ? (
+        <a className="ds-link" href={`/providers/${encodeURIComponent(row.original.default_provider)}/`}>{row.original.default_provider}</a>
+      ) : (
+        "None"
+      ),
+  },
+  {
+    id: "state",
+    header: "State",
+    accessorFn: (a) => (a.warning ? "warning" : a.state),
+    cell: ({ row }) => <AgentState agent={row.original} />,
   },
 ];
 type Form = {
   name: string;
   description: string;
   maximum: string;
-  labels: string;
+  labels: LabelRow[];
 };
 type Operation = {
   id: string;
@@ -101,11 +143,22 @@ type Operation = {
   status: string;
   reason?: string;
   lines?: string[];
+  entries?: LogEntry[];
+  warning?: string;
 };
 type Removal =
   | { kind: "uninstall"; host: Host }
   | { kind: "delete"; identifier: string; name: string; hosts: string[]; agents: string[] };
-const blank: Form = { name: "", description: "", maximum: "", labels: "" };
+const blank: Form = { name: "", description: "", maximum: "", labels: [] };
+const deletedKey = "clawrium.sandbox-deleted";
+const meaning: Record<string, string> = {
+  installed: "Installed and up to date.",
+  configured: "Changes are not yet on this host. Sync to apply them.",
+  installing: "An operation is running.",
+  failed: "The last operation failed. The host may be partly set up.",
+};
+const chip = (host: { state: string; warning?: string }) =>
+  host.state === "failed" ? "error" : host.state === "configured" || host.warning ? "degraded" : host.state === "installed" ? "online" : "checking";
 function subscribeLocation(notify: () => void) {
   window.addEventListener("popstate", notify);
   return () => window.removeEventListener("popstate", notify);
@@ -125,8 +178,16 @@ function parseRoute(path: string) {
     create,
   };
 }
-const stamp = (x?: string) =>
-  x ? new Date(x).toLocaleString() : "Not recorded";
+const stamp = (x?: string) => formatTime(x, "Not recorded");
+// A terminal needs the sandbox on the host; a warning or a waiting sync does not stop one.
+const noTerminal = (host: Host) =>
+  host.state === "installed" || (host.state === "configured" && host.installed_at)
+    ? ""
+    : host.state === "installing"
+      ? "An operation is running."
+      : host.state === "failed"
+        ? "The last operation failed."
+        : "Not installed yet.";
 const href = (id: string, tab = "overview") =>
   "/sandboxes/" + encodeURIComponent(id) + "/" + tab + "/";
 const summary = (hs: Host[]) =>
@@ -151,6 +212,22 @@ export default function SandboxesPage() {
     () => "/sandboxes/",
   );
   const route = parseRoute(path);
+  // The host whose card is open on the Hosts tab, and which of its tabs.
+  const search = useSyncExternalStore(
+    subscribeLocation,
+    () => window.location.search,
+    () => "",
+  );
+  const query = new URLSearchParams(search);
+  const openHost = query.get("host") ?? "";
+  const view = query.get("view") === "ssh" ? "ssh" : "details";
+  // The host whose SSH button was last pressed, which is a request to connect.
+  const [asked, setAsked] = useState({ host: "", times: 0 });
+  // The host whose SSH tab has been opened, so their terminal stays.
+  const [terminalHost, setTerminalHost] = useState("");
+  const [live, setLive] = useState(false);
+  const [leaving, setLeaving] = useState<{ go: () => void } | null>(null);
+  const left = useRef(false);
   const [loadError, setLoadError] = useState("");
   const [reload, setReload] = useState(0);
   const [items, setItems] = useState<Sandbox[]>([]),
@@ -167,7 +244,7 @@ export default function SandboxesPage() {
     >([]),
     [picker, setPicker] = useState(false),
     [operations, setOperations] = useState<Operation[]>([]),
-    [expanded, setExpanded] = useState<string | null>(null),
+    [announced, setAnnounced] = useState<{ id: string; text: string } | null>(null),
     [notice, setNotice] = useState(""),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
@@ -178,7 +255,10 @@ export default function SandboxesPage() {
     null,
   );
   const [editorValue, setEditorValue] = useState("");
-  const [metadata, setMetadata] = useState({ description: "", labels: "" });
+  const [metadata, setMetadata] = useState<{ description: string; labels: LabelRow[] }>({ description: "", labels: [] });
+  // Left by the pages a deletion returns from.
+  const deletedAgent = useFlash("clawrium.agent-deleted");
+  const deleted = useFlash(deletedKey);
   const [editorError, setEditorError] = useState("");
   const [confirmKeys, setConfirmKeys] = useState(false);
   const [agentTypes, setAgentTypes] = useState<AgentType[]>([]);
@@ -206,7 +286,7 @@ export default function SandboxesPage() {
         id: "actions",
         header: "Actions",
         cell: ({ row }) => (
-          <Button trackingId="sandboxes.agents.delete" size="sm" variant="destructive" onClick={() => void openAgentRemoval(row.original.identifier)}>
+          <Button trackingId="sandboxes.agents.delete" size="sm" variant="outline" className="text-destructive!" aria-label={`Delete ${row.original.name}`} onClick={() => void openAgentRemoval(row.original.identifier)}>
             Delete
           </Button>
         ),
@@ -291,9 +371,9 @@ export default function SandboxesPage() {
     }
     let labels = {};
     try {
-      labels = form.labels ? JSON.parse(form.labels) : {};
-    } catch {
-      setError("Labels must be a JSON object.");
+      labels = fromRows(form.labels);
+    } catch (cause) {
+      setError(reason(cause));
       return;
     }
     setBusy(true);
@@ -318,6 +398,37 @@ export default function SandboxesPage() {
       setBusy(false);
     }
   };
+  // Replaced, not pushed: Back then leaves the page, which asks first.
+  const show = useCallback((host: string, tab: "details" | "ssh") => {
+    const next = host ? `?host=${encodeURIComponent(host)}&view=${tab}` : "";
+    window.history.replaceState(null, "", window.location.pathname + next);
+    window.dispatchEvent(new PopStateEvent("popstate"));
+  }, []);
+  useEffect(() => {
+    if (!live) return;
+    left.current = false;
+    const unload = (event: BeforeUnloadEvent) => {
+      if (!left.current) event.preventDefault();
+    };
+    const click = (event: MouseEvent) => {
+      const link = (event.target as Element).closest?.("a[href]") as HTMLAnchorElement | null;
+      if (!link || link.target === "_blank" || link.dataset.stays !== undefined || event.button || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setLeaving({
+        go: () => {
+          left.current = true;
+          location.assign(link.href);
+        },
+      });
+    };
+    window.addEventListener("beforeunload", unload);
+    document.addEventListener("click", click, true);
+    return () => {
+      window.removeEventListener("beforeunload", unload);
+      document.removeEventListener("click", click, true);
+    };
+  }, [live]);
   const run = useCallback(
     async (kind: "install" | "sync" | "uninstall", host: string) => {
       if (!selected) return false;
@@ -342,14 +453,11 @@ export default function SandboxesPage() {
           op,
           ...current.filter((item) => item.id !== op.id),
         ]);
-        setExpanded(op.id);
-        setNotice(
-          kind[0].toUpperCase() +
-            kind.slice(1) +
-            " operation " +
-            op.id +
-            " started.",
-        );
+        // An open terminal on another host keeps its card.
+        if (!live || terminalHost === host) {
+          show(host, "details");
+        }
+        setAnnounced({ id: op.id, text: kind[0].toUpperCase() + kind.slice(1) + " started." });
         if (kind === "uninstall") setRemove(null);
         return true;
       } catch (x) {
@@ -362,8 +470,31 @@ export default function SandboxesPage() {
         setBusy(false);
       }
     },
-    [selected],
+    [selected, live, terminalHost, show],
   );
+  const openCard = useCallback(
+    (host: string, tab: "details" | "ssh") => {
+      const open = () => {
+        if (host !== terminalHost) setAsked((a) => ({ host: "", times: a.times }));
+        // Pressing SSH again on a connected host only shows it.
+        if (tab === "ssh" && !(live && terminalHost === host)) setAsked((a) => ({ host, times: a.times + 1 }));
+        setTerminalHost(tab === "ssh" ? host : (current) => (current === host ? current : ""));
+        show(host, tab);
+      };
+      if (live && terminalHost !== host) setLeaving({ go: open });
+      else open();
+    },
+    [live, terminalHost, show],
+  );
+  const closeCard = useCallback(() => {
+    const close = () => {
+      setTerminalHost("");
+      setAsked((a) => ({ host: "", times: a.times }));
+      show("", "details");
+    };
+    if (live) setLeaving({ go: close });
+    else close();
+  }, [live, show]);
   const openPicker = async () => {
     setError("");
     try {
@@ -393,10 +524,10 @@ export default function SandboxesPage() {
       );
       if (!r.ok) throw Error(await message(r));
       setSelected((await r.json()).sandbox);
-      setNotice("Sandbox keys replaced.");
+      setNotice("Sandbox keys rotated.");
       setConfirmKeys(false);
     } catch (x) {
-      setError(x instanceof Error ? x.message : "Unable to replace keys.");
+      setError(x instanceof Error ? x.message : "Unable to rotate keys.");
     } finally {
       setBusy(false);
     }
@@ -410,7 +541,7 @@ export default function SandboxesPage() {
     );
     setMetadata({
       description: selected.description,
-      labels: JSON.stringify(selected.labels),
+      labels: toRows(selected.labels),
     });
   };
   const saveEditor = async () => {
@@ -434,9 +565,9 @@ export default function SandboxesPage() {
     }
     if (editor === "metadata") {
       try {
-        labels = metadata.labels.trim() ? JSON.parse(metadata.labels) : {};
-      } catch {
-        setEditorError("Labels must be a JSON object.");
+        labels = fromRows(metadata.labels);
+      } catch (cause) {
+        setEditorError(reason(cause));
         return;
       }
     }
@@ -466,7 +597,7 @@ export default function SandboxesPage() {
       setSelected((await r.json()).sandbox);
       setNotice(
         editor === "rename"
-          ? "Sandbox renamed."
+          ? "Sandbox name updated."
           : editor === "count"
             ? "Max install count updated."
             : "Description and labels updated.",
@@ -527,6 +658,7 @@ export default function SandboxesPage() {
       const result = await r.json();
       if (result.deleted !== true || result.name !== remove.name)
         throw Error("The server did not confirm sandbox deletion.");
+      window.sessionStorage.setItem(deletedKey, remove.name);
       go("/sandboxes/");
     } catch (x) {
       setRemoveError(
@@ -542,10 +674,10 @@ export default function SandboxesPage() {
         accessorKey: "name",
         header: "Name",
         cell: ({ row }) => (
-          <a href={href(row.original.identifier)}>{row.original.name}</a>
+          <a className="ds-link" href={href(row.original.identifier)}>{row.original.name}</a>
         ),
       },
-      { accessorKey: "identifier", header: "Identifier" },
+      { accessorKey: "identifier", header: "Identifier", cell: ({ row }) => <CodeText>{row.original.identifier}</CodeText> },
       {
         id: "hosts",
         header: "Hosts",
@@ -568,13 +700,22 @@ export default function SandboxesPage() {
         header: "Host",
         accessorFn: (h) => h.display_name || h.name,
         cell: ({ row }) => (
-          <strong>{row.original.display_name || row.original.name}</strong>
+          <a className="ds-link" href={`/hosts/${encodeURIComponent(row.original.name)}/overview/`}>
+            {row.original.display_name || row.original.name}
+          </a>
         ),
       },
       {
         accessorKey: "address",
         header: "Address",
-        cell: ({ row }) => row.original.address || "Not recorded",
+        cell: ({ row }) =>
+          row.original.address ? (
+            <span className="inline-block max-w-[28ch] truncate align-bottom" title={row.original.address}>
+              <CodeText>{row.original.address}</CodeText>
+            </span>
+          ) : (
+            "Not recorded"
+          ),
       },
       {
         accessorKey: "installed_at",
@@ -587,14 +728,8 @@ export default function SandboxesPage() {
         cell: ({ row }) => (
           <StatusChip
             trackingId="sandboxes.status.host"
-            status={
-              row.original.state === "installed"
-                ? "online"
-                : row.original.state === "failed"
-                  ? "error"
-                  : "checking"
-            }
-            label={row.original.state}
+            status={chip(row.original)}
+            label={row.original.warning ? row.original.state + " · warning" : row.original.state}
           />
         ),
       },
@@ -602,30 +737,47 @@ export default function SandboxesPage() {
         id: "actions",
         header: "Actions",
         cell: ({ row }) => (
+          <div className="grid gap-1">
           <div className="flex flex-wrap gap-2">
             <Button
               trackingId="sandboxes.host.sync"
               size="sm"
+              variant="outline"
               disabled={busy}
+              aria-label={`Sync on ${row.original.display_name || row.original.name}`}
               onClick={() => void run("sync", row.original.name)}
             >
               Sync
             </Button>
+              <Button
+                trackingId="sandboxes.host.ssh"
+                size="sm"
+                variant="outline"
+                disabled={Boolean(noTerminal(row.original))}
+                aria-label={`SSH to ${row.original.display_name || row.original.name}`}
+                onClick={() => openCard(row.original.name, "ssh")}
+              >
+                SSH
+              </Button>
             {row.original.state === "failed" && (
               <Button
                 trackingId="sandboxes.host.reinstall"
                 size="sm"
+                variant="outline"
                 disabled={busy}
-                onClick={() => void run("install", row.original.name)}
+                aria-label={`Reinstall on ${row.original.display_name || row.original.name}`}
+              onClick={() => void run("install", row.original.name)}
               >
-                Reinstall on host
+                Reinstall
               </Button>
             )}
             <Button
               trackingId="sandboxes.host.uninstall"
               size="sm"
-              variant="destructive"
+              variant="outline"
+              className="text-destructive!"
               disabled={busy}
+              aria-label={`Uninstall from ${row.original.display_name || row.original.name}`}
               onClick={() =>
                 setRemove({ kind: "uninstall", host: row.original })
               }
@@ -635,77 +787,27 @@ export default function SandboxesPage() {
             <Button
               trackingId="sandboxes.host.details"
               size="sm"
-              variant="outline"
-              onClick={() => setExpanded("host:" + row.original.name)}
+              variant="ghost"
+              aria-label={`${openHost === row.original.name ? "Hide" : "View"} details of ${row.original.display_name || row.original.name}`}
+              onClick={() => (openHost === row.original.name ? closeCard() : openCard(row.original.name, "details"))}
             >
-              Show details
+              {openHost === row.original.name ? "Hide details" : "View details"}
             </Button>
+          </div>
+          {noTerminal(row.original) && <span className="text-xs text-muted-foreground">No SSH: {noTerminal(row.original).toLowerCase()}</span>}
           </div>
         ),
       },
     ],
-    [busy, run],
+    [busy, run, openCard, closeCard, openHost],
   );
-  const fields = (
-    <>
-      <Field
-        trackingId="sandboxes.field.name"
-        label="Name"
-        htmlFor="sandbox-name"
-      >
-        <Input
-          id="sandbox-name"
-          trackingId="sandboxes.name.input"
-          value={form.name}
-          onChange={(e) => setForm({ ...form, name: e.target.value })}
-          required
-        />
-      </Field>
-      <Field
-        trackingId="sandboxes.field.maximum"
-        label="Max install count"
-        htmlFor="sandbox-max"
-      >
-        <Input
-          id="sandbox-max"
-          trackingId="sandboxes.maximum.input"
-          type="number"
-          min="1"
-          placeholder={
-            defaultMax === null ? "System default" : String(defaultMax)
-          }
-          value={form.maximum}
-          onChange={(e) => setForm({ ...form, maximum: e.target.value })}
-        />
-      </Field>
-      <Field
-        trackingId="sandboxes.field.description"
-        label="Description"
-        htmlFor="sandbox-description"
-      >
-        <Textarea
-          id="sandbox-description"
-          trackingId="sandboxes.description.input"
-          value={form.description}
-          onChange={(e) => setForm({ ...form, description: e.target.value })}
-        />
-      </Field>
-      <Field
-        trackingId="sandboxes.field.labels"
-        label="Labels (JSON object)"
-        htmlFor="sandbox-labels"
-      >
-        <Input
-          id="sandbox-labels"
-          trackingId="sandboxes.labels.input"
-          value={form.labels}
-          onChange={(e) => setForm({ ...form, labels: e.target.value })}
-        />
-      </Field>
-    </>
-  );
+  const announcing = announced && (operations.find((item) => item.id === announced.id)?.status ?? "running") === "running";
   const messages = (
     <>
+      {announcing && (
+        <Callout trackingId="sandboxes.callout.started" tone="info" title={announced.text} role="status" />
+      )}
+      {deletedAgent && <Callout trackingId="sandboxes.callout.agent-deleted" tone="success" title={`Deleted agent ${deletedAgent}.`} role="status" />}
       {notice && (
         <Callout
           trackingId="sandboxes.callout.notice"
@@ -736,12 +838,16 @@ export default function SandboxesPage() {
   const header = (
     <PageHeader
       trackingId="sandboxes.detail.header"
-      eyebrow="Sandbox"
+      eyebrow="Sandboxes"
       title={selected?.name || "Sandboxes"}
       description={
-        selected
-          ? selected.identifier + " · " + summary(selected.hosts)
-          : "Create a sandbox once, then install it on hosts later."
+        selected ? (
+          <>
+            <CodeText>{selected.identifier}</CodeText> · {summary(selected.hosts)}
+          </>
+        ) : (
+          "Create a sandbox, then install it on hosts."
+        )
       }
     />
   );
@@ -750,6 +856,7 @@ export default function SandboxesPage() {
       open={picker}
       onOpenChange={setPicker}
       title={`Install ${selected.name} on a host`}
+      searchPlaceholder="Search hosts by name or address…"
       description={
         atLimit
           ? "Max install count reached: " +
@@ -757,7 +864,7 @@ export default function SandboxesPage() {
             " of " +
             selected.max_install_count +
             "."
-          : "Choose a ready host that does not already have this sandbox."
+          : "Installing creates the sandbox's user on the host, installs its agents and tests each agent's model."
       }
       items={available.map((h) => ({
         id: h.name,
@@ -788,59 +895,71 @@ export default function SandboxesPage() {
         trackingId="sandboxes.create.header"
         eyebrow="Sandboxes"
         title="Create sandbox"
-        description="Name the sandbox. Nothing is put on any host yet; you install it on hosts in the next step."
+        description="No host changes until the sandbox is installed."
       />
-      <form onSubmit={(e) => void submit(e)}>
-        {fields}
-        {messages}
-        <Button
-          trackingId="sandboxes.create.button"
-          type="submit"
-          disabled={busy}
-        >
-          {busy ? "Creating…" : "Create sandbox"}
-        </Button>
-      </form>
+      {messages}
+      <CreateLayout
+        current={0}
+        steps={[
+          "Create the sandbox. It gets its own SSH key.",
+          "Create an agent in it and add a provider.",
+          "Install it on a host. Sync after later changes.",
+        ]}
+      >
+      <Card trackingId="sandboxes.card.create" className="p-4">
+        <form className="grid gap-4" onSubmit={(e) => void submit(e)}>
+          <Field trackingId="sandboxes.field.name" label="Name" htmlFor="sandbox-name" hint="Unique name for this sandbox.">
+            <Input id="sandbox-name" trackingId="sandboxes.name.input" placeholder="build-tools" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required />
+          </Field>
+          <Field
+            trackingId="sandboxes.field.maximum"
+            label="Max install count"
+            htmlFor="sandbox-max"
+            hint={`Maximum number of hosts. Leave empty for the default${defaultMax === null ? "" : `, ${defaultMax}`}.`}
+          >
+            <Input id="sandbox-max" trackingId="sandboxes.maximum.input" type="number" min="1" placeholder={defaultMax === null ? undefined : String(defaultMax)} value={form.maximum} onChange={(e) => setForm({ ...form, maximum: e.target.value })} />
+          </Field>
+          <Field trackingId="sandboxes.field.description" label="Description (optional)" htmlFor="sandbox-description" hint="Purpose of this sandbox.">
+            <Textarea id="sandbox-description" trackingId="sandboxes.description.input" placeholder="Tools for code review" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
+          </Field>
+          <DividedDialogFooter trackingId="sandboxes.create.footer">
+            <Button trackingId="sandboxes.create.cancel" type="button" variant="ghost" onClick={() => go("/sandboxes/")}>
+              Cancel
+            </Button>
+            <Button trackingId="sandboxes.create.button" type="submit" variant="primary" disabled={busy || !form.name.trim()}>
+              {busy ? "Creating…" : "Create sandbox"}
+            </Button>
+          </DividedDialogFooter>
+        </form>
+      </Card>
+      </CreateLayout>
     </>
   );
   const overview = selected && (
     <>
-      <Card trackingId="sandboxes.card.description" className="p-4">
-        <div className="flex items-center justify-between gap-3">
-          <Eyebrow trackingId="sandboxes.eyebrow.description" tone="muted">
-            Description
-          </Eyebrow>
-          <Button
-            trackingId="sandboxes.overview.edit-description"
-            size="sm"
-            variant="ghost"
-            onClick={() => openEditor("metadata")}
-          >
-            Edit description
-          </Button>
-        </div>
-        <p>{selected.description || "What this sandbox is for."}</p>
-      </Card>
+      <DescriptionCard text={selected.description} onEdit={() => openEditor("metadata")} />
       <Card trackingId="sandboxes.card.details" className="p-4">
-        <Eyebrow trackingId="sandboxes.eyebrow.details" tone="muted">
-          Details
-        </Eyebrow>
+        <CardHeading>Details</CardHeading>
         <KeyValueList trackingId="sandboxes.key-value-list.details">
           <KeyValueItem label="Name">{selected.name}</KeyValueItem>
-          <KeyValueItem label="Identifier">{selected.identifier}</KeyValueItem>
-          <KeyValueItem label="User on hosts">{selected.user}</KeyValueItem>
+          <KeyValueItem label="Identifier">
+            <span>
+              <CodeText>{selected.identifier}</CodeText> <span className="text-muted-foreground">cannot change</span>
+            </span>
+          </KeyValueItem>
+          <KeyValueItem label="User on hosts"><CodeText>{selected.user}</CodeText></KeyValueItem>
           <KeyValueItem label="SSH key">
-            {selected.key_fingerprint +
-              " — generated " +
-              stamp(selected.key_generated_at)}
+            <span>
+              <CodeText>{selected.key_fingerprint}</CodeText> generated {stamp(selected.key_generated_at)}
+            </span>
           </KeyValueItem>
           <KeyValueItem label="Hosts">
-            <a href={href(selected.identifier, "hosts")}>
+            <a className="ds-link" href={href(selected.identifier, "hosts")}>
               {`${selected.hosts.length} ${selected.hosts.length === 1 ? "host" : "hosts"} of ${selected.max_install_count} allowed`}
             </a>
           </KeyValueItem>
           <KeyValueItem label="Agents">
-            <a href={href(selected.identifier, "agents")}>
+            <a className="ds-link" href={href(selected.identifier, "agents")}>
               {`${selected.agents?.length ?? 0} ${selected.agents?.length === 1 ? "agent" : "agents"}`}
             </a>
           </KeyValueItem>
@@ -851,63 +970,62 @@ export default function SandboxesPage() {
       </Card>
     </>
   );
+  const waiting = selected?.hosts.filter((host) => host.state === "configured") ?? [];
   // A sandbox holds at most one agent of each type.
   const full = agentTypes.length > 0 && agentTypes.every((kind) => selected?.agents?.some((agent) => agent.type === kind.type));
   const agentsPage = selected && (
     <>
-      {full && (
-        <Callout
-          trackingId="sandboxes.agents.full"
-          title={`Add agent is unavailable: this sandbox already has an agent of every available type (${agentTypes.map((kind) => kind.label).join(", ")}).`}
-        />
+      {waiting.length > 0 && (
+        <p role="status">
+          Changes are not yet on {waiting.length === 1 ? "1 host" : `${waiting.length} hosts`}. Sync from the{" "}
+          <a className="ds-link" href={href(selected.identifier, "hosts")}>Hosts tab</a>.
+        </p>
       )}
       <DataTable
         trackingId="sandboxes.agents.table"
+        density="compact"
         title="Agents"
         data={selected.agents ?? []}
         columns={agentRowColumns}
-        searchable={false}
+        searchPlaceholder="Search agents…"
         emptyMessage="No agents in this sandbox."
         itemLabel={{ one: "agent", other: "agents" }}
         headerActions={
+          <span className="flex flex-wrap items-center justify-end gap-2">
+            {full && (
+              <span className="text-sm text-muted-foreground sm:whitespace-nowrap">
+                This sandbox already has a {agentTypes.map((kind) => kind.label).join(" and a ")} agent.
+              </span>
+            )}
           <Button
             trackingId="sandboxes.agents.add"
+            variant="primary"
+            size="sm"
             disabled={full || !agentTypes.length}
             onClick={() => go("/agents/new/?sandbox=" + encodeURIComponent(selected.identifier))}
           >
-            Add agent
+            Create agent
           </Button>
+          </span>
         }
       />
     </>
   );
-  const waiting = selected?.hosts.filter((host) => host.state === "configured") ?? [];
-  const selectedHost = selected?.hosts.find(
-    (host) => "host:" + host.name === expanded,
-  );
+  // The card opens when someone asks for it; its log is the latest change.
+  const changes = operations.filter((operation) => operation.type !== "terminal");
+  const cardHost = openHost;
+  const detailHost = selected?.hosts.find((host) => host.name === cardHost);
+  const detail = changes.find((operation) => operation.host === detailHost?.name);
+  // A reload or a link to the SSH tab shows it without connecting.
+  const terminalShown = Boolean(detailHost) && (view === "ssh" || terminalHost === detailHost?.name);
+  const cardTab = (tab: "details" | "ssh") => (event: ReactMouseEvent) => {
+    event.preventDefault();
+    // Once opened, the terminal stays while Details is shown.
+    if (detailHost && (tab === "ssh" || view === "ssh")) setTerminalHost(detailHost.name);
+    show(detailHost?.name ?? "", tab);
+  };
   const hostsPage = selected ? (
     <>
-      {selected.hosts
-        .filter((host) => host.state === "failed" && host.reason)
-        .map((host) => (
-          <Callout
-            key={host.name}
-            trackingId="sandboxes.host.failure"
-            tone="danger"
-            title={`${host.display_name || host.name}: ${host.reason}`}
-          />
-        ))}
-      {selected.hosts
-        .filter((host) => host.warning)
-        .map((host) => (
-          <Callout
-            key={host.name}
-            trackingId="sandboxes.host.warning"
-            tone="warning"
-            title={`${host.display_name || host.name}: ${host.warning}`}
-            role="status"
-          />
-        ))}
       <DataTable
         trackingId="sandboxes.hosts.table"
         title="Hosts"
@@ -915,72 +1033,107 @@ export default function SandboxesPage() {
         columns={hostCols}
         searchPlaceholder="Search hosts…"
         emptyMessage="Not installed on any host yet."
+        itemLabel={{ one: "host", other: "hosts" }}
         headerActions={
           <Button
             trackingId="sandboxes.hosts.install"
+            variant="primary"
+            size="sm"
             onClick={() => void openPicker()}
           >
-            Install on the host
+            Install on host
           </Button>
         }
       />
-      {operations
-        .filter(
-          (operation) =>
-            expanded === operation.id || expanded === "host:" + operation.host,
-        )
-        .map((operation) => (
-          <section
-            key={operation.id}
-            data-operation-id={operation.id}
-            aria-label={operation.host + " operation details"}
-          >
-            <PageHeader
-              trackingId="sandboxes.host.detail"
-              title={operation.host}
-              description={operation.reason || operation.status}
-            />
-            <Button
-              trackingId="sandboxes.operation.log"
-              variant="ghost"
-              onClick={() => setExpanded(operation.id)}
-            >
-              {operation.id + " · " + operation.type + " · " + operation.status}
+      {detailHost && (
+        <Card trackingId="sandboxes.card.host-details" className="grid gap-4 p-4" data-operation-id={detail?.id} aria-label={(detailHost.display_name || detailHost.name) + " details"}>
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="min-w-0 break-words font-bold">
+              {selected.name} on {detailHost.display_name || detailHost.name}
+            </h2>
+            <Button trackingId="sandboxes.host.close" size="sm" variant="ghost" onClick={closeCard}>
+              Close
             </Button>
-            <Terminal
-              trackingId="sandboxes.terminal.operation-log"
-              chrome
-              title={operation.type + " operation log"}
-              lines={(operation.lines || ["Waiting for log output."]).map(
-                (text) => ({
-                  text,
-                  ok: operation.status === "succeeded",
-                  err: operation.status === "failed",
-                }),
+          </div>
+          <TabNav trackingId="sandboxes.tab-nav.host">
+            <TabNavItem
+              data-stays=""
+              href={`?host=${encodeURIComponent(detailHost.name)}&view=details`}
+              active={view === "details"}
+              trackingId="sandboxes.tab.host-details"
+              onClick={cardTab("details")}
+            >
+              Details
+            </TabNavItem>
+            <TabNavItem
+              data-stays=""
+              href={`?host=${encodeURIComponent(detailHost.name)}&view=ssh`}
+              active={view === "ssh"}
+              trackingId="sandboxes.tab.host-ssh"
+              onClick={cardTab("ssh")}
+            >
+              SSH
+            </TabNavItem>
+          </TabNav>
+          {terminalShown && (
+            <div hidden={view !== "ssh"}>
+              {noTerminal(detailHost) && !live ? (
+                <p className="text-muted-foreground">No terminal: {noTerminal(detailHost).toLowerCase()}</p>
+              ) : (
+                <SshSession
+                  key={`${detailHost.name}:${asked.host === detailHost.name ? asked.times : 0}`}
+                  sandbox={selected.identifier}
+                  host={detailHost.name}
+                  title={`${selected.user} on ${detailHost.display_name || detailHost.name}`}
+                  connect={asked.host === detailHost.name}
+                  onLive={setLive}
+                />
               )}
-            />
-            {operation.reason && (
-              <Callout
-                trackingId="sandboxes.operation.error"
-                tone="danger"
-                title={operation.reason}
-                role="alert"
-              />
-            )}
-          </section>
-        ))}
-      {selectedHost &&
-        !operations.some(
-          (operation) => operation.host === selectedHost.name,
-        ) && (
-          <section aria-label="Host details">
-            <PageHeader
-              trackingId="sandboxes.host.detail"
-              title={selectedHost?.display_name || selectedHost?.name || "Host"}
-              description={selectedHost?.reason || selectedHost?.state || ""}
-            />
-          </section>
-        )}
+            </div>
+          )}
+          <div hidden={view !== "details"} className="grid gap-4">
+          <KeyValueList trackingId="sandboxes.key-value-list.host">
+            <KeyValueItem label="Host">
+              <a className="ds-link" href={`/hosts/${encodeURIComponent(detailHost.name)}/overview/`}>{detailHost.display_name || detailHost.name}</a>
+            </KeyValueItem>
+            <KeyValueItem label="User"><CodeText>{selected.user}</CodeText></KeyValueItem>
+            <KeyValueItem label="Agents">
+              {selected.agents?.length ? (
+                <span className="flex flex-wrap gap-2">
+                  {selected.agents.map((agent) => (
+                    <a key={agent.identifier} className="ds-link" href={`/agents/${encodeURIComponent(agent.identifier)}/`}>{agent.name}</a>
+                  ))}
+                </span>
+              ) : (
+                "None"
+              )}
+            </KeyValueItem>
+            <KeyValueItem label="State">
+              <span className="flex flex-wrap items-center gap-x-2">
+                <StatusChip trackingId="sandboxes.status.host-detail" status={chip(detailHost)} label={detailHost.warning ? detailHost.state + " · warning" : detailHost.state} />
+                <span className="text-muted-foreground">
+                  {detailHost.warning ? "Installed, but a model request was not answered." : meaning[detailHost.state]}
+                </span>
+              </span>
+            </KeyValueItem>
+            {detailHost.warning && <KeyValueItem label="Warning">{detailHost.warning}</KeyValueItem>}
+            <KeyValueItem label="Key on this host">
+              {detailHost.installed_at && detailHost.key_fingerprint ? <CodeText>{detailHost.key_fingerprint}</CodeText> : "Not applied yet"}
+            </KeyValueItem>
+            <KeyValueItem label="Sandbox's current key"><CodeText>{selected.key_fingerprint}</CodeText></KeyValueItem>
+            <KeyValueItem label="Last applied">{stamp(detailHost.installed_at)}</KeyValueItem>
+            <KeyValueItem label="Last error">
+              {!detailHost.reason || detailHost.state !== "failed"
+                ? "None"
+                : detail?.entries?.some((entry) => entry.result === "failed")
+                  ? "Shown under the failed step in the log."
+                  : detailHost.reason}
+            </KeyValueItem>
+          </KeyValueList>
+          {detail && <StepLog title={detail.type + " operation log"} entries={detail.entries} />}
+          </div>
+        </Card>
+      )}
     </>
   ) : null;
   const settingsPage = selected && (
@@ -989,51 +1142,57 @@ export default function SandboxesPage() {
         <ActionRow
           title="Name"
           description={
-            "Currently " +
-            selected.name +
-            ". Renaming changes nothing on any host; the identifier stays."
+            <>
+              Currently <CodeText>{selected.name}</CodeText>. The identifier does not change.
+            </>
           }
           action={
             <Button
+              size="sm"
               trackingId="sandboxes.settings.edit"
+              variant="outline"
+              aria-label="Edit name"
               onClick={() => openEditor("rename")}
             >
-              Rename
+              Edit
             </Button>
           }
         />
         <ActionRow
           title="Max install count"
           description={
-            "The most hosts this sandbox may be installed on. Currently " +
-            selected.max_install_count +
-            "; installed on " +
-            selected.hosts.length +
-            "."
+            <>
+              Currently <CodeText>{selected.max_install_count}</CodeText>. Installed on {selected.hosts.length === 1 ? "1 host" : `${selected.hosts.length} hosts`}.
+            </>
           }
           action={
             <Button
+              size="sm"
+              variant="outline"
               trackingId="sandboxes.settings.count"
+              aria-label="Edit max install count"
               onClick={() => openEditor("count")}
             >
-              Change max install count
+              Edit
             </Button>
           }
         />
         <ActionRow
           title="SSH keys"
           description={
-            "Fingerprint " +
-            selected.key_fingerprint +
-            ". Hosts need a sync after replacement."
+            <>
+              Currently <Fingerprint value={selected.key_fingerprint} />. Hosts need a sync after rotation.
+            </>
           }
           action={
             <Button
+              size="sm"
               trackingId="sandboxes.settings.keys"
+              variant="outline"
               disabled={busy}
               onClick={() => setConfirmKeys(true)}
             >
-              Replace keys
+              Rotate keys
             </Button>
           }
         />
@@ -1045,11 +1204,13 @@ export default function SandboxesPage() {
       >
         <ActionRow
           title="Delete sandbox"
-          description="Uninstalls the sandbox from every host it is on, then removes it from Clawrium."
+          description="Uninstalls the sandbox from all its hosts and deletes it with its agents."
           action={
             <Button
+              size="sm"
               trackingId="sandboxes.button.delete"
-              variant="destructive"
+              variant="outline"
+              className="text-destructive!"
               onClick={() =>
                 setRemove({
                   kind: "delete",
@@ -1077,23 +1238,27 @@ export default function SandboxesPage() {
         actions={
           <Button
             trackingId="sandboxes.list.create"
+            variant="primary"
+            icon={<Icon name="plus" size={16} trackingId="sandboxes.icon.create" />}
             onClick={() => go("/sandboxes/new/")}
           >
             Create sandbox
           </Button>
         }
       />
+      {deleted && <Callout trackingId="sandboxes.callout.deleted" tone="success" title={`Deleted sandbox ${deleted}.`} role="status" />}
       {loading ? (
         <p>Loading sandboxes…</p>
       ) : (
         <>
           <DataTable
             trackingId="sandboxes.list.table"
+            density="compact"
             searchPlaceholder="Search by name or identifier…"
             data={items}
             columns={cols}
             onRowClick={(x) => go(href(x.identifier))}
-            emptyMessage="No sandboxes yet."
+            emptyMessage="No sandboxes yet. Create a sandbox to hold agents."
             itemLabel={{ one: "sandbox", other: "sandboxes" }}
           />
         </>
@@ -1104,7 +1269,6 @@ export default function SandboxesPage() {
     <PreviewShell
       className={styles.shell}
       title="Sandboxes"
-      subtitle="Configuration"
       active="/sandboxes"
     >
       {loadError && (
@@ -1117,6 +1281,7 @@ export default function SandboxesPage() {
             <Button
               trackingId="sandboxes.list.retry"
               size="sm"
+              variant="outline"
               onClick={() => setReload((x) => x + 1)}
             >
               Retry
@@ -1128,9 +1293,7 @@ export default function SandboxesPage() {
         createPage
       ) : route.id && selected ? (
         <>
-          <a className="ds-link" href="/sandboxes/">
-            All sandboxes
-          </a>
+          <BackLink trackingId="sandboxes.link.all" href="/sandboxes/">All sandboxes</BackLink>
           {header}
           <TabNav trackingId="sandboxes.tab-nav.sections">
             <TabNavItem
@@ -1163,21 +1326,6 @@ export default function SandboxesPage() {
             </TabNavItem>
           </TabNav>
           {messages}
-          {waiting.length > 0 && route.tab !== "hosts" && (
-            <Callout
-              trackingId="sandboxes.callout.needs-sync"
-              tone="warning"
-              title="Hosts need a sync"
-              role="status"
-              action={<a className="ds-link" href={href(selected.identifier, "hosts")}>Open the Hosts tab</a>}
-            >
-              {waiting.map((host) => (
-                <div key={host.name} className="break-words">
-                  {host.display_name || host.name}: <code>{`clawctl sandbox sync ${selected.identifier} --host ${host.name}`}</code>
-                </div>
-              ))}
-            </Callout>
-          )}
           {route.tab === "overview"
             ? overview
             : route.tab === "agents"
@@ -1192,14 +1340,22 @@ export default function SandboxesPage() {
       ) : (
         listPage
       )}
+      {leaving && (
+        <ConfirmDialog
+          title="Close the terminal?"
+          description="The SSH session is open. Leaving it ends the session and what is running in it."
+          confirmLabel="Close terminal"
+          onCancel={() => setLeaving(null)}
+          onConfirm={() => {
+            setLeaving(null);
+            leaving.go();
+          }}
+        />
+      )}
       {remove && (selected || remove.kind === "delete") && (
         <ConfirmDialog
-          open
-          onOpenChange={(x) => {
-            if (!x) setRemove(null);
-          }}
-          trackingId="sandboxes.confirm-dialog.remove"
-          tone="destructive"
+          destructive
+          onCancel={() => setRemove(null)}
           pending={busy}
           error={removeError}
           title={
@@ -1214,12 +1370,12 @@ export default function SandboxesPage() {
           description={
             remove.kind === "delete"
               ? (remove.hosts.length
-                  ? "Remove this sandbox from: " + remove.hosts.join(", ") + "."
+                  ? "Uninstalls this sandbox from: " + remove.hosts.join(", ") + "."
                   : "This sandbox has no hosts.") +
                 (remove.agents.length
-                  ? " Its agents are deleted with it: " + remove.agents.join(", ") + ". Providers are not affected."
+                  ? " Its agents are also deleted: " + remove.agents.join(", ") + ". Providers are not affected."
                   : "")
-              : "Remove the " +
+              : "Deletes the " +
                 (selected?.user || "sandbox") +
                 " account and its files from " +
                 (remove.host.display_name || remove.host.name) +
@@ -1254,17 +1410,17 @@ export default function SandboxesPage() {
             <DialogHeader>
               <DialogTitle>
                 {editor === "rename"
-                  ? "Rename sandbox"
+                  ? "Edit name"
                   : editor === "count"
-                    ? "Change max install count"
+                    ? "Edit max install count"
                     : "Edit description and labels"}
               </DialogTitle>
               <DialogDescription>
                 {editor === "rename"
-                  ? "The identifier stays the same and no host needs a sync."
+                  ? "The identifier does not change. No sync is needed."
                   : editor === "count"
                     ? "Enter a whole number of 1 or more."
-                    : "Update the operator-facing description and labels."}
+                    : "Shown in Clawrium only."}
               </DialogDescription>
             </DialogHeader>
             {editor === "metadata" ? (
@@ -1286,20 +1442,7 @@ export default function SandboxesPage() {
                     }
                   />
                 </Field>
-                <Field
-                  trackingId="sandboxes.editor.labels"
-                  label="Labels (JSON object)"
-                  htmlFor="sandbox-editor-labels"
-                >
-                  <Input
-                    id="sandbox-editor-labels"
-                    trackingId="sandboxes.input.labels"
-                    value={metadata.labels}
-                    onChange={(event) =>
-                      setMetadata({ ...metadata, labels: event.target.value })
-                    }
-                  />
-                </Field>
+                <LabelRows initial={metadata.labels} onChange={(labels) => setMetadata({ ...metadata, labels })} />
               </>
             ) : (
               <Field
@@ -1330,10 +1473,10 @@ export default function SandboxesPage() {
                 role="alert"
               />
             )}
-            <DialogFooter>
+            <DividedDialogFooter trackingId="sandboxes.editor.footer">
               <Button
                 trackingId="sandboxes.editor.cancel"
-                variant="outline"
+                variant="ghost"
                 disabled={busy}
                 onClick={() => setEditor(null)}
               >
@@ -1341,25 +1484,22 @@ export default function SandboxesPage() {
               </Button>
               <Button
                 trackingId="sandboxes.editor.save"
+                variant="primary"
                 disabled={busy}
                 onClick={() => void saveEditor()}
               >
                 Save
               </Button>
-            </DialogFooter>
+            </DividedDialogFooter>
           </DialogContent>
         </Dialog>
       )}
       {confirmKeys && selected && (
         <ConfirmDialog
-          open
-          onOpenChange={(open) => {
-            if (!open) setConfirmKeys(false);
-          }}
-          trackingId="sandboxes.confirm-dialog.keys"
-          title={"Replace the SSH keys of " + selected.name + "?"}
-          description="Each host it is installed on needs a sync to get the new key."
-          confirmLabel="Replace keys"
+          onCancel={() => setConfirmKeys(false)}
+          title={"Rotate the keys of " + selected.name + "?"}
+          description="Each installed host needs a sync to get the new key."
+          confirmLabel="Rotate keys"
           pending={busy}
           error={error}
           onConfirm={() => {

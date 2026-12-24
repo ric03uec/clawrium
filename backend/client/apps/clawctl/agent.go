@@ -19,9 +19,10 @@ type agentType struct {
 	ProviderTypes  []string `json:"provider_types"`
 }
 type agentHost struct {
-	Name   string `json:"name"`
-	State  string `json:"state"`
-	Reason string `json:"reason"`
+	Name    string `json:"name"`
+	State   string `json:"state"`
+	Reason  string `json:"reason"`
+	Warning string `json:"warning"`
 }
 type agent struct {
 	Name            string `json:"name"`
@@ -41,6 +42,8 @@ type agent struct {
 		Type    string `json:"type"`
 		Default bool   `json:"default"`
 		Removed bool   `json:"removed"`
+		Model   string `json:"model"`
+		Status  string `json:"status"`
 	} `json:"providers"`
 	Hosts []agentHost `json:"hosts"`
 }
@@ -200,7 +203,10 @@ func printAgent(a agent) {
 			line += " (default)"
 		}
 		if p.Removed {
-			line += " (removed)"
+			line += " (deleted)"
+		}
+		if p.Model != "" {
+			line += " model " + p.Model + ", status " + valueOr(p.Status, "not tested")
 		}
 		fmt.Println(line)
 	}
@@ -211,6 +217,9 @@ func printAgent(a agent) {
 			suffix = ": " + h.Reason
 		}
 		fmt.Printf("Host: %s (%s%s)\n", h.Name, h.State, suffix)
+		if h.Warning != "" {
+			fmt.Printf("Warning on %s: %s\n", h.Name, h.Warning)
+		}
 	}
 }
 

@@ -61,17 +61,46 @@ type sandbox struct {
 		Reason      string `json:"reason"`
 		Warning     string `json:"warning"`
 		InstalledAt string `json:"installed_at"`
+		KeyOnHost   string `json:"key_fingerprint"`
 	} `json:"hosts"`
 	Agents []agent `json:"agents"`
 }
 type sandboxOperation struct {
-	SandboxIdentifier string   `json:"sandbox_identifier"`
-	Host              string   `json:"host"`
-	ID                string   `json:"id"`
-	Status            string   `json:"status"`
-	Reason            string   `json:"reason"`
-	Warning           string   `json:"warning"`
-	Lines             []string `json:"lines"`
+	SandboxIdentifier string     `json:"sandbox_identifier"`
+	Host              string     `json:"host"`
+	ID                string     `json:"id"`
+	Status            string     `json:"status"`
+	Reason            string     `json:"reason"`
+	Warning           string     `json:"warning"`
+	Lines             []string   `json:"lines"`
+	Entries           []logEntry `json:"entries"`
+}
+
+type logEntry struct {
+	Text   string    `json:"text"`
+	Result string    `json:"result"`
+	Detail string    `json:"detail"`
+	At     time.Time `json:"at"`
+}
+
+// printEntries writes one line per step, with its time and how it ended.
+func printEntries(entries []logEntry, lines []string) {
+	if len(entries) == 0 {
+		for _, line := range lines {
+			fmt.Println(line)
+		}
+		return
+	}
+	for _, e := range entries {
+		line := e.Text
+		if e.Result != "" {
+			line += " [" + e.Result + "]"
+		}
+		if e.Detail != "" {
+			line += ": " + e.Detail
+		}
+		fmt.Printf("%s %s\n", e.At.UTC().Format(time.TimeOnly), line)
+	}
 }
 
 func printSandbox(s sandbox) {
@@ -99,6 +128,9 @@ func printSandbox(s sandbox) {
 				suffix += " at " + h.InstalledAt
 			}
 			fmt.Printf("Host: %s (%s%s)\n", h.Name, h.State, suffix)
+			if h.InstalledAt != "" && h.KeyOnHost != "" {
+				fmt.Printf("Key on %s: %s\n", h.Name, h.KeyOnHost)
+			}
 			if h.Warning != "" {
 				fmt.Printf("Warning on %s: %s\n", h.Name, h.Warning)
 			}
@@ -108,7 +140,11 @@ func printSandbox(s sandbox) {
 		fmt.Println("Agents: none")
 	}
 	for _, a := range s.Agents {
-		fmt.Printf("Agent: %s (%s, %s, default provider %s)\n", a.Name, a.Type, stateText(a.State, a.StateReason), valueOr(a.DefaultProvider, "none"))
+		names := make([]string, len(a.Providers))
+		for i, p := range a.Providers {
+			names[i] = p.Name
+		}
+		fmt.Printf("Agent: %s (%s, %s, default provider %s) version %s, providers %s\n", a.Name, a.Type, stateText(a.State, a.StateReason), valueOr(a.DefaultProvider, "none"), a.Version, valueOr(strings.Join(names, ", "), "none"))
 	}
 }
 func sandboxEditArgs(args []string) (string, map[string]any, error) {
@@ -216,11 +252,16 @@ type host struct {
 	DesiredState          string            `json:"desired_state"`
 	ActualState           string            `json:"actual_state"`
 	Readiness             string            `json:"readiness"`
+	CreatedAt             string            `json:"created_at"`
+	UpdatedAt             string            `json:"updated_at"`
 	LastCheckedAt         string            `json:"last_checked_at"`
 	LastObservedAt        string            `json:"last_observed_at"`
 	ObservationAgeSeconds *int64            `json:"observation_age_seconds"`
 	Observation           observation       `json:"observation"`
 	LastKnownObservation  observation       `json:"last_known_observation"`
+	EnrollmentID          string            `json:"enrollment_id,omitempty"`
+	Setup                 string            `json:"setup,omitempty"`
+	Account               string            `json:"account,omitempty"`
 	Sandboxes             []struct {
 		Name        string `json:"name"`
 		Identifier  string `json:"identifier"`
@@ -243,6 +284,7 @@ type observation struct {
 	Platform     *struct {
 		OS           string `json:"os"`
 		Architecture string `json:"architecture"`
+		Version      string `json:"version"`
 	} `json:"platform"`
 	CPU *struct {
 		LogicalCores int `json:"logical_cores"`
@@ -265,7 +307,7 @@ func hostName(h host) string {
 }
 
 func printHostSummary(h host) {
-	fmt.Printf("%s %s %s %s address=%s readiness=%s last observed=%s\n", hostName(h), h.Platform, h.DesiredState, h.ActualState, h.Address, valueOr(h.Readiness, "unknown"), observedText(h))
+	fmt.Printf("%s %s %s %s address=%s readiness=%s last observed=%s created=%s updated=%s\n", hostName(h), h.Platform, h.DesiredState, h.ActualState, h.Address, valueOr(h.Readiness, "unknown"), observedText(h), valueOr(h.CreatedAt, "unknown"), valueOr(h.UpdatedAt, "unknown"))
 }
 
 func printHost(h host) {
@@ -274,7 +316,10 @@ func printHost(h host) {
 		labels = append(labels, key+"="+value)
 	}
 	sort.Strings(labels)
-	fmt.Printf("Name: %s\nKind: %s\nAddress: %s\nPlatform: %s\nDesired state: %s\nActual state: %s\nReadiness: %s\nLast checked: %s\nLast observed: %s\n", hostName(h), h.Kind, h.Address, h.Platform, h.DesiredState, h.ActualState, valueOr(h.Readiness, "unknown"), valueOr(h.LastCheckedAt, "never"), observedText(h))
+	fmt.Printf("Name: %s\nKind: %s\nAddress: %s\nPlatform: %s\nDesired state: %s\nActual state: %s\nReadiness: %s\nCreated: %s\nUpdated: %s\nLast checked: %s\nLast observed: %s\n", hostName(h), h.Kind, h.Address, h.Platform, h.DesiredState, h.ActualState, valueOr(h.Readiness, "unknown"), valueOr(h.CreatedAt, "unknown"), valueOr(h.UpdatedAt, "unknown"), valueOr(h.LastCheckedAt, "never"), observedText(h))
+	if h.EnrollmentID != "" {
+		fmt.Printf("Enrollment ID: %s\nSetup script: clawctl host setup %s\n", h.EnrollmentID, hostName(h))
+	}
 	if len(labels) > 0 {
 		fmt.Printf("Labels: %s\n", strings.Join(labels, ", "))
 	}
@@ -334,6 +379,9 @@ func printObservation(o observation, label string) {
 	}
 	if o.Platform != nil {
 		parts = append(parts, "platform="+o.Platform.OS+"/"+o.Platform.Architecture)
+		if o.Platform.Version != "" {
+			parts = append(parts, "version="+o.Platform.Version)
+		}
 	}
 	if o.CPU != nil {
 		parts = append(parts, fmt.Sprintf("cpu=%d logical cores", o.CPU.LogicalCores))
@@ -532,18 +580,34 @@ func startHostOperation(c *client, name, action string) {
 	followOperation(c, name, body.ID)
 }
 
+// setupInstruction says who runs a host's setup script and what it does.
+func setupInstruction(address, account string) string {
+	if host, port, err := net.SplitHostPort(address); err == nil {
+		address = host + " (port " + port + ")"
+	}
+	return fmt.Sprintf("Sign in to %s yourself, with your own account that can use sudo, and run this script once. It creates the %s account and lets Clawrium sign in to it with a key. Then come back and validate the host.", address, valueOr(account, "clawrium"))
+}
+
 // parseHostCreate retains the previous one-hostname operator form while also
 // accepting a distinct record name and already-qualified address. The kernel
 // owns setup and SSH material; the client only forwards declared metadata.
 func parseHostCreate(args []string) (name, address, user string, labels map[string]string, err error) {
 	labels = map[string]string{}
 	var positional []string
-	port, alias := 22, ""
+	port, alias := 0, ""
 	user = "clawrium"
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		if !strings.HasPrefix(a, "-") {
 			positional = append(positional, a)
+			continue
+		}
+		if a == "--description" {
+			i++
+			if i >= len(args) || args[i] == "" {
+				return "", "", "", nil, errors.New("--description requires a value")
+			}
+			labels["description"] = args[i]
 			continue
 		}
 		if a == "--label" {
@@ -582,19 +646,19 @@ func parseHostCreate(args []string) (name, address, user string, labels map[stri
 		if alias != "" {
 			name = alias
 		}
-		address = net.JoinHostPort(positional[0], strconv.Itoa(port))
+		address = positional[0]
+		if port != 0 {
+			address = net.JoinHostPort(strings.TrimSuffix(strings.TrimPrefix(address, "["), "]"), strconv.Itoa(port))
+		}
 		return name, address, user, labels, nil
 	}
 	if len(positional) == 2 {
 		if alias != "" {
 			return "", "", "", nil, errors.New("--alias is only valid with the one-hostname form")
 		}
-		if _, _, splitErr := net.SplitHostPort(positional[1]); splitErr != nil {
-			return "", "", "", nil, errors.New("explicit address must be host:port")
-		}
 		return positional[0], positional[1], user, labels, nil
 	}
-	return "", "", "", nil, errors.New("usage: host create <host> [--port N] [--user USER] [--alias NAME] [--label KEY=VALUE]")
+	return "", "", "", nil, errors.New("usage: host create <host> [--port N] [--user ACCOUNT] [--alias NAME] [--description TEXT] [--label KEY=VALUE]")
 }
 
 func followOperation(c *client, name, operationID string) {
@@ -674,20 +738,22 @@ Commands:
   sign-out               revoke this local session
   status                 show server, versions, session, and database state
   password change [--password-stdin]  change the admin password
-  host create <host> [--port N] [--user USER] [--alias NAME] [--label KEY=VALUE]
-  host create <name> <address> [--user USER] [--label KEY=VALUE]
-                              start host setup and print its one-time setup block
-  host validate <name> <enrollment-id> verify a prepared host without registering it
+  host create <host> [--port N] [--user ACCOUNT] [--alias NAME] [--description TEXT] [--label KEY=VALUE]
+  host create <name> <HOST[:PORT]> [--user ACCOUNT] [--description TEXT] [--label KEY=VALUE]
+                              save a host and print the setup script you run on it once;
+                              ACCOUNT (default clawrium) is created for Clawrium
+  host setup <name>           print that script again
+  host validate <name> [enrollment-id] verify a prepared host without registering it
   host initialize <name> [enrollment-id]
                               complete enrollment (with an ID), or retry and follow it
-  host edit <name> [--name NAME] [--address HOST:PORT] [--label KEY=VALUE] [--remove-label KEY] [--confirm-name NAME]
+  host edit <name> [--name NAME] [--address HOST[:PORT]] [--label KEY=VALUE] [--remove-label KEY] [--confirm-name NAME]
                               update host metadata; changing address verifies machine identity
-  host address <name> <HOST:PORT> update the host address (legacy shortcut)
+  host address <name> <HOST[:PORT]> update the host address (legacy shortcut)
   host alias <name> <NAME>      rename the host (legacy shortcut)
   host label <name> set KEY=VALUE|remove KEY
                               change a host label (legacy shortcut)
-  host reinitialize <name>      re-apply the supported host initialization and follow its log
-  host rotate-key <name>        replace the host SSH key and follow its log
+  host reinitialize <name>      reinitialize the host and follow its log
+  host rotate-key <name>        rotate the host SSH key and follow its log
   host delete <name> [--confirm-name NAME] [--force]
                               delete a host; type its exact name to confirm, including with --force
   host follow <name> <operation-id> follow an operation log
@@ -702,9 +768,10 @@ Commands:
   sandbox edit <sandbox> [--name TEXT] [--description TEXT] [--label KEY=VALUE] [--max-install-count N] [--replace-keys]
   sandbox install <sandbox> --host <host> install and follow a sandbox operation
   sandbox sync <sandbox> --host <host> sync and follow a sandbox operation
-  sandbox uninstall <sandbox> --host <host> remove a sandbox account from one host and follow it
+  sandbox uninstall <sandbox> --host <host> uninstall a sandbox from one host and follow it
   sandbox delete <sandbox> [--confirm-name NAME] delete a sandbox after confirming its current host inventory
   sandbox logs <sandbox> [--host <host>] read sandbox operations
+  dashboard              show fleet totals and recent activity
   settings get
   settings set default-max-install-count <n>
   provider get [--types]  list providers, or the supported types and their models
@@ -713,8 +780,9 @@ Commands:
   provider create <name> --type codex-api-key [--model NAME] [--description TEXT] [--label KEY=VALUE]
   provider edit <provider> [--credential [--file PATH]] [--model NAME] [--description TEXT] [--label KEY=VALUE]
                               the API key comes from a prompt or standard input
+  provider check <provider>   test the stored credential against the service
   provider delete <provider> [--yes]
-                              remove a provider and its credential; type its name to confirm, or --yes for scripts
+                              delete a provider and its credential; type its name to confirm, or --yes for scripts
   agent get [--sandbox <sandbox>] list agents
   agent get --types           list agent types and the provider types each accepts
   agent describe <agent>      show an agent by name or identifier
@@ -1205,10 +1273,21 @@ func Run() {
 		r.Body.Close()
 		for _, o := range v.Operations {
 			fmt.Printf("%s %s %s\n", o.ID, o.Status, o.Reason)
-			for _, line := range o.Lines {
-				fmt.Println(line)
-			}
+			printEntries(o.Entries, o.Lines)
 		}
+		return
+	}
+	if len(args) == 1 && args[0] == "dashboard" {
+		r := mustReach(c, http.MethodGet, "/api/dashboard", nil, true)
+		defer r.Body.Close()
+		if r.StatusCode != 200 {
+			fail("dashboard failed: %s", message(r))
+		}
+		var v dashboardSummary
+		if e := json.NewDecoder(r.Body).Decode(&v); e != nil {
+			fail("read dashboard: %v", e)
+		}
+		v.print(os.Stdout)
 		return
 	}
 	if len(args) == 2 && args[0] == "settings" && args[1] == "get" {
@@ -1218,6 +1297,8 @@ func Run() {
 		}
 		var v struct {
 			DefaultMaxInstallCount int `json:"default_max_install_count"`
+			OperationLimit         int `json:"operation_limit"`
+			GUIPort                int `json:"gui_port"`
 		}
 		if e := json.NewDecoder(r.Body).Decode(&v); e != nil {
 			r.Body.Close()
@@ -1225,6 +1306,12 @@ func Run() {
 		}
 		r.Body.Close()
 		fmt.Printf("Default max install count: %d\n", v.DefaultMaxInstallCount)
+		if v.OperationLimit > 0 {
+			fmt.Printf("Concurrent host operations: %d\n", v.OperationLimit)
+		}
+		if v.GUIPort > 0 {
+			fmt.Printf("GUI port: %d\n", v.GUIPort)
+		}
 		return
 	}
 	if len(args) == 4 && args[0] == "settings" && args[1] == "set" && args[2] == "default-max-install-count" {
@@ -1271,15 +1358,31 @@ func Run() {
 		if v.EnrollmentID == "" || v.Setup == "" {
 			fail("host setup returned a malformed response")
 		}
-		fmt.Printf("Run this setup block on %s:\n%s\n\nEnrollment ID: %s\n", name, v.Setup, v.EnrollmentID)
+		fmt.Println(setupInstruction(address, user))
+		fmt.Printf("Run this setup script on %s:\n%s\n\nEnrollment ID: %s\n", name, v.Setup, v.EnrollmentID)
+		fmt.Printf("The host is saved. Print the script again with: clawctl host setup %s\n", name)
 		if v.ExpiresAt != "" {
 			fmt.Printf("Expires at: %s\n", v.ExpiresAt)
 		}
 		fmt.Printf("Then run: clawctl host validate %s %s\n", name, v.EnrollmentID)
 		return
 	}
-	if len(args) == 4 && args[0] == "host" && args[1] == "validate" {
-		r := mustReach(c, http.MethodPost, "/api/hosts/"+url.PathEscape(args[2])+"/validate", map[string]string{"enrollment_id": args[3]}, true)
+	if len(args) == 3 && args[0] == "host" && args[1] == "setup" {
+		h := getHost(c, args[2])
+		if h.Setup == "" {
+			fail("host setup: %s is already set up", args[2])
+		}
+		// Instructions go to stderr so that stdout is the script alone.
+		fmt.Fprintln(os.Stderr, setupInstruction(h.Address, h.Account))
+		fmt.Println(h.Setup)
+		return
+	}
+	if (len(args) == 3 || len(args) == 4) && args[0] == "host" && args[1] == "validate" {
+		body := map[string]string{}
+		if len(args) == 4 {
+			body["enrollment_id"] = args[3]
+		}
+		r := mustReach(c, http.MethodPost, "/api/hosts/"+url.PathEscape(args[2])+"/validate", body, true)
 		if r.StatusCode != http.StatusOK {
 			fail("host validation failed: %s", message(r))
 		}
@@ -1305,17 +1408,20 @@ func Run() {
 		var v struct {
 			ID         string `json:"id"`
 			Operations []struct {
-				ID         string    `json:"id"`
-				Type       string    `json:"type"`
-				Status     string    `json:"status"`
-				StartedAt  time.Time `json:"started_at"`
-				DurationMS int64     `json:"duration_ms"`
-				Lines      []string  `json:"lines"`
+				ID         string     `json:"id"`
+				Type       string     `json:"type"`
+				Status     string     `json:"status"`
+				StartedAt  time.Time  `json:"started_at"`
+				DurationMS int64      `json:"duration_ms"`
+				Lines      []string   `json:"lines"`
+				Entries    []logEntry `json:"entries"`
 			} `json:"operations"`
 			SandboxOperations []struct {
 				sandboxOperation
-				Sandbox string `json:"sandbox"`
-				Type    string `json:"type"`
+				Sandbox    string     `json:"sandbox"`
+				Type       string     `json:"type"`
+				StartedAt  *time.Time `json:"started_at"`
+				FinishedAt *time.Time `json:"finished_at"`
 			} `json:"sandbox_operations"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&v); err != nil {
@@ -1325,15 +1431,18 @@ func Run() {
 		r.Body.Close()
 		for _, o := range v.Operations {
 			fmt.Printf("%s %s %s %s %dms\n", o.ID, o.Type, o.Status, o.StartedAt.Format(time.RFC3339), o.DurationMS)
-			for _, line := range o.Lines {
-				fmt.Println(line)
-			}
+			printEntries(o.Entries, o.Lines)
 		}
 		for _, o := range v.SandboxOperations {
-			fmt.Printf("%s sandbox %s %s %s %s\n", o.ID, o.Sandbox, o.Type, o.Status, o.Reason)
-			for _, line := range o.Lines {
-				fmt.Println(line)
+			started, took := "-", "-"
+			if o.StartedAt != nil {
+				started = o.StartedAt.Format(time.RFC3339)
+				if o.FinishedAt != nil {
+					took = fmt.Sprintf("%dms", o.FinishedAt.Sub(*o.StartedAt).Milliseconds())
+				}
 			}
+			fmt.Printf("%s sandbox %s %s %s %s %s %s\n", o.ID, o.Sandbox, o.Type, o.Status, started, took, o.Reason)
+			printEntries(o.Entries, o.Lines)
 		}
 		return
 	}
@@ -1455,10 +1564,7 @@ func Run() {
 			case "--address":
 				i++
 				if i >= len(args) || args[i] == "" {
-					fail("host edit: --address requires HOST:PORT")
-				}
-				if _, _, err := net.SplitHostPort(args[i]); err != nil {
-					fail("host edit: --address must be HOST:PORT")
+					fail("host edit: --address requires HOST[:PORT]")
 				}
 				patch.Address = &args[i]
 			case "--confirm-name":
@@ -1501,9 +1607,6 @@ func Run() {
 		return
 	}
 	if len(args) == 4 && args[0] == "host" && args[1] == "address" {
-		if _, _, err := net.SplitHostPort(args[3]); err != nil {
-			fail("host address: address must be HOST:PORT")
-		}
 		patchHost(c, args[2], hostPatch{Address: &args[3]})
 		return
 	}

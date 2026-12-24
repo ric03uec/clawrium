@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/ric03uec/clawrium/backend/kernel/apps/operations"
 	"net/http"
 	"regexp"
 	"slices"
@@ -46,6 +47,8 @@ type Provider struct {
 	Type    string `json:"type"`
 	Default bool   `json:"default"`
 	Removed bool   `json:"removed"`
+	Model   string `json:"model,omitempty"`
+	Status  string `json:"status,omitempty"`
 }
 
 type Sandbox struct {
@@ -59,6 +62,8 @@ type Host struct {
 	DisplayName string `json:"display_name"`
 	State       string `json:"state"`
 	Reason      string `json:"reason,omitempty"`
+	// Warning is why this agent's model did not answer on this host.
+	Warning string `json:"warning,omitempty"`
 }
 
 type Agent struct {
@@ -74,6 +79,7 @@ type Agent struct {
 	Sandbox         Sandbox    `json:"sandbox"`
 	Providers       []Provider `json:"providers"`
 	Hosts           []Host     `json:"hosts"`
+	Warning         string     `json:"warning,omitempty"`
 }
 
 type createRequest struct {
@@ -273,9 +279,10 @@ func (s *Service) Types(ctx context.Context) ([]Type, error) {
 
 const projection = `SELECT r.name, r.identifier, r.type, r.version, r.description, r.state, r.state_reason,
  r.default_provider, r.created_at, r.sandbox_name, r.sandbox_identifier,
- COALESCE((SELECT jsonb_agg(jsonb_build_object('name', x.provider_name, 'type', coalesce(x.removed_type, p.type), 'default', x.provider_name=r.default_provider, 'removed', x.removed_type IS NOT NULL) ORDER BY x.position)
+ COALESCE((SELECT jsonb_agg(jsonb_build_object('name', x.provider_name, 'type', coalesce(x.removed_type, p.type), 'default', x.provider_name=r.default_provider, 'removed', x.removed_type IS NOT NULL,
+   'model', coalesce(p.default_model,''), 'status', coalesce(p.check_status,'')) ORDER BY x.position)
    FROM agent_providers x LEFT JOIN providers p ON p.name=x.provider_name AND x.removed_type IS NULL WHERE x.agent_identifier=r.identifier), '[]'::jsonb),
- COALESCE((SELECT jsonb_agg(jsonb_build_object('name', h.host_name, 'display_name', coalesce(nullif(m.name,''), h.host_name), 'state', h.state, 'reason', h.reason) ORDER BY h.host_name)
+ COALESCE((SELECT jsonb_agg(jsonb_build_object('name', h.host_name, 'display_name', coalesce(nullif(m.name,''), h.host_name), 'state', h.state, 'reason', h.reason, 'warning', h.warning) ORDER BY h.host_name)
    FROM sandbox_hosts h JOIN hosts m ON m.id=h.host_name WHERE h.sandbox_name=r.sandbox_name), '[]'::jsonb)
  FROM agent_records r`
 
@@ -291,7 +298,16 @@ func scan(row pgx.CollectableRow) (Agent, error) {
 	if err := json.Unmarshal(providers, &a.Providers); err != nil {
 		return a, err
 	}
-	return a, json.Unmarshal(hosts, &a.Hosts)
+	if err := json.Unmarshal(hosts, &a.Hosts); err != nil {
+		return a, err
+	}
+	for i := range a.Hosts {
+		a.Hosts[i].Warning = operations.AgentWarning(a.Hosts[i].Warning, a.Name)
+		if a.Warning == "" {
+			a.Warning = a.Hosts[i].Warning
+		}
+	}
+	return a, nil
 }
 
 func query(ctx context.Context, q queryer, suffix string, args ...any) ([]Agent, error) {
@@ -317,7 +333,7 @@ func (s *Service) Get(ctx context.Context, ref string) (*Agent, error) {
 // List returns every agent, or those of one sandbox given by name or identifier.
 func (s *Service) List(ctx context.Context, sandbox string) ([]Agent, error) {
 	if sandbox == "" {
-		return query(ctx, s.DB, "ORDER BY r.name")
+		return query(ctx, s.DB, "ORDER BY r.created_at,r.identifier")
 	}
 	var id string
 	err := s.DB.QueryRow(ctx, "SELECT identifier FROM sandboxes WHERE name=$1 OR identifier=$1", sandbox).Scan(&id)
@@ -327,7 +343,7 @@ func (s *Service) List(ctx context.Context, sandbox string) ([]Agent, error) {
 	if err != nil {
 		return nil, err
 	}
-	return query(ctx, s.DB, "WHERE r.sandbox_identifier=$1 ORDER BY r.name", id)
+	return query(ctx, s.DB, "WHERE r.sandbox_identifier=$1 ORDER BY r.created_at,r.identifier", id)
 }
 
 // lockSandbox holds the sandbox for the change, so it cannot be deleted under it.
@@ -598,7 +614,7 @@ func (s *Service) Edit(ctx context.Context, ref string, req editRequest) (*Chang
 	}
 	for _, provider := range req.AddProviders {
 		if slices.Contains(removed, provider) {
-			return nil, reject(http.StatusConflict, "the agent still lists the removed provider %q; take it off before adding another of that name", provider)
+			return nil, reject(http.StatusConflict, "the agent still lists the deleted provider %q; remove it before adding another of that name", provider)
 		}
 		if slices.Contains(held, provider) {
 			return nil, reject(http.StatusConflict, "the agent already has provider %q", provider)
@@ -622,7 +638,7 @@ func (s *Service) Edit(ctx context.Context, ref string, req editRequest) (*Chang
 			return nil, reject(http.StatusBadRequest, "default provider %q is not one of the agent's providers", req.DefaultProvider)
 		}
 		if slices.Contains(removed, req.DefaultProvider) {
-			return nil, reject(http.StatusBadRequest, "provider %q was removed and cannot be the default", req.DefaultProvider)
+			return nil, reject(http.StatusBadRequest, "provider %q was deleted and cannot be the default", req.DefaultProvider)
 		}
 		next = req.DefaultProvider
 	}

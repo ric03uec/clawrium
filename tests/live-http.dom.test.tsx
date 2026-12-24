@@ -38,11 +38,12 @@ describe.skipIf(!base || !current || !next)("live exported GUI handlers", () => 
     signIn.unmount();
 
     render(<Settings />);
-    expect(await screen.findByText("Version: 26.12.4")).toBeVisible();
-    expect(screen.getByText("Database: connected")).toBeVisible();
+    expect(await screen.findByText("26.12.4")).toBeVisible();
+    expect(screen.getByText("connected")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Edit password" }));
     await user.type(screen.getByLabelText("Current password"), current!);
     await user.type(screen.getByLabelText("New password"), next!);
-    await user.click(screen.getByRole("button", { name: "Change password" }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
     expect(await screen.findByRole("status")).toHaveTextContent("Password changed. Other sessions have been signed out.");
   });
 
@@ -63,7 +64,7 @@ describe.skipIf(!base || !current || !next)("live exported GUI handlers", () => 
 
     const staleCookie = bridge.cookie();
 
-    render(<PreviewShell title="Hosts" subtitle="Administration">content</PreviewShell>);
+    render(<PreviewShell title="Hosts">content</PreviewShell>);
     await user.click(screen.getByRole("button", { name: "Sign out" }));
     await waitFor(() => expect(bridge.cookie()).toBe(""));
     const session = await bridge.networkFetch(new URL("/api/auth/session", base), { headers: { Cookie: staleCookie } });

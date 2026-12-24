@@ -163,7 +163,7 @@ agent_is remove-api-first failed "$reason" 'remove key'
 ok 201 POST /api/providers "$(jq -nc --arg c "$file" '{name:"remove key",type:"codex-chatgpt",credential:$c}')"
 body '.provider.agents==[]'
 agent_is remove-api-first failed "$reason" 'remove key'
-refused 409 'still lists the removed provider' PATCH /api/agents/remove-api-first '{"add_providers":["remove key"]}'
+refused 409 'still lists the deleted provider' PATCH /api/agents/remove-api-first '{"add_providers":["remove key"]}'
 refused 400 'cannot be the default' PATCH /api/agents/remove-api-second '{"default_provider":"remove key"}'
 ok 200 PATCH /api/agents/remove-api-first '{"remove_providers":["remove key"]}'
 body '.agent|.state=="created" and .state_reason=="it has no provider" and .default_provider=="" and .providers==[]'

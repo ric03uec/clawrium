@@ -1,0 +1,15 @@
+/* A DataTable's search box and actions stay inside the table on a narrow
+   screen. The bundle gives the search box a 280px width that its row cannot
+   shrink below. Imported once, so it covers every table. */
+@media (max-width: 640px) {
+  .iteration-design-system .ds-data-table-tools {
+    min-width: 0;
+    justify-content: flex-start;
+  }
+
+  .iteration-design-system .ds-data-table-search {
+    flex: 1 1 100%;
+    width: auto;
+    min-width: 0;
+  }
+}

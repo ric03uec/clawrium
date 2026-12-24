@@ -23,12 +23,14 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/ric03uec/clawrium/backend/kernel/apps/operations"
 	"github.com/ric03uec/clawrium/backend/kernel/system/redact"
 )
 
@@ -55,7 +57,9 @@ type Model struct {
 	ContextWindow   int      `json:"context_window"`
 	MaxOutputTokens int      `json:"max_output_tokens"`
 	ThinkingModes   []string `json:"thinking_modes"`
-	Default         bool     `json:"default"`
+	// What the model accepts, as Codex publishes it.
+	Input   []string `json:"input"`
+	Default bool     `json:"default"`
 }
 
 type Type struct {
@@ -70,6 +74,15 @@ type Type struct {
 type Host struct {
 	Name        string `json:"name"`
 	DisplayName string `json:"display_name"`
+	// The warning the last run kept on this host, read to give each agent its own.
+	Warning string `json:"warning,omitempty"`
+}
+
+// Unapplied is a host that may still hold the previous credential.
+type Unapplied struct {
+	Name        string `json:"name"`
+	DisplayName string `json:"display_name"`
+	Sandbox     string `json:"sandbox"`
 }
 
 // Agent is an agent that uses a provider, shown on the provider's detail.
@@ -79,6 +92,8 @@ type Agent struct {
 	Sandbox     string `json:"sandbox"`
 	State       string `json:"state"`
 	StateReason string `json:"state_reason"`
+	Type        string `json:"type"`
+	Warning     string `json:"warning,omitempty"`
 	Hosts       []Host `json:"hosts"`
 }
 
@@ -93,6 +108,11 @@ type Provider struct {
 	CredentialChangedAt string            `json:"credential_changed_at"`
 	Models              []Model           `json:"models"`
 	Agents              []Agent           `json:"agents"`
+	// NotApplied is the hosts that have had no successful run since the
+	// credential was last replaced.
+	NotApplied []Unapplied `json:"not_applied"`
+	// Check is absent until the stored credential has been tested.
+	Check *Check `json:"check,omitempty"`
 }
 
 type createRequest struct {
@@ -180,15 +200,19 @@ func lookup(name string) (Type, error) {
 type Service struct {
 	DB *pgxpool.Pool
 	// Client reaches the model service. Tests replace it with the stand-in's.
-	Client *http.Client
-	key    []byte
+	Client       *http.Client
+	CheckTimeout time.Duration
+	key          []byte
+	checking     sync.Map
+	tested       recentTests
+	now          func() time.Time
 }
 
 func New(db *pgxpool.Pool, installationKey []byte) (*Service, error) {
 	if len(installationKey) != 32 {
 		return nil, errors.New("provider encryption key is invalid")
 	}
-	return &Service{DB: db, key: slices.Clone(installationKey), Client: &http.Client{
+	return &Service{DB: db, key: slices.Clone(installationKey), now: time.Now, CheckTimeout: validationTimeout, Client: &http.Client{
 		Timeout: validationTimeout,
 		// A redirect must never carry the key somewhere else.
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
@@ -293,6 +317,15 @@ func validLabels(labels map[string]string) error {
 // validCredential checks the form of a credential and returns what is stored.
 // A sign-in file is considered valid as uploaded and is stored byte for byte.
 func (s *Service) validCredential(ctx context.Context, kind Type, credential string) (string, error) {
+	stored, err := credentialForm(kind, credential)
+	if err != nil || kind.Credential == credentialFile {
+		return stored, err
+	}
+	return stored, s.validateKey(ctx, stored)
+}
+
+// credentialForm checks a credential's form and returns what would be stored.
+func credentialForm(kind Type, credential string) (string, error) {
 	if len(credential) > maxCredential {
 		return "", reject(http.StatusBadRequest, "the credential is larger than %d bytes", maxCredential)
 	}
@@ -309,7 +342,7 @@ func (s *Service) validCredential(ctx context.Context, kind Type, credential str
 	if strings.ContainsFunc(key, func(r rune) bool { return r <= ' ' || r > '~' }) {
 		return "", reject(http.StatusBadRequest, "the API key must be one line without spaces")
 	}
-	return key, s.validateKey(ctx, key)
+	return key, nil
 }
 
 func (s *Service) validateKey(ctx context.Context, key string) error {
@@ -398,6 +431,16 @@ func (s *Service) Create(ctx context.Context, req createRequest) (*Provider, err
 	if _, err := tx.Exec(ctx, "INSERT INTO provider_credentials(provider_name,ciphertext) VALUES($1,$2)", name, sealed); err != nil {
 		return nil, err
 	}
+	// A test the server itself just ran on this credential stays with it.
+	if check, ok := s.recall(kind, model, credential); ok {
+		at, err := time.Parse(time.RFC3339Nano, check.CheckedAt)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := tx.Exec(ctx, "UPDATE providers SET check_status=$2,check_detail=$3,checked_at=$4 WHERE name=$1", name, check.Status, check.Detail, at); err != nil {
+			return nil, err
+		}
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return nil, err
 	}
@@ -467,7 +510,7 @@ func (s *Service) Edit(ctx context.Context, name string, req editRequest) (*Chan
 		if _, err := tx.Exec(ctx, "UPDATE provider_credentials SET ciphertext=$2 WHERE provider_name=$1", name, sealed); err != nil {
 			return nil, err
 		}
-		if _, err := tx.Exec(ctx, "UPDATE providers SET credential_changed_at=now() WHERE name=$1", name); err != nil {
+		if _, err := tx.Exec(ctx, "UPDATE providers SET credential_changed_at=now(),check_status='',check_detail='',checked_at=NULL WHERE name=$1", name); err != nil {
 			return nil, err
 		}
 	}
@@ -602,18 +645,31 @@ func markConfigured(ctx context.Context, tx pgx.Tx, agents []string) ([]SyncNeed
 }
 
 const projection = `SELECT name,type,description,labels,default_model,created_at,credential_changed_at,
- COALESCE((SELECT jsonb_agg(jsonb_build_object('name',r.name,'identifier',r.identifier,'sandbox',r.sandbox_name,'state',r.state,'state_reason',r.state_reason,'hosts',
-     (SELECT coalesce(jsonb_agg(jsonb_build_object('name',h.host_name,'display_name',coalesce(nullif(m.name,''),h.host_name)) ORDER BY h.host_name), '[]'::jsonb)
+ COALESCE((SELECT jsonb_agg(jsonb_build_object('name',r.name,'identifier',r.identifier,'sandbox',r.sandbox_name,'state',r.state,'state_reason',r.state_reason,'type',r.type,'hosts',
+     (SELECT coalesce(jsonb_agg(jsonb_build_object('name',h.host_name,'display_name',coalesce(nullif(m.name,''),h.host_name),'warning',h.warning) ORDER BY h.host_name), '[]'::jsonb)
        FROM sandbox_hosts h JOIN hosts m ON m.id=h.host_name WHERE h.sandbox_name=r.sandbox_name)) ORDER BY r.name)
    FROM agent_providers x JOIN agent_records r ON r.identifier=x.agent_identifier WHERE x.provider_name=providers.name AND x.removed_type IS NULL), '[]'::jsonb)
+ ,check_status,check_detail,checked_at,
+ COALESCE((SELECT jsonb_agg(jsonb_build_object('name',h.host_name,'display_name',coalesce(nullif(m.name,''),h.host_name),'sandbox',h.sandbox_name) ORDER BY h.sandbox_name,h.host_name)
+   FROM sandbox_hosts h JOIN hosts m ON m.id=h.host_name
+   WHERE providers.credential_changed_at > providers.created_at
+     AND h.sandbox_name IN (SELECT r.sandbox_name FROM agent_providers x JOIN agent_records r ON r.identifier=x.agent_identifier WHERE x.provider_name=providers.name AND x.removed_type IS NULL)
+     AND EXISTS (SELECT 1 FROM sandbox_operations o WHERE o.sandbox_name=h.sandbox_name AND o.host_name=h.host_name AND o.operation_type IN ('install','sync') AND o.started_at < providers.credential_changed_at)
+     AND NOT EXISTS (SELECT 1 FROM sandbox_operations o WHERE o.sandbox_name=h.sandbox_name AND o.host_name=h.host_name AND o.operation_type IN ('install','sync') AND o.status='succeeded' AND o.started_at >= providers.credential_changed_at)
+ ), '[]'::jsonb)
  FROM providers`
 
 func scan(row pgx.CollectableRow) (Provider, error) {
 	var p Provider
-	var labels, agents []byte
+	var labels, agents, unapplied []byte
 	var created, changed time.Time
-	if err := row.Scan(&p.Name, &p.Type, &p.Description, &labels, &p.DefaultModel, &created, &changed, &agents); err != nil {
+	var status, detail string
+	var checked *time.Time
+	if err := row.Scan(&p.Name, &p.Type, &p.Description, &labels, &p.DefaultModel, &created, &changed, &agents, &status, &detail, &checked, &unapplied); err != nil {
 		return p, err
+	}
+	if checked != nil {
+		p.Check = &Check{status, detail, checked.UTC().Format(time.RFC3339Nano)}
 	}
 	if err := json.Unmarshal(labels, &p.Labels); err != nil {
 		return p, err
@@ -626,7 +682,22 @@ func scan(row pgx.CollectableRow) (Provider, error) {
 	}
 	p.Models = kind.Models
 	markDefault(p.Models, p.DefaultModel)
-	return p, json.Unmarshal(agents, &p.Agents)
+	if err := json.Unmarshal(unapplied, &p.NotApplied); err != nil {
+		return p, err
+	}
+	if err := json.Unmarshal(agents, &p.Agents); err != nil {
+		return p, err
+	}
+	for i := range p.Agents {
+		a := &p.Agents[i]
+		for _, host := range a.Hosts {
+			if warning := operations.AgentWarning(host.Warning, a.Name); warning != "" {
+				a.Warning = warning
+				break
+			}
+		}
+	}
+	return p, nil
 }
 
 func (s *Service) Get(ctx context.Context, name string) (*Provider, error) {
@@ -653,7 +724,7 @@ func get(ctx context.Context, q queryer, name string) (*Provider, error) {
 }
 
 func (s *Service) List(ctx context.Context) ([]Provider, error) {
-	rows, err := s.DB.Query(ctx, projection+" ORDER BY name")
+	rows, err := s.DB.Query(ctx, projection+" ORDER BY created_at,name")
 	if err != nil {
 		return nil, err
 	}
@@ -715,6 +786,13 @@ func TypesHandler(w http.ResponseWriter, r *http.Request) {
 func (s *Service) Handler(w http.ResponseWriter, r *http.Request) {
 	name := strings.TrimPrefix(strings.TrimPrefix(r.URL.Path, "/api/providers"), "/")
 	switch {
+	case strings.HasSuffix(name, "/check") && strings.Count(name, "/") == 1 && r.Method == http.MethodPost:
+		p, err := s.Check(r.Context(), strings.TrimSuffix(name, "/check"))
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		write(w, http.StatusOK, map[string]any{"provider": p})
 	case strings.Contains(name, "/"):
 		write(w, http.StatusNotFound, map[string]string{"error": "not found"})
 	case name == "" && r.Method == http.MethodGet:

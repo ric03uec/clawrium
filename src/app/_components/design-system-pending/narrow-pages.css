@@ -1,0 +1,7 @@
+/* On a narrow screen a page title and a key-value list stack, so that addresses
+   and other values are neither cut off nor broken into short pieces. */
+@media (max-width: 640px) {
+  .iteration-design-system .ds-page-title-row { flex-wrap: wrap; }
+  .iteration-design-system .ds-page-header p { white-space: normal; overflow-wrap: anywhere; }
+  .iteration-design-system .ds-kv-item { grid-template-columns: 1fr; gap: 4px; }
+}

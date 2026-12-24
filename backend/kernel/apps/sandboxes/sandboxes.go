@@ -53,6 +53,11 @@ type Agent struct {
 	State           string `json:"state"`
 	StateReason     string `json:"state_reason"`
 	DefaultProvider string `json:"default_provider"`
+	Warning         string `json:"warning,omitempty"`
+	Providers       []struct {
+		Name    string `json:"name"`
+		Removed bool   `json:"removed,omitempty"`
+	} `json:"providers"`
 }
 type Host struct {
 	DisplayName string `json:"display_name"`
@@ -62,19 +67,22 @@ type Host struct {
 	Reason      string `json:"reason,omitempty"`
 	Warning     string `json:"warning,omitempty"`
 	InstalledAt string `json:"installed_at,omitempty"`
+	// The key last applied to this host.
+	KeyFingerprint string `json:"key_fingerprint,omitempty"`
 }
 type Operation struct {
-	SandboxIdentifier string   `json:"sandbox_identifier"`
-	ID                string   `json:"id"`
-	Sandbox           string   `json:"sandbox"`
-	Host              string   `json:"host"`
-	Type              string   `json:"type"`
-	Status            string   `json:"status"`
-	Reason            string   `json:"reason,omitempty"`
-	StartedAt         string   `json:"started_at,omitempty"`
-	FinishedAt        string   `json:"finished_at,omitempty"`
-	Warning           string   `json:"warning,omitempty"`
-	Lines             []string `json:"lines"`
+	SandboxIdentifier string         `json:"sandbox_identifier"`
+	ID                string         `json:"id"`
+	Sandbox           string         `json:"sandbox"`
+	Host              string         `json:"host"`
+	Type              string         `json:"type"`
+	Status            string         `json:"status"`
+	Reason            string         `json:"reason,omitempty"`
+	StartedAt         string         `json:"started_at,omitempty"`
+	FinishedAt        string         `json:"finished_at,omitempty"`
+	Warning           string         `json:"warning,omitempty"`
+	Lines             []string       `json:"lines"`
+	Entries           operations.Log `json:"entries"`
 }
 type createRequest struct {
 	Name            string            `json:"name"`
@@ -99,6 +107,10 @@ type Service struct {
 	hosts *operations.Service
 	// OpenCredential reads a stored provider credential for delivery to a host.
 	OpenCredential func(provider string, sealed []byte) ([]byte, error)
+	terminals      terminals
+	// What this deployment runs with, reported beside the settings. GUIPort is
+	// the published port, zero when the deployment does not say.
+	OperationLimit, GUIPort int
 }
 
 func New(db *pgxpool.Pool, installationKey []byte, hosts ...*operations.Service) (*Service, error) {
@@ -553,7 +565,7 @@ const sandboxProjection = `SELECT s.name, s.identifier, s.description, s.labels,
    SELECT jsonb_agg(jsonb_build_object(
      'name', h.host_name, 'display_name', coalesce(nullif(machine.name,''), h.host_name),
      'address', machine.address, 'state', h.state, 'reason', h.reason, 'warning', h.warning,
-     'installed_at', h.installed_at
+     'installed_at', h.installed_at, 'key_fingerprint', h.key_fingerprint
    ) ORDER BY h.host_name)
    FROM sandbox_hosts h JOIN hosts machine ON machine.id=h.host_name
    WHERE h.sandbox_name=s.name
@@ -561,7 +573,9 @@ const sandboxProjection = `SELECT s.name, s.identifier, s.description, s.labels,
  COALESCE((
    SELECT jsonb_agg(jsonb_build_object(
      'name', r.name, 'identifier', r.identifier, 'type', r.type, 'version', r.version,
-     'state', r.state, 'state_reason', r.state_reason, 'default_provider', r.default_provider
+     'state', r.state, 'state_reason', r.state_reason, 'default_provider', r.default_provider,
+     'providers', COALESCE((SELECT jsonb_agg(jsonb_build_object('name', x.provider_name, 'removed', x.removed_type IS NOT NULL) ORDER BY x.position)
+       FROM agent_providers x WHERE x.agent_identifier=r.identifier), '[]'::jsonb)
    ) ORDER BY r.name)
    FROM agent_records r WHERE r.sandbox_identifier=s.identifier
  ), '[]'::jsonb)
@@ -584,6 +598,14 @@ func scanSandbox(row pgx.CollectableRow) (Sandbox, error) {
 	if err := json.Unmarshal(agents, &x.Agents); err != nil {
 		return x, err
 	}
+	for i := range x.Agents {
+		for _, host := range x.Hosts {
+			if warning := operations.AgentWarning(host.Warning, x.Agents[i].Name); warning != "" {
+				x.Agents[i].Warning = warning
+				break
+			}
+		}
+	}
 	x.CreatedAt = createdAt.UTC().Format(time.RFC3339Nano)
 	x.KeyGeneratedAt = x.CreatedAt
 	if replacedAt != nil {
@@ -605,7 +627,7 @@ func (s *Service) Get(ctx context.Context, ref string) (*Sandbox, error) {
 	return &x, nil
 }
 func (s *Service) List(ctx context.Context) ([]Sandbox, error) {
-	rows, err := s.DB.Query(ctx, sandboxProjection+" ORDER BY s.name")
+	rows, err := s.DB.Query(ctx, sandboxProjection+" ORDER BY s.created_at,s.name")
 	if err != nil {
 		return nil, err
 	}
@@ -649,6 +671,10 @@ func (s *Service) Handler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		write(w, http.StatusAccepted, map[string]any{"operation": o})
+		return
+	}
+	if len(parts) == 2 && parts[0] != "" && parts[1] == "terminal" && r.Method == http.MethodGet {
+		s.Terminal(w, r, parts[0])
 		return
 	}
 	if len(parts) == 2 && parts[0] != "" && parts[1] == "logs" && r.Method == http.MethodGet {
@@ -756,7 +782,7 @@ func (s *Service) SettingsHandler(w http.ResponseWriter, r *http.Request) {
 			write(w, 500, map[string]string{"error": "read settings"})
 			return
 		}
-		write(w, 200, map[string]int{"default_max_install_count": n})
+		write(w, 200, map[string]int{"default_max_install_count": n, "operation_limit": s.OperationLimit, "gui_port": s.GUIPort})
 		return
 	}
 	if r.Method == http.MethodPut {

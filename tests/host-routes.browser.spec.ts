@@ -10,7 +10,8 @@ test("host list and direct tab addresses survive reload and handle a missing hos
   await page.goto(`${base}/sign-in`);
   await page.getByLabel("Password").fill(password!);
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page).toHaveURL(/\/hosts\/?$/);
+  await expect(page).toHaveURL(/\/sandboxes\/?$/);
+  await page.goto(`${base}/hosts/`);
   const inventory = page.locator('[data-i7n-name="hosts.table.list"]');
   const headings = inventory.getByRole("columnheader");
   await expect(headings.nth(0)).toContainText(/name|host/i);
@@ -34,8 +35,9 @@ test("host list and direct tab addresses survive reload and handle a missing hos
       page.getByRole("heading", { name: "ssh-target", exact: true }).first(),
     ).toBeVisible();
     if (tab === "overview") {
-      await expect(page.locator("main")).toContainText(/desired state/i);
-      await expect(page.locator("main")).toContainText(/actual state/i);
+      const details = page.locator('[data-i7n-name="hosts.card.details"]');
+      await expect(details).toContainText("Address");
+      await expect(details).toContainText("Machine identity");
       await expect(
         page.getByRole("button", { name: "Install a sandbox" }),
       ).toHaveCount(0);

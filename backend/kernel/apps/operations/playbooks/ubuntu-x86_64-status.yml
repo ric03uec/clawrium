@@ -29,7 +29,7 @@
         mode: "0600"
         content: >-
           {{ {'reachable': true,
-              'platform': {'os': ansible_distribution | lower, 'architecture': ansible_architecture},
+              'platform': {'os': ansible_distribution | lower, 'architecture': ansible_architecture, 'version': ansible_distribution_version},
               'cpu': {'logical_cores': clawrium_capacity.stdout_lines[0] | int},
               'memory': {'total_bytes': (clawrium_capacity.stdout_lines[1] | int) * 1024},
               'disk': {'path': '/', 'total_bytes': clawrium_capacity.stdout_lines[2].split()[0] | int, 'free_bytes': clawrium_capacity.stdout_lines[2].split()[1] | int},

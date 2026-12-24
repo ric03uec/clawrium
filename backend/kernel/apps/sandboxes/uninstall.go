@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
 	"os/exec"
 	"slices"
 	"strings"
@@ -54,6 +53,9 @@ func (s *Service) uninstall(ctx context.Context, ref, hostRef string, retiringHo
 	if err != nil {
 		return nil, errors.New("host not found")
 	}
+	if h.EnrollmentID != "" {
+		return nil, operations.ErrNotSetUp
+	}
 	tx, err := s.DB.Begin(ctx)
 	if err != nil {
 		return nil, err
@@ -101,6 +103,8 @@ func (s *Service) uninstall(ctx context.Context, ref, hostRef string, retiringHo
 	if err = tx.Commit(ctx); err != nil {
 		return nil, err
 	}
+	// An open shell would keep the account busy.
+	s.terminals.end(identifier, h.ID)
 	go s.runUninstall(id, identifier, user, *h)
 	return o, nil
 }
@@ -115,7 +119,7 @@ func (s *Service) runUninstall(id, identifier, user string, h operations.Host) {
 			}
 		}
 	}
-	s.log(id, "running shipped root-owned sandbox removal helper")
+	s.step(id, "running shipped root-owned sandbox removal helper")
 	err := s.uninstallRemote(ctx, h, user, identifier)
 	if err != nil {
 		s.finish(id, "failed", err.Error(), nil)
@@ -130,10 +134,7 @@ func (s *Service) uninstallRemote(ctx context.Context, h operations.Host, user, 
 	if h.MachineIdentity == "" {
 		return errors.New("host machine identity is unavailable")
 	}
-	target := h.Address
-	if host, _, e := net.SplitHostPort(target); e == nil {
-		target = host
-	}
+	target := operations.HostOf(h.Address)
 	if target == "" {
 		target = h.ID
 	}

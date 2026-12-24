@@ -1,53 +1,183 @@
 "use client";
 
-import { FormEvent, useEffect, useRef, useState } from "react";
+import { FormEvent, useEffect, useState } from "react";
+import { ActionList, ActionRow } from "@/design-system/action-list";
+import { Button } from "@/design-system/button";
 import { Callout } from "@/design-system/callout";
 import { Card } from "@/design-system/card";
-import { PageHeader } from "@/design-system/page-header";
 import { Field } from "@/design-system/field";
 import { Input } from "@/design-system/input";
-import { Button } from "@/design-system/button";
+import { KeyValueItem, KeyValueList } from "@/design-system/key-value-list";
+import { PageHeader } from "@/design-system/page-header";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/design-system/ui/dialog";
+import { CodeText } from "@/app/_components/design-system-pending/code-text";
+import { CardHeading } from "@/app/_components/design-system-pending/card-heading";
+import { DividedDialogFooter } from "@/app/_components/design-system-pending/dialog-footer";
 import styles from "@/app/_components/narrow-shell.module.css";
 import { PreviewShell } from "@/app/_components/preview-shell";
-type Health = { version: string; database: string };
-type Result = { kind: "success" | "error"; text: string } | null;
+
+type Health = { status: string; version: string; database: string; ansible_version: string };
+type Values = { default_max_install_count: number; operation_limit: number; gui_port: number };
+
 export default function Settings() {
   const [health, setHealth] = useState<Health | null>(null);
-  const [healthError, setHealthError] = useState(false);
-  const [current, setCurrent] = useState(""); const [next, setNext] = useState("");
-  const [result, setResult] = useState<Result>(null); const [pending, setPending] = useState(false);
-  const [defaultMaximum, setDefaultMaximum] = useState(""); const [settingsNotice, setSettingsNotice] = useState("");
-  const submitting = useRef(false);
-  useEffect(() => { fetch("/healthz").then((r) => { if (!r.ok) throw new Error(); return r.json(); }).then(setHealth).catch(() => setHealthError(true)); fetch("/api/settings",{credentials:"same-origin"}).then(r=>r.ok?r.json():null).then(x=>x&&setDefaultMaximum(String(x.default_max_install_count))).catch(()=>{}); }, []);
-  async function saveDefaultMaximum(event: FormEvent<HTMLFormElement>) { event.preventDefault(); setSettingsNotice(""); const n=Number(defaultMaximum); if (!Number.isInteger(n)||n<1) { setSettingsNotice("Default max install count must be a whole number of 1 or more."); return; } const r=await fetch("/api/settings",{method:"PUT",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({default_max_install_count:n})}); if(!r.ok){const x=await r.json().catch(()=>({}));setSettingsNotice(x.error||"Unable to save setting.");return;}setSettingsNotice("Default max install count saved."); }
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault(); if (submitting.current) return; submitting.current = true; setPending(true); setResult(null);
+  const [values, setValues] = useState<Values | null>(null);
+  const [loadError, setLoadError] = useState("");
+  const [editor, setEditor] = useState<"maximum" | "password" | null>(null);
+  const [maximum, setMaximum] = useState("");
+  const [current, setCurrent] = useState("");
+  const [next, setNext] = useState("");
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [pending, setPending] = useState(false);
+
+  useEffect(() => {
+    // An unhealthy server still answers with what it knows.
+    fetch("/healthz", { cache: "no-store" })
+      .then((response) => response.json())
+      .then(setHealth)
+      .catch(() => setLoadError("Server status is unavailable."));
+    fetch("/api/settings", { credentials: "same-origin", cache: "no-store" })
+      .then((response) => (response.ok ? response.json() : Promise.reject()))
+      .then(setValues)
+      .catch(() => setLoadError("Unable to load settings. Reload the page to retry."));
+  }, []);
+
+  const open = (kind: "maximum" | "password") => {
+    setError("");
+    setNotice("");
+    setCurrent("");
+    setNext("");
+    setMaximum(String(values?.default_max_install_count ?? ""));
+    setEditor(kind);
+  };
+
+  async function save(event: FormEvent) {
+    event.preventDefault();
+    setError("");
+    const count = Number(maximum);
+    if (editor === "maximum" && (!Number.isInteger(count) || count < 1)) {
+      setError("Default max install count must be a whole number of 1 or more.");
+      return;
+    }
+    setPending(true);
     try {
-      const r = await fetch("/api/auth/password", { method: "POST", headers: { "Content-Type": "application/json" }, credentials: "same-origin", body: JSON.stringify({ current_password: current, new_password: next }) });
-      if (!r.ok) {
-        // API error details are for machine clients.  Keep browser feedback
-        // stable and safe even when an intermediary returns arbitrary text.
-        throw new Error(r.status === 401 ? "Current password is incorrect." : "Unable to change password. Please try again.");
+      const response = await fetch(editor === "maximum" ? "/api/settings" : "/api/auth/password", {
+        method: editor === "maximum" ? "PUT" : "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(editor === "maximum" ? { default_max_install_count: count } : { current_password: current, new_password: next }),
+      });
+      if (!response.ok) {
+        // A password failure's text is not passed on, whatever answered.
+        if (editor === "password") throw new Error(response.status === 401 ? "Current password is incorrect." : "Unable to change password. Please try again.");
+        throw new Error((await response.json().catch(() => ({}))).error || "Unable to save setting.");
       }
-      setCurrent(""); setNext(""); setResult({ kind: "success", text: "Password changed. Other sessions have been signed out." });
-    } catch (e) { setResult({ kind: "error", text: e instanceof Error ? e.message : "Password change failed." }); } finally { setPending(false); submitting.current = false; }
+      if (editor === "maximum" && values) setValues({ ...values, default_max_install_count: count });
+      setNotice(editor === "maximum" ? "Default max install count saved." : "Password changed. Other sessions have been signed out.");
+      setEditor(null);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Unable to save setting.");
+    } finally {
+      setPending(false);
+    }
   }
+
+  const loading = loadError ? "Unavailable" : "Loading…";
+
   return (
-    <PreviewShell className={styles.shell} title="Settings" subtitle="Administration" active="/settings">
+    <PreviewShell className={styles.shell} title="Settings" active="/settings">
       <PageHeader
         trackingId="settings.page-header.root"
-        eyebrow="Server"
+        eyebrow="Controller"
         title="Settings"
-        description="Manage sandbox defaults and the administrator password."
+        description="The server that manages your fleet, and its defaults."
       />
-      <Card trackingId="settings.card.status">{healthError ? <p role="alert">Server status is unavailable.</p> : <><p>Version: {health?.version ?? "Loading…"}</p><p>Database: {health?.database ?? "Loading…"}</p></>}</Card>
-      <Card trackingId="settings.card.sandbox-default"><form onSubmit={saveDefaultMaximum}><Field trackingId="settings.field.default-max-install-count" label="Default sandbox max install count" htmlFor="default-max-install-count"><Input id="default-max-install-count" trackingId="settings.input.default-max-install-count" type="number" min="1" required value={defaultMaximum} onChange={e=>setDefaultMaximum(e.target.value)} /></Field>{settingsNotice&&<p role="alert">{settingsNotice}</p>}<Button trackingId="settings.button.default-max-install-count" type="submit">Save sandbox default</Button></form></Card>
-      <Card trackingId="settings.card.password"><form onSubmit={submit} aria-describedby={result ? "password-message" : undefined}>
-        <Field trackingId="settings.field.current-password" label="Current password" htmlFor="current-password"><Input id="current-password" trackingId="settings.input.current-password" type="password" autoComplete="current-password" value={current} onChange={(e) => setCurrent(e.target.value)} required /></Field>
-        <Field trackingId="settings.field.new-password" label="New password" htmlFor="new-password"><Input id="new-password" trackingId="settings.input.new-password" type="password" autoComplete="new-password" minLength={12} maxLength={72} value={next} onChange={(e) => setNext(e.target.value)} required /></Field>
-        {result && <Callout trackingId="settings.callout.result" title={result.kind === "success" ? "Password changed" : "Unable to change password"}><span id="password-message" role={result.kind === "error" ? "alert" : "status"}>{result.text}</span></Callout>}
-        <Button trackingId="settings.button.save" type="submit" disabled={pending}>{pending ? "Saving…" : "Change password"}</Button>
-      </form></Card>
+      {loadError && <Callout trackingId="settings.callout.load" tone="danger" title={loadError} role="alert" />}
+      {notice && <Callout trackingId="settings.callout.result" tone="success" title={notice} role="status" />}
+      <div className="grid items-start gap-6 lg:grid-cols-2">
+        <Card trackingId="settings.card.controller" className="p-4">
+          <CardHeading>Controller</CardHeading>
+          <KeyValueList trackingId="settings.key-value-list.controller">
+            <KeyValueItem label="Version">{health ? <CodeText>{health.version}</CodeText> : loading}</KeyValueItem>
+            <KeyValueItem label="Status">{health?.status ?? loading}</KeyValueItem>
+            <KeyValueItem label="Database">{health?.database ?? loading}</KeyValueItem>
+            <KeyValueItem label="Ansible">{health?.ansible_version ?? loading}</KeyValueItem>
+            <KeyValueItem label="Concurrent host operations">{values?.operation_limit ?? loading}</KeyValueItem>
+          </KeyValueList>
+        </Card>
+        <Card trackingId="settings.card.gui" className="p-4">
+          <CardHeading>GUI</CardHeading>
+          <KeyValueList trackingId="settings.key-value-list.gui">
+            <KeyValueItem label="Port">{values ? values.gui_port ? <CodeText>{values.gui_port}</CodeText> : "Not set by this deployment" : loading}</KeyValueItem>
+          </KeyValueList>
+        </Card>
+      </div>
+      <ActionList trackingId="settings.actions.sandboxes" title="Sandboxes">
+        <ActionRow
+          title="Default max install count"
+          description={
+            values ? (
+              <>
+                Currently <CodeText>{values.default_max_install_count}</CodeText>. Used for new sandboxes that do not set their own.
+              </>
+            ) : (
+              loading
+            )
+          }
+          action={
+            <Button size="sm" trackingId="settings.button.maximum" variant="outline" aria-label="Edit default max install count" disabled={!values} onClick={() => open("maximum")}>
+              Edit
+            </Button>
+          }
+        />
+      </ActionList>
+      <ActionList trackingId="settings.actions.account" title="Account">
+        <ActionRow
+          title="Password"
+          description="Changing it signs out other sessions."
+          action={
+            <Button size="sm" trackingId="settings.button.password" variant="outline" aria-label="Edit password" onClick={() => open("password")}>
+              Edit
+            </Button>
+          }
+        />
+      </ActionList>
+      {editor && (
+        <Dialog open onOpenChange={(shown) => !shown && !pending && setEditor(null)}>
+          <DialogContent trackingId="settings.dialog.editor">
+            <DialogHeader>
+              <DialogTitle>{editor === "maximum" ? "Edit default max install count" : "Edit password"}</DialogTitle>
+              <DialogDescription>{editor === "maximum" ? "Enter a whole number of 1 or more." : "The new password needs 12 to 72 characters."}</DialogDescription>
+            </DialogHeader>
+            <form className="grid gap-4" onSubmit={(event) => void save(event)}>
+              {editor === "maximum" ? (
+                <Field trackingId="settings.field.default-max-install-count" label="Default max install count" htmlFor="default-max-install-count">
+                  <Input id="default-max-install-count" trackingId="settings.input.default-max-install-count" type="number" min="1" required value={maximum} onChange={(event) => setMaximum(event.target.value)} />
+                </Field>
+              ) : (
+                <>
+                  <Field trackingId="settings.field.current-password" label="Current password" htmlFor="current-password">
+                    <Input id="current-password" trackingId="settings.input.current-password" type="password" autoComplete="current-password" value={current} onChange={(event) => setCurrent(event.target.value)} required />
+                  </Field>
+                  <Field trackingId="settings.field.new-password" label="New password" htmlFor="new-password">
+                    <Input id="new-password" trackingId="settings.input.new-password" type="password" autoComplete="new-password" minLength={12} maxLength={72} value={next} onChange={(event) => setNext(event.target.value)} required />
+                  </Field>
+                </>
+              )}
+              {error && <Callout trackingId="settings.callout.error" tone="danger" title={error} role="alert" />}
+              <DividedDialogFooter trackingId="settings.editor.footer">
+                <Button trackingId="settings.editor.cancel" type="button" variant="ghost" disabled={pending} onClick={() => setEditor(null)}>
+                  Cancel
+                </Button>
+                <Button trackingId="settings.editor.save" type="submit" variant="primary" disabled={pending}>
+                  {pending ? "Saving…" : "Save"}
+                </Button>
+              </DividedDialogFooter>
+            </form>
+          </DialogContent>
+        </Dialog>
+      )}
     </PreviewShell>
   );
 }

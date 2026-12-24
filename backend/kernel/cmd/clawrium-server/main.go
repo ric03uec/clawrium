@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/ric03uec/clawrium/backend/kernel/apps/access"
 	"github.com/ric03uec/clawrium/backend/kernel/apps/agents"
+	"github.com/ric03uec/clawrium/backend/kernel/apps/dashboard"
 	"github.com/ric03uec/clawrium/backend/kernel/apps/gui"
 	"github.com/ric03uec/clawrium/backend/kernel/apps/health"
 	"github.com/ric03uec/clawrium/backend/kernel/apps/operations"
@@ -27,7 +28,7 @@ import (
 	"github.com/ric03uec/clawrium/backend/system/version"
 )
 
-var schemaVersion = "19" // Set at image build time; a server never accepts a newer database schema.
+var schemaVersion = "23" // Set at image build time; a server never accepts a newer database schema.
 
 var errNewerSchema = errors.New("database schema is newer than this server")
 
@@ -114,6 +115,10 @@ var migrations = []string{
 	agents.Migration(),
 	agents.RemovalMigration(),
 	sandboxes.AgentMigration(),
+	operations.TimesMigration(),
+	providers.CheckMigration(),
+	operations.LogMigration() + sandboxes.LogMigration(),
+	sandboxes.TerminalMigration(),
 }
 
 func targetSchema() (int, error) {
@@ -319,6 +324,8 @@ func main() {
 			log.Printf("sandbox persistence unavailable: %v", persistErr)
 		} else {
 			sandboxService = persisted
+			sandboxService.OperationLimit = operationLimit
+			sandboxService.GUIPort, _ = strconv.Atoi(os.Getenv("CLAWRIUM_PORT"))
 			if hostOperations != nil {
 				hostOperations.SetSandboxCleanup(sandboxService.RemoveHost)
 			}
@@ -388,9 +395,25 @@ func main() {
 	mux.HandleFunc("/api/providers", providerHandler)
 	mux.HandleFunc("/api/providers/", providerHandler)
 	mux.HandleFunc("/api/provider-types", providers.TypesHandler)
+	mux.HandleFunc("/api/provider-tests", func(w http.ResponseWriter, r *http.Request) {
+		if providerService == nil {
+			providerHandler(w, r)
+			return
+		}
+		providerService.TestHandler(w, r)
+	})
 	mux.HandleFunc("/api/sandboxes", sandboxHandler)
 	mux.HandleFunc("/api/sandboxes/", sandboxHandler)
 	mux.HandleFunc("/api/settings", settingsHandler)
+	mux.HandleFunc("/api/dashboard", func(w http.ResponseWriter, r *http.Request) {
+		if sandboxService == nil || providerService == nil || hostOperations == nil {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"error":"dashboard temporarily unavailable"}`))
+			return
+		}
+		dashboard.Handler(sandboxService.DB, sandboxService, hostOperations, providerService).ServeHTTP(w, r)
+	})
 	mux.Handle("/", gui.Handler())
 	mux.Handle("/healthz", health.Handler(func() health.Snapshot {
 		k.mu.RLock()

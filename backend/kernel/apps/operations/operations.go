@@ -3,6 +3,7 @@
 package operations
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -14,12 +15,12 @@ import (
 	"fmt"
 	"io"
 	"maps"
-	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -72,6 +73,17 @@ func SynchronousActionMigration() string {
 	return `ALTER TABLE host_operations DROP CONSTRAINT IF EXISTS host_operations_operation_type_check; ALTER TABLE host_operations ADD CONSTRAINT host_operations_operation_type_check CHECK(operation_type IN ('initialize','reinitialize','rotate-key','delete','check','rename','edit-labels','change-address','update'));`
 }
 
+// TimesMigration adds when a host was last saved. Hosts that already exist take
+// their creation and update times from what was recorded for them; status checks
+// do not count as updates. It also drops ":22" from saved addresses, where a
+// default cannot be told apart from a typed one.
+func TimesMigration() string {
+	return `ALTER TABLE hosts ADD COLUMN IF NOT EXISTS updated_at timestamptz; UPDATE hosts h SET created_at=LEAST(h.created_at,(SELECT min(o.started_at) FROM host_operations o WHERE o.host_id=h.id)), updated_at=GREATEST(h.created_at,(SELECT max(COALESCE(o.finished_at,o.started_at)) FROM host_operations o WHERE o.host_id=h.id AND o.operation_type<>'check')) WHERE h.updated_at IS NULL; ALTER TABLE hosts ALTER COLUMN updated_at SET DEFAULT now(), ALTER COLUMN updated_at SET NOT NULL; ALTER TABLE host_enrollments ADD COLUMN IF NOT EXISTS updated_at timestamptz; UPDATE host_enrollments SET updated_at=GREATEST(created_at,verified_at) WHERE updated_at IS NULL; ALTER TABLE host_enrollments ALTER COLUMN updated_at SET DEFAULT now(), ALTER COLUMN updated_at SET NOT NULL; UPDATE hosts SET address=regexp_replace(regexp_replace(address,'^\[(.*)\]:22$','\1'),'^([^:]+):22$','\1') WHERE address LIKE '%:22'; UPDATE host_enrollments SET address=regexp_replace(regexp_replace(address,'^\[(.*)\]:22$','\1'),'^([^:]+):22$','\1') WHERE address LIKE '%:22';`
+}
+
+// timestamp is the precision PostgreSQL keeps, so a time reads back unchanged.
+func timestamp() time.Time { return time.Now().UTC().Truncate(time.Microsecond) }
+
 type Operation struct {
 	ID          string            `json:"id"`
 	Type        string            `json:"type"`
@@ -81,6 +93,7 @@ type Operation struct {
 	DurationMS  int64             `json:"duration_ms"`
 	ActualState map[string]string `json:"actual_state,omitempty"`
 	Lines       []string          `json:"lines"`
+	Entries     Log               `json:"entries"`
 }
 type Host struct {
 	ID             string            `json:"id"`
@@ -88,6 +101,8 @@ type Host struct {
 	Kind           string            `json:"kind"`
 	Address        string            `json:"address"`
 	Labels         map[string]string `json:"labels"`
+	CreatedAt      time.Time         `json:"created_at"`
+	UpdatedAt      time.Time         `json:"updated_at"`
 	DesiredState   string            `json:"desired_state"`
 	Actual         string            `json:"actual_state"`
 	Readiness      string            `json:"readiness"`
@@ -97,6 +112,12 @@ type Host struct {
 	Observation    *Observation      `json:"observation,omitempty"`
 	LastKnown      *Observation      `json:"last_known_observation,omitempty"`
 	Platform       string            `json:"platform"`
+	// EnrollmentID is present only while the host is saved but not set up, and
+	// Setup, its script, only on that host's own description.
+	EnrollmentID string `json:"enrollment_id,omitempty"`
+	Setup        string `json:"setup,omitempty"`
+	// OperationRunning is set in the host list, which omits operations.
+	OperationRunning bool `json:"operation_running,omitempty"`
 	// Account and SSHKeyFingerprint are safe operator projections.  The
 	// controller-only paths and key material below must never cross HTTP.
 	Account           string           `json:"account,omitempty"`
@@ -105,7 +126,7 @@ type Host struct {
 	IdentityPath      string           `json:"-"`
 	KnownHostsPath    string           `json:"-"`
 	Port              int              `json:"-"`
-	MachineIdentity   string           `json:"-"`
+	MachineIdentity   string           `json:"machine_identity,omitempty"`
 	Operations        []*Operation     `json:"operations"`
 	Sandboxes         []SandboxInstall `json:"sandboxes,omitempty"`
 	statusMu          *statusGate
@@ -177,6 +198,7 @@ func managedKeyFingerprint(publicKey, hostID string) string {
 type PlatformObservation struct {
 	OS           string `json:"os"`
 	Architecture string `json:"architecture"`
+	Version      string `json:"version,omitempty"`
 }
 type CPUObservation struct {
 	LogicalCores int `json:"logical_cores"`
@@ -200,9 +222,11 @@ type Observation struct {
 	Missing      []string             `json:"missing,omitempty"`
 }
 type enrollment struct {
+	progress                                                                      func(string)
 	mu                                                                            sync.Mutex
 	ID, HostID, Address, User, IdentityPath, PublicKey, MachineIdentity, Platform string
 	Labels                                                                        map[string]string
+	CreatedAt, UpdatedAt                                                          time.Time
 }
 type connection struct {
 	User           string `json:"user"`
@@ -295,51 +319,21 @@ func (r PlaybookRunner) Run(ctx context.Context, host Host, output func(string))
 	if target == "" {
 		target = host.ID
 	}
-	sshTarget := target
-	if parsed, _, splitErr := net.SplitHostPort(target); splitErr == nil {
-		sshTarget = parsed
-	}
+	sshTarget := HostOf(target)
 	if host.MachineIdentity != "" {
+		output(stepPrefix + stepIdentity)
 		identity, err := exec.CommandContext(ctx, "ssh", "-i", host.IdentityPath, "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "UserKnownHostsFile="+host.KnownHostsPath, "-p", fmt.Sprint(port), host.User+"@"+sshTarget, "cat /etc/machine-id").Output()
 		if err != nil || strings.TrimSpace(string(identity)) != host.MachineIdentity {
-			output("host identity changed; refusing to operate")
+			output(failedPrefix + reasonIdentity)
 			return nil, fmt.Errorf("host identity changed or could not be verified")
 		}
 	}
 	args := []string{"-i", sshTarget + ",", "-u", host.User, "--private-key", host.IdentityPath, "--extra-vars", fmt.Sprintf("ansible_port=%d", port), "--ssh-common-args=-o UserKnownHostsFile=" + host.KnownHostsPath + " -o StrictHostKeyChecking=yes"}
 	args = append(args, playbook)
-	cmd := exec.CommandContext(ctx, binary, args...)
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		return nil, err
-	}
-	stderr, err := cmd.StderrPipe()
-	if err != nil {
-		return nil, err
-	}
-	if err := cmd.Start(); err != nil {
-		output("unable to start fixed remote workflow")
-		return nil, fmt.Errorf("initialize playbook could not start")
-	}
-	// Ansible's human diagnostics can contain inventory and authentication
-	// context. Drain both pipes so the child cannot block, but never turn raw
-	// subprocess bytes into an operator-facing event or durable history.
-	var wg sync.WaitGroup
-	pump := func(r io.Reader) {
-		defer wg.Done()
-		_, _ = io.Copy(io.Discard, r)
-	}
-	wg.Add(2)
-	go pump(stdout)
-	go pump(stderr)
-	output("remote workflow started")
-	err = cmd.Wait()
-	wg.Wait()
-	if err != nil {
+	if err := RunPlaybook(exec.CommandContext(ctx, binary, args...), output); err != nil {
 		output("remote platform or health check failed")
 		return nil, fmt.Errorf("initialize playbook failed")
 	}
-	output("remote platform observed: ubuntu/x86_64")
 	output("remote health observation succeeded")
 	return map[string]string{"initialized": "true", "platform": host.Platform, "health": "observed", "configuration": "initialized"}, nil
 }
@@ -347,23 +341,26 @@ func (r PlaybookRunner) Run(ctx context.Context, host Host, output func(string))
 // Check runs a second, status-only shipped playbook. It writes only a typed
 // result into a controller-owned temporary directory; diagnostics stay private.
 func (r StatusPlaybookRunner) Check(ctx context.Context, host Host) (*Observation, error) {
+	report := progressFrom(ctx)
 	if host.Platform != "ubuntu/x86_64" || host.User == "" || host.IdentityPath == "" || host.KnownHostsPath == "" || host.Port < 1 || host.Port > 65535 {
+		report(stepPrefix + stepDetails)
+		report(failedPrefix + reasonNotEnrolled)
 		return &Observation{Reachable: false, Reason: "host connection is not enrolled"}, nil
 	}
-	target := host.Address
-	if parsed, _, err := net.SplitHostPort(target); err == nil {
-		target = parsed
-	}
+	target := HostOf(host.Address)
 	if host.MachineIdentity != "" {
+		report(stepPrefix + stepIdentity)
 		identity, err := exec.CommandContext(ctx, "ssh", "-i", host.IdentityPath, "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "UserKnownHostsFile="+host.KnownHostsPath, "-p", fmt.Sprint(host.Port), host.User+"@"+target, "cat /etc/machine-id").Output()
 		// A stopped or otherwise unreachable target must remain distinguishable
 		// from a reachable machine whose pinned identity no longer matches.
 		// Treating both as an identity change prevented the status surface from
 		// retaining the correct last-known observation during a restart.
 		if err != nil {
+			report(failedPrefix + reasonUnreachable)
 			return &Observation{Reachable: false, Reason: "host unreachable or status playbook failed"}, nil
 		}
 		if strings.TrimSpace(string(identity)) != host.MachineIdentity {
+			report(failedPrefix + reasonIdentity)
 			return &Observation{Reachable: false, Reason: "host identity changed or could not be verified"}, nil
 		}
 	}
@@ -385,27 +382,17 @@ func (r StatusPlaybookRunner) Check(ctx context.Context, host Host) (*Observatio
 		binary = "ansible-playbook"
 	}
 	args := []string{"-i", target + ",", "-u", host.User, "--private-key", host.IdentityPath, "--extra-vars", fmt.Sprintf("ansible_port=%d status_result_path=%s", host.Port, result), "--ssh-common-args=-o UserKnownHostsFile=" + host.KnownHostsPath + " -o StrictHostKeyChecking=yes", playbook}
-	cmd := exec.CommandContext(ctx, binary, args...)
-	stdout, _ := cmd.StdoutPipe()
-	stderr, _ := cmd.StderrPipe()
-	if err := cmd.Start(); err != nil {
-		return &Observation{Reachable: false, Reason: "host unreachable or status playbook failed"}, nil
-	}
-	var wg sync.WaitGroup
-	wg.Add(2)
-	go func() { defer wg.Done(); _, _ = io.Copy(io.Discard, stdout) }()
-	go func() { defer wg.Done(); _, _ = io.Copy(io.Discard, stderr) }()
-	err = cmd.Wait()
-	wg.Wait()
-	if err != nil {
+	if err := RunPlaybook(exec.CommandContext(ctx, binary, args...), report); err != nil {
 		return &Observation{Reachable: false, Reason: "host unreachable or status playbook failed"}, nil
 	}
 	raw, err := os.ReadFile(result)
 	if err != nil {
+		report(failedPrefix + reasonNoObservation)
 		return &Observation{Reachable: false, Reason: "status playbook returned no observation"}, nil
 	}
 	o := &Observation{}
 	if err := json.Unmarshal(raw, o); err != nil || !o.Reachable || o.Platform == nil || o.CPU == nil || o.Memory == nil || o.Disk == nil || o.Platform.OS != "ubuntu" || o.Platform.Architecture != "x86_64" || o.CPU.LogicalCores < 1 || o.Memory.TotalBytes < 1 || o.Disk.TotalBytes < 1 {
+		report(failedPrefix + reasonNoObservation)
 		return &Observation{Reachable: false, Reason: "status playbook returned an invalid observation"}, nil
 	}
 	if o.ManagedState == "missing" {
@@ -469,6 +456,7 @@ type Service struct {
 	db                   *pgxpool.Pool
 	keyDir               string
 	pendingMoves         map[string]moveCandidate
+	validations          map[string][]*Operation
 	waiters              map[string]chan struct{}
 }
 
@@ -540,7 +528,7 @@ func NewPersistent(limit int, runner Runner, db *pgxpool.Pool) (*Service, error)
 	// Recovery may schedule durable waiting work below, so production rotation
 	// must be registered before that scheduler can observe an operation.
 	s.keyRotator = SSHKeyRotationRunner{KeyDir: s.keyDir}
-	rows, err := db.Query(context.Background(), `SELECT id,COALESCE(name,id), platform,COALESCE(ssh_user,''),COALESCE(ssh_identity_path,''),COALESCE(ssh_known_hosts_path,''),COALESCE(ssh_port,0),COALESCE(address,''),labels,actual_state,machine_identity,readiness,observation,last_known_observation,last_checked_at,last_observed_at FROM hosts`)
+	rows, err := db.Query(context.Background(), `SELECT id,COALESCE(name,id), platform,COALESCE(ssh_user,''),COALESCE(ssh_identity_path,''),COALESCE(ssh_known_hosts_path,''),COALESCE(ssh_port,0),COALESCE(address,''),labels,actual_state,machine_identity,readiness,observation,last_known_observation,last_checked_at,last_observed_at,created_at,updated_at FROM hosts`)
 	if err != nil {
 		return nil, err
 	}
@@ -548,7 +536,7 @@ func NewPersistent(limit int, runner Runner, db *pgxpool.Pool) (*Service, error)
 	for rows.Next() {
 		h := &Host{}
 		var labels, observation, lastKnown []byte
-		if err := rows.Scan(&h.ID, &h.Name, &h.Platform, &h.User, &h.IdentityPath, &h.KnownHostsPath, &h.Port, &h.Address, &labels, &h.Actual, &h.MachineIdentity, &h.Readiness, &observation, &lastKnown, &h.LastCheckedAt, &h.LastObservedAt); err != nil {
+		if err := rows.Scan(&h.ID, &h.Name, &h.Platform, &h.User, &h.IdentityPath, &h.KnownHostsPath, &h.Port, &h.Address, &labels, &h.Actual, &h.MachineIdentity, &h.Readiness, &observation, &lastKnown, &h.LastCheckedAt, &h.LastObservedAt, &h.CreatedAt, &h.UpdatedAt); err != nil {
 			return nil, err
 		}
 		_ = json.Unmarshal(labels, &h.Labels)
@@ -567,14 +555,14 @@ func NewPersistent(limit int, runner Runner, db *pgxpool.Pool) (*Service, error)
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	pending, err := db.Query(context.Background(), `SELECT id,host_id,address,ssh_user,labels,identity_path,public_key,COALESCE(machine_identity,''),COALESCE(platform,'') FROM host_enrollments`)
+	pending, err := db.Query(context.Background(), `SELECT id,host_id,address,ssh_user,labels,identity_path,public_key,COALESCE(machine_identity,''),COALESCE(platform,''),created_at,updated_at FROM host_enrollments`)
 	if err != nil {
 		return nil, err
 	}
 	for pending.Next() {
 		e := &enrollment{}
 		var labels []byte
-		if err := pending.Scan(&e.ID, &e.HostID, &e.Address, &e.User, &labels, &e.IdentityPath, &e.PublicKey, &e.MachineIdentity, &e.Platform); err != nil {
+		if err := pending.Scan(&e.ID, &e.HostID, &e.Address, &e.User, &labels, &e.IdentityPath, &e.PublicKey, &e.MachineIdentity, &e.Platform, &e.CreatedAt, &e.UpdatedAt); err != nil {
 			pending.Close()
 			return nil, err
 		}
@@ -582,6 +570,12 @@ func NewPersistent(limit int, runner Runner, db *pgxpool.Pool) (*Service, error)
 		s.enrollments[e.ID] = e
 	}
 	pending.Close()
+	if err := s.loadValidations(context.Background()); err != nil {
+		return nil, err
+	}
+	if _, err = db.Exec(context.Background(), `UPDATE host_operation_logs l SET result='failed',detail='interrupted by kernel restart' FROM host_operations o WHERE o.id=l.operation_id AND o.status='running' AND l.result='running'`); err != nil {
+		return nil, err
+	}
 	_, err = db.Exec(context.Background(), `WITH recovered AS (
 		UPDATE host_operations
 		SET status='interrupted', finished_at=now(), duration_ms=EXTRACT(EPOCH FROM(now()-started_at))*1000
@@ -609,19 +603,19 @@ func NewPersistent(limit int, runner Runner, db *pgxpool.Pool) (*Service, error)
 				return nil, fmt.Errorf("decode persisted operation state")
 			}
 			h.Operations = append(h.Operations, o)
-			logs, le := db.Query(context.Background(), `SELECT line FROM host_operation_logs WHERE operation_id=$1 ORDER BY sequence`, o.ID)
+			logs, le := db.Query(context.Background(), `SELECT line,result,detail,created_at FROM host_operation_logs WHERE operation_id=$1 ORDER BY sequence`, o.ID)
 			if le != nil {
 				r.Close()
 				return nil, le
 			}
 			for logs.Next() {
-				var line string
-				if le = logs.Scan(&line); le != nil {
+				var entry LogEntry
+				if le = logs.Scan(&entry.Text, &entry.Result, &entry.Detail, &entry.At); le != nil {
 					logs.Close()
 					r.Close()
 					return nil, le
 				}
-				o.Lines = append(o.Lines, line)
+				o.add(entry)
 			}
 			logs.Close()
 		}
@@ -695,7 +689,8 @@ func (s *Service) beginSynchronousActionLocked(h *Host, action string) (*Operati
 		return nil, err
 	}
 	now := time.Now().UTC().Truncate(time.Microsecond)
-	o := &Operation{ID: fmt.Sprintf("op-%s", hex.EncodeToString(b)), Type: action, Status: "running", StartedAt: now, Lines: []string{"host " + action + " started"}}
+	o := &Operation{ID: fmt.Sprintf("op-%s", hex.EncodeToString(b)), Type: action, Status: "running", StartedAt: now}
+	o.say("host " + action + " started")
 	if s.db != nil {
 		tx, err := s.db.Begin(context.Background())
 		if err != nil {
@@ -743,6 +738,9 @@ func (s *Service) persistSynchronousTerminal(o *Operation, h *Host, includeHost 
 	if _, err = tx.Exec(context.Background(), `UPDATE host_operations SET status=$2,finished_at=$3,duration_ms=$4 WHERE id=$1`, o.ID, o.Status, o.FinishedAt, o.DurationMS); err != nil {
 		return err
 	}
+	if _, err = tx.Exec(context.Background(), settleLog, o.ID, settled(o.Status), ""); err != nil {
+		return err
+	}
 	for _, line := range synchronousTerminalLines(o.Type, o.Status) {
 		if _, err = tx.Exec(context.Background(), `INSERT INTO host_operation_logs(operation_id,line) VALUES($1,$2)`, o.ID, line); err != nil {
 			return err
@@ -751,18 +749,30 @@ func (s *Service) persistSynchronousTerminal(o *Operation, h *Host, includeHost 
 	return tx.Commit(context.Background())
 }
 
+// settled is how a step still running ends when its operation does.
+func settled(status string) string {
+	if status == "succeeded" {
+		return StepSucceeded
+	}
+	return StepFailed
+}
+
 func stagedSynchronousTerminal(o *Operation, status string) *Operation {
 	staged := clone(o)
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	staged.Status, staged.FinishedAt = status, &now
 	staged.DurationMS = now.Sub(staged.StartedAt).Milliseconds()
-	staged.Lines = append(staged.Lines, synchronousTerminalLines(staged.Type, status)...)
+	staged.Entries.Settle(settled(status), "")
+	for _, line := range synchronousTerminalLines(staged.Type, status) {
+		staged.say(line)
+	}
 	return staged
 }
 
 func publishSynchronousTerminal(o, staged *Operation) {
 	o.Status, o.FinishedAt, o.DurationMS = staged.Status, staged.FinishedAt, staged.DurationMS
 	o.Lines = append([]string{}, staged.Lines...)
+	o.Entries = slices.Clone(staged.Entries)
 }
 
 // commitSynchronousTerminal makes the in-memory pointer follow the durable
@@ -806,7 +816,7 @@ func (s *Service) persistTerminal(o *Operation, now time.Time, state []byte, lin
 	}
 	observation, _ := json.Marshal(h.Observation)
 	lastKnown, _ := json.Marshal(h.LastKnown)
-	if _, err = tx.Exec(context.Background(), `UPDATE hosts SET actual_state=$2,readiness=$3,observation=$4,last_known_observation=$5,last_observed_at=$6 WHERE id=$1`, h.ID, h.Actual, h.Readiness, observation, lastKnown, h.LastObservedAt); err != nil {
+	if _, err = tx.Exec(context.Background(), `UPDATE hosts SET actual_state=$2,readiness=$3,observation=$4,last_known_observation=$5,last_observed_at=$6,updated_at=$7,last_checked_at=$8 WHERE id=$1`, h.ID, h.Actual, h.Readiness, observation, lastKnown, h.LastObservedAt, h.UpdatedAt, h.LastCheckedAt); err != nil {
 		return err
 	}
 	for _, line := range lines {
@@ -828,142 +838,7 @@ func (s *Service) enrollmentDir() string {
 	}
 	return filepath.Join(os.TempDir(), "clawrium-host-keys")
 }
-func endpoint(address string) (string, string, error) {
-	host, port, err := net.SplitHostPort(address)
-	if err != nil || !safeTarget.MatchString(host) {
-		return "", "", fmt.Errorf("invalid host address")
-	}
-	n, err := strconv.Atoi(port)
-	if err != nil || n < 1 || n > 65535 {
-		return "", "", fmt.Errorf("invalid host address")
-	}
-	return host, port, nil
-}
 
-func (s *Service) Setup(name, address, user string, labels map[string]string) (string, string, error) {
-	if !safeTarget.MatchString(name) {
-		return "", "", fmt.Errorf("invalid host name or address")
-	}
-	if _, _, err := endpoint(address); err != nil {
-		return "", "", err
-	}
-	if user == "" {
-		user = "clawrium"
-	}
-	if !safeUser.MatchString(user) {
-		return "", "", fmt.Errorf("invalid ssh user")
-	}
-	for k, v := range labels {
-		if k == "" || v == "" {
-			return "", "", fmt.Errorf("labels must have string keys and values")
-		}
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if _, exists := s.hosts[name]; exists {
-		return "", "", fmt.Errorf("host name already exists")
-	}
-	for _, e := range s.enrollments {
-		if e.HostID == name {
-			return e.ID, setupBlock(e.User, e.PublicKey), nil
-		}
-	}
-	b := make([]byte, 16)
-	if _, err := rand.Read(b); err != nil {
-		return "", "", err
-	}
-	id := "enr-" + hex.EncodeToString(b)
-	dir := s.enrollmentDir()
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		return "", "", err
-	}
-	path := filepath.Join(dir, id)
-	cmd := exec.Command("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", path, "-C", "clawrium-host-"+name)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return "", "", fmt.Errorf("create kernel ssh key: %s", strings.TrimSpace(string(out)))
-	}
-	_ = os.Chmod(path, 0600)
-	pub, err := os.ReadFile(path + ".pub")
-	if err != nil {
-		return "", "", err
-	}
-	e := &enrollment{ID: id, HostID: name, Address: address, User: user, Labels: maps.Clone(labels), IdentityPath: path, PublicKey: strings.TrimSpace(string(pub))}
-	s.enrollments[id] = e
-	labelsJSON, _ := json.Marshal(labels)
-	if err := s.persist(`INSERT INTO host_enrollments(id,host_id,address,ssh_user,labels,identity_path,public_key) VALUES($1,$2,$3,$4,$5,$6,$7)`, id, name, address, user, labelsJSON, path, e.PublicKey); err != nil {
-		delete(s.enrollments, id)
-		_ = os.Remove(path)
-		_ = os.Remove(path + ".pub")
-		return "", "", err
-	}
-	return id, setupBlock(user, e.PublicKey), nil
-}
-
-const sandboxProvisioner = `#!/bin/sh
-set -eu
-test "$#" = 3 || { echo 'invalid sandbox provisioning request' >&2; exit 64; }
-user=$1 identifier=$2 key=$3
-case "$identifier" in ''|*[!a-z0-9-]*) echo 'invalid sandbox provisioning request' >&2; exit 64;; esac
-test "$user" = "claw-$identifier" || { echo 'invalid sandbox provisioning request' >&2; exit 64; }
-case "$key" in 'ssh-ed25519 '* ) ;; *) echo 'invalid sandbox public key' >&2; exit 64;; esac
-case "${key#ssh-ed25519 }" in *' '*|*'\t'*|'') echo 'invalid sandbox public key' >&2; exit 64;; esac
-printf '%s\n' "$key" | ssh-keygen -lf - >/dev/null 2>&1 || { echo 'invalid sandbox public key' >&2; exit 64; }
-install -d -m 700 -o root -g root /var/lib/clawrium/sandbox-owners
-owner="/var/lib/clawrium/sandbox-owners/$identifier"
-if entry=$(getent passwd "$user"); then
-  oldifs=$IFS; IFS=:; set -- $entry; IFS=$oldifs
-  test "$1" = "$user" && test "$6" = "/home/$user" || { echo 'sandbox account is unsafe' >&2; exit 65; }
-  test -f "$owner" && test ! -L "$owner" && test "$(cat "$owner")" = "$user" || { echo 'sandbox user already exists' >&2; exit 65; }
-else
-  test "$?" = 2 || { echo 'sandbox account lookup failed' >&2; exit 65; }
-  useradd --create-home --shell /bin/bash --comment "clawrium-sandbox-$identifier" --groups '' "$user"
-  umask 077; printf '%s\n' "$user" >"$owner"
-fi
-home="/home/$user"
-test ! -L "$home" && test -d "$home" || { echo 'sandbox account is unsafe' >&2; exit 65; }
-exec runuser -u "$user" -- env HOME="$home" SANDBOX_KEY="$key" sh -ceu '
-  install -d -m 700 "$HOME/.ssh"
-  test ! -L "$HOME/.ssh" && test -d "$HOME/.ssh"
-  authorized="$HOME/.ssh/authorized_keys"
-  if test -e "$authorized"; then test ! -L "$authorized" && test -f "$authorized"; fi
-  grep -qxF "$SANDBOX_KEY" "$authorized" 2>/dev/null && exit 0
-  tmp=$(mktemp "$HOME/.ssh/.authorized_keys.XXXXXX")
-  trap "rm -f \"$tmp\"" EXIT
-  test ! -e "$authorized" || cat "$authorized" >"$tmp"
-  printf "%s\\n" "$SANDBOX_KEY" >>"$tmp"
-  chmod 600 "$tmp"; mv -f "$tmp" "$authorized"
-'
-`
-
-const sandboxRemover = `#!/bin/sh
-set -eu
-test "$#" = 2 || { echo 'invalid sandbox removal request' >&2; exit 64; }
-user=$1 identifier=$2
-case "$identifier" in ''|*[!a-z0-9-]*) echo 'invalid sandbox removal request' >&2; exit 64;; esac
-test "$user" = "claw-$identifier" || { echo 'invalid sandbox removal request' >&2; exit 64; }
-owner="/var/lib/clawrium/sandbox-owners/$identifier"
-if entry=$(getent passwd "$user"); then :; else
-  status=$?
-  test "$status" = 2 || { echo 'sandbox account lookup failed' >&2; exit 65; }
-  if test -e "$owner"; then
-    test -f "$owner" && test ! -L "$owner" && test "$(cat "$owner")" = "$user" || { echo 'sandbox ownership marker is unsafe' >&2; exit 65; }
-    test ! -e "/home/$user" || { echo 'sandbox account removal is incomplete' >&2; exit 65; }
-    rm -f "$owner"
-  fi
-  exit 0
-fi
-oldifs=$IFS; IFS=:; set -- $entry; IFS=$oldifs
-test "$1" = "$user" && test "$3" -ge 1000 && test "$5" = "clawrium-sandbox-$identifier" && test "$6" = "/home/$user" || { echo 'sandbox account is unsafe' >&2; exit 65; }
-test -f "$owner" && test ! -L "$owner" && test "$(cat "$owner")" = "$user" || { echo 'sandbox ownership marker is missing' >&2; exit 65; }
-userdel --remove "$user"
-rm -f "$owner"
-`
-
-func setupBlock(user, publicKey string) string {
-	// The public key is intentionally the only credential in the operator block.
-	return fmt.Sprintf("run() { if [ \"$(id -u)\" -eq 0 ]; then \"$@\"; else sudo \"$@\"; fi; }\nuser=%s\nif ! id -u \"$user\" >/dev/null 2>&1; then run useradd --create-home --shell /bin/bash \"$user\"; fi\nhome=$(getent passwd \"$user\" | cut -d: -f6)\ngroup=$(id -gn \"$user\")\nrun install -d -m 700 -o \"$user\" -g \"$group\" \"$home/.ssh\"\nkey=%s\nrun touch \"$home/.ssh/authorized_keys\"\nif ! run grep -qxF \"$key\" \"$home/.ssh/authorized_keys\"; then printf '%%s\\n' \"$key\" | run tee -a \"$home/.ssh/authorized_keys\" >/dev/null; fi\nrun chown \"$user:$group\" \"$home/.ssh/authorized_keys\"\nrun chmod 600 \"$home/.ssh/authorized_keys\"\nrun install -d -m 755 /usr/local/libexec\nrun tee /usr/local/libexec/clawrium-provision-sandbox >/dev/null <<'CLAWRIUM_PROVISIONER'\n%s\nCLAWRIUM_PROVISIONER\nrun tee /usr/local/libexec/clawrium-remove-sandbox >/dev/null <<'CLAWRIUM_REMOVER'\n%s\nCLAWRIUM_REMOVER\nrun chown root:root /usr/local/libexec/clawrium-provision-sandbox /usr/local/libexec/clawrium-remove-sandbox\nrun chmod 755 /usr/local/libexec/clawrium-provision-sandbox /usr/local/libexec/clawrium-remove-sandbox\nprintf '%%s\\n' \"$user ALL=(root) NOPASSWD: /usr/local/libexec/clawrium-provision-sandbox, /usr/local/libexec/clawrium-remove-sandbox\" | run tee /etc/sudoers.d/clawrium-sandbox-provisioner >/dev/null\nrun chmod 440 /etc/sudoers.d/clawrium-sandbox-provisioner", shellQuote(user), shellQuote(publicKey), sandboxProvisioner, sandboxRemover)
-}
-func shellQuote(v string) string { return "'" + strings.ReplaceAll(v, "'", "'\\''") + "'" }
 func (s *Service) Validate(id string) (*Host, error) {
 	s.mu.RLock()
 	e := s.enrollments[id]
@@ -978,31 +853,62 @@ func (s *Service) Validate(id string) (*Host, error) {
 		return nil, err
 	}
 	known := e.IdentityPath + ".known_hosts"
-	platform, machine, err := s.verify(e, host, port, known)
+	s.mu.Lock()
+	attempt, err := s.validationLocked(e.HostID)
+	s.mu.Unlock()
 	if err != nil {
 		return nil, err
 	}
+	name, outcome := e.HostID, error(nil)
+	// Deferred before the lock below, so that it runs after that is released.
+	defer func() { s.finishValidation(name, attempt, outcome) }()
+	e.progress = func(step string) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		attempt.Entries = slices.Clone(attempt.Entries)
+		attempt.Entries.Settle(StepSucceeded, "")
+		attempt.add(NewEntry(step, StepRunning, ""))
+	}
+	platform, machine, err := s.verify(e, host, port, known)
+	if err != nil {
+		outcome = err
+		return nil, err
+	}
 	if e.MachineIdentity != "" && e.MachineIdentity != machine {
-		return nil, fmt.Errorf("machine identity changed at this address; refusing to operate")
+		outcome = fmt.Errorf("machine identity changed at this address; refusing to operate")
+		return nil, outcome
 	}
-	if s.db != nil {
-		if err := s.persist(`UPDATE host_enrollments SET machine_identity=$2,platform=$3,verified_at=now() WHERE id=$1`, e.ID, machine, platform); err != nil {
-			return nil, fmt.Errorf("persist verified enrollment: %w", err)
-		}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.enrollments[id] != e {
+		outcome = fmt.Errorf("host changed during validation; retry")
+		return nil, outcome
 	}
-	e.Platform, e.MachineIdentity = platform, machine
-	h := &Host{ID: e.HostID, Name: e.HostID, Kind: "host", Address: e.Address, Labels: maps.Clone(e.Labels), Platform: e.Platform, DesiredState: "ready", Actual: "verified", User: e.User, IdentityPath: e.IdentityPath, KnownHostsPath: known, Port: mustPort(port)}
+	now := timestamp()
+	if err := s.persist(`UPDATE host_enrollments SET machine_identity=$2,platform=$3,verified_at=now(),updated_at=$4 WHERE id=$1`, e.ID, machine, platform, now); err != nil {
+		outcome = fmt.Errorf("the verified record could not be saved")
+		return nil, fmt.Errorf("persist verified enrollment: %w", err)
+	}
+	e.Platform, e.MachineIdentity, e.UpdatedAt = platform, machine, now
+	h := &Host{ID: e.HostID, Name: e.HostID, Kind: "host", Address: e.Address, Labels: maps.Clone(e.Labels), Platform: e.Platform, DesiredState: "ready", Actual: "verified", CreatedAt: e.CreatedAt, UpdatedAt: e.UpdatedAt, User: e.User, IdentityPath: e.IdentityPath, KnownHostsPath: known, Port: mustPort(port)}
 	h.setIdentityProjection(e.PublicKey)
 	return h, nil
+}
+
+func (e *enrollment) step(name string) {
+	if e.progress != nil {
+		e.progress(name)
+	}
 }
 
 // verifyEnrollment is deliberately the only SSH observation path. Its errors
 // are fixed operator-facing summaries; raw subprocess output is never exposed.
 func verifyEnrollment(e *enrollment, host, port, known string) (string, string, error) {
+	e.step("Read the SSH host key")
 	scan := exec.Command("ssh-keyscan", "-p", port, host)
 	key, err := scan.Output()
 	if err != nil || len(key) == 0 {
-		return "", "", fmt.Errorf("host unreachable or setup block was not run")
+		return "", "", fmt.Errorf("host unreachable or setup script was not run")
 	}
 	key = stableHostKeys(key)
 	if previous, readErr := os.ReadFile(known); readErr == nil && !sameHostKeys(previous, key) {
@@ -1011,10 +917,11 @@ func verifyEnrollment(e *enrollment, host, port, known string) (string, string, 
 	if err := os.WriteFile(known, key, 0600); err != nil {
 		return "", "", err
 	}
+	e.step("Sign in and verify the platform and machine identity")
 	cmd := exec.Command("ssh", "-i", e.IdentityPath, "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "UserKnownHostsFile="+known, "-p", port, e.User+"@"+host, `. /etc/os-release; printf '%s/%s/%s/' "$ID" "$(uname -s)" "$(uname -m)"; cat /etc/machine-id`)
 	out, err := cmd.Output()
 	if err != nil {
-		return "", "", fmt.Errorf("host unreachable or setup block was not run")
+		return "", "", fmt.Errorf("host unreachable or setup script was not run")
 	}
 	bits := strings.Split(strings.TrimSpace(string(out)), "/")
 	if len(bits) != 4 {
@@ -1029,10 +936,7 @@ func verifyEnrollment(e *enrollment, host, port, known string) (string, string, 
 // ObservedPlatform reuses the pinned enrolled identity to reject platform
 // drift before a privileged workflow can mutate the remote machine.
 func ObservedPlatform(ctx context.Context, h Host) (string, error) {
-	target := h.Address
-	if x, _, err := net.SplitHostPort(target); err == nil {
-		target = x
-	}
+	target := HostOf(h.Address)
 	if target == "" {
 		target = h.ID
 	}
@@ -1130,14 +1034,16 @@ func (s *Service) InitializeEnrollment(id string) (*Host, *Operation, error) {
 		s.mu.Unlock()
 		return nil, nil, fmt.Errorf("enrollment not found")
 	}
+	if e.Address != h.Address || e.HostID != h.ID {
+		s.mu.Unlock()
+		return nil, nil, fmt.Errorf("host changed during initialization; retry")
+	}
 	if existing := s.hosts[e.HostID]; existing != nil {
 		out := cloneHost(existing)
 		s.mu.Unlock()
 		return out, nil, fmt.Errorf("host name already exists")
 	}
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	h.Actual = "initializing"
+	h.Actual, h.UpdatedAt = "initializing", timestamp()
 	labels, _ := json.Marshal(h.Labels)
 	h.MachineIdentity = e.MachineIdentity
 	b := make([]byte, 12)
@@ -1153,7 +1059,7 @@ func (s *Service) InitializeEnrollment(id string) (*Host, *Operation, error) {
 			return nil, nil, err
 		}
 		defer tx.Rollback(context.Background())
-		if _, err = tx.Exec(context.Background(), `INSERT INTO hosts(id,name,platform,ssh_user,ssh_identity_path,ssh_known_hosts_path,ssh_port,address,labels,actual_state,machine_identity) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`, h.ID, h.Name, h.Platform, h.User, h.IdentityPath, h.KnownHostsPath, h.Port, h.Address, labels, h.Actual, h.MachineIdentity); err == nil {
+		if _, err = tx.Exec(context.Background(), `INSERT INTO hosts(id,name,platform,ssh_user,ssh_identity_path,ssh_known_hosts_path,ssh_port,address,labels,actual_state,machine_identity,created_at,updated_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`, h.ID, h.Name, h.Platform, h.User, h.IdentityPath, h.KnownHostsPath, h.Port, h.Address, labels, h.Actual, h.MachineIdentity, h.CreatedAt, h.UpdatedAt); err == nil {
 			_, err = tx.Exec(context.Background(), `INSERT INTO host_operations(id,host_id,operation_type,status) VALUES($1,$2,$3,$4)`, o.ID, h.ID, o.Type, o.Status)
 		}
 		if err == nil {
@@ -1239,13 +1145,14 @@ func (s *Service) Enroll(id, platform string) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, ok := s.hosts[id]; ok {
+	if _, ok := s.hosts[id]; ok || s.pendingLocked(id) != nil {
 		return fmt.Errorf("host already enrolled")
 	}
-	if err := s.persist(`INSERT INTO hosts(id,name,platform,ssh_user,ssh_identity_path,ssh_known_hosts_path,ssh_port) VALUES($1,$2,$3,$4,$5,$6,$7)`, id, id, platform, c.User, c.IdentityPath, c.KnownHostsPath, c.Port); err != nil {
+	now := timestamp()
+	if err := s.persist(`INSERT INTO hosts(id,name,platform,ssh_user,ssh_identity_path,ssh_known_hosts_path,ssh_port,created_at,updated_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$8)`, id, id, platform, c.User, c.IdentityPath, c.KnownHostsPath, c.Port, now); err != nil {
 		return fmt.Errorf("persist host: %w", err)
 	}
-	h := &Host{ID: id, Name: id, Kind: "host", DesiredState: "ready", Actual: "ready", Readiness: "unknown", Labels: map[string]string{}, Platform: platform, Address: id, User: c.User, IdentityPath: c.IdentityPath, KnownHostsPath: c.KnownHostsPath, Port: c.Port, statusMu: newStatusGate()}
+	h := &Host{ID: id, Name: id, Kind: "host", DesiredState: "ready", Actual: "ready", Readiness: "unknown", Labels: map[string]string{}, Platform: platform, Address: id, User: c.User, IdentityPath: c.IdentityPath, KnownHostsPath: c.KnownHostsPath, Port: c.Port, CreatedAt: now, UpdatedAt: now, statusMu: newStatusGate()}
 	h.setIdentityProjectionFromPath()
 	s.hosts[id] = h
 	return nil
@@ -1257,8 +1164,9 @@ func (s *Service) StartType(host, operationType string) (*Operation, error) {
 	s.mu.Lock()
 	h := s.resolveLocked(host)
 	if h == nil {
+		err := s.missingLocked(host)
 		s.mu.Unlock()
-		return nil, fmt.Errorf("host not found")
+		return nil, err
 	}
 	for _, pending := range h.Operations {
 		if pending.Type == Delete && (pending.Status == "waiting" || pending.Status == "running") {
@@ -1304,8 +1212,15 @@ func (s *Service) DeleteHost(reference string, force bool, confirmed ...string) 
 	s.mu.Lock()
 	h := s.resolveLocked(reference)
 	if h == nil {
-		s.mu.Unlock()
-		return "", fmt.Errorf("host not found")
+		defer s.mu.Unlock()
+		e := s.pendingLocked(reference)
+		if e == nil {
+			return "", fmt.Errorf("host not found")
+		}
+		if len(confirmed) > 0 {
+			return "", &hostInventoryChanged{[]string{}}
+		}
+		return "", s.deletePendingLocked(e)
 	}
 	if s.deleter == nil {
 		s.mu.Unlock()
@@ -1394,7 +1309,10 @@ func (s *Service) scheduler() {
 		}
 		pick.Status = "running"
 		pick.StartedAt = time.Now().UTC()
-		pick.Lines = []string{"workflow " + pick.Type + " started", "connecting to enrolled host", "running shipped ubuntu/x86_64 " + pick.Type + " playbook"}
+		pick.Lines, pick.Entries = nil, nil
+		for _, line := range []string{"workflow " + pick.Type + " started", "connecting to enrolled host", "running shipped ubuntu/x86_64 " + pick.Type + " playbook"} {
+			pick.say(line)
+		}
 		s.persist(`UPDATE host_operations SET status='running',started_at=$2 WHERE id=$1`, pick.ID, pick.StartedAt)
 		for _, line := range pick.Lines {
 			s.persist(`INSERT INTO host_operation_logs(operation_id,line) VALUES($1,$2)`, pick.ID, line)
@@ -1415,6 +1333,29 @@ func (s *Service) scheduler() {
 		go s.run(*owner, pick)
 	}
 }
+
+// readDetails runs the status check as the last step of initialization. The
+// host is initialized whether or not the details can be read.
+func (s *Service) readDetails(host Host, output func(string)) *Observation {
+	ctx, cancel := context.WithTimeout(context.Background(), statusCheckTimeout)
+	defer cancel()
+	s.mu.RLock()
+	checker := s.checker
+	s.mu.RUnlock()
+	observation, err := checker.Check(WithProgress(ctx, func(line string) {
+		if reason, failed := strings.CutPrefix(line, failedPrefix); failed {
+			line = warningPrefix + reason
+		}
+		output(line)
+	}), host)
+	if err == nil && observation != nil && observation.Reachable {
+		return observation
+	}
+	output(stepPrefix + stepDetails)
+	output(warningPrefix + reasonDetails)
+	return nil
+}
+
 func (s *Service) run(host Host, o *Operation) {
 	if host.statusMu != nil {
 		host.statusMu.Lock()
@@ -1425,13 +1366,7 @@ func (s *Service) run(host Host, o *Operation) {
 		host = *cloneHost(live)
 	}
 	s.mu.RUnlock()
-	output := func(line string) {
-		line = safeProgress(line)
-		s.mu.Lock()
-		o.Lines = append(o.Lines, line)
-		s.mu.Unlock()
-		s.persist(`INSERT INTO host_operation_logs(operation_id,line) VALUES($1,$2)`, o.ID, line)
-	}
+	output := s.recorder(o)
 	s.mu.RLock()
 	runner, keyRotator, deleter, sandboxCleanup := s.runners[o.Type], s.keyRotator, s.deleter, s.sandboxCleanup
 	forceDelete := o.ActualState["force"] == "true"
@@ -1486,10 +1421,10 @@ func (s *Service) run(host Host, o *Operation) {
 			if live == nil {
 				return fmt.Errorf("host not found")
 			}
-			if err := s.persist(`UPDATE hosts SET ssh_identity_path=$2 WHERE id=$1`, live.ID, identityPath); err != nil {
+			if err := s.persist(`UPDATE hosts SET ssh_identity_path=$2,updated_at=$3 WHERE id=$1`, live.ID, identityPath, timestamp()); err != nil {
 				return fmt.Errorf("persist rotated key: %w", err)
 			}
-			live.IdentityPath = identityPath
+			live.IdentityPath, live.UpdatedAt = identityPath, timestamp()
 			live.setIdentityProjectionFromPath()
 			return nil
 		})
@@ -1500,6 +1435,10 @@ func (s *Service) run(host Host, o *Operation) {
 			runner = s.runner
 		}
 		result, err = runner.Run(context.Background(), host, output)
+	}
+	var details *Observation
+	if err == nil && (o.Type == Initialize || o.Type == Reinitialize) {
+		details = s.readDetails(host, output)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1553,21 +1492,34 @@ func (s *Service) run(host Host, o *Operation) {
 			// A failed workflow is not an observation proving the old readiness.
 			staged.Actual, staged.Readiness, staged.Observation = "failed", "unknown", nil
 		}
-		o.Lines = append(o.Lines, "workflow "+o.Type+" failed")
+		o.Entries = slices.Clone(o.Entries)
+		o.Entries.Settle(StepFailed, "")
+		o.say("workflow " + o.Type + " failed")
 	} else {
 		o.Status = "succeeded"
 		if o.Type != RotateKey && o.Type != Delete {
 			// Initialization's fixed playbook observed the supported platform and
 			// successfully wrote the managed state, but it did not measure capacity.
 			observed := &Observation{Reachable: true, Platform: &PlatformObservation{OS: "ubuntu", Architecture: "x86_64"}, ManagedState: "present"}
+			if details != nil {
+				observed = details
+				staged.LastCheckedAt = &now
+			}
 			staged.Actual, staged.Readiness = "ready", "ready"
 			staged.Observation, staged.LastKnown, staged.LastObservedAt = observed, cloneObservation(observed), &now
 		}
-		o.Lines = append(o.Lines, "host "+o.Type+" succeeded", "workflow "+o.Type+" succeeded")
+		o.Entries = slices.Clone(o.Entries)
+		o.Entries.Settle(StepSucceeded, "")
+		o.say("host " + o.Type + " succeeded")
+		o.say("workflow " + o.Type + " succeeded")
+	}
+	if o.Type != Delete {
+		staged.UpdatedAt = now
 	}
 	o.FinishedAt = &now
 	o.DurationMS = now.Sub(o.StartedAt).Milliseconds()
 	state, _ := json.Marshal(o.ActualState)
+	s.persist(settleLog, o.ID, settled(o.Status), "")
 	terminal := []string{"workflow " + o.Type + " failed"}
 	if o.Status == "succeeded" {
 		terminal = []string{"host " + o.Type + " succeeded", "workflow " + o.Type + " succeeded"}
@@ -1580,7 +1532,7 @@ func (s *Service) run(host Host, o *Operation) {
 				delete(s.hosts, owner.ID)
 			} else {
 				o.Status = "failed"
-				o.Lines = append(o.Lines, "controller cleanup failed; host was retained")
+				o.say("controller cleanup failed; host was retained")
 				_ = s.persistTerminal(o, now, state, []string{"controller cleanup failed; host was retained"}, staged)
 			}
 		} else {
@@ -1588,10 +1540,11 @@ func (s *Service) run(host Host, o *Operation) {
 		}
 	} else if e := s.persistTerminal(o, now, state, terminal, staged); e != nil {
 		o.Status = "failed"
-		o.Lines = append(o.Lines, "terminal persistence failed")
+		o.say("terminal persistence failed")
 	} else {
-		owner.Actual, owner.Readiness = staged.Actual, staged.Readiness
+		owner.Actual, owner.Readiness, owner.UpdatedAt = staged.Actual, staged.Readiness, staged.UpdatedAt
 		owner.Observation, owner.LastKnown, owner.LastObservedAt = staged.Observation, staged.LastKnown, staged.LastObservedAt
+		owner.LastCheckedAt = staged.LastCheckedAt
 	}
 	s.running--
 	if done := s.waiters[o.ID]; done != nil {
@@ -1604,6 +1557,7 @@ func (s *Service) run(host Host, o *Operation) {
 func clone(o *Operation) *Operation {
 	x := *o
 	x.Lines = append([]string{}, o.Lines...)
+	x.Entries = slices.Clone(o.Entries)
 	if o.ActualState != nil {
 		x.ActualState = maps.Clone(o.ActualState)
 	}
@@ -1621,6 +1575,10 @@ type SandboxOperation struct {
 	Reason            string   `json:"reason,omitempty"`
 	Warning           string   `json:"warning,omitempty"`
 	Lines             []string `json:"lines"`
+	Entries           Log      `json:"entries"`
+	// Absent while the operation has not started or finished.
+	StartedAt  *time.Time `json:"started_at,omitempty"`
+	FinishedAt *time.Time `json:"finished_at,omitempty"`
 }
 
 func (s *Service) sandboxOperations(ctx context.Context, reference string) ([]SandboxOperation, error) {
@@ -1634,24 +1592,35 @@ func (s *Service) sandboxOperations(ctx context.Context, reference string) ([]Sa
 		return []SandboxOperation{}, nil
 	}
 	rows, err := s.db.Query(ctx, `SELECT o.id,o.sandbox_name,s.identifier,o.operation_type,o.status,o.reason,o.warning,
-	 ARRAY(SELECT l.line FROM sandbox_operation_logs l WHERE l.operation_id=o.id ORDER BY l.sequence)
-	 FROM sandbox_operations o JOIN sandboxes s ON s.name=o.sandbox_name WHERE o.host_name=$1 ORDER BY o.started_at DESC LIMIT 200`, host)
+	 ARRAY(SELECT l.line FROM sandbox_operation_logs l WHERE l.operation_id=o.id ORDER BY l.sequence),`+SandboxEntries+`,o.started_at,o.finished_at
+	 FROM sandbox_operations o JOIN sandboxes s ON s.name=o.sandbox_name WHERE o.host_name=$1 ORDER BY o.started_at DESC,o.id LIMIT 200`, host)
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, pgx.RowToStructByPos[SandboxOperation])
+	out, err := pgx.CollectRows(rows, pgx.RowToStructByPos[SandboxOperation])
+	for i := range out {
+		out[i].Entries = out[i].Entries.Shown(out[i].Status, out[i].Reason)
+	}
+	return out, err
 }
 
 func (s *Service) Logs(host string) ([]*Operation, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	h := s.resolveLocked(host)
-	if h == nil {
+	var name string
+	var operations []*Operation
+	if h := s.resolveLocked(host); h != nil {
+		name, operations = h.ID, h.Operations
+	} else if e := s.pendingLocked(host); e != nil {
+		name = e.HostID
+	} else {
 		return nil, fmt.Errorf("host not found")
 	}
-	a := make([]*Operation, len(h.Operations))
-	for i, o := range h.Operations {
-		a[i] = clone(o)
+	a := []*Operation{}
+	for _, o := range append(slices.Clone(s.validations[name]), operations...) {
+		x := clone(o)
+		x.Entries = x.Entries.Shown(x.Status, "")
+		a = append(a, x)
 	}
 	return a, nil
 }
@@ -1661,6 +1630,9 @@ func (s *Service) Hosts() []*Host {
 	out := make([]*Host, 0, len(s.hosts))
 	for _, h := range s.hosts {
 		x := *h
+		x.OperationRunning = slices.ContainsFunc(h.Operations, func(o *Operation) bool {
+			return o.Status == "waiting" || o.Status == "running"
+		})
 		x.Operations = nil
 		x.Labels = maps.Clone(h.Labels)
 		x.Observation = cloneObservation(h.Observation)
@@ -1668,6 +1640,15 @@ func (s *Service) Hosts() []*Host {
 		setObservationAge(&x)
 		out = append(out, &x)
 	}
+	for _, e := range s.enrollments {
+		if s.resolveLocked(e.HostID) == nil {
+			out = append(out, pendingHost(e))
+		}
+	}
+	// Both sources are maps, so the order has to be imposed here.
+	slices.SortFunc(out, func(a, b *Host) int {
+		return cmp.Or(a.CreatedAt.Compare(b.CreatedAt), strings.Compare(a.ID, b.ID))
+	})
 	return out
 }
 func (s *Service) Host(id string) (*Host, error) {
@@ -1675,7 +1656,13 @@ func (s *Service) Host(id string) (*Host, error) {
 	defer s.mu.RUnlock()
 	h := s.resolveLocked(id)
 	if h == nil {
-		return nil, fmt.Errorf("host not found")
+		e := s.pendingLocked(id)
+		if e == nil {
+			return nil, fmt.Errorf("host not found")
+		}
+		p := pendingHost(e)
+		p.Setup, p.Operations = setupBlock(e.User, e.PublicKey), []*Operation{}
+		return p, nil
 	}
 	x := *h
 	x.Labels = maps.Clone(h.Labels)
@@ -1686,7 +1673,7 @@ func (s *Service) Host(id string) (*Host, error) {
 	setObservationAge(&x)
 	if s.db != nil {
 		rows, err := s.db.Query(context.Background(), `SELECT sb.name,sb.identifier,sh.state,sh.reason,sh.warning,sh.installed_at,
-		 coalesce((SELECT jsonb_agg(jsonb_build_object('name',a.name,'identifier',a.identifier,'type',a.type,'version',a.version) ORDER BY a.name) FROM agents a WHERE a.sandbox_identifier=sb.identifier),'[]'::jsonb) FROM sandbox_hosts sh JOIN sandboxes sb ON sb.name=sh.sandbox_name WHERE sh.host_name=$1 ORDER BY sb.name`, x.ID)
+		 coalesce((SELECT jsonb_agg(jsonb_build_object('name',a.name,'identifier',a.identifier,'type',a.type,'version',a.version) ORDER BY a.name) FROM agents a WHERE a.sandbox_identifier=sb.identifier),'[]'::jsonb) FROM sandbox_hosts sh JOIN sandboxes sb ON sb.name=sh.sandbox_name WHERE sh.host_name=$1 ORDER BY sb.created_at,sb.name`, x.ID)
 		if err == nil {
 			defer rows.Close()
 			for rows.Next() {
@@ -1806,8 +1793,8 @@ func (s *Service) Update(reference string, in UpdateInput) (result *Host, retErr
 	s.mu.RLock()
 	current := s.resolveLocked(reference)
 	if current == nil {
-		s.mu.RUnlock()
-		return nil, fmt.Errorf("host not found")
+		defer s.mu.RUnlock()
+		return nil, s.missingLocked(reference)
 	}
 	snapshot := cloneHost(current)
 	statusMu := current.statusMu
@@ -1853,16 +1840,20 @@ func (s *Service) Update(reference string, in UpdateInput) (result *Host, retErr
 		return nil, fmt.Errorf("labels must have string keys and values")
 	}
 	var candidate moveCandidate
-	if in.Address != nil && *in.Address != snapshot.Address {
+	if in.Address != nil {
+		normalized, err := normalizeAddress(*in.Address)
+		if err != nil {
+			return nil, err
+		}
+		in.Address = &normalized
+	}
+	if in.Address != nil && !sameAddress(*in.Address, snapshot.Address) {
 		var err error
 		candidate, err = s.observeAddress(snapshot, *in.Address)
 		if err != nil {
 			return nil, err
 		}
-		oldHost, oldPort, endpointErr := endpoint(snapshot.Address)
-		if endpointErr != nil {
-			oldHost, oldPort = snapshot.Address, strconv.Itoa(snapshot.Port)
-		}
+		oldHost, oldPort := HostOf(snapshot.Address), strconv.Itoa(snapshot.Port)
 		pinned, pinErr := trustedHostKeys(snapshot.KnownHostsPath, oldHost, oldPort)
 		if pinErr != nil {
 			return nil, fmt.Errorf("read pinned host identity: %w", pinErr)
@@ -1887,17 +1878,14 @@ func (s *Service) Update(reference string, in UpdateInput) (result *Host, retErr
 		return nil, fmt.Errorf("host changed during update")
 	}
 	if in.Name != nil && *in.Name != h.Name {
-		if other := s.resolveLocked(*in.Name); other != nil && other.ID != h.ID {
+		if other := s.resolveLocked(*in.Name); (other != nil && other.ID != h.ID) || s.pendingLocked(*in.Name) != nil {
 			return nil, fmt.Errorf("host name already exists")
 		}
 	}
 	staged := cloneHost(h)
 	var stagedPin string
-	if in.Address != nil && *in.Address != h.Address {
-		oldHost, oldPort, endpointErr := endpoint(h.Address)
-		if endpointErr != nil {
-			oldHost, oldPort = h.Address, strconv.Itoa(h.Port)
-		}
+	if in.Address != nil && !sameAddress(*in.Address, h.Address) {
+		oldHost, oldPort := HostOf(h.Address), strconv.Itoa(h.Port)
 		pinned, pinErr := trustedHostKeys(h.KnownHostsPath, oldHost, oldPort)
 		if pinErr != nil {
 			return nil, fmt.Errorf("read pinned host identity: %w", pinErr)
@@ -1928,17 +1916,22 @@ func (s *Service) Update(reference string, in UpdateInput) (result *Host, retErr
 			staged.Platform = candidate.Platform
 		}
 	}
+	if in.Address != nil {
+		// A new spelling of the same endpoint is saved without moving the pin.
+		staged.Address = *in.Address
+	}
 	if in.Name != nil {
 		staged.Name = *in.Name
 	}
 	if in.Labels != nil {
 		staged.Labels = maps.Clone(*in.Labels)
 	}
+	staged.UpdatedAt = timestamp()
 	terminal := stagedSynchronousTerminal(action, "succeeded")
 	if err := commitSynchronousTerminal(action, terminal, func() error {
 		return s.persistSynchronousTerminal(terminal, staged, true, func(tx pgx.Tx) error {
 			labels, _ := json.Marshal(staged.Labels)
-			_, err := tx.Exec(context.Background(), `UPDATE hosts SET name=$2,address=$3,ssh_port=$4,ssh_known_hosts_path=$5,labels=$6,machine_identity=$7,platform=$8 WHERE id=$1`, staged.ID, staged.Name, staged.Address, staged.Port, staged.KnownHostsPath, labels, staged.MachineIdentity, staged.Platform)
+			_, err := tx.Exec(context.Background(), `UPDATE hosts SET name=$2,address=$3,ssh_port=$4,ssh_known_hosts_path=$5,labels=$6,machine_identity=$7,platform=$8,updated_at=$9 WHERE id=$1`, staged.ID, staged.Name, staged.Address, staged.Port, staged.KnownHostsPath, labels, staged.MachineIdentity, staged.Platform, staged.UpdatedAt)
 			return err
 		})
 	}); err != nil {
@@ -1951,6 +1944,7 @@ func (s *Service) Update(reference string, in UpdateInput) (result *Host, retErr
 		}
 		return nil, fmt.Errorf("persist host update: %w", err)
 	}
+	h.UpdatedAt = staged.UpdatedAt
 	h.Name, h.Address, h.Port, h.KnownHostsPath, h.Labels, h.MachineIdentity, h.Platform = staged.Name, staged.Address, staged.Port, staged.KnownHostsPath, staged.Labels, staged.MachineIdentity, staged.Platform
 	delete(s.pendingMoves, h.ID)
 	s.signal()
@@ -1964,8 +1958,8 @@ func (s *Service) Check(ctx context.Context, id string) (*Host, error) {
 	s.mu.RLock()
 	h := s.resolveLocked(id)
 	if h == nil {
-		s.mu.RUnlock()
-		return nil, fmt.Errorf("host not found")
+		defer s.mu.RUnlock()
+		return nil, s.missingLocked(id)
 	}
 	input := cloneHost(h)
 	s.mu.RUnlock()
@@ -2000,7 +1994,7 @@ func (s *Service) Check(ctx context.Context, id string) (*Host, error) {
 	if beginErr != nil {
 		return nil, fmt.Errorf("persist status action: %w", beginErr)
 	}
-	o, err := s.checker.Check(ctx, *input)
+	o, err := s.checker.Check(WithProgress(ctx, s.recorder(action)), *input)
 	if err != nil {
 		status := "failed"
 		if ctx.Err() != nil {
@@ -2114,7 +2108,10 @@ func (s *Service) InterruptRunning() {
 				o.Status = "interrupted"
 				o.FinishedAt = &now
 				o.DurationMS = now.Sub(o.StartedAt).Milliseconds()
-				o.Lines = append(o.Lines, "workflow interrupted by kernel restart")
+				o.Entries = slices.Clone(o.Entries)
+				o.Entries.Settle(StepFailed, "interrupted by kernel restart")
+				o.say("workflow interrupted by kernel restart")
+				s.persist(settleLog, o.ID, StepFailed, "interrupted by kernel restart")
 				s.persist(`UPDATE host_operations SET status='interrupted',finished_at=$2,duration_ms=$3 WHERE id=$1`, o.ID, now, o.DurationMS)
 				s.persist(`INSERT INTO host_operation_logs(operation_id,line) VALUES($1,$2)`, o.ID, "workflow interrupted by kernel restart")
 				if !isSynchronousAction(o.Type) && s.running > 0 {
@@ -2197,17 +2194,12 @@ func (s *Service) Handler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(p) == 1 && p[0] == "setup" && r.Method == "POST" {
-		var in struct {
-			Name    string            `json:"name"`
-			Address string            `json:"address"`
-			User    string            `json:"user"`
-			Labels  map[string]string `json:"labels"`
-		}
+		var in SetupRequest
 		if json.NewDecoder(r.Body).Decode(&in) != nil {
 			write(w, 400, map[string]string{"error": "invalid host setup"})
 			return
 		}
-		id, block, err := s.Setup(in.Name, in.Address, in.User, in.Labels)
+		id, block, err := s.SaveHost(in)
 		if err != nil {
 			status := 400
 			if strings.Contains(err.Error(), "already exists") {
@@ -2260,7 +2252,7 @@ func (s *Service) Handler(w http.ResponseWriter, r *http.Request) {
 			if err.Error() == "host not found" {
 				status = 404
 			}
-			if strings.Contains(err.Error(), "already exists") || strings.Contains(err.Error(), "stale") {
+			if strings.Contains(err.Error(), "already exists") || strings.Contains(err.Error(), "stale") || errors.Is(err, ErrNotSetUp) {
 				status = 409
 			}
 			write(w, status, map[string]string{"error": err.Error()})
@@ -2281,15 +2273,12 @@ func (s *Service) Handler(w http.ResponseWriter, r *http.Request) {
 			write(w, 400, map[string]string{"error": "invalid validation request"})
 			return
 		}
-		s.mu.RLock()
-		e := s.enrollments[in.EnrollmentID]
-		valid := e != nil && e.HostID == host
-		s.mu.RUnlock()
-		if !valid {
+		id := s.enrollmentFor(host, in.EnrollmentID)
+		if id == "" {
 			write(w, 404, map[string]string{"error": "enrollment not found"})
 			return
 		}
-		h, e2 := s.Validate(in.EnrollmentID)
+		h, e2 := s.Validate(id)
 		if e2 != nil {
 			write(w, 422, map[string]string{"error": e2.Error()})
 			return
@@ -2305,15 +2294,12 @@ func (s *Service) Handler(w http.ResponseWriter, r *http.Request) {
 			write(w, 400, map[string]string{"error": "invalid initialization request"})
 			return
 		}
-		s.mu.RLock()
-		e := s.enrollments[in.EnrollmentID]
-		valid := e != nil && e.HostID == host
-		s.mu.RUnlock()
-		if !valid {
+		id := s.enrollmentFor(host, in.EnrollmentID)
+		if id == "" {
 			write(w, 404, map[string]string{"error": "enrollment not found"})
 			return
 		}
-		h, o, e2 := s.InitializeEnrollment(in.EnrollmentID)
+		h, o, e2 := s.InitializeEnrollment(id)
 		if e2 != nil {
 			status := 422
 			if strings.Contains(e2.Error(), "already exists") {
@@ -2326,7 +2312,13 @@ func (s *Service) Handler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(p) == 2 && p[1] == "operations" && r.Method == "POST" {
-		o, e := s.Start(host)
+		var o *Operation
+		var e error
+		if id := s.enrollmentFor(host, ""); id != "" {
+			_, o, e = s.InitializeEnrollment(id)
+		} else {
+			o, e = s.Start(host)
+		}
 		if e != nil {
 			write(w, 404, map[string]string{"error": e.Error()})
 			return
@@ -2362,6 +2354,9 @@ func (s *Service) Handler(w http.ResponseWriter, r *http.Request) {
 			status := 500
 			if e.Error() == "host not found" {
 				status = 404
+			}
+			if errors.Is(e, ErrNotSetUp) {
+				status = http.StatusConflict
 			}
 			if errors.Is(e, context.DeadlineExceeded) || errors.Is(e, context.Canceled) {
 				status = http.StatusGatewayTimeout

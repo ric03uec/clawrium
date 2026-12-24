@@ -97,7 +97,7 @@ printf '%s\n' "$next" | run edit provider edit 'update cli-key' --credential
 test "$(grep '^Credential changed: ' "$tmp/edit")" != "$changed_at"
 needs edit one; needs edit two
 test "$(grep -c '^Needs sync:' "$tmp/edit")" = 2
-has edit 'Agent: update cli first (sandbox update cli one, configured)'
+has edit 'Agent: update cli first (sandbox update cli one, configured) type codex'
 test "$(model_requests "$next")" = 1
 states configured configured installed installed
 sync_of one two
@@ -151,7 +151,7 @@ api() { curl -fsS -b "$tmp/cookie" "$CLAWRIUM_HOSTOPS_URL$1"; }
 run same provider describe 'update cli-key'
 api '/api/providers/update%20cli-key' | jq -r '.provider | "Name: \(.name)", "Type: \(.type)", "Default model: \(.default_model)",
   "Credential changed: \(.credential_changed_at)", "Labels: \(.labels|to_entries|map(.key+"="+.value)|sort|join(", "))",
-  (.agents[] | "Agent: \(.name) (sandbox \(.sandbox), \(.state))")' >"$tmp/expected"
+  (.agents[] | "Agent: \(.name) (sandbox \(.sandbox), \(.state)) type \(.type)")' >"$tmp/expected"
 while IFS= read -r line; do has same "$line"; done <"$tmp/expected"
 api /api/hosts/test-host | jq -e '.host.sandboxes as $all | [("one","two","three","four") as $n | $all[]|select(.identifier=="update-cli-"+$n).state]
   ==["configured","configured","installed","installed"]' >/dev/null

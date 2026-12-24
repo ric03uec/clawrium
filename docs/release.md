@@ -32,6 +32,10 @@ docker compose -f build/docker-compose.install.yml --env-file .env up -d --wait
 curl -fsS http://127.0.0.1:8080/healthz
 ```
 
+The `v26.12.4` install file listens on port `8080`, as above. From the next
+release, and in a source checkout now, the default is `127.0.0.1:12000`. In both,
+`CLAWRIUM_PORT` in `.env` chooses another port.
+
 The generated values are never printed; `.env` is owner-readable only because
 of `umask 077`. Keep that local file private and do not commit or send it. The
 owner can read `CLAWRIUM_ADMIN_PASSWORD` from that local `.env` when first

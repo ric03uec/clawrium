@@ -117,7 +117,7 @@ CLAWRIUM_HOSTOPS_PROJECT="$CLAWRIUM_HOSTOPS_PROJECT" CLAWRIUM_HOSTOPS_COMPOSE_OV
 stage=partial-sandbox-delete
 delete_host=z-delete-ready
 api -X POST -H 'Content-Type: application/json' --data "{\"name\":\"$delete_host\",\"address\":\"ssh-target-2:2222\",\"user\":\"clawrium\",\"labels\":{\"surface\":\"sandbox-delete\"}}" "$base/api/hosts/setup" >"$tmp/delete-host-setup"
-jq -r .setup "$tmp/delete-host-setup" | dc exec -T ssh-target-2 sh -s
+jq -r .setup "$tmp/delete-host-setup" | dc exec -T ssh-target-2 bash -s
 delete_enrollment=$(jq -r .enrollment_id "$tmp/delete-host-setup")
 api -X POST -H 'Content-Type: application/json' --data "{\"enrollment_id\":\"$delete_enrollment\"}" "$base/api/hosts/$delete_host/validate" >"$tmp/delete-host-validate"
 api -X POST -H 'Content-Type: application/json' --data "{\"enrollment_id\":\"$delete_enrollment\"}" "$base/api/hosts/$delete_host/initialize" >"$tmp/delete-host-init"

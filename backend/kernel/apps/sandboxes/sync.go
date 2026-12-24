@@ -50,6 +50,9 @@ func (s *Service) Sync(ctx context.Context, ref, hostRef string) (*Operation, er
 	if err != nil {
 		return nil, errors.New("host not found")
 	}
+	if h.EnrollmentID != "" {
+		return nil, operations.ErrNotSetUp
+	}
 	if h.Readiness != "ready" {
 		return nil, fmt.Errorf("host %s is not ready", h.Name)
 	}
@@ -116,19 +119,20 @@ func (s *Service) Sync(ctx context.Context, ref, hostRef string) (*Operation, er
 func (s *Service) runSync(id, user string, current syncCredential, retained []syncCredential, host operations.Host, agents plan) {
 	ctx, cancel := context.WithTimeout(context.Background(), applyTimeout)
 	defer cancel()
-	s.log(id, "re-applying sandbox key with sandbox identity")
+	s.step(id, "re-applying sandbox key with sandbox identity")
 	err := s.applySync(ctx, host, user, current, retained)
 	if err == nil {
-		s.log(id, "verifying sandbox connection with current key")
+		s.step(id, "verifying sandbox connection with current key")
 		err = s.verifySandbox(ctx, host, user, current.encrypted)
 	}
+	var unanswered []string
 	if err == nil {
-		err = s.applyAgents(ctx, id, host, user, current.encrypted, agents)
+		unanswered, err = s.applyAgents(ctx, id, host, user, current.encrypted, agents)
 	}
 	if errors.Is(err, errSandboxConnection) {
-		err = errors.New("sandbox can no longer be reached on this host with its own key; install it again to recover")
+		err = errors.New("the sandbox key is not accepted on this host; install the sandbox again")
 	}
-	s.conclude(id, err, agents)
+	s.conclude(id, err, agents, unanswered...)
 }
 
 func (s *Service) applySync(ctx context.Context, host operations.Host, user string, current syncCredential, retained []syncCredential) error {

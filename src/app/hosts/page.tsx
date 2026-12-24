@@ -1,12 +1,15 @@
 "use client";
+import { PendingIcon } from "@/app/_components/design-system-pending/icon";
+import { formatTime } from "@/app/_components/time";
+import { DividedDialogFooter } from "@/app/_components/design-system-pending/dialog-footer";
+import { CodeText } from "@/app/_components/design-system-pending/code-text";
 import { navigateHost, subscribeLocation } from "./host-location";
-
-import styles from "./hosts.module.css";
 
 import {
   FormEvent,
   useEffect,
   useMemo,
+  useRef,
   useState,
   useSyncExternalStore,
 } from "react";
@@ -14,12 +17,14 @@ import shellStyles from "@/app/_components/narrow-shell.module.css";
 import type { ColumnDef } from "@tanstack/react-table";
 import { PreviewShell } from "@/app/_components/preview-shell";
 import { HostDetail } from "./host-detail";
+import { HostScript } from "./host-setup";
 import { PageHeader } from "@/design-system/page-header";
 import { Button } from "@/design-system/button";
 import { Input } from "@/design-system/input";
 import { Field } from "@/design-system/field";
-import { StatusChip } from "@/design-system/status-chip";
-import { Terminal } from "@/design-system/terminal";
+import { Icon } from "@/design-system/icon";
+import { osName } from "./os-name";
+import { HostState } from "./host-state";
 import { DataTable } from "@/design-system/data-table";
 import { Callout } from "@/design-system/callout";
 import {
@@ -36,10 +41,17 @@ type Host = {
   address?: string;
   readiness?: string;
   actual_state?: string;
-  last_observed_at?: string;
-  observation_age_seconds?: number;
+  last_checked_at?: string;
+  created_at?: string;
+  updated_at?: string;
+  operation_running?: boolean;
+  observation?: {
+    platform?: { version?: string; os?: string; architecture?: string };
+  };
+  platform?: string;
+  enrollment_id?: string;
 };
-type Setup = { enrollment_id: string; setup: string; expires_at?: string };
+type Setup = { enrollment_id: string; setup: string };
 type Sandbox = { hosts: { name: string }[] };
 
 const hostName = (host: Host) => host.name || host.id || "";
@@ -48,26 +60,6 @@ const overview = (host: Host) =>
 async function responseMessage(response: Response) {
   const body = await response.json().catch(() => ({}));
   return body.error || body.message || `Request failed (${response.status}).`;
-}
-function observedText(host?: Host | null) {
-  if (!host?.last_observed_at) return "never";
-  const timestamp = formatTimestamp(host.last_observed_at);
-  return host.observation_age_seconds === undefined
-    ? timestamp
-    : `${timestamp} (${host.observation_age_seconds}s ago)`;
-}
-function formatTimestamp(value?: string) {
-  if (!value) return "never";
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
-}
-function chipStatus(status?: string) {
-  if (status === "ready" || status === "succeeded") return "online";
-  if (status === "running" || status === "waiting" || status === "initializing")
-    return "checking";
-  if (status === "failed") return "error";
-  if (status === "unreachable") return "offline";
-  return status || "unknown";
 }
 function hostRoute(path: string) {
   const parts = path.split("/").filter(Boolean);
@@ -88,7 +80,6 @@ export default function HostsPage() {
   return (
     <PreviewShell
       title="Hosts"
-      subtitle="Host operations"
       active="/hosts"
       className={shellStyles.shell}
     >
@@ -104,7 +95,9 @@ function HostInventory() {
   const [name, setName] = useState("");
   const [address, setAddress] = useState("");
   const [user, setUser] = useState("clawrium");
-  const [labels, setLabels] = useState("{}");
+  const [description, setDescription] = useState("");
+  const [editing, setEditing] = useState(true);
+  const [aliasError, setAliasError] = useState("");
   const [setup, setSetup] = useState<Setup | null>(null);
   const [hosts, setHosts] = useState<Host[]>([]);
   const [sandboxCounts, setSandboxCounts] = useState<Map<string, number>>(
@@ -115,6 +108,7 @@ function HostInventory() {
   const [deleted, setDeleted] = useState("");
   const [loadError, setLoadError] = useState("");
   const [busy, setBusy] = useState(false);
+  const refresh = useRef<() => void>(() => {});
 
   useEffect(() => {
     const confirmed = window.sessionStorage.getItem("clawrium.host-deleted");
@@ -126,7 +120,12 @@ function HostInventory() {
     }, 0);
     const controller = new AbortController();
     let timer: number;
+    let latest = 0;
+    let shown = "";
+    let running = false;
     const read = async () => {
+      window.clearTimeout(timer);
+      const current = ++latest;
       try {
         const options = {
           credentials: "same-origin",
@@ -148,20 +147,37 @@ function HostInventory() {
           for (const host of sandbox.hosts)
             counts.set(host.name, (counts.get(host.name) || 0) + 1);
         }
-        if (!controller.signal.aborted) {
-          setHosts(hostBody.hosts || []);
-          setSandboxCounts(counts);
+        if (!controller.signal.aborted && current === latest) {
+          const list = (hostBody.hosts || []) as Host[];
+          running = list.some((host) => host.operation_running);
+          // The table returns to its first page on new data, so hand it new
+          // data only when something it shows has changed.
+          const next = JSON.stringify([list, [...counts]], (key, value) =>
+            key === "observation_age_seconds" ? undefined : value,
+          );
+          if (next !== shown) {
+            shown = next;
+            setHosts(list);
+            setSandboxCounts(counts);
+          }
           setLoadError("");
         }
       } catch {
-        if (!controller.signal.aborted)
+        if (!controller.signal.aborted && current === latest)
           setLoadError("Unable to load the host inventory. Retrying…");
       } finally {
-        if (!controller.signal.aborted) timer = window.setTimeout(read, 1000);
+        if (!controller.signal.aborted && current === latest)
+          timer = window.setTimeout(read, running ? 1000 : 10000);
       }
     };
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void read();
+    };
+    refresh.current = () => void read();
+    document.addEventListener("visibilitychange", onVisible);
     void read();
     return () => {
+      document.removeEventListener("visibilitychange", onVisible);
       window.clearTimeout(noticeTimer);
       controller.abort();
       window.clearTimeout(timer);
@@ -171,108 +187,34 @@ function HostInventory() {
     event.preventDefault();
     setBusy(true);
     setNotice("");
-    let parsedLabels: Record<string, string>;
-    try {
-      parsedLabels = JSON.parse(labels);
-    } catch {
-      setNotice("Labels must be a JSON object of string keys and values.");
-      setBusy(false);
-      return;
-    }
-    if (
-      !parsedLabels ||
-      typeof parsedLabels !== "object" ||
-      Array.isArray(parsedLabels) ||
-      Object.values(parsedLabels).some((value) => typeof value !== "string")
-    ) {
-      setNotice("Labels must be a JSON object of string keys and values.");
-      setBusy(false);
-      return;
-    }
+    setAliasError("");
     try {
       const response = await fetch("/api/hosts/setup", {
         method: "POST",
         credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name, address, user, labels: parsedLabels }),
+        body: JSON.stringify({
+          name,
+          address,
+          user,
+          labels: description.trim() ? { description: description.trim() } : {},
+          enrollment_id: setup?.enrollment_id,
+        }),
       });
       if (!response.ok) {
-        setNotice(await responseMessage(response));
+        const message = await responseMessage(response);
+        if (response.status === 409)
+          setAliasError("A host with this name already exists.");
+        else setNotice(message);
         return;
       }
       setSetup(await response.json());
-      setNotice("Paste the setup block on the host, then validate it.");
+      setEditing(false);
+      refresh.current();
     } catch {
-      setNotice("Could not request host setup.");
+      setNotice("Could not save the host.");
     } finally {
       setBusy(false);
-    }
-  }
-  async function validate() {
-    if (!setup) return;
-    setBusy(true);
-    setNotice("");
-    try {
-      const response = await fetch(
-        `/api/hosts/${encodeURIComponent(name)}/validate`,
-        {
-          method: "POST",
-          credentials: "same-origin",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ enrollment_id: setup.enrollment_id }),
-        },
-      );
-      if (!response.ok) {
-        setNotice(await responseMessage(response));
-        return;
-      }
-      setNotice("Host verified. Initialize when you are ready to register it.");
-    } catch {
-      setNotice("Could not validate the host.");
-    } finally {
-      setBusy(false);
-    }
-  }
-  async function initialize() {
-    if (!setup) return;
-    setBusy(true);
-    setNotice("");
-    try {
-      const response = await fetch(
-        `/api/hosts/${encodeURIComponent(name)}/initialize`,
-        {
-          method: "POST",
-          credentials: "same-origin",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ enrollment_id: setup.enrollment_id }),
-        },
-      );
-      if (!response.ok) {
-        setNotice(await responseMessage(response));
-        return;
-      }
-      const body = await response.json();
-      const id = body.operation?.id;
-      if (typeof id !== "string" || !id)
-        throw Error("Missing initialization operation");
-      navigateHost(
-        overview(body.host || { name }) +
-          "?operation=" +
-          encodeURIComponent(id),
-      );
-    } catch {
-      setNotice("Could not start initialization.");
-    } finally {
-      setBusy(false);
-    }
-  }
-  async function copySetupBlock() {
-    if (!setup) return;
-    try {
-      await navigator.clipboard.writeText(setup.setup);
-      setNotice("Setup block copied.");
-    } catch {
-      setNotice("Could not copy the setup block.");
     }
   }
   const hostColumns = useMemo<ColumnDef<Host, unknown>[]>(
@@ -294,18 +236,22 @@ function HostInventory() {
       {
         accessorKey: "address",
         header: "Address",
-        cell: ({ row }) => row.original.address || "pending address",
+        cell: ({ row }) =>
+          row.original.address ? (
+            <span className="inline-block max-w-[16ch] truncate align-bottom" title={row.original.address}>
+              <CodeText>{row.original.address}</CodeText>
+            </span>
+          ) : (
+            "pending address"
+          ),
       },
       {
-        accessorKey: "readiness",
+        id: "status",
         header: "Status",
+        accessorFn: (host) => host.readiness || host.actual_state || "unknown",
         cell: ({ row }) => (
-          <StatusChip
-            trackingId="hosts.status.readiness"
-            status={chipStatus(
-              row.original.readiness || row.original.actual_state,
-            )}
-            label={
+          <HostState
+            value={
               row.original.readiness || row.original.actual_state || "unknown"
             }
           />
@@ -317,9 +263,30 @@ function HostInventory() {
         accessorFn: (host) => sandboxCounts.get(host.id || host.name) || 0,
       },
       {
-        accessorKey: "last_observed_at",
-        header: "Last observation",
-        cell: ({ row }) => observedText(row.original),
+        id: "os",
+        header: "OS",
+        accessorFn: (host) =>
+          host.enrollment_id
+            ? "—"
+            : osName(host.observation?.platform?.os, host.observation?.platform?.version) || host.platform || "unknown",
+      },
+      {
+        accessorKey: "last_checked_at",
+        header: "Last check",
+        cell: ({ row }) =>
+          row.original.enrollment_id
+            ? "—"
+            : formatTime(row.original.last_checked_at),
+      },
+      {
+        accessorKey: "created_at",
+        header: "Created",
+        cell: ({ row }) => formatTime(row.original.created_at),
+      },
+      {
+        accessorKey: "updated_at",
+        header: "Updated",
+        cell: ({ row }) => formatTime(row.original.updated_at),
       },
     ],
     [sandboxCounts],
@@ -328,18 +295,21 @@ function HostInventory() {
     <>
       <PageHeader
         trackingId="hosts.page-header.root"
-        eyebrow="Operations"
+        eyebrow="Fleet"
         title="Hosts"
-        description="Manage host connectivity, initialization, and recorded operations."
+        description="Manage host connectivity, initialization and operations."
         actions={
           <Button
             trackingId="hosts.button.add"
             type="button"
+            icon={<Icon name="plus" size={16} trackingId="hosts.icon.add" />}
             onClick={() => {
               setName("");
               setAddress("");
               setUser("clawrium");
-              setLabels("{}");
+              setDescription("");
+              setEditing(true);
+              setAliasError("");
               setNotice("");
               setSetup(null);
               setAddOpen(true);
@@ -351,12 +321,13 @@ function HostInventory() {
       />
       <DataTable
         trackingId="hosts.table.list"
-        title="Hosts"
+        className="pending-tight-table"
         columns={hostColumns}
         data={hosts}
-        searchable={false}
+        searchPlaceholder="Search hosts…"
+        density="compact"
         itemLabel={{ one: "host", other: "hosts" }}
-        emptyMessage="No hosts enrolled yet."
+        emptyMessage="No hosts yet. Add a host to install sandboxes on it."
         onRowClick={(host) => navigateHost(overview(host))}
       />
       {deleted && (
@@ -378,117 +349,134 @@ function HostInventory() {
       <Dialog open={addOpen} onOpenChange={setAddOpen}>
         <DialogContent
           trackingId="hosts.dialog.add"
-          className={`${styles.dialog} sm:max-w-2xl max-h-[90vh] overflow-y-auto`}
+          className="max-h-[90vh] grid-cols-[minmax(0,1fr)] overflow-y-auto sm:max-w-2xl"
         >
+          {!editing && (
+            <Button
+              trackingId="hosts.button.back"
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="justify-self-start"
+              icon={
+                <PendingIcon
+                  name="arrow-left"
+                  size={16}
+                  trackingId="hosts.icon.back"
+                />
+              }
+              onClick={() => setEditing(true)}
+            >
+              Back
+            </Button>
+          )}
           <DialogHeader>
             <DialogTitle>Add host</DialogTitle>
             <DialogDescription>
-              Generate a setup block, validate the enrolled machine, then follow
-              initialization live.
+              {editing
+                ? "Run a setup script on the new machine once so Clawrium can sign in. Enter the details to get the script."
+                : `${name} is saved. Finish now or later from its page.`}
             </DialogDescription>
           </DialogHeader>
-          <form onSubmit={requestSetup} className="grid gap-4">
-            <Field
-              trackingId="hosts.field.name"
-              label="Host name"
-              htmlFor="host-name"
-            >
-              <Input
-                id="host-name"
-                trackingId="hosts.input.name"
-                value={name}
-                onChange={(event) => setName(event.target.value)}
-                required
-              />
-            </Field>
-            <Field
-              trackingId="hosts.field.address"
-              label="Address"
-              htmlFor="host-address"
-            >
-              <Input
-                id="host-address"
-                trackingId="hosts.input.address"
-                value={address}
-                onChange={(event) => setAddress(event.target.value)}
-                placeholder="host:port"
-                required
-              />
-            </Field>
-            <Field
-              trackingId="hosts.field.user"
-              label="SSH user"
-              htmlFor="host-user"
-            >
-              <Input
-                id="host-user"
-                trackingId="hosts.input.user"
-                value={user}
-                onChange={(event) => setUser(event.target.value)}
-                required
-              />
-            </Field>
-            <Field
-              trackingId="hosts.field.labels"
-              label="Labels (JSON object)"
-              htmlFor="host-labels"
-            >
-              <Input
-                id="host-labels"
-                trackingId="hosts.input.labels"
-                value={labels}
-                onChange={(event) => setLabels(event.target.value)}
-                required
-              />
-            </Field>
-            <Button
-              trackingId="hosts.button.request-setup"
-              className="justify-self-end"
-              type="submit"
-              disabled={busy}
-            >
-              Request setup block
-            </Button>
-          </form>
-          {setup && (
-            <section aria-label="Host setup">
-              <h3>Run this setup block on {name}</h3>
-              <Terminal
-                trackingId="hosts.terminal.setup"
-                lines={[{ text: setup.setup }]}
-                data-testid="host-setup-block"
-              />
-              <Button
-                trackingId="hosts.button.copy-setup"
-                type="button"
-                onClick={() => void copySetupBlock()}
+          {editing || !setup ? (
+            <form onSubmit={requestSetup} className="grid gap-4">
+              <Field
+                trackingId="hosts.field.name"
+                label="Name"
+                htmlFor="host-name"
+                hint="Unique name for this host."
+                error={aliasError}
               >
-                Copy setup block
-              </Button>
-              {setup.expires_at && (
-                <p>
-                  Expires: <time>{setup.expires_at}</time>
-                </p>
-              )}
-              <Button
-                trackingId="hosts.button.validate"
-                type="button"
-                onClick={validate}
-                disabled={busy}
+                <Input
+                  id="host-name"
+                  placeholder="build-server"
+                  trackingId="hosts.input.name"
+                  value={name}
+                  onChange={(event) => setName(event.target.value)}
+                  required
+                />
+              </Field>
+              <Field
+                trackingId="hosts.field.address"
+                label="Address"
+                htmlFor="host-address"
+                hint="IP address or DNS name reachable over SSH. Add :port only if SSH uses a non-standard port."
               >
-                Validate host
-              </Button>
-              <Button
-                trackingId="hosts.button.initialize"
-                type="button"
-                onClick={initialize}
-                disabled={busy}
+                <Input
+                  id="host-address"
+                  placeholder="192.168.1.100"
+                  trackingId="hosts.input.address"
+                  value={address}
+                  onChange={(event) => setAddress(event.target.value)}
+                  required
+                />
+              </Field>
+              <Field
+                trackingId="hosts.field.user"
+                label="Clawrium account"
+                htmlFor="host-user"
+                hint="The setup script creates this account on the host. It is not your own login and does not need to exist yet."
               >
-                Initialize host
-              </Button>
+                <Input
+                  id="host-user"
+                  trackingId="hosts.input.user"
+                  value={user}
+                  onChange={(event) => setUser(event.target.value)}
+                  required
+                />
+              </Field>
+              <Field
+                trackingId="hosts.field.description"
+                label="Description (optional)"
+                htmlFor="host-description"
+                hint="Shown on the host page."
+              >
+                <Input
+                  id="host-description"
+                  placeholder="Build machine in the office"
+                  trackingId="hosts.input.description"
+                  value={description}
+                  onChange={(event) => setDescription(event.target.value)}
+                />
+              </Field>
+              {addNotice && <p role="alert">{addNotice}</p>}
+              <DividedDialogFooter trackingId="hosts.dialog-footer.add">
+                <Button
+                  trackingId="hosts.button.cancel-add"
+                  type="button"
+                  variant="ghost"
+                  onClick={() => setAddOpen(false)}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  trackingId="hosts.button.request-setup"
+                  type="submit"
+                  disabled={busy}
+                >
+                  Add host
+                </Button>
+              </DividedDialogFooter>
+            </form>
+          ) : (
+            <section aria-label="Host setup" className="grid min-w-0 gap-4">
+              <HostScript
+                name={name}
+                address={address.trim()}
+                script={setup.setup}
+                account={user || "clawrium"}
+              />
+              <DividedDialogFooter trackingId="hosts.dialog-footer.add">
+                <Button
+                  trackingId="hosts.button.done"
+                  type="button"
+                  onClick={() => setAddOpen(false)}
+                >
+                  Done
+                </Button>
+              </DividedDialogFooter>
             </section>
           )}
-          {addNotice && <p role="status">{addNotice}</p>}
         </DialogContent>
       </Dialog>
     </>

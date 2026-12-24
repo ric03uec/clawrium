@@ -1,13 +1,15 @@
 "use client";
 
+import { CodeText } from "@/app/_components/design-system-pending/code-text";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
 import { Button } from "@/design-system/button";
 import { Callout } from "@/design-system/callout";
-import { ConfirmDialog } from "@/design-system/confirm-dialog";
+import { ConfirmDialog } from "@/app/_components/design-system-pending/confirm-dialog";
 import { DataTable } from "@/design-system/data-table";
+import { formatTime } from "@/app/_components/time";
 import { PickerDialog } from "@/design-system/picker-dialog";
-import { StatusChip } from "@/design-system/status-chip";
+import { HostState } from "./host-state";
 import { Terminal } from "@/design-system/terminal";
 
 type Install = {
@@ -17,7 +19,12 @@ type Install = {
   reason?: string;
   warning?: string;
   installed_at?: string;
-  agents?: { name: string; identifier: string; type: string; version: string }[];
+  agents?: {
+    name: string;
+    identifier: string;
+    type: string;
+    version: string;
+  }[];
 };
 type Sandbox = {
   name: string;
@@ -45,17 +52,6 @@ type Operation = {
 type Row = Install & { user: string; sandbox?: Sandbox };
 type Detail = { identifier: string; name: string };
 
-const timestamp = (value?: string) => {
-  if (!value) return "never";
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
-};
-const chipStatus = (state: string) =>
-  state === "installed" || state === "succeeded"
-    ? "online"
-    : state === "failed"
-      ? "error"
-      : "checking";
 async function responseMessage(response: Response) {
   const body = await response.json().catch(() => ({}));
   return body.error || body.message || `Request failed (${response.status}).`;
@@ -247,6 +243,7 @@ export function HostSandboxes({
       header: "Sandbox",
       cell: ({ row }) => (
         <a
+          className="ds-link"
           href={`/sandboxes/${encodeURIComponent(row.original.identifier)}/overview/`}
         >
           {row.original.name}
@@ -254,15 +251,25 @@ export function HostSandboxes({
       ),
     },
     {
+      accessorKey: "user",
+      header: "User on this host",
+      cell: ({ row }) => <CodeText>{row.original.user}</CodeText>,
+    },
+    {
       id: "agents",
       header: "Agents",
-      accessorFn: (row) => (row.agents ?? []).map((agent) => agent.name).join(", "),
+      accessorFn: (row) =>
+        (row.agents ?? []).map((agent) => agent.name).join(", "),
       cell: ({ row }) =>
         row.original.agents?.length ? (
           <div className="flex flex-col gap-1">
             {row.original.agents.map((agent) => (
-              <a key={agent.identifier} href={`/agents/${encodeURIComponent(agent.identifier)}/`}>
-                {agent.name} ({agent.type} {agent.version})
+              <a
+                key={agent.identifier}
+                className="ds-link"
+                href={`/agents/${encodeURIComponent(agent.identifier)}/`}
+              >
+                {agent.name}
               </a>
             ))}
           </div>
@@ -270,22 +277,15 @@ export function HostSandboxes({
           "None"
         ),
     },
-    { accessorKey: "user", header: "User on this host" },
     {
       accessorKey: "installed_at",
       header: "Last applied",
-      cell: ({ row }) => timestamp(row.original.installed_at),
+      cell: ({ row }) => formatTime(row.original.installed_at),
     },
     {
       accessorKey: "state",
       header: "Status",
-      cell: ({ row }) => (
-        <StatusChip
-          trackingId="hosts.sandboxes.status"
-          status={chipStatus(row.original.state)}
-          label={row.original.state}
-        />
-      ),
+      cell: ({ row }) => <HostState value={row.original.state} />,
     },
     {
       id: "actions",
@@ -295,6 +295,7 @@ export function HostSandboxes({
           <Button
             trackingId="hosts.sandboxes.sync"
             size="sm"
+            variant="outline"
             disabled={busy}
             onClick={() => void run("sync", row.original)}
           >
@@ -303,8 +304,10 @@ export function HostSandboxes({
           <Button
             trackingId="hosts.sandboxes.uninstall"
             size="sm"
-            variant="destructive"
+            variant="outline"
+            className="text-destructive!"
             disabled={busy}
+            aria-label={`Uninstall ${row.original.name}`}
             onClick={() => setUninstall(row.original)}
           >
             Uninstall
@@ -312,10 +315,11 @@ export function HostSandboxes({
           <Button
             trackingId="hosts.sandboxes.details"
             size="sm"
-            variant="outline"
+            variant="ghost"
+            aria-label={`View details of ${row.original.name}`}
             onClick={() => selectDetails(row.original)}
           >
-            Show details
+            View details
           </Button>
         </div>
       ),
@@ -356,6 +360,7 @@ export function HostSandboxes({
         ))}
       <DataTable
         trackingId="hosts.table.sandboxes"
+        density="compact"
         title="Sandboxes"
         columns={columns}
         data={rows}
@@ -365,10 +370,11 @@ export function HostSandboxes({
         headerActions={
           <Button
             trackingId="hosts.button.install"
+            size="sm"
             onClick={() => setPickerOpen(true)}
             disabled={busy}
           >
-            Install a sandbox
+            Install sandbox
           </Button>
         }
       />
@@ -377,7 +383,7 @@ export function HostSandboxes({
         open={pickerOpen}
         onOpenChange={setPickerOpen}
         title={`Install a sandbox on ${hostName}`}
-        description="Only sandboxes that are not on this host and are below their max install count are listed."
+        description="Installing creates the sandbox's user on the host, installs its agents and tests each agent's model."
         items={candidates.map((sandbox) => ({
           id: sandbox.identifier,
           label: sandbox.name,
@@ -388,31 +394,23 @@ export function HostSandboxes({
           if (sandbox) void run("install", sandbox);
         }}
         confirmLabel="Install"
-        searchPlaceholder="Search sandboxes…"
-        emptyMessage="No sandbox is waiting to be installed here."
+        searchPlaceholder="Search sandboxes by name or identifier…"
+        emptyMessage="No sandbox can be installed on this host."
         pending={busy}
         error={error}
       />
-      <ConfirmDialog
-        trackingId="hosts.dialog.uninstall"
-        open={Boolean(uninstall)}
-        onOpenChange={(open) => {
-          if (!open) setUninstall(null);
-        }}
-        title="Uninstall sandbox"
-        description={
-          uninstall
-            ? `Uninstall ${uninstall.name} from ${hostName}? Its user and files are removed from this host; the sandbox stays in Clawrium and on its other hosts.`
-            : undefined
-        }
-        confirmLabel="Uninstall"
-        tone="destructive"
-        pending={busy}
-        error={error}
-        onConfirm={() => {
-          if (uninstall) void run("uninstall", uninstall);
-        }}
-      />
+      {uninstall && (
+        <ConfirmDialog
+          destructive
+          pending={busy}
+          error={error}
+          title={`Uninstall ${uninstall.name} from ${hostName}?`}
+          description={`Deletes the ${uninstall.user} account and its files from ${hostName}.`}
+          confirmLabel="Uninstall"
+          onCancel={() => setUninstall(null)}
+          onConfirm={() => void run("uninstall", uninstall)}
+        />
+      )}
       {detail && (
         <section aria-label="Sandbox details" className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -427,7 +425,7 @@ export function HostSandboxes({
               variant="ghost"
               onClick={() => setDetail(null)}
             >
-              Close details
+              Close
             </Button>
           </div>
           {rows.find((row) => row.identifier === detail.identifier)?.reason && (
@@ -448,13 +446,9 @@ export function HostSandboxes({
                 className="space-y-2"
               >
                 <div className="flex flex-wrap items-center gap-2">
-                  <StatusChip
-                    trackingId="hosts.status.operation"
-                    status={chipStatus(operation.status)}
-                    label={operation.status}
-                  />
+                  <HostState value={operation.status} />
                   <strong>{operation.type}</strong>
-                  <code>{operation.id}</code>
+                  <CodeText>{operation.id}</CodeText>
                   {operation.reason && <span>Reason: {operation.reason}</span>}
                 </div>
                 <Terminal
@@ -483,147 +477,3 @@ export function HostSandboxes({
 }
 
 /** Host and sandbox operation history for the host Logs tab. */
-export function HostSandboxLogs({ hostId }: { hostId: string }) {
-  const [operations, setOperations] = useState<Operation[]>([]);
-  const [expanded, setExpanded] = useState<string | null>(null);
-  const [error, setError] = useState("");
-  const request = useRef(0);
-  useEffect(() => {
-    const controller = new AbortController();
-    let timer: number;
-    const read = async () => {
-      const revision = ++request.current;
-      try {
-        const hostResponse = await fetch(
-          `/api/hosts/${encodeURIComponent(hostId)}`,
-          {
-            credentials: "same-origin",
-            cache: "no-store",
-            signal: controller.signal,
-          },
-        );
-        if (!hostResponse.ok) throw Error(await responseMessage(hostResponse));
-        // Query the catalogue rather than the current host projection. An
-        // uninstall removes that projection row, but its completed operation
-        // remains meaningful host history and must stay visible here.
-        const catalogueResponse = await fetch("/api/sandboxes", {
-          credentials: "same-origin",
-          cache: "no-store",
-          signal: controller.signal,
-        });
-        if (!catalogueResponse.ok)
-          throw Error(await responseMessage(catalogueResponse));
-        await hostResponse.json();
-        const catalogue = ((await catalogueResponse.json()).sandboxes ||
-          []) as Sandbox[];
-        const sandboxLogs: Operation[] = [];
-        // Uninstalled sandboxes still have history. Bound concurrent reads of
-        // the per-sandbox log endpoint while collecting this host's records.
-        for (let offset = 0; offset < catalogue.length; offset += 8) {
-          if (controller.signal.aborted) return;
-          const histories = await Promise.all(
-            catalogue.slice(offset, offset + 8).map(async (sandbox) => {
-              const response = await fetch(
-                `/api/sandboxes/${encodeURIComponent(sandbox.identifier)}/logs?host=${encodeURIComponent(hostId)}`,
-                {
-                  credentials: "same-origin",
-                  cache: "no-store",
-                  signal: controller.signal,
-                },
-              );
-              if (response.status === 404) return [];
-              if (!response.ok) throw Error(await responseMessage(response));
-              return (await response.json()).operations as Operation[];
-            }),
-          );
-          sandboxLogs.push(...histories.flat());
-        }
-        if (!controller.signal.aborted && revision === request.current) {
-          setOperations(
-            sandboxLogs.sort((a, b) =>
-              (b.started_at || "").localeCompare(a.started_at || ""),
-            ),
-          );
-          setError("");
-        }
-      } catch (cause) {
-        if (!controller.signal.aborted && revision === request.current)
-          setError(
-            cause instanceof Error
-              ? cause.message
-              : "Unable to load host logs.",
-          );
-      } finally {
-        if (!controller.signal.aborted) timer = window.setTimeout(read, 1000);
-      }
-    };
-    void read();
-    return () => {
-      controller.abort();
-      window.clearTimeout(timer);
-    };
-  }, [hostId]);
-  return (
-    <section aria-label="Host sandbox logs" className="space-y-3">
-      {error && (
-        <Callout
-          trackingId="hosts.logs.error"
-          tone="danger"
-          title={error}
-          role="alert"
-        />
-      )}
-      {operations.map((operation) => (
-        <article
-          key={operation.id}
-          data-operation-id={operation.id}
-          className="space-y-2"
-        >
-          <div className="flex flex-wrap items-center gap-2">
-            <StatusChip
-              trackingId="hosts.logs.status"
-              status={chipStatus(operation.status)}
-              label={operation.status}
-            />
-            <strong>
-              {operation.sandbox
-                ? `${operation.sandbox} ${operation.type}`
-                : operation.type}
-            </strong>
-            <code>{operation.id}</code>
-            {operation.reason && <span>Reason: {operation.reason}</span>}
-            <Button
-              trackingId="hosts.logs.operation"
-              size="sm"
-              variant="ghost"
-              onClick={() =>
-                setExpanded(expanded === operation.id ? null : operation.id)
-              }
-            >
-              {expanded === operation.id ? "Hide log" : "Show log"}
-            </Button>
-          </div>
-          {expanded === operation.id && (
-            <Terminal
-              trackingId="hosts.logs.terminal"
-              chrome
-              title={`${operation.type} operation log`}
-              lines={(
-                operation.lines || [
-                  "No log lines were recorded for this operation.",
-                ]
-              ).map((text) => ({
-                text,
-                ok: operation.status === "succeeded",
-                err: operation.status === "failed",
-              }))}
-            />
-          )}
-        </article>
-      ))}
-      {!error && operations.length === 0 && (
-        <p>No sandbox operations recorded for this host.</p>
-      )}
-    </section>
-  );
-}

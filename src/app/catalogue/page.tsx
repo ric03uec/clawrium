@@ -75,7 +75,6 @@ export default function Catalogue() {
     <PreviewShell
       className={styles.shell}
       title="Design system catalogue"
-      subtitle="43 registered primitives"
     >
       <PageHeader
         trackingId="catalogue.page-header.root"

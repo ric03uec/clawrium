@@ -49,14 +49,14 @@ create_setup() {
   local name=$1 address=$2 service=$3 out
   out=$(cli host create "$name" "$address" --user clawrium --label fixture=owned)
   if grep -Eq -- 'BEGIN [A-Z ]*PRIVATE KEY' <<<"$out"; then fail create 'kernel private key appeared in client output'; fi
-  setup_block=$(awk '/^Run this setup block on / { block=1; next } block && /^Enrollment ID: / { exit } block { print }' <<<"$out")
+  setup_block=$(awk '/^Run this setup script on / { block=1; next } block && /^Enrollment ID: / { exit } block { print }' <<<"$out")
   enrollment_id=$(sed -n 's/^Enrollment ID: //p' <<<"$out")
   test -n "$setup_block" && test -n "$enrollment_id" || fail create 'missing setup material'
-  printf '%s\n' "$setup_block" | "${compose[@]}" exec -T "$service" sh -s || fail setup 'literal setup block failed on owned Ubuntu fixture'
+  printf '%s\n' "$setup_block" | "${compose[@]}" exec -T "$service" bash -s || fail setup 'literal setup block failed on owned Ubuntu fixture'
 }
 run_setup_on() {
   local service=$1
-  printf '%s\n' "$setup_block" | "${compose[@]}" exec -T "$service" sh -s || fail setup 'literal setup block failed on owned Ubuntu fixture'
+  printf '%s\n' "$setup_block" | "${compose[@]}" exec -T "$service" bash -s || fail setup 'literal setup block failed on owned Ubuntu fixture'
 }
 initialize() {
   local name=$1 out

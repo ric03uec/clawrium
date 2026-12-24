@@ -22,7 +22,7 @@ async function signIn(page: Page) {
   await page.goto(`${base}/sign-in`);
   await page.getByLabel("Password").fill(password!);
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page).toHaveURL(/\/hosts\/?$/, { timeout: 15_000 });
+  await expect(page).toHaveURL(/\/sandboxes\/?$/, { timeout: 15_000 });
 }
 async function api(page: Page, method: string, path: string, data?: unknown) {
   const response = await page.request.fetch(`${base}${path}`, { method, data });
@@ -55,19 +55,27 @@ async function pick(page: Page, dialog: string, item: string, confirm: string) {
 }
 const openTab = (page: Page, tab: "Overview" | "Providers" | "Settings") =>
   named(page, "agents.tab-nav.sections").getByRole("link", { name: new RegExp(`^${tab}`) }).click();
-const chooseSandbox = async (page: Page, name: string) => {
-  await named(page, "agents.sandbox.choose").click();
-  await pick(page, "Choose the sandbox", name, "Select");
-};
-const chooseProvider = async (page: Page, name: string) => {
+const sandboxSelect = (page: Page) => page.locator("#agent-sandbox");
+const chooseSandbox = (page: Page, identifier: string) => sandboxSelect(page).selectOption(identifier);
+// On the create page providers are checkboxes; a chosen row says or offers the default.
+const choiceRow = (page: Page, name: string) => page.locator("fieldset > div").filter({ hasText: name });
+const checkProvider = (page: Page, name: string) => choiceRow(page, name).getByRole("checkbox").check();
+// On the agent's page they are added from a picker and marked in the table.
+const addProvider = async (page: Page, name: string) => {
   await named(page, "agents.providers.add").click();
   await pick(page, "Add provider", name, "Add");
+};
+const defaultMark = (page: Page, name: string) => providerRow(page, name).locator('[data-i7n-name="agents.provider.default"]');
+const setDefault = (page: Page, name: string) => page.getByRole("button", { name: `Set ${name} as default`, exact: true }).click();
+const removeProvider = async (page: Page, name: string) => {
+  await page.getByRole("button", { name: `Remove ${name}`, exact: true }).click();
+  await page.getByRole("dialog", { name: new RegExp(`^Remove ${name} from `) }).getByRole("button", { name: "Remove", exact: true }).click();
 };
 const openCreate = async (page: Page) => {
   await page.goto(`${base}/agents/`);
   await page.getByRole("button", { name: "Create agent" }).click();
   await expect(page.getByRole("heading", { name: "Create agent" })).toBeVisible();
-  await expect(page.getByLabel("Type")).toHaveValue("Codex");
+  await expect(page.getByLabel("Agent", { exact: true })).toHaveValue("codex");
 };
 const submit = (page: Page) => named(page, "agents.create.button").click();
 
@@ -91,19 +99,18 @@ test("an operator creates Codex agents and gives them providers in the browser @
     await openCreate(page);
     await expect(page.getByLabel(/host/i)).toHaveCount(0);
     await page.getByLabel("Name").fill("Gui Reviewer");
-    await submit(page);
-    await expect(alert(page)).toContainText("Choose a sandbox.");
-    await chooseSandbox(page, "agent gui one");
-    await page.getByLabel("Version").fill("latest");
+    await expect(named(page, "agents.create.button")).toBeDisabled();
+    await chooseSandbox(page, "agent-gui-one");
+    await page.getByLabel("Version", { exact: true }).fill("latest");
     await submit(page);
     await expect(alert(page)).toContainText("agent version must look like");
     const version = (await api(page, "GET", "/api/agent-types")).agent_types[0].default_version;
-    await page.getByLabel("Version").fill(version);
+    await page.getByLabel("Version", { exact: true }).fill(version);
     await page.getByLabel("Description").fill("made in the browser");
     await submit(page);
     await expect(page).toHaveURL(/\/agents\/gui-reviewer\/$/);
     await expect(page.getByRole("heading", { name: "Gui Reviewer" })).toBeVisible();
-    for (const value of ["gui-reviewer", "codex", version, "created (it has no provider)", "agent gui one", "1 configured"])
+    for (const value of ["Codex", "created", "No provider. The agent cannot use a model.", version, "agent gui one", "1 configured"])
       await expect(details(page)).toContainText(value);
     expect(await hostState(page)).toEqual(["configured"]);
     await captureScreen(page, "agent-overview");
@@ -111,14 +118,14 @@ test("an operator creates Codex agents and gives them providers in the browser @
     await expect(page).toHaveURL(/\/agents\/gui-reviewer\/providers\/$/);
     await expect(page.getByText("This agent has no provider")).toBeVisible();
 
-    // One Codex agent in a sandbox: it cannot be chosen, and the page says why.
+    // One Codex agent in a sandbox: it cannot be chosen, and the list says why.
     await openCreate(page);
-    await chooseSandbox(page, "agent gui one");
-    await expect(alert(page)).toContainText("agent gui one already has a Codex agent: Gui Reviewer.");
-    await expect(named(page, "agents.sandbox.choose")).toHaveText("Choose sandbox");
-    await captureScreen(page, "agent-create-sandbox-unavailable", alert(page));
+    const taken = sandboxSelect(page).locator('option[value="agent-gui-one"]');
+    await expect(taken).toHaveText("agent gui one (already has a Codex agent: Gui Reviewer)");
+    await expect(taken).toBeDisabled();
+    await captureScreen(page, "agent-create-sandbox-unavailable", sandboxSelect(page));
     // A duplicate name, and a sandbox taken while the form is open.
-    await chooseSandbox(page, "agent gui two");
+    await chooseSandbox(page, "agent-gui-two");
     await page.getByLabel("Name").fill("Gui Reviewer");
     await submit(page);
     await expect(alert(page)).toContainText("already exists");
@@ -130,19 +137,23 @@ test("an operator creates Codex agents and gives them providers in the browser @
 
     // Providers at creation: the first is the default unless another is named.
     await openCreate(page);
-    await chooseSandbox(page, "agent gui three");
+    await chooseSandbox(page, "agent-gui-three");
     await page.getByLabel("Name").fill("gui second");
-    await chooseProvider(page, "gui agent key");
-    await chooseProvider(page, "gui agent sign-in");
-    await expect(providerRow(page, "gui agent key")).toContainText("Default");
-    await providerRow(page, "gui agent sign-in").getByRole("button", { name: "Make default" }).click();
-    await expect(providerRow(page, "gui agent sign-in")).toContainText("Default");
+    await checkProvider(page, "gui agent sign-in");
+    await checkProvider(page, "gui agent key");
+    // The first listed is the default until another is named.
+    await expect(choiceRow(page, "gui agent sign-in").getByRole("button")).toHaveCount(0);
+    await setDefault(page, "gui agent key");
+    await expect(choiceRow(page, "gui agent sign-in").getByRole("button")).toHaveCount(1);
+    await setDefault(page, "gui agent sign-in");
+    await expect(choiceRow(page, "gui agent sign-in")).toContainText("Default");
+    await expect(choiceRow(page, "gui agent sign-in").getByRole("button")).toHaveCount(0);
     await captureScreen(page, "agent-create");
     await submit(page);
     await expect(page).toHaveURL(/\/agents\/gui-second\/$/);
     await expect(details(page)).toContainText("configured");
     await openTab(page, "Providers");
-    await expect(providerRow(page, "gui agent sign-in")).toContainText("Default");
+    await expect(defaultMark(page, "gui agent sign-in")).toBeVisible();
     expect((await stored(page, "gui-second")).default_provider).toBe("gui agent sign-in");
 
     // Add, change the default and take off; each makes the sandbox Configured.
@@ -150,23 +161,23 @@ test("an operator creates Codex agents and gives them providers in the browser @
     await page.goto(`${base}/agents/gui-reviewer/`);
     await expect(details(page)).toContainText("1 installed");
     await openTab(page, "Providers");
-    await chooseProvider(page, "gui agent key");
-    await expect(providerRow(page, "gui agent key")).toContainText("Default");
+    await addProvider(page, "gui agent key");
+    await expect(defaultMark(page, "gui agent key")).toBeVisible();
     await expect(needsSync(page)).toBeVisible();
     await openTab(page, "Overview");
     await expect(details(page)).toContainText("1 configured");
     await openTab(page, "Providers");
-    await chooseProvider(page, "gui agent sign-in");
-    await chooseProvider(page, "gui agent spare");
+    await addProvider(page, "gui agent sign-in");
+    await addProvider(page, "gui agent spare");
     await apply(page, "sync");
-    await providerRow(page, "gui agent sign-in").getByRole("button", { name: "Make default" }).click();
-    await expect(providerRow(page, "gui agent sign-in")).toContainText("Default");
+    await setDefault(page, "gui agent sign-in");
+    await expect(defaultMark(page, "gui agent sign-in")).toBeVisible();
     expect(await hostState(page)).toEqual(["configured"]);
     await captureScreen(page, "agent-providers", named(page, "agents.providers.table"));
     await apply(page, "sync");
-    await providerRow(page, "gui agent sign-in").getByRole("button", { name: "Take off" }).click();
+    await removeProvider(page, "gui agent sign-in");
     await expect(providerRow(page, "gui agent sign-in")).toHaveCount(0);
-    await expect(providerRow(page, "gui agent spare")).toContainText("Default");
+    await expect(defaultMark(page, "gui agent spare")).toBeVisible();
     expect(await hostState(page)).toEqual(["configured"]);
 
     // Rejections show their reason: the accepted types are data, and another
@@ -186,14 +197,14 @@ test("an operator creates Codex agents and gives them providers in the browser @
     // Hold the page's reads so it still lists what another surface takes off.
     await page.route("**/api/agents/gui-reviewer", (route) => (route.request().method() === "GET" ? route.abort() : route.continue()));
     await api(page, "PATCH", "/api/agents/gui-reviewer", { remove_providers: ["gui agent key"] });
-    await providerRow(page, "gui agent key").getByRole("button", { name: "Take off" }).click();
+    await removeProvider(page, "gui agent key");
     await expect(alert(page).filter({ hasText: "does not have provider" })).toBeVisible();
     await page.unroute("**/api/agents/gui-reviewer");
     await page.reload();
-    await providerRow(page, "gui agent spare").getByRole("button", { name: "Take off" }).click();
+    await removeProvider(page, "gui agent spare");
     await expect(page.getByText("This agent has no provider")).toBeVisible();
     await openTab(page, "Overview");
-    await expect(details(page)).toContainText("created (it has no provider)");
+    await expect(details(page)).toContainText("No provider. The agent cannot use a model.");
 
     // Same result: what the browser made reads the same over HTTP and clawctl,
     // and what they make reads the same in the browser.
@@ -202,7 +213,7 @@ test("an operator creates Codex agents and gives them providers in the browser @
     await api(page, "PATCH", "/api/agents/gui-reviewer", { add_providers: ["gui agent key"] });
     cli("", "agent", "edit", "gui-reviewer", "--add-provider", "gui agent spare", "--default-provider", "gui agent spare");
     await openTab(page, "Providers");
-    await expect(providerRow(page, "gui agent spare")).toContainText("Default");
+    await expect(defaultMark(page, "gui agent spare")).toBeVisible();
     for (const id of ["gui-reviewer", "gui-second", "http-for-gui"]) {
       const agent = await stored(page, id);
       const printed = cli("", "agent", "describe", id);
@@ -211,7 +222,7 @@ test("an operator creates Codex agents and gives them providers in the browser @
         expect(printed).toContain(line);
       await page.goto(`${base}/agents/`);
       const row = named(page, "agents.list.table").getByRole("row").filter({ has: page.getByRole("link", { name: agent.name, exact: true }) });
-      for (const value of [agent.type, agent.state, agent.default_provider || "None", agent.sandbox.name]) await expect(row).toContainText(value);
+      for (const value of ["Codex", agent.state, agent.default_provider || "None", agent.sandbox.name]) await expect(row).toContainText(value);
     }
     await expect(named(page, "agents.list.table")).toContainText("1 configured");
     await captureScreen(page, "agents-list");
@@ -231,7 +242,7 @@ test("an operator creates Codex agents and gives them providers in the browser @
   sql("DELETE FROM sandboxes WHERE identifier LIKE 'agent-gui-%'; DELETE FROM providers WHERE name LIKE 'gui agent %'");
 });
 
-const needsSync = (page: Page) => page.locator("main").getByRole("status").filter({ hasText: "Hosts need a sync" });
+const needsSync = (page: Page) => page.locator("main").getByRole("status").filter({ hasText: "Changes are not yet on" });
 const editor = (page: Page, title: string) => page.getByRole("dialog", { name: title });
 async function edit(page: Page, button: string, title: string, label: string, value: string) {
   await page.getByRole("button", { name: button, exact: true }).click();
@@ -250,7 +261,6 @@ test("an operator changes and deletes agents in the browser @agent-1175", async 
   await signIn(page);
   harness("acquire");
   try {
-    const command = "clawctl sandbox sync change-gui-one --host test-host";
     const state = async () =>
       (await api(page, "GET", "/api/sandboxes/change-gui-one")).sandbox.hosts.map((host: { state: string }) => host.state);
     const run = async (kind: "install" | "sync") => {
@@ -277,11 +287,11 @@ test("an operator changes and deletes agents in the browser @agent-1175", async 
     await captureScreen(page, "agent-settings", named(page, "agents.settings.danger"));
 
     // A rename and a description change nothing on any host.
-    await edit(page, "Rename", "Rename agent", "Name", "Gui Other");
-    await expect(editor(page, "Rename agent").getByRole("alert")).toContainText("already exists");
+    await edit(page, "Edit name", "Edit name", "Name", "Gui Other");
+    await expect(editor(page, "Edit name").getByRole("alert")).toContainText("already exists");
     await captureScreen(page, "agent-rename-dialog");
-    await editor(page, "Rename agent").getByLabel("Name").fill("Gui Renamed");
-    await editor(page, "Rename agent").getByRole("button", { name: "Save" }).click();
+    await editor(page, "Edit name").getByLabel("Name").fill("Gui Renamed");
+    await editor(page, "Edit name").getByRole("button", { name: "Save" }).click();
     await expect(page.getByRole("heading", { name: "Gui Renamed" })).toBeVisible();
     await expect(page).toHaveURL(/\/agents\/gui-change\/settings\/$/);
     await openTab(page, "Overview");
@@ -289,19 +299,19 @@ test("an operator changes and deletes agents in the browser @agent-1175", async 
     await captureScreen(page, "agent-description-dialog");
     await editor(page, "Edit description").getByLabel("Description").fill("changed in the browser");
     await editor(page, "Edit description").getByRole("button", { name: "Save" }).click();
-    await expect(named(page, "agents.card.description")).toContainText("changed in the browser");
+    await expect(named(page, "description-card.card.root")).toContainText("changed in the browser");
     expect(await state()).toEqual(["installed"]);
     await expect(needsSync(page)).toHaveCount(0);
 
     // A new version needs a sync, and the page names the host and the command.
     await openTab(page, "Settings");
-    await edit(page, "Change version", "Change version", "Version", "latest");
-    await expect(editor(page, "Change version").getByRole("alert")).toContainText("agent version must look like");
+    await edit(page, "Edit version", "Edit version", "Version", "latest");
+    await expect(editor(page, "Edit version").getByRole("alert")).toContainText("agent version must look like");
     await captureScreen(page, "agent-version-dialog");
-    await editor(page, "Change version").getByLabel("Version").fill("0.179.0");
-    await editor(page, "Change version").getByRole("button", { name: "Save" }).click();
+    await editor(page, "Edit version").getByLabel("Version").fill("0.179.0");
+    await editor(page, "Edit version").getByRole("button", { name: "Save" }).click();
     await expect(named(page, "agents.settings.actions")).toContainText("Currently 0.179.0.");
-    await expect(needsSync(page)).toContainText(`test-host: ${command}`);
+    await expect(needsSync(page)).toContainText("Changes are not yet on 1 host.");
     expect(await state()).toEqual(["configured"]);
 
     // Same result: what the browser changed reads the same elsewhere, and back.
@@ -325,7 +335,7 @@ test("an operator changes and deletes agents in the browser @agent-1175", async 
     await captureScreen(page, "agent-delete-dialog");
     await confirmDelete(page);
     await expect(page.getByText("Deleted agent Gui Change.")).toBeVisible();
-    await expect(needsSync(page)).toContainText(command);
+    await expect(needsSync(page)).toContainText("Changes are not yet on 1 host.");
     expect(await state()).toEqual(["configured"]);
     expect((await page.request.get(`${base}/api/agents/gui-change`)).status()).toBe(404);
     expect(() => cli("", "agent", "describe", "gui-change")).toThrow(/agent not found/);
@@ -337,11 +347,11 @@ test("an operator changes and deletes agents in the browser @agent-1175", async 
 
     // On no host: changed and deleted at once, with nothing to sync.
     await page.goto(`${base}/agents/gui-other/settings/`);
-    await edit(page, "Change version", "Change version", "Version", "2.0.0");
+    await edit(page, "Edit version", "Edit version", "Version", "2.0.0");
     await expect(named(page, "agents.settings.actions")).toContainText("Currently 2.0.0.");
     await expect(needsSync(page)).toHaveCount(0);
     await openDelete(page);
-    await expect(confirmation(page)).toContainText("is on no host");
+    await expect(confirmation(page)).toContainText("is not installed on any host");
     // Deleted by another client meanwhile: the reason is shown, then the page.
     cli("", "agent", "delete", "gui-other", "--yes");
     await confirmDelete(page);
@@ -360,11 +370,11 @@ test("an operator changes and deletes agents in the browser @agent-1175", async 
     await api(page, "POST", "/api/agents", { name: "Gui Last", type: "codex", sandbox: "change-gui-one", providers: ["gui change key"] });
     await page.goto(`${base}/sandboxes/change-gui-one/settings/`);
     await named(page, "sandboxes.button.delete").click();
-    await expect(confirmation(page)).toContainText("Its agents are deleted with it: Gui Last. Providers are not affected.");
+    await expect(confirmation(page)).toContainText("Its agents are also deleted: Gui Last. Providers are not affected.");
     await api(page, "PATCH", "/api/agents/gui-last", { name: "Gui Final" });
     await confirmDelete(page);
     await expect(confirmation(page).getByRole("alert")).toContainText("confirm current agents: Gui Final");
-    await expect(confirmation(page)).toContainText("Its agents are deleted with it: Gui Final.");
+    await expect(confirmation(page)).toContainText("Its agents are also deleted: Gui Final.");
     await confirmDelete(page);
     await expect(page).toHaveURL(/\/sandboxes\/$/, { timeout: 60_000 });
     expect((await page.request.get(`${base}/api/agents/gui-last`)).status()).toBe(404);

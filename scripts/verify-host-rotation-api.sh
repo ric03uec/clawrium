@@ -24,7 +24,7 @@ ssh-keyscan -p "$CLAWRIUM_TEST_SSH_PORT" 127.0.0.1 >"$tmp/known_hosts" 2>/dev/nu
 ssh-keygen -q -t ed25519 -N '' -f "$tmp/unrelated"
 signin
 api -H 'Content-Type: application/json' --data '{"name":"rotation-http","address":"ssh-target:2222","user":"clawrium"}' "$base/api/hosts/setup" >"$tmp/setup.json"
-jq -r .setup "$tmp/setup.json" | dc exec -T ssh-target sh -s
+jq -r .setup "$tmp/setup.json" | dc exec -T ssh-target bash -s
 enrollment=$(jq -r .enrollment_id "$tmp/setup.json")
 api -X POST -H 'Content-Type: application/json' --data "{\"enrollment_id\":\"$enrollment\"}" "$base/api/hosts/$host/validate" >/dev/null
 initial=$(api -X POST -H 'Content-Type: application/json' --data "{\"enrollment_id\":\"$enrollment\"}" "$base/api/hosts/$host/initialize" | jq -r .operation.id); wait_op "$initial"

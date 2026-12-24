@@ -32,6 +32,7 @@ type providerModel struct {
 	ContextWindow   int      `json:"context_window"`
 	MaxOutputTokens int      `json:"max_output_tokens"`
 	ThinkingModes   []string `json:"thinking_modes"`
+	Input           []string `json:"input"`
 	Default         bool     `json:"default"`
 }
 type providerType struct {
@@ -47,13 +48,24 @@ type provider struct {
 	Labels              map[string]string `json:"labels"`
 	DefaultModel        string            `json:"default_model"`
 	CredentialChangedAt string            `json:"credential_changed_at"`
-	Models              []providerModel   `json:"models"`
-	Agents              []struct {
+	NotApplied          []struct {
+		DisplayName string `json:"display_name"`
+		Sandbox     string `json:"sandbox"`
+	} `json:"not_applied"`
+	Check *struct {
+		Status    string `json:"status"`
+		Detail    string `json:"detail"`
+		CheckedAt string `json:"checked_at"`
+	} `json:"check"`
+	Models []providerModel `json:"models"`
+	Agents []struct {
 		Name        string `json:"name"`
 		Sandbox     string `json:"sandbox"`
 		State       string `json:"state"`
 		StateReason string `json:"state_reason"`
 		Identifier  string `json:"identifier"`
+		Type        string `json:"type"`
+		Warning     string `json:"warning"`
 		Hosts       []struct {
 			Name        string `json:"name"`
 			DisplayName string `json:"display_name"`
@@ -277,11 +289,21 @@ func promptHidden(label string) ([]byte, error) {
 }
 
 func modelLine(m providerModel) string {
-	line := fmt.Sprintf("Model: %s context-window=%d max-output=%d thinking=%s", m.Name, m.ContextWindow, m.MaxOutputTokens, strings.Join(m.ThinkingModes, ","))
+	line := fmt.Sprintf("Model: %s context-window=%d max-output=%d thinking=%s input=%s", m.Name, m.ContextWindow, m.MaxOutputTokens, strings.Join(m.ThinkingModes, ","), strings.Join(m.Input, ","))
 	if m.Default {
 		line += " (default)"
 	}
 	return line
+}
+
+// checkWords names a test result as the other clients do.
+var checkWords = map[string]string{"valid": "valid", "refused": "refused", "could_not_test": "could not test"}
+
+func checkLine(p provider) string {
+	if p.Check == nil {
+		return "Connection: not tested"
+	}
+	return fmt.Sprintf("Connection: %s\nLast checked: %s\n%s", valueOr(checkWords[p.Check.Status], p.Check.Status), p.Check.CheckedAt, p.Check.Detail)
 }
 
 func printProvider(p provider) {
@@ -294,6 +316,10 @@ func printProvider(p provider) {
 	if len(labels) > 0 {
 		fmt.Printf("Labels: %s\n", strings.Join(labels, ", "))
 	}
+	fmt.Println(checkLine(p))
+	for _, h := range p.NotApplied {
+		fmt.Printf("New credential not applied yet: %s (sandbox %s)\n", h.DisplayName, h.Sandbox)
+	}
 	for _, m := range p.Models {
 		fmt.Println(modelLine(m))
 	}
@@ -301,7 +327,10 @@ func printProvider(p provider) {
 		fmt.Println("Agents: none use this provider")
 	}
 	for _, a := range p.Agents {
-		fmt.Printf("Agent: %s (sandbox %s, %s)\n", a.Name, a.Sandbox, stateText(a.State, a.StateReason))
+		fmt.Printf("Agent: %s (sandbox %s, %s) type %s\n", a.Name, a.Sandbox, stateText(a.State, a.StateReason), a.Type)
+		if a.Warning != "" {
+			fmt.Printf("Warning for %s: %s\n", a.Name, a.Warning)
+		}
 	}
 }
 
@@ -430,7 +459,11 @@ func runProvider(c *client, args []string) {
 		}
 		providerResponse(c, "get", http.MethodGet, "/api/providers", nil, http.StatusOK, &v)
 		for _, p := range v.Providers {
-			fmt.Printf("%s %s default-model=%s credential-changed=%s\n", p.Name, p.Type, p.DefaultModel, p.CredentialChangedAt)
+			status, checked := "not tested", "never"
+			if p.Check != nil {
+				status, checked = valueOr(checkWords[p.Check.Status], p.Check.Status), p.Check.CheckedAt
+			}
+			fmt.Printf("%s %s default-model=%s credential-changed=%s status=%q last-checked=%s\n", p.Name, p.Type, p.DefaultModel, p.CredentialChangedAt, status, checked)
 		}
 	case len(args) == 2 && args[0] == "get" && args[1] == "--types":
 		for _, kind := range providerTypes(c) {
@@ -445,6 +478,16 @@ func runProvider(c *client, args []string) {
 		}
 		providerResponse(c, "describe", http.MethodGet, "/api/providers/"+url.PathEscape(args[1]), nil, http.StatusOK, &v)
 		printProvider(v.Provider)
+	case len(args) == 2 && args[0] == "check":
+		var v struct {
+			Provider provider `json:"provider"`
+		}
+		providerResponse(c, "check", http.MethodPost, "/api/providers/"+url.PathEscape(args[1])+"/check", nil, http.StatusOK, &v)
+		fmt.Println(checkLine(v.Provider))
+		// A test that did not pass fails the command, so a script can rely on it.
+		if v.Provider.Check == nil || v.Provider.Check.Status != "valid" {
+			os.Exit(1)
+		}
 	case len(args) >= 1 && args[0] == "create":
 		request, err := providerCreateArgs(args[1:])
 		if err != nil {

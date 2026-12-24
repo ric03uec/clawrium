@@ -198,7 +198,7 @@ func TestPostgresProviders(t *testing.T) {
 	}
 	defer pool.Close()
 	// A provider record lists the agents that use it, so reading one needs their tables.
-	for _, migration := range []string{"CREATE TABLE IF NOT EXISTS hosts (id text PRIMARY KEY, name text NOT NULL DEFAULT '')", sandboxes.Migration(), sandboxes.EditMigration(), sandboxes.InstallMigration(), sandboxes.SyncMigration(), sandboxes.UninstallMigration(), sandboxes.AgentMigration(), Migration(), agents.Migration(), agents.RemovalMigration()} {
+	for _, migration := range []string{"CREATE TABLE IF NOT EXISTS hosts (id text PRIMARY KEY, name text NOT NULL DEFAULT '')", sandboxes.Migration(), sandboxes.EditMigration(), sandboxes.InstallMigration(), sandboxes.SyncMigration(), sandboxes.UninstallMigration(), sandboxes.AgentMigration(), Migration(), CheckMigration(), agents.Migration(), agents.RemovalMigration(), sandboxes.TerminalMigration()} {
 		if _, err := pool.Exec(ctx, migration); err != nil {
 			t.Fatal(err)
 		}
@@ -267,6 +267,15 @@ func TestPostgresProviders(t *testing.T) {
 	var count int
 	if err := pool.QueryRow(ctx, "SELECT count(*) FROM provider_credentials").Scan(&count); err != nil || count != 2 {
 		t.Fatalf("credential records = %d %v", count, err)
+	}
+	// A test result is stored until the credential is replaced.
+	if tested, err := s.Check(ctx, "key"); err != nil || tested.Check == nil || tested.Check.Status != CheckRefused {
+		t.Fatalf("stored check: %+v %v", tested, err)
+	}
+	stub.Accept("sk-fixture-db")
+	replaced := "sk-fixture-db"
+	if changed, err := s.Edit(ctx, "key", editRequest{Credential: &replaced}); err != nil || changed.Provider.Check != nil {
+		t.Fatalf("check after replacement: %+v %v", changed, err)
 	}
 	editContracts(t, ctx, s, stub)
 	removalContracts(t, ctx, s)

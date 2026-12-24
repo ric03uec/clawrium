@@ -229,7 +229,7 @@ api "$base/api/sandboxes/$install_id" | jq -e --arg host "$install_host" --arg f
 api -X POST -H 'Content-Type: application/json' --data "{\"host\":\"$install_host\"}" "$base/api/sandboxes/$install_id/sync" >"$tmp/sync-lost-op"
 sync_lost=$(jq -r '.operation.id' "$tmp/sync-lost-op")
 wait_sandbox_operation "$install_id" "$install_host" "$sync_lost" failed "$tmp/sync-lost-logs"
-jq -e --arg id "$sync_lost" '.operations[]|select(.id==$id and .status=="failed" and (.reason|contains("own key")))' "$tmp/sync-lost-logs" >/dev/null
+jq -e --arg id "$sync_lost" '.operations[]|select(.id==$id and .status=="failed" and (.reason|contains("install the sandbox again")))' "$tmp/sync-lost-logs" >/dev/null
 api -X POST -H 'Content-Type: application/json' --data "{\"host\":\"$install_host\"}" "$base/api/sandboxes/$install_id/install" >"$tmp/sync-reinstall-op"
 sync_reinstall=$(jq -r '.operation.id' "$tmp/sync-reinstall-op")
 wait_sandbox_operation "$install_id" "$install_host" "$sync_reinstall" succeeded "$tmp/sync-reinstall-logs"

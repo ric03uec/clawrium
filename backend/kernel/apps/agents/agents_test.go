@@ -100,7 +100,7 @@ func TestPostgresAgents(t *testing.T) {
 		}
 	}
 	exec("CREATE TABLE IF NOT EXISTS hosts (id text PRIMARY KEY, name text NOT NULL DEFAULT '', address text NOT NULL DEFAULT '')")
-	for _, migration := range []string{sandboxes.Migration(), sandboxes.EditMigration(), sandboxes.InstallMigration(), sandboxes.SyncMigration(), sandboxes.UninstallMigration(), sandboxes.AgentMigration(), providers.Migration(), agents.Migration(), agents.RemovalMigration()} {
+	for _, migration := range []string{sandboxes.Migration(), sandboxes.EditMigration(), sandboxes.InstallMigration(), sandboxes.SyncMigration(), sandboxes.UninstallMigration(), sandboxes.AgentMigration(), providers.Migration(), providers.CheckMigration(), agents.Migration(), agents.RemovalMigration(), sandboxes.LogMigration(), sandboxes.TerminalMigration()} {
 		exec(migration)
 	}
 	key := []byte("01234567890123456789012345678901")

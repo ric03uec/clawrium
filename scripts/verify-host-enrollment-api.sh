@@ -26,16 +26,19 @@ reject_private_markers(){
     fi
   done
 }
-require_unregistered(){
-  local stage=$1 name=$2
-  test "$(code "$base/api/hosts/$name")" = 404 || { echo "STAGE=$stage host remained registered" >&2; return 1; }
+# A host that failed validation stays saved and pending.
+require_pending(){
+  local stage=$1 name=$2 got
+  got=$(api "$base/api/hosts/$name")
+  jq -e '.host.actual_state=="pending" and (.host.enrollment_id|length)>0' <<<"$got" >/dev/null ||
+    { echo "STAGE=$stage host is not pending: $(jq -c '.host|{actual_state,readiness,enrollment_id}' <<<"$got")" >&2; return 1; }
 }
 setup(){
   local name=$1 address=$2 service=$3
   api -H 'Content-Type: application/json' --data "{\"name\":\"$name\",\"address\":\"$address\",\"user\":\"clawrium\",\"labels\":{\"surface\":\"http\"}}" "$base/api/hosts/setup" >"$tmp/$name"
   reject_private_markers "setup-$name" "$tmp/$name"
   jq -e '.enrollment_id and .setup' "$tmp/$name" >/dev/null
-  jq -r .setup "$tmp/$name" | "${compose[@]}" exec -T "$service" sh -s
+  jq -r .setup "$tmp/$name" | "${compose[@]}" exec -T "$service" bash -s
 }
 id(){ jq -r .enrollment_id "$tmp/$1"; }
 validate(){ api -X POST -H 'Content-Type: application/json' --data "{\"enrollment_id\":\"$(id "$1")\"}" "$base/api/hosts/$1/validate"; }
@@ -79,7 +82,7 @@ stage=happy-setup
 setup http-ready ssh-target:2222 ssh-target
 # #1123 reassignment acceptance moves this generated credential to the second
 # disposable machine after explicit identity confirmation.
-jq -r .setup "$tmp/http-ready" | "${compose[@]}" exec -T ssh-target-2 sh -s
+jq -r .setup "$tmp/http-ready" | "${compose[@]}" exec -T ssh-target-2 bash -s
 stage=happy-validation
 validate http-ready >"$tmp/valid"
 reject_private_markers validate "$tmp/valid"
@@ -169,19 +172,19 @@ setup http-unsupported ssh-unsupported:2222 ssh-unsupported
 test "$(code -X POST -H 'Content-Type: application/json' --data "{\"enrollment_id\":\"$(id http-unsupported)\"}" "$base/api/hosts/http-unsupported/validate")" = 422
 grep -Fq 'unsupported platform found' "$tmp/body"
 grep -Fq 'supported platforms: ubuntu/x86_64' "$tmp/body"
-require_unregistered unsupported http-unsupported
+require_pending unsupported http-unsupported
 
 stage=missing-setup
 api -H 'Content-Type: application/json' --data '{"name":"http-missing","address":"ssh-target-2:2222","user":"clawrium"}' "$base/api/hosts/setup" >"$tmp/http-missing"
 test "$(code -X POST -H 'Content-Type: application/json' --data "{\"enrollment_id\":\"$(id http-missing)\"}" "$base/api/hosts/http-missing/validate")" = 422
-grep -Fq 'setup block was not run' "$tmp/body"
-require_unregistered missing http-missing
+grep -Fq 'setup script was not run' "$tmp/body"
+require_pending missing http-missing
 
 stage=unreachable-host
 api -H 'Content-Type: application/json' --data '{"name":"http-unreachable","address":"ssh-target:2223","user":"clawrium"}' "$base/api/hosts/setup" >"$tmp/http-unreachable"
 test "$(code -X POST -H 'Content-Type: application/json' --data "{\"enrollment_id\":\"$(id http-unreachable)\"}" "$base/api/hosts/http-unreachable/validate")" = 422
 grep -Fq 'host unreachable' "$tmp/body"
-require_unregistered unreachable http-unreachable
+require_pending unreachable http-unreachable
 
 stage=durable-enrollment
 setup http-durable ssh-target-2:2222 ssh-target-2
@@ -210,7 +213,8 @@ CLAWRIUM_HOSTOPS_PROJECT="$CLAWRIUM_HOSTOPS_PROJECT" CLAWRIUM_HOSTOPS_COMPOSE_OV
 ir=$(api -X POST "$base/api/hosts/http-identity/operations" | jq -r .id); waitop http-identity "$ir" failed
 api "$base/api/hosts/http-identity/logs" >"$tmp/identity-logs"
 reject_private_markers identity-logs "$tmp/identity-logs"
-jq -e '.operations[-1].lines|index("host identity changed; refusing to operate")' "$tmp/identity-logs" >/dev/null
+jq -e '.operations[-1].entries|any(.text=="Verify the machine identity" and .result=="failed" and .detail=="the machine identity changed or could not be read")' "$tmp/identity-logs" >/dev/null ||
+  { echo "STAGE=identity-change log: $(jq -c '.operations[-1]|{type,status,lines,entries}' "$tmp/identity-logs")" >&2; false; }
 
 stage=preparation-failure-recovery
 setup http-failing ssh-failing:2222 ssh-failing

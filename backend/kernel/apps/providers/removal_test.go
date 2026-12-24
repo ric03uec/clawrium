@@ -150,7 +150,7 @@ func removalContracts(t *testing.T, ctx context.Context, s *Service) {
 		t.Fatalf("a new provider inherited agents: %+v %v", p, err)
 	}
 	is("a", "failed", "provider key was removed", "key")
-	if err := editProviders(ctx, s, "a", []string{"key"}, nil, ""); err == nil || !strings.Contains(err.Error(), "still lists the removed provider") {
+	if err := editProviders(ctx, s, "a", []string{"key"}, nil, ""); err == nil || !strings.Contains(err.Error(), "still lists the deleted provider") {
 		t.Errorf("adding a namesake: %v", err)
 	}
 

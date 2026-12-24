@@ -60,7 +60,7 @@ create_setup() {
   local out
   out=$(cli host create "$name" "$address" --user "$user" --label fixture=owned)
   if grep -Eq -- '-----BEGIN [A-Z ]*PRIVATE KEY-----' <<<"$out"; then fail create "kernel private key appeared in client output"; fi
-  setup_block=$(awk '/^Run this setup block on / { in_block=1; next } in_block && /^Enrollment ID: / { exit } in_block { print }' <<<"$out")
+  setup_block=$(awk '/^Run this setup script on / { in_block=1; next } in_block && /^Enrollment ID: / { exit } in_block { print }' <<<"$out")
   enrollment_id=$(sed -n 's/^Enrollment ID: //p' <<<"$out")
   test -n "$setup_block" || fail create "missing setup block"
   test -n "$enrollment_id" || fail create "missing enrollment id"
@@ -69,7 +69,7 @@ run_setup_on() {
   local stage=$1 target=$2
   # The fixture container is the operator-owned Ubuntu target. Feed exactly
   # the block emitted by clawctl to its shell; do not interpolate it locally.
-  printf '%s\n' "$setup_block" | "${compose[@]}" exec -T "$target" sh -s || fail "$stage" "setup block failed on owned target"
+  printf '%s\n' "$setup_block" | "${compose[@]}" exec -T "$target" bash -s || fail "$stage" "setup block failed on owned target"
 }
 
 # A supported Ubuntu host completes the normal create → setup → validate →
@@ -100,7 +100,7 @@ retry=$(cli host initialize ready-host)
 require_text idempotent-retry 'workflow initialize' "$retry"
 require_text idempotent-describe 'Actual state: ready' "$(cli host describe ready-host)"
 
-# Validation failures do not register a record. The response text is part of
+# A host that fails validation stays saved and pending. The response text is part of
 # the operator contract, so every expected rejection checks both exit status
 # and a stable reason fragment supplied by the kernel fixture.
 create_setup skipped-host "$CLAWRIUM_1121_SKIPPED_ADDRESS"
@@ -108,12 +108,12 @@ must_fail skipped-setup 'setup' host validate skipped-host "$enrollment_id"
 create_setup unreachable-host "$CLAWRIUM_1121_UNREACHABLE_ADDRESS"
 must_fail unreachable 'unreachable' host validate unreachable-host "$enrollment_id"
 
-# An unsupported target can run the operator block, but validation rejects its
-# discovered platform before registration and identifies the unsupported fact.
+# An unsupported target can run the setup script, but validation rejects its
+# discovered platform, names the unsupported fact and leaves the host pending.
 create_setup unsupported-host "$unsupported_address"
 run_setup_on unsupported-setup "$CLAWRIUM_1121_UNSUPPORTED_TARGET"
 must_fail unsupported 'unsupported' host validate unsupported-host "$enrollment_id"
-must_fail unsupported-not-registered 'not found' host describe unsupported-host
+require_text unsupported-pending 'Actual state: pending' "$(cli host describe unsupported-host)"
 
 # A second claim on a record name is rejected, even if it points elsewhere.
 must_fail duplicate 'already' host create ready-host "$failure_address"

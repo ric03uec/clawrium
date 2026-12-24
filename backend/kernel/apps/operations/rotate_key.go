@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -322,10 +321,7 @@ func (r SSHKeyRotationRunner) assertPinnedIdentity(ctx context.Context, host Hos
 // distinguish an explicit public-key denial from a transport or host-identity
 // problem.  Only that distinction controls a retirement claim.
 func (r SSHKeyRotationRunner) probePinnedIdentity(ctx context.Context, host Host, identityPath string) (works, denied bool, err error) {
-	target := host.Address
-	if parsed, _, err := net.SplitHostPort(target); err == nil {
-		target = parsed
-	}
+	target := HostOf(host.Address)
 	out, runErr := exec.CommandContext(ctx, "ssh", "-i", identityPath, "-o", "IdentitiesOnly=yes", "-o", "IdentityAgent=none", "-o", "PreferredAuthentications=publickey", "-o", "PasswordAuthentication=no", "-o", "KbdInteractiveAuthentication=no", "-o", "ControlMaster=no", "-o", "ControlPath=none", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "UserKnownHostsFile="+host.KnownHostsPath, "-p", fmt.Sprint(host.Port), host.User+"@"+target, "cat /etc/machine-id").CombinedOutput()
 	if runErr != nil {
 		if strings.Contains(string(out), "Permission denied") {
@@ -356,10 +352,7 @@ func (r SSHKeyRotationRunner) playbook(ctx context.Context, host Host, identityP
 	if err := os.WriteFile(vars, []byte("clawrium_managed_public_key: "+yamlQuote(strings.TrimSpace(publicKey))+"\n"), 0600); err != nil {
 		return err
 	}
-	target := host.Address
-	if parsed, _, err := net.SplitHostPort(target); err == nil {
-		target = parsed
-	}
+	target := HostOf(host.Address)
 	binary := r.Binary
 	if binary == "" {
 		binary = "ansible-playbook"

@@ -20,6 +20,8 @@ services:
     image: ${CLAWRIUM_IMAGE:-ghcr.io/ric03uec/clawrium}:${CLAWRIUM_VERSION:-26.12.4}
     environment:
       DATABASE_URL: postgres://clawrium:${CLAWRIUM_DB_PASSWORD:?set CLAWRIUM_DB_PASSWORD in .env}@db:5432/clawrium?sslmode=disable
+      # Shown under Settings; the server itself listens on 8080.
+      CLAWRIUM_PORT: ${CLAWRIUM_PORT:-12000}
       CLAWRIUM_ADMIN_PASSWORD: ${CLAWRIUM_ADMIN_PASSWORD:-}
     volumes:
       - clawrium-key:/var/lib/clawrium/key

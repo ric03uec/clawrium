@@ -27,7 +27,7 @@ or agent changes no machine.
 This version has one agent type, Codex, and two provider types:
 `codex-chatgpt` (a ChatGPT sign-in file) and `codex-api-key` (an API key). The
 only supported host platform is Ubuntu x86_64. Clawrium installs agents; it
-does not start or stop them. The **Integrations** page is a placeholder.
+does not start or stop them. **Integrations** is marked as later and does nothing yet.
 
 The legacy Python product is unsupported. Its source and history remain at the immutable [`legacy-v26.11.0`](https://github.com/ric03uec/clawrium/tree/legacy-v26.11.0) tag.
 
@@ -157,49 +157,54 @@ sudo apt-get install -y openssh-server python3 sudo ca-certificates
 sudo systemctl enable --now ssh
 ```
 
-Then run the following commands from the checkout. Replace the examples with
-the host's reachable address as seen **from the server** and the intended SSH
-user. `--port` defaults to `22`; `--user` defaults to `clawrium`.
+Clawrium cannot sign in to a new machine until you run a setup script on it
+once. Run the following commands from the checkout. Replace the examples with
+the host's reachable address as seen **from the server**: an IP address or DNS
+name, with `:port` only if SSH is not on 22. `--user` names the Clawrium account,
+`clawrium` by default. The setup script creates this account on the host. It is
+not your own login and does not need to exist yet.
 
 ```bash
 export CLAWRIUM_CONFIG_DIR="$HOME/.config/clawrium-main"
 host_name=ubuntu-build-01
-host_address=192.0.2.10
-host_user=clawrium
-./bin/clawctl host create "$host_address" --port 22 --user "$host_user" --alias "$host_name" --label role=builder
+host_address=host.example.ts.net
+./bin/clawctl host create "$host_name" "$host_address" --description 'Build machine' --label role=builder
 ```
 
-`host create` prints the chosen host name, an enrollment ID, and a
-one-time setup block containing only the kernel-generated public key. In a
-private interactive terminal, copy that exact printed block to the intended
-host and execute it there as an administrator (the block uses `sudo` when
-necessary). Do not reconstruct it, save it in a ticket or shell history, or
-run it on an unverified machine. Keep the enrollment ID only in your active
-terminal, then validate and initialize using the name printed by the server:
+`host create` saves the host in the `pending` state and prints its setup script,
+which contains only a public key. A pending host is kept until you delete it,
+cannot take a sandbox, and can be finished later. Print the script again with
+`./bin/clawctl host setup "$host_name"`; it writes the script alone to standard
+output, so it can be redirected to a file.
+
+Sign in to the host yourself, with your own account that can use sudo, and run
+the script once, by pasting it or with `bash <file>.sh`. It creates the Clawrium
+account and lets Clawrium sign in to it with a key. It is safe to run again. Then
+come back and validate and initialize:
 
 ```bash
-read -rp 'Enrollment ID printed by host create: ' enrollment_id
-./bin/clawctl host validate "$host_name" "$enrollment_id"
-./bin/clawctl host initialize "$host_name" "$enrollment_id"
+./bin/clawctl host validate "$host_name"
+./bin/clawctl host initialize "$host_name"
 ./bin/clawctl host check "$host_name"
 ./bin/clawctl host describe "$host_name"
 ./bin/clawctl hosts
 ```
 
-`validate` verifies SSH, the pinned machine identity, and `ubuntu/x86_64`
-without registering the host. `initialize` registers it and follows the fixed
-initialization operation. A subsequent `host check` performs a fresh bounded
-observation; `describe` and `hosts` display the stored readiness and
-observation time without rechecking. If initialization fails after
-registration, correct the stated condition and retry with
+`validate` has Clawrium sign in and check the machine identity and
+`ubuntu/x86_64`. `initialize` finishes the setup and follows the initialization
+operation. A subsequent `host check` performs a fresh bounded observation;
+`describe` and `hosts` display the stored readiness and observation time without
+rechecking. If initialization fails, correct the stated condition and retry with
 `./bin/clawctl host initialize "$host_name"`.
+`./bin/clawctl dashboard` shows the totals and the latest activity that the
+browser's **Fleet dashboard** shows.
 
-The browser offers the same workflow at `http://127.0.0.1:12000/hosts`: use
-**Add host**, select a host for its detail view, and use its actions and
-operation logs. **Check host** samples the host now. The detail view labels the
-current observation separately from **Last known state**, which is retained when
-a current check is unreachable. Its **Sandboxes** tab shows the sandboxes on the
-host and their agents.
+The browser offers the same workflow at `http://127.0.0.1:12000/hosts`: **Add
+host** saves the host and shows the script, and the host's page offers the script
+again, then **Validate host** and **Initialize host**. **Check status** on the
+host's **Settings** tab samples the host now. The detail view labels the current observation separately from **Last
+known state**, which is retained when a current check is unreachable. Its
+**Sandboxes** tab shows the sandboxes on the host and their agents.
 
 ## Create a sandbox
 
@@ -210,7 +215,7 @@ Clawrium uses two SSH credentials:
 
 - **Host access key.** The kernel creates this key during enrollment and uses it
   to sign in as the enrolled host user for initialization, status checks,
-  sandbox installation and removal. The setup block grants that user permission
+  sandbox installation and removal. The setup script grants that user permission
   to run the two sandbox account-management helpers with `sudo`. The host also
   presents its own SSH identity, which the kernel pins during validation.
 - **Sandbox key.** Each sandbox has its own key. The kernel uses it to sign in
@@ -286,7 +291,7 @@ The agent's state is `configured` when it has a provider, `created` when it has
 none, and `failed` when a provider it lists has been removed.
 
 In the browser, use **Create agent** at `http://127.0.0.1:12000/agents`, or
-**Add agent** on the sandbox's **Agents** tab.
+**Create agent** on the sandbox's **Agents** tab.
 
 ## Install the sandbox on the host
 
@@ -299,17 +304,30 @@ In the browser, use **Create agent** at `http://127.0.0.1:12000/agents`, or
 
 The install creates the sandbox's account, downloads Codex as that account,
 places the credentials there (readable by that account only), and sends **one
-real request** to the model through the default provider. Success means the
-model answered, and `sandbox describe` lists the host as `installed`. The first
+real request** to the model through the default provider. `sandbox describe`
+then lists the host as `installed`. The first
 install downloads well over 100 MB and can take several minutes.
 
 If a step fails, the output, the log and `sandbox describe` name the agent, the
 step and the reason, and the host is `failed`. Fix the cause and run the same
-`sandbox install` again. An agent with no provider is installed with a warning
-and no request.
+`sandbox install` again. If everything installs and only the model request is
+not answered (a usage limit, a refused credential, a timeout), the host is
+`installed` with a warning naming the agent and the reason; a later `sandbox
+sync` that gets an answer clears it. An agent with no provider is installed with
+a warning and no request.
 
 In the browser, open the sandbox at `http://127.0.0.1:12000/sandboxes`; its
-**Hosts** tab offers install, sync, uninstall and the log of each operation.
+**Hosts** tab offers **Install on host**, **Sync**, **Uninstall** and, under
+**View details**, the log of the latest operation.
+
+### Open a terminal in the sandbox
+
+On the same tab, **SSH** opens a terminal in the browser as the sandbox's user on
+that host. The server makes the SSH connection with the sandbox's key, which the
+browser never receives. It needs your signed-in session and closes when you
+disconnect, leave the page, sign out or uninstall the sandbox, or after 30
+minutes without input. What you type and what is shown are not stored; the host's
+log records that a terminal was opened and closed.
 
 ## Change providers and agents, then sync
 
