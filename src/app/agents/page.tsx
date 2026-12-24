@@ -685,7 +685,7 @@ function AgentDetail({ id, tab }: { id: string; tab: Tab }) {
                 </>
               }
               action={
-                <Button trackingId="agents.settings.rename" variant="outline" aria-label="Edit name" onClick={() => setEditor("name")}>
+                <Button size="sm" trackingId="agents.settings.rename" variant="outline" aria-label="Edit name" onClick={() => setEditor("name")}>
                   Edit
                 </Button>
               }
@@ -698,7 +698,7 @@ function AgentDetail({ id, tab }: { id: string; tab: Tab }) {
                 </>
               }
               action={
-                <Button trackingId="agents.settings.version" variant="outline" aria-label="Edit version" onClick={() => setEditor("version")}>
+                <Button size="sm" trackingId="agents.settings.version" variant="outline" aria-label="Edit version" onClick={() => setEditor("version")}>
                   Edit
                 </Button>
               }
@@ -709,7 +709,7 @@ function AgentDetail({ id, tab }: { id: string; tab: Tab }) {
               title="Delete agent"
               description="Deletes the agent. Its providers and sandbox are kept."
               action={
-                <Button trackingId="agents.settings.delete" variant="outline" className="text-destructive!" onClick={() => setRemoval(agent)}>
+                <Button size="sm" trackingId="agents.settings.delete" variant="outline" className="text-destructive!" onClick={() => setRemoval(agent)}>
                   Delete agent
                 </Button>
               }

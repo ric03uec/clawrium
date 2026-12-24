@@ -737,7 +737,7 @@ function ProviderDetail({
           title="Replace credential"
           description="The new credential is checked first. Hosts that use it need a sync."
           action={
-            <Button trackingId="providers.detail.replace" variant="outline" onClick={() => setEditing("credential")}>
+            <Button size="sm" trackingId="providers.detail.replace" variant="outline" onClick={() => setEditing("credential")}>
               Replace credential
             </Button>
           }
@@ -750,7 +750,7 @@ function ProviderDetail({
             </>
           }
           action={
-            <Button trackingId="providers.detail.model" variant="outline" aria-label="Edit default model" onClick={() => setEditing("model")}>
+            <Button size="sm" trackingId="providers.detail.model" variant="outline" aria-label="Edit default model" onClick={() => setEditing("model")}>
               Edit
             </Button>
           }
@@ -761,7 +761,7 @@ function ProviderDetail({
           title="Delete provider"
           description="Deletes the provider and its credential. Agents that use it are kept and become Failed."
           action={
-            <Button trackingId="providers.detail.remove" variant="outline" className="text-destructive!" onClick={() => void openRemoval()}>
+            <Button size="sm" trackingId="providers.detail.remove" variant="outline" className="text-destructive!" onClick={() => void openRemoval()}>
               Delete provider
             </Button>
           }

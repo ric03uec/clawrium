@@ -126,7 +126,7 @@ export default function Settings() {
             )
           }
           action={
-            <Button trackingId="settings.button.maximum" variant="outline" aria-label="Edit default max install count" disabled={!values} onClick={() => open("maximum")}>
+            <Button size="sm" trackingId="settings.button.maximum" variant="outline" aria-label="Edit default max install count" disabled={!values} onClick={() => open("maximum")}>
               Edit
             </Button>
           }
@@ -137,7 +137,7 @@ export default function Settings() {
           title="Password"
           description="Changing it signs out other sessions."
           action={
-            <Button trackingId="settings.button.password" variant="outline" aria-label="Edit password" onClick={() => open("password")}>
+            <Button size="sm" trackingId="settings.button.password" variant="outline" aria-label="Edit password" onClick={() => open("password")}>
               Edit
             </Button>
           }

@@ -1158,6 +1158,7 @@ export default function SandboxesPage() {
           }
           action={
             <Button
+              size="sm"
               trackingId="sandboxes.settings.edit"
               variant="outline"
               aria-label="Edit name"
@@ -1176,6 +1177,7 @@ export default function SandboxesPage() {
           }
           action={
             <Button
+              size="sm"
               variant="outline"
               trackingId="sandboxes.settings.count"
               aria-label="Edit max install count"
@@ -1194,6 +1196,7 @@ export default function SandboxesPage() {
           }
           action={
             <Button
+              size="sm"
               trackingId="sandboxes.settings.keys"
               variant="outline"
               disabled={busy}
@@ -1214,6 +1217,7 @@ export default function SandboxesPage() {
           description="Uninstalls the sandbox from all its hosts and deletes it with its agents."
           action={
             <Button
+              size="sm"
               trackingId="sandboxes.button.delete"
               variant="outline"
               className="text-destructive!"

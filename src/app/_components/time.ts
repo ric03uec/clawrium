@@ -1,6 +1,6 @@
 // One way to write a time and a duration, on every screen.
 
-export function formatTime(value?: string, missing = "never") {
+export function formatTime(value?: string, missing = "Never") {
   if (!value) return missing;
   const date = new Date(value);
   return Number.isNaN(date.getTime())

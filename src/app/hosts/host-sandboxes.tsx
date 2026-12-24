@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
 import { Button } from "@/design-system/button";
 import { Callout } from "@/design-system/callout";
-import { ConfirmDialog } from "@/design-system/confirm-dialog";
+import { ConfirmDialog } from "@/app/_components/design-system-pending/confirm-dialog";
 import { DataTable } from "@/design-system/data-table";
 import { formatTime } from "@/app/_components/time";
 import { PickerDialog } from "@/design-system/picker-dialog";
@@ -399,26 +399,18 @@ export function HostSandboxes({
         pending={busy}
         error={error}
       />
-      <ConfirmDialog
-        trackingId="hosts.dialog.uninstall"
-        open={Boolean(uninstall)}
-        onOpenChange={(open) => {
-          if (!open) setUninstall(null);
-        }}
-        title="Uninstall sandbox"
-        description={
-          uninstall
-            ? `Uninstall ${uninstall.name} from ${hostName}? Its user and files are deleted from this host. The sandbox is kept in Clawrium and on its other hosts.`
-            : undefined
-        }
-        confirmLabel="Uninstall"
-        tone="destructive"
-        pending={busy}
-        error={error}
-        onConfirm={() => {
-          if (uninstall) void run("uninstall", uninstall);
-        }}
-      />
+      {uninstall && (
+        <ConfirmDialog
+          destructive
+          pending={busy}
+          error={error}
+          title={`Uninstall ${uninstall.name} from ${hostName}?`}
+          description={`Deletes the ${uninstall.user} account and its files from ${hostName}.`}
+          confirmLabel="Uninstall"
+          onCancel={() => setUninstall(null)}
+          onConfirm={() => void run("uninstall", uninstall)}
+        />
+      )}
       {detail && (
         <section aria-label="Sandbox details" className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">

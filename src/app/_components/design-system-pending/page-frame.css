@@ -55,7 +55,8 @@
 .pending-description-heading { font: 400 11px var(--font-mono); text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted-foreground); }
 .iteration-design-system .pending-description .ds-button { height: auto; padding: 4px 8px; gap: 4px; font-size: 12px; }
 
-/* Fields. */
+/* Fields. A text area takes the same focus ring as an input. */
+.iteration-design-system .ds-textarea:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 .iteration-design-system .ds-field-label { font: 500 14px var(--font-sans); }
 
 /* Dialogs: the normal border, small footer buttons, a quiet Cancel, and no
@@ -65,7 +66,7 @@
 @media (min-width: 641px) { .iteration-design-system .ds-picker-dialog { max-width: 512px; } }
 .iteration-design-system [data-slot="dialog-footer"] .ds-button { height: 32px; padding: 0 12px; font-size: 13px; }
 .iteration-design-system [data-slot="dialog-footer"]:not([data-i7n-name="hosts.dialog-footer.add"]) { border-top: 0; padding-top: 0; }
-.iteration-design-system [data-slot="dialog-footer"] .ds-button[data-variant="outline"][data-i7n-name$=".cancel"] { border-color: transparent; background: transparent; box-shadow: none; }
+.iteration-design-system [data-slot="dialog-footer"] .ds-button[data-variant="outline"][data-i7n-name$=".cancel"] { border-color: transparent; background: transparent; box-shadow: none; color: var(--muted-foreground); }
 .iteration-design-system [data-slot="dialog-footer"] .ds-button[data-variant="outline"][data-i7n-name$=".cancel"]:hover { background: var(--accent); }
 
 /* A table with many dated columns gives them room without scrolling. */

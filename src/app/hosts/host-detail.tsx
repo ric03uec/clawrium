@@ -22,6 +22,7 @@ import { fromRows, type LabelRow, LabelRows, toRows } from "@/app/_components/de
 import type { LogEntry } from "@/app/_components/step-log";
 import { HostLogs, type HostOperation, type SandboxOperation } from "./host-logs";
 import { Field } from "@/design-system/field";
+import { Textarea } from "@/design-system/textarea";
 import { Input } from "@/design-system/input";
 import { PageHeader } from "@/design-system/page-header";
 import { HostState } from "./host-state";
@@ -498,6 +499,7 @@ export function HostDetail({
         description={
           <span className="flex flex-wrap items-center gap-2">
             <span className="min-w-0 break-all"><CodeText>{host.address || "Pending verification"}</CodeText></span>
+            <span aria-hidden="true">·</span>
             <HostState
               value={host.readiness || host.actual_state || "unknown"}
             />
@@ -750,13 +752,22 @@ export function HostDetail({
                       : undefined
                   }
                 >
-                  <Input
-                    id="host-editor-value"
-                    trackingId="hosts.input.editor"
-                    value={value}
-                    onChange={(event) => setValue(event.target.value)}
-                    required={editor !== "description"}
-                  />
+                  {editor === "description" ? (
+                    <Textarea
+                      id="host-editor-value"
+                      trackingId="hosts.textarea.description"
+                      value={value}
+                      onChange={(event) => setValue(event.target.value)}
+                    />
+                  ) : (
+                    <Input
+                      id="host-editor-value"
+                      trackingId="hosts.input.editor"
+                      value={value}
+                      onChange={(event) => setValue(event.target.value)}
+                      required
+                    />
+                  )}
                 </Field>
               )}
               <DividedDialogFooter trackingId="hosts.dialog-footer.detail">
