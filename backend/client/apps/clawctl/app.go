@@ -589,9 +589,6 @@ func parseHostCreate(args []string) (name, address, user string, labels map[stri
 		if alias != "" {
 			return "", "", "", nil, errors.New("--alias is only valid with the one-hostname form")
 		}
-		if _, _, splitErr := net.SplitHostPort(positional[1]); splitErr != nil {
-			return "", "", "", nil, errors.New("explicit address must be host:port")
-		}
 		return positional[0], positional[1], user, labels, nil
 	}
 	return "", "", "", nil, errors.New("usage: host create <host> [--port N] [--user USER] [--alias NAME] [--label KEY=VALUE]")
@@ -675,14 +672,14 @@ Commands:
   status                 show server, versions, session, and database state
   password change [--password-stdin]  change the admin password
   host create <host> [--port N] [--user USER] [--alias NAME] [--label KEY=VALUE]
-  host create <name> <address> [--user USER] [--label KEY=VALUE]
+  host create <name> <HOST[:PORT]> [--user USER] [--label KEY=VALUE]
                               start host setup and print its one-time setup block
   host validate <name> <enrollment-id> verify a prepared host without registering it
   host initialize <name> [enrollment-id]
                               complete enrollment (with an ID), or retry and follow it
-  host edit <name> [--name NAME] [--address HOST:PORT] [--label KEY=VALUE] [--remove-label KEY] [--confirm-name NAME]
+  host edit <name> [--name NAME] [--address HOST[:PORT]] [--label KEY=VALUE] [--remove-label KEY] [--confirm-name NAME]
                               update host metadata; changing address verifies machine identity
-  host address <name> <HOST:PORT> update the host address (legacy shortcut)
+  host address <name> <HOST[:PORT]> update the host address (legacy shortcut)
   host alias <name> <NAME>      rename the host (legacy shortcut)
   host label <name> set KEY=VALUE|remove KEY
                               change a host label (legacy shortcut)
@@ -1455,12 +1452,9 @@ func Run() {
 			case "--address":
 				i++
 				if i >= len(args) || args[i] == "" {
-					fail("host edit: --address requires HOST:PORT")
+					fail("host edit: --address requires HOST[:PORT]")
 				}
-				if _, _, err := net.SplitHostPort(args[i]); err != nil {
-					fail("host edit: --address must be HOST:PORT")
-				}
-				patch.Address = &args[i]
+								patch.Address = &args[i]
 			case "--confirm-name":
 				i++
 				if i >= len(args) || args[i] == "" {
@@ -1501,10 +1495,7 @@ func Run() {
 		return
 	}
 	if len(args) == 4 && args[0] == "host" && args[1] == "address" {
-		if _, _, err := net.SplitHostPort(args[3]); err != nil {
-			fail("host address: address must be HOST:PORT")
-		}
-		patchHost(c, args[2], hostPatch{Address: &args[3]})
+				patchHost(c, args[2], hostPatch{Address: &args[3]})
 		return
 	}
 	if len(args) == 4 && args[0] == "host" && args[1] == "alias" {

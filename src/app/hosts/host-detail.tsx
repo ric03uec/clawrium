@@ -671,6 +671,11 @@ export function HostDetail({
                       : "Labels (JSON object)"
                 }
                 htmlFor="host-editor-value"
+                hint={
+                  editor === "address"
+                    ? "Hostname or IP address. Add :port only if SSH is not on 22."
+                    : undefined
+                }
               >
                 <Input
                   id="host-editor-value"

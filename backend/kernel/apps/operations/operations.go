@@ -840,11 +840,25 @@ func endpoint(address string) (string, string, error) {
 	return host, port, nil
 }
 
+// normalizeAddress accepts a hostname, FQDN or IPv4 address with an optional
+// port, so that every stored address is host:port.
+func normalizeAddress(address string) (string, error) {
+	address = strings.TrimSpace(address)
+	if !strings.Contains(address, ":") {
+		address = net.JoinHostPort(address, "22")
+	}
+	if _, _, err := endpoint(address); err != nil {
+		return "", err
+	}
+	return address, nil
+}
+
 func (s *Service) Setup(name, address, user string, labels map[string]string) (string, string, error) {
 	if !safeTarget.MatchString(name) {
 		return "", "", fmt.Errorf("invalid host name or address")
 	}
-	if _, _, err := endpoint(address); err != nil {
+	address, err := normalizeAddress(address)
+	if err != nil {
 		return "", "", err
 	}
 	if user == "" {
@@ -1853,6 +1867,13 @@ func (s *Service) Update(reference string, in UpdateInput) (result *Host, retErr
 		return nil, fmt.Errorf("labels must have string keys and values")
 	}
 	var candidate moveCandidate
+	if in.Address != nil {
+		normalized, err := normalizeAddress(*in.Address)
+		if err != nil {
+			return nil, err
+		}
+		in.Address = &normalized
+	}
 	if in.Address != nil && *in.Address != snapshot.Address {
 		var err error
 		candidate, err = s.observeAddress(snapshot, *in.Address)

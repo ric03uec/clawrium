@@ -405,13 +405,14 @@ function HostInventory() {
               trackingId="hosts.field.address"
               label="Address"
               htmlFor="host-address"
+              hint="Hostname, FQDN (such as a Tailscale name) or IP address. Add :port only if SSH is not on 22."
             >
               <Input
                 id="host-address"
                 trackingId="hosts.input.address"
                 value={address}
                 onChange={(event) => setAddress(event.target.value)}
-                placeholder="host:port"
+                placeholder="host.example.ts.net"
                 required
               />
             </Field>
