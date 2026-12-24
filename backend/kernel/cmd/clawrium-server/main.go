@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/ric03uec/clawrium/backend/kernel/apps/access"
 	"github.com/ric03uec/clawrium/backend/kernel/apps/agents"
+	"github.com/ric03uec/clawrium/backend/kernel/apps/dashboard"
 	"github.com/ric03uec/clawrium/backend/kernel/apps/gui"
 	"github.com/ric03uec/clawrium/backend/kernel/apps/health"
 	"github.com/ric03uec/clawrium/backend/kernel/apps/operations"
@@ -404,6 +405,15 @@ func main() {
 	mux.HandleFunc("/api/sandboxes", sandboxHandler)
 	mux.HandleFunc("/api/sandboxes/", sandboxHandler)
 	mux.HandleFunc("/api/settings", settingsHandler)
+	mux.HandleFunc("/api/dashboard", func(w http.ResponseWriter, r *http.Request) {
+		if sandboxService == nil || providerService == nil || hostOperations == nil {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"error":"dashboard temporarily unavailable"}`))
+			return
+		}
+		dashboard.Handler(sandboxService.DB, sandboxService, hostOperations, providerService).ServeHTTP(w, r)
+	})
 	mux.Handle("/", gui.Handler())
 	mux.Handle("/healthz", health.Handler(func() health.Snapshot {
 		k.mu.RLock()

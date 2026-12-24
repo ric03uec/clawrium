@@ -69,6 +69,7 @@ export function PreviewShell({
         active === "/sandboxes" ||
         active === "/providers" ||
         active === "/integrations" ||
+        active === "/dashboard" ||
         active === "/settings"));
   const signingOutRef = useRef(false);
   useEffect(() => {

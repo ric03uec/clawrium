@@ -771,6 +771,7 @@ Commands:
   sandbox uninstall <sandbox> --host <host> uninstall a sandbox from one host and follow it
   sandbox delete <sandbox> [--confirm-name NAME] delete a sandbox after confirming its current host inventory
   sandbox logs <sandbox> [--host <host>] read sandbox operations
+  dashboard              show fleet totals and recent activity
   settings get
   settings set default-max-install-count <n>
   provider get [--types]  list providers, or the supported types and their models
@@ -1274,6 +1275,19 @@ func Run() {
 			fmt.Printf("%s %s %s\n", o.ID, o.Status, o.Reason)
 			printEntries(o.Entries, o.Lines)
 		}
+		return
+	}
+	if len(args) == 1 && args[0] == "dashboard" {
+		r := mustReach(c, http.MethodGet, "/api/dashboard", nil, true)
+		defer r.Body.Close()
+		if r.StatusCode != 200 {
+			fail("dashboard failed: %s", message(r))
+		}
+		var v dashboardSummary
+		if e := json.NewDecoder(r.Body).Decode(&v); e != nil {
+			fail("read dashboard: %v", e)
+		}
+		v.print(os.Stdout)
 		return
 	}
 	if len(args) == 2 && args[0] == "settings" && args[1] == "get" {
