@@ -303,10 +303,154 @@ line 'agent Keyed: removing it and its credentials'
 on_host sh -c "! getent passwd claw-agents-two && test ! -e $two"
 only_in "$spare"
 
+# #1204: a Codex and a Pi agent in one sandbox. Pi holds a provider of every
+# type it accepts and reaches its model through the default one.
+asked_at() { curl -fsS "$model/requests" | jq -r --arg c "$2" --arg p "$1" '[.requests[]|select(.method=="POST" and (.path|endswith($p)) and .credential==$c)]|length'; }
+model_in() { curl -fsS "$model/requests" | jq -r --arg c "$2" --arg p "$1" '[.requests[]|select(.method=="POST" and (.path|endswith($p)) and .credential==$c)][-1].body|fromjson.model'; }
+pi_key=sk-host-pi-$(random); router=sk-host-router-$(random); claude=sk-host-claude-$(random); mixed=sk-host-mixed-$(random)
+ok 201 POST /api/providers "$(add 'pi key' codex-api-key <(printf '%s' "$pi_key") gpt-6-sol)"
+ok 201 POST /api/providers "$(add 'pi router' openrouter-api-key <(printf '%s' "$router") fixture/alpha)"
+ok 201 POST /api/providers "$(add 'pi claude' claude-api-key <(printf '%s' "$claude") claude-fixture-opus)"
+ok 201 POST /api/providers "$(add 'mixed codex' codex-api-key <(printf '%s' "$mixed") gpt-6-sol)"
+ok 201 POST /api/sandboxes '{"name":"agents mixed"}'
+ok 201 POST /api/agents '{"name":"Mixed Codex","type":"codex","sandbox":"agents-mixed","providers":["mixed codex"]}'
+ok 201 POST /api/agents '{"name":"Mixed Pi","type":"pi","sandbox":"agents-mixed","providers":["pi router","pi claude","pi key"]}'
+body '.agent | .type=="pi" and .version=="1.11.0" and .default_provider=="pi router"'
+status=$(call POST /api/agents '{"name":"second pi","type":"pi","sandbox":"agents-mixed"}'); test "$status" = 409
+body '.error=="sandbox \"agents mixed\" already has a Pi agent; a sandbox holds at most one agent of each type"'
+
+forget_requests
+apply install agents-mixed
+for text in 'agent Mixed Codex: installed codex 0.180.0' 'agent Mixed Codex: the model answered' 'agent Mixed Pi: installing pi 1.11.0' \
+  'agent Mixed Pi: installed pi 1.11.0' 'agent Mixed Pi: requesting model fixture/alpha through provider pi router' 'agent Mixed Pi: the model answered' 'sandbox install succeeded'; do line "$text"; done
+state agents-mixed installed
+test "$(asked_at /chat/completions "$router")" = 1; test "$(model_in /chat/completions "$router")" = fixture/alpha
+test "$(asked_at /v1/messages "$claude")" = 0; test "$(asked_at /responses "$pi_key")" = 0
+mix=$(home agents-mixed); agent_dir=$mix/.pi/agent
+test "$(on_host "$mix/.local/bin/pi" --version)" = 1.11.0
+placed() { on_host cat "$agent_dir/$1" | jq -e --arg s "$2" --arg k "$3" '.=={($s):{type:"api_key",key:$k}}' >/dev/null; }
+placed auth.json openrouter "$router"; placed 'providers/pi claude.json' anthropic "$claude"; placed 'providers/pi key.json' openai "$pi_key"
+on_host cat "$agent_dir/settings.json" | jq -e '.=={defaultProvider:"openrouter",defaultModel:"fixture/alpha"}' >/dev/null
+# The same ownership and permissions as Codex's.
+test -z "$(on_host find "$mix/.pi" "$mix/.local" ! -user claw-agents-mixed -print)"
+test "$(on_host stat -c %a "$mix/.pi" "$agent_dir" "$agent_dir/auth.json" "$agent_dir/providers" "$agent_dir/providers/pi key.json" | tr '\n' ' ')" = '700 700 600 700 600 '
+only_in "$router" "$agent_dir/auth.json"; only_in "$claude" "$agent_dir/providers/pi claude.json"; only_in "$pi_key" "$agent_dir/providers/pi key.json"
+only_in "$mixed" "$mix/.codex/auth.json"
+# What the operator runs in the sandbox, with no options, uses the default.
+on_host runuser -u claw-agents-mixed -- env HOME="$mix" PI_OFFLINE=1 NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt sh -c 'cd && .local/bin/pi --print --no-session "Say ok."' >/dev/null
+test "$(asked_at /chat/completions "$router")" = 2; test "$(model_in /chat/completions "$router")" = fixture/alpha
+
+# An unchanged sync asks again and rewrites nothing.
+pi_files() { on_host sh -c "find $agent_dir/auth.json $agent_dir/settings.json $agent_dir/models.json $agent_dir/providers $mix/.local/share/clawrium/pi -name pi -o -name '*.json' | sort | xargs -d '\n' stat -c '%n %i %Y'"; }
+pi_files >"$tmp/before"
+apply sync agents-mixed; line 'pi 1.11.0 is already installed'
+pi_files >"$tmp/after"; cmp "$tmp/before" "$tmp/after"
+
+# Each accepted type as the default. A model Pi already lists is not added.
+ok 200 PATCH /api/agents/mixed-pi '{"default_provider":"pi claude"}'
+state agents-mixed configured
+forget_requests
+apply sync agents-mixed
+placed auth.json anthropic "$claude"; test "$(model_in /v1/messages "$claude")" = claude-fixture-opus
+ok 200 PATCH /api/agents/mixed-pi '{"default_provider":"pi key"}'
+forget_requests
+apply sync agents-mixed
+placed auth.json openai "$pi_key"; test "$(model_in /responses "$pi_key")" = gpt-6-sol
+on_host sh -c "test ! -e $agent_dir/models.json"
+
+# No credential is an argument of any process while a model is asked.
+ok 200 PATCH /api/agents/mixed-pi '{"default_provider":"pi router"}'
+"$harness" hold-model /chat/completions
+start sync agents-mixed; "$harness" model-reached
+on_host sh -c 'cat /proc/[0-9]*/cmdline 2>/dev/null | tr "\0" " "' >"$tmp/arguments" || true
+dc exec -T server sh -c 'cat /proc/[0-9]*/cmdline 2>/dev/null | tr "\0" " "' >>"$tmp/arguments" || true
+grep -q -- '--provider openrouter' "$tmp/arguments"
+for value in "$router" "$claude" "$pi_key" "$mixed"; do if grep -Fq -- "$value" "$tmp/arguments"; then echo 'a credential was a process argument' >&2; exit 1; fi; done
+"$harness" release-model; finished succeeded
+
+# One agent that fails does not hide the other's result.
+ok 200 PATCH /api/agents/mixed-pi '{"version":"9.9.9"}'
+start sync agents-mixed; finished failed
+record '.reason=="agent Mixed Pi: installing: pi 9.9.9 was not found among its published releases"'
+line 'agent Mixed Codex: the model answered'
+record '.entries|any(.result=="failed" and (.detail|startswith("agent Mixed Pi: installing: ")))'
+state agents-mixed failed
+pair agents-mixed | jq -e '.reason|startswith("agent Mixed Pi: ")' >/dev/null
+ok 200 PATCH /api/agents/mixed-pi '{"version":"1.10.0"}'
+ok 200 PATCH /api/agents/mixed-codex '{"version":"9.9.9"}'
+jq -nc --arg c "$router" '{credential:$c,reason:"this key was turned away"}' | curl -fsS --data @- "$model/refuse" >/dev/null
+start sync agents-mixed; finished failed
+record '.reason|startswith("agent Mixed Codex: installing: codex 9.9.9 was not found in the package registry; agent Mixed Pi: request to the model: ")'
+record '.reason|contains("this key was turned away")'
+line 'agent Mixed Pi: installed pi 1.10.0'
+test "$(on_host ls "$mix/.local/share/clawrium/pi")" = 1.10.0
+ok 200 PATCH /api/agents/mixed-codex '{"version":"0.180.0"}'
+apply sync agents-mixed
+record '.warning|startswith("agent Mixed Pi: request to the model: ") and contains("this key was turned away")'
+line 'agent Mixed Codex: the model answered'
+ok 200 GET /api/agents/mixed-pi; body '.agent.warning|contains("this key was turned away")'
+ok 200 GET /api/agents/mixed-codex; body '(.agent.warning//"")==""'
+jq -nc --arg c "$router" '{credential:$c}' | curl -fsS --data @- "$model/accept" >/dev/null
+
+# A name's format characters are written as escapes into the operation's
+# record, and its warning is still found.
+ok 200 PATCH /api/agents/mixed-pi '{"name":"Mixed\u202ePi","version":"1.11.0","remove_providers":["pi router","pi claude","pi key"]}'
+apply sync agents-mixed
+record '.warning=="agent Mixed\\u202ePi has no provider and cannot reach a model"'
+line 'agent Mixed\u202ePi: installed pi 1.11.0'
+record --arg raw "$(printf '\342\200\256')" '[.reason,.warning,.lines[],(.entries[]|.text,.detail)]|all((.//"")|contains($raw)|not)'
+ok 200 PATCH /api/agents/mixed-pi '{"name":"Mixed Pi","add_providers":["pi router","pi claude","pi key"]}'
+apply sync agents-mixed
+
+# Carried from #1203: updating, replacing the credential of and removing an
+# OpenRouter or Claude provider that Pi holds does what it does to a Codex one.
+needs='[{host:"test-host",command:"clawctl sandbox sync agents-mixed --host test-host"}]'
+changed() { body ".needs_sync==$needs"; state agents-mixed configured; }
+router_next=sk-host-router-next-$(random); claude_next=sk-host-claude-next-$(random); mixed_next=sk-host-mixed-next-$(random)
+for each in "pi%20router|mixed-pi|$router_next|fixture/gamma" "pi%20claude|mixed-pi|$claude_next|claude-fixture-haiku" "mixed%20codex|mixed-codex|$mixed_next|gpt-6-luna"; do
+  IFS='|' read -r provider agent next_credential next_model <<<"$each"
+  state agents-mixed installed
+  ok 200 PATCH "/api/providers/$provider" "$(jq -nc --arg c "$next_credential" '{credential:$c}')"; changed
+  apply sync agents-mixed
+  ok 200 PATCH "/api/providers/$provider" "{\"model\":\"$next_model\"}"; changed
+  apply sync agents-mixed
+done
+placed auth.json openrouter "$router_next"; placed 'providers/pi claude.json' anthropic "$claude_next"
+on_host cat "$agent_dir/settings.json" | jq -e '.defaultModel=="fixture/gamma"' >/dev/null
+only_in "$router"; only_in "$claude"; only_in "$mixed"
+only_in "$mixed_next" "$mix/.codex/auth.json"
+for each in "pi%20router|mixed-pi|pi router" "pi%20claude|mixed-pi|pi claude" "mixed%20codex|mixed-codex|mixed codex"; do
+  IFS='|' read -r provider agent name <<<"$each"
+  remove "$provider"; changed
+  ok 200 GET "/api/agents/$agent"; body --arg n "$name" '.agent | .state=="failed" and (.state_reason|contains($n)) and (.providers|any(.name==$n and .removed))'
+  apply sync agents-mixed
+done
+only_in "$router_next"; only_in "$claude_next"; only_in "$mixed_next"
+# The default that is left is the one in use.
+placed auth.json openai "$pi_key"
+
+# Deleting Pi takes what it put there at the next sync and leaves Codex.
+ok 200 DELETE /api/agents/mixed-pi '{"confirm_name":"Mixed Pi","hosts":["test-host"]}'
+apply sync agents-mixed
+line 'removed agent mixed-pi and its credentials'
+only_in "$pi_key"
+on_host sh -c "test ! -e $mix/.pi && test ! -e $mix/.local/bin/pi && test ! -e $mix/.local/share/clawrium/pi && test -x $mix/.local/bin/codex"
+# A Pi agent on its own, removed with the sandbox's user space.
+ok 200 DELETE /api/agents/mixed-codex '{"confirm_name":"Mixed Codex","hosts":["test-host"]}'
+ok 201 POST /api/agents '{"name":"Lone Pi","type":"pi","sandbox":"agents-mixed","providers":["pi key"]}'
+apply sync agents-mixed
+line 'agent Lone Pi: the model answered'
+on_host sh -c "test ! -e $mix/.codex && test ! -e $mix/.local/bin/codex"
+only_in "$pi_key" "$agent_dir/auth.json"
+start uninstall agents-mixed; finished succeeded
+line 'agent Lone Pi: removing it and its credentials'
+only_in "$pi_key"
+
 # No credential is in a response, a log or the database.
 dc logs --no-color >"$tmp/logs" 2>&1
 dc exec -T db pg_dump -U clawrium clawrium >"$tmp/database"
-for value in "$key" "$spare" "$next_key" "$token" "$next_token" "$during" "$after"; do
+for value in "$key" "$spare" "$next_key" "$token" "$next_token" "$during" "$after" \
+  "$pi_key" "$router" "$claude" "$mixed" "$router_next" "$claude_next" "$mixed_next"; do
   for surface in "$tmp/responses" "$tmp/logs" "$tmp/database"; do
     if grep -Fq -- "$value" "$surface"; then echo "a credential reached ${surface##*/}" >&2; exit 1; fi
   done

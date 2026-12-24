@@ -13,7 +13,7 @@ import {
 } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
 import { PreviewShell } from "@/app/_components/preview-shell";
-import { AgentState, call, DeleteAgent, reason, type Agent, type AgentType } from "@/app/agents/shared";
+import { AgentKind, AgentLink, AgentState, call, DeleteAgent, reason, type Agent, type AgentType } from "@/app/agents/shared";
 import styles from "@/app/_components/narrow-shell.module.css";
 import { ActionList, ActionRow } from "@/design-system/action-list";
 import { Button } from "@/design-system/button";
@@ -88,11 +88,11 @@ const agentColumns: ColumnDef<SandboxAgent>[] = [
     header: "Agent",
     cell: ({ row }) => (
       <a className="ds-link" href={"/agents/" + encodeURIComponent(row.original.identifier) + "/"}>
-        {row.original.name}
+        {printable(row.original.name)}
       </a>
     ),
   },
-  { accessorKey: "type", header: "Type" },
+  { accessorKey: "type", header: "Type", cell: ({ row }) => <AgentKind type={row.original.type} /> },
   { accessorKey: "version", header: "Version", cell: ({ row }) => <CodeText>{row.original.version}</CodeText> },
   {
     id: "providers",
@@ -287,7 +287,7 @@ export default function SandboxesPage() {
         id: "actions",
         header: "Actions",
         cell: ({ row }) => (
-          <Button trackingId="sandboxes.agents.delete" size="sm" variant="outline" className="text-destructive!" aria-label={`Delete ${row.original.name}`} onClick={() => void openAgentRemoval(row.original.identifier)}>
+          <Button trackingId="sandboxes.agents.delete" size="sm" variant="outline" className="text-destructive!" aria-label={`Delete ${printable(row.original.name)}`} onClick={() => void openAgentRemoval(row.original.identifier)}>
             Delete
           </Button>
         ),
@@ -808,7 +808,7 @@ export default function SandboxesPage() {
       {announcing && (
         <Callout trackingId="sandboxes.callout.started" tone="info" title={announced.text} role="status" />
       )}
-      {deletedAgent && <Callout trackingId="sandboxes.callout.agent-deleted" tone="success" title={`Deleted agent ${deletedAgent}.`} role="status" />}
+      {deletedAgent && <Callout trackingId="sandboxes.callout.agent-deleted" tone="success" title={`Deleted agent ${printable(deletedAgent)}.`} role="status" />}
       {notice && (
         <Callout
           trackingId="sandboxes.callout.notice"
@@ -1102,7 +1102,7 @@ export default function SandboxesPage() {
               {selected.agents?.length ? (
                 <span className="flex flex-wrap gap-2">
                   {selected.agents.map((agent) => (
-                    <a key={agent.identifier} className="ds-link" href={`/agents/${encodeURIComponent(agent.identifier)}/`}>{agent.name}</a>
+                    <AgentLink key={agent.identifier} agent={agent} />
                   ))}
                 </span>
               ) : (
@@ -1374,7 +1374,7 @@ export default function SandboxesPage() {
                   ? "Uninstalls this sandbox from: " + remove.hosts.join(", ") + "."
                   : "This sandbox has no hosts.") +
                 (remove.agents.length
-                  ? " Its agents are also deleted: " + remove.agents.join(", ") + ". Providers are not affected."
+                  ? " Its agents are also deleted: " + printable(remove.agents.join(", ")) + ". Providers are not affected."
                   : "")
               : "Deletes the " +
                 (selected?.user || "sandbox") +
@@ -1395,7 +1395,7 @@ export default function SandboxesPage() {
           onClose={() => setAgentRemoval(null)}
           onDeleted={(name) => {
             setAgentRemoval(null);
-            setNotice(`Deleted agent ${name}.`);
+            setNotice(`Deleted agent ${printable(name)}.`);
             setReload((count) => count + 1);
           }}
         />

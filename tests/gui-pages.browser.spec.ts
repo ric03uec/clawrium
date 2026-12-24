@@ -122,8 +122,13 @@ test("the provider, agent, sandbox and host pages work together @gui-1179", asyn
 
     // With an agent of every type, Add agent is disabled and says why.
     await page.goto(`${base}/sandboxes/pages-gui-one/agents/`);
+    await expect(addAgent(page)).toBeEnabled();
+    await api(page, "POST", "/api/agents", { name: "Pages Pi", type: "pi", sandbox: "pages-gui-one" });
+    await page.reload();
     await expect(addAgent(page)).toBeDisabled();
-    await expect(page.getByText("This sandbox already has a Codex agent.", { exact: true })).toBeVisible();
+    await expect(page.getByText("This sandbox already has a Codex and a Pi agent.", { exact: true })).toBeVisible();
+    await api(page, "DELETE", "/api/agents/pages-pi", { confirm_name: "Pages Pi", hosts: [] });
+    await page.reload();
     await expect(needsSync(page)).toHaveCount(0);
     await captureScreen(page, "sandbox-agents");
     // On a narrow screen every tab is still on it.

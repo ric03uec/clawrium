@@ -144,7 +144,7 @@ func printSandbox(s sandbox) {
 		for i, p := range a.Providers {
 			names[i] = printable(p.Name)
 		}
-		fmt.Printf("Agent: %s (%s, %s, default provider %s) version %s, providers %s\n", a.Name, a.Type, stateText(a.State, a.StateReason), valueOr(printable(a.DefaultProvider), "none"), a.Version, valueOr(strings.Join(names, ", "), "none"))
+		fmt.Printf("Agent: %s (%s, %s, default provider %s) version %s, providers %s\n", printable(a.Name), a.Type, stateText(a.State, a.StateReason), valueOr(printable(a.DefaultProvider), "none"), a.Version, valueOr(strings.Join(names, ", "), "none"))
 	}
 }
 func sandboxEditArgs(args []string) (string, map[string]any, error) {
@@ -343,7 +343,7 @@ func printHost(h host) {
 			fmt.Println("  Agents: none")
 		}
 		for _, a := range sandbox.Agents {
-			fmt.Printf("  Agent: %s (%s %s)\n", a.Name, a.Type, a.Version)
+			fmt.Printf("  Agent: %s (%s %s)\n", printable(a.Name), a.Type, a.Version)
 		}
 	}
 }
@@ -789,7 +789,7 @@ Commands:
   agent get [--sandbox <sandbox>] list agents
   agent get --types           list agent types and the provider types each accepts
   agent describe <agent>      show an agent by name or identifier
-  agent create <name> --type codex --sandbox <sandbox> [--provider NAME]... [--default-provider NAME] [--version X.Y.Z] [--description TEXT]
+  agent create <name> --type codex|pi --sandbox <sandbox> [--provider NAME]... [--default-provider NAME] [--version X.Y.Z] [--description TEXT]
   agent edit <agent> [--name NAME] [--version X.Y.Z] [--description TEXT] [--add-provider NAME]... [--remove-provider NAME]... [--default-provider NAME]
   agent delete <agent> [--yes]
                               delete an agent; type its name to confirm, or --yes for scripts
@@ -1244,7 +1244,7 @@ func Run() {
 		for _, a := range current.Sandbox.Agents {
 			agents = append(agents, a.Name)
 		}
-		fmt.Fprintf(os.Stderr, "Agents deleted with it: %s\n", valueOr(strings.Join(agents, ", "), "none"))
+		fmt.Fprintf(os.Stderr, "Agents deleted with it: %s\n", valueOr(printable(strings.Join(agents, ", ")), "none"))
 		confirmDeletion("sandbox", current.Sandbox.Name, confirmation)
 		r := mustReachWithin(c, http.MethodDelete, "/api/sandboxes/"+url.PathEscape(current.Sandbox.Identifier), map[string]any{"confirm_name": current.Sandbox.Name, "hosts": hosts, "agents": agents}, true, hostDeleteTimeout+time.Duration(len(hosts))*uninstallAllowance)
 		if r.StatusCode != http.StatusOK {

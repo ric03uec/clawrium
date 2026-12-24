@@ -12,6 +12,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/ric03uec/clawrium/backend/kernel/apps/operations"
+	"github.com/ric03uec/clawrium/backend/kernel/system/printable"
 )
 
 // Serialize admission with the host retirement transaction. A queued host
@@ -115,7 +116,7 @@ func (s *Service) runUninstall(id, identifier, user string, h operations.Host) {
 	if rows, err := s.DB.Query(ctx, `SELECT name FROM agents WHERE sandbox_identifier=$1 ORDER BY name`, identifier); err == nil {
 		if names, err := pgx.CollectRows(rows, pgx.RowTo[string]); err == nil {
 			for _, name := range names {
-				s.log(id, "agent "+name+": removing it and its credentials with the sandbox's user space")
+				s.log(id, "agent "+printable.Text(name)+": removing it and its credentials with the sandbox's user space")
 			}
 		}
 	}
@@ -238,7 +239,7 @@ func (s *Service) Delete(ctx context.Context, ref, confirmation string, requeste
 	slices.Sort(agents)
 	slices.Sort(requestedAgents)
 	if !slices.Equal(agents, requestedAgents) {
-		return "", fmt.Errorf("sandbox agent inventory changed; confirm current agents: %s", cmp.Or(strings.Join(agents, ", "), "none"))
+		return "", fmt.Errorf("sandbox agent inventory changed; confirm current agents: %s", cmp.Or(printable.Text(strings.Join(agents, ", ")), "none"))
 	}
 	var active bool
 	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM sandbox_operations WHERE sandbox_name=$1 AND status='running')`, name).Scan(&active); err != nil {

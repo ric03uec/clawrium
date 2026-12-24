@@ -29,6 +29,9 @@ import (
 	"time"
 )
 
+// Its model requests are the three Codex and Pi make: responses, Claude's
+// messages and OpenRouter's chat completions.
+
 // Hosts are the real service names the stand-in answers for. The Compose
 // overlay aliases each of them to the model-service container.
 var Hosts = []string{"api.openai.com", "chatgpt.com", "auth.openai.com", "api.anthropic.com", "openrouter.ai"}
@@ -148,6 +151,10 @@ func (s *Stub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	credential, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	// Claude also takes a key in its own header.
+	if credential == "" {
+		credential = r.Header.Get("X-Api-Key")
+	}
 
 	host := r.Host
 	if name, _, err := net.SplitHostPort(host); err == nil {
@@ -231,6 +238,10 @@ func (s *Stub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/responses"):
 		// A compressed body cannot be read for "stream", so ask what is accepted.
 		respond(w, body, strings.Contains(r.Header.Get("Accept"), "text/event-stream"))
+	case r.Method == http.MethodPost && host == "api.anthropic.com" && r.URL.Path == "/v1/messages":
+		message(w, body)
+	case r.Method == http.MethodPost && host == "openrouter.ai" && r.URL.Path == "/api/v1/chat/completions":
+		complete(w, body)
 	default:
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "the model service stand-in has no such endpoint"})
 	}
@@ -266,6 +277,55 @@ func respond(w http.ResponseWriter, body []byte, stream bool) {
 		encoded, _ := json.Marshal(event)
 		_, _ = io.WriteString(w, "event: "+event["type"].(string)+"\ndata: "+string(encoded)+"\n\n")
 	}
+}
+
+// streamed reports whether a request body asks for server-sent events.
+func streamed(body []byte) bool {
+	var in struct {
+		Stream bool `json:"stream"`
+	}
+	_ = json.NewDecoder(bytes.NewReader(body)).Decode(&in)
+	return in.Stream
+}
+
+// message answers Claude's messages request with "ok".
+func message(w http.ResponseWriter, body []byte) {
+	reply := map[string]any{"id": "msg_stub", "type": "message", "role": "assistant", "model": "stub-model", "stop_reason": "end_turn",
+		"content": []any{map[string]string{"type": "text", "text": "ok"}}, "usage": map[string]int{"input_tokens": 1, "output_tokens": 1}}
+	if !streamed(body) {
+		writeJSON(w, http.StatusOK, reply)
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	for _, event := range []map[string]any{
+		{"type": "message_start", "message": map[string]any{"id": "msg_stub", "type": "message", "role": "assistant", "model": "stub-model", "content": []any{}, "usage": map[string]int{"input_tokens": 1, "output_tokens": 0}}},
+		{"type": "content_block_start", "index": 0, "content_block": map[string]string{"type": "text", "text": ""}},
+		{"type": "content_block_delta", "index": 0, "delta": map[string]string{"type": "text_delta", "text": "ok"}},
+		{"type": "content_block_stop", "index": 0},
+		{"type": "message_delta", "delta": map[string]string{"stop_reason": "end_turn"}, "usage": map[string]int{"output_tokens": 1}},
+		{"type": "message_stop"},
+	} {
+		encoded, _ := json.Marshal(event)
+		_, _ = io.WriteString(w, "event: "+event["type"].(string)+"\ndata: "+string(encoded)+"\n\n")
+	}
+}
+
+// complete answers OpenRouter's chat completions request with "ok".
+func complete(w http.ResponseWriter, body []byte) {
+	if !streamed(body) {
+		writeJSON(w, http.StatusOK, map[string]any{"id": "chat_stub", "object": "chat.completion", "model": "stub-model",
+			"choices": []any{map[string]any{"index": 0, "finish_reason": "stop", "message": map[string]string{"role": "assistant", "content": "ok"}}}})
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	for _, choice := range []map[string]any{
+		{"index": 0, "delta": map[string]string{"role": "assistant", "content": "ok"}},
+		{"index": 0, "delta": map[string]string{}, "finish_reason": "stop"},
+	} {
+		encoded, _ := json.Marshal(map[string]any{"id": "chat_stub", "object": "chat.completion.chunk", "model": "stub-model", "choices": []any{choice}})
+		_, _ = io.WriteString(w, "data: "+string(encoded)+"\n\n")
+	}
+	_, _ = io.WriteString(w, "data: [DONE]\n\n")
 }
 
 // Control is the plain HTTP surface shell and browser tests use.

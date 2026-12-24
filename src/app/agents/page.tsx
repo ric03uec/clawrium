@@ -20,7 +20,6 @@ import { formatAge, formatTime } from "@/app/_components/time";
 import styles from "@/app/_components/narrow-shell.module.css";
 import { ConnectionState, connectionWord } from "@/app/providers/connection";
 import { ActionList, ActionRow } from "@/design-system/action-list";
-import { AgentLogo } from "@/design-system/agent-logo";
 import { Badge } from "@/design-system/badge";
 import { Button } from "@/design-system/button";
 import { Callout } from "@/design-system/callout";
@@ -37,7 +36,7 @@ import { Textarea } from "@/design-system/textarea";
 import { StatusLegend } from "@/design-system/status-legend";
 import { Topology } from "./topology";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/design-system/ui/dialog";
-import { acceptedNames, agentName, AgentState, call, DeleteAgent, kindName, reason, Refused, send, type Agent, type AgentType, type Change, type Held, type Host, type Provider, type Sandbox } from "./shared";
+import { acceptedNames, AgentKind, AgentState, call, DeleteAgent, kindName, reason, Refused, send, type Agent, type AgentType, type Change, type Held, type Host, type Provider, type Sandbox } from "./shared";
 
 type Editable = "name" | "version" | "description";
 type Tab = "overview" | "providers" | "settings";
@@ -71,17 +70,8 @@ const meanings: Record<string, string> = {
   configured: "A provider is set. The agent is deployed when its sandbox is installed or synced.",
   failed: "Unusable until the cause below is fixed.",
 };
-function AgentKind({ type }: { type: string }) {
-  return (
-    <span className="inline-flex items-center gap-2">
-      <AgentLogo kind={type} trackingId="agents.agent-logo.type" />
-      {agentName(type)}
-    </span>
-  );
-}
-
 const listColumns: ColumnDef<Agent>[] = [
-  { accessorKey: "name", header: "Name", cell: ({ row }) => <a className="ds-link" href={href(row.original.identifier)}>{row.original.name}</a> },
+  { accessorKey: "name", header: "Name", cell: ({ row }) => <a className="ds-link" href={href(row.original.identifier)}>{printable(row.original.name)}</a> },
   { accessorKey: "type", header: "Type", cell: ({ row }) => <AgentKind type={row.original.type} /> },
   {
     id: "providers",
@@ -364,20 +354,22 @@ function CreateAgent() {
                 {(sandboxes ?? []).map((candidate) => (
                   <option key={candidate.identifier} value={candidate.identifier} disabled={Boolean(occupant(candidate))}>
                     {candidate.name}
-                    {occupant(candidate) ? ` (already has a ${kind?.label} agent: ${occupant(candidate)?.name})` : ""}
+                    {occupant(candidate) ? ` (already has a ${kind?.label} agent: ${printable(occupant(candidate)?.name ?? "")})` : ""}
                   </option>
                 ))}
               </Select>
             </Field>
-            <Field trackingId="agents.field.type" label="Agent" htmlFor="agent-type" hint="Codex is the only agent in this release.">
-              <Select id="agent-type" value={type} onChange={(event) => setType(event.target.value)}>
-                {types.map((candidate) => (
-                  <option key={candidate.type} value={candidate.type}>
-                    {candidate.label}
-                  </option>
-                ))}
-              </Select>
-            </Field>
+            <ChoiceList
+              legend="Agent"
+              name="agent-type"
+              choices={types.map((candidate) => ({ id: candidate.type, label: <AgentKind type={candidate.type} /> }))}
+              chosen={[type]}
+              onChange={([next]) => {
+                setType(next);
+                // Each type has its own release.
+                setVersion(null);
+              }}
+            />
             {providers && usable.length === 0 ? (
               <p>
                 {providers.length ? `No provider of a type ${kind?.label} accepts exists.` : "No providers exist."} An agent needs one to use a model.
@@ -406,7 +398,7 @@ function CreateAgent() {
                 onChange={setHeld}
               />
             )}
-            <Field trackingId="agents.field.version" label="Version" htmlFor="agent-version" hint="The Codex release to install.">
+            <Field trackingId="agents.field.version" label="Version" htmlFor="agent-version" hint={`The ${kind?.label ?? "agent"} release to install.`}>
               <Input id="agent-version" trackingId="agents.version.input" value={version ?? kind?.default_version ?? ""} onChange={(event) => setVersion(event.target.value)} />
             </Field>
             <Field trackingId="agents.field.description" label="Description (optional)" htmlFor="agent-description">
@@ -565,10 +557,10 @@ function AgentDetail({ id, tab }: { id: string; tab: Tab }) {
       <PageHeader
         trackingId="agents.detail.header"
         eyebrow="Agents"
-        title={agent.name}
+        title={printable(agent.name)}
         description={
           <span className="flex flex-wrap items-center gap-3">
-            <span>{agent.type}</span>
+            <AgentKind type={agent.type} />
             <span aria-hidden="true">·</span>
             <span>
               in <a className="ds-link" href={sandboxHref(agent.sandbox.identifier)}>{agent.sandbox.name}</a>
@@ -664,7 +656,7 @@ function AgentDetail({ id, tab }: { id: string; tab: Tab }) {
           )}
           {taking && (
             <ConfirmDialog
-              title={`Remove ${printable(taking.name)} from ${agent.name}?`}
+              title={`Remove ${printable(taking.name)} from ${printable(agent.name)}?`}
               description={
                 (agent.providers.length === 1
                   ? "It is the only provider. Without it the agent cannot use a model."
@@ -689,7 +681,7 @@ function AgentDetail({ id, tab }: { id: string; tab: Tab }) {
               title="Name"
               description={
                 <>
-                  Currently <CodeText>{agent.name}</CodeText>. The identifier does not change.
+                  Currently <CodeText>{printable(agent.name)}</CodeText>. The identifier does not change.
                 </>
               }
               action={

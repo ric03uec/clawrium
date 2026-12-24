@@ -9,8 +9,9 @@ stub="$root/backend/kernel/system/modelstub/modelstub.go"
 
 hosts=$(sed -n 's/^var Hosts = \[\]string{\(.*\)}$/\1/p' "$stub" | tr -d '" ')
 test -n "$hosts"
-# The stand-in also serves the agent packages, as the package registry.
-grep -Fq "aliases: [${hosts//,/, }, registry.npmjs.org]" "$overlay"
+# The stand-in also serves the agent packages, as the package registry and as
+# the release page Pi is published on.
+grep -Fq "aliases: [${hosts//,/, }, registry.npmjs.org, github.com]" "$overlay"
 
 # A ChatGPT sign-in file names its claims by URL; that exact key is data in the
 # made-up fixture file, not a request.

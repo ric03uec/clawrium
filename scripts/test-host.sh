@@ -47,22 +47,28 @@ enroll() {
   api "$base/api/hosts/$host" | jq -e '.host.readiness=="ready"' >/dev/null
 }
 
-# The agent package the registry stand-in serves. These are the real published
-# packages: the default agent version and one other to change to. Each machine
+# The agent packages the stand-in serves. These are the real published packages:
+# each agent's default version and one other to change to. Each machine
 # downloads them once; parallel fixtures wait for the first.
+package() { # FILE URL
+  local file=${CLAWRIUM_TEST_PACKAGES:?}/$1
+  (
+    # The stand-in reads these from its container, whatever the caller's umask.
+    umask 022
+    flock 9
+    test -s "$file" || {
+      curl -fsSL --retry 3 --continue-at - -o "$file.partial" "$2"
+      mv "$file.partial" "$file"
+    }
+  ) 9>"$file.lock"
+}
 packages() {
-  local dir=${CLAWRIUM_TEST_PACKAGES:?} version file
+  local version
   for version in 0.180.0 0.179.0; do
-    file=$dir/codex-$version-linux-x64.tgz
-    (
-      # The stand-in reads these from its container, whatever the caller's umask.
-      umask 022
-      flock 9
-      test -s "$file" || {
-        curl -fsSL --retry 3 --continue-at - -o "$file.partial" "https://registry.npmjs.org/@openai/codex/-/codex-$version-linux-x64.tgz"
-        mv "$file.partial" "$file"
-      }
-    ) 9>"$file.lock"
+    package "codex-$version-linux-x64.tgz" "https://registry.npmjs.org/@openai/codex/-/codex-$version-linux-x64.tgz"
+  done
+  for version in 1.11.0 1.10.0; do
+    package "pi-$version-linux-x64.tar.gz" "https://github.com/earendil-works/pi/releases/download/v$version/pi-linux-x64.tar.gz"
   done
 }
 

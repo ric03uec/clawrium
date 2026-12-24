@@ -162,7 +162,62 @@ has uninstall 'agent Cli Again: removing it and its credentials'
 on_host sh -c "! getent passwd claw-agents-cli-one && test ! -e $one"
 only_in "$key"
 
-for value in "$key" "$next" "$token"; do
+# #1204: a Codex and a Pi agent in one sandbox, installed and synced by
+# clawctl. Pi takes each of its three types as the default in turn.
+asked_at() { curl -fsS "$model/requests" | jq -r --arg c "$2" --arg p "$1" '[.requests[]|select(.method=="POST" and (.path|endswith($p)) and .credential==$c)]|length'; }
+pi_key=sk-host-cli-pi-$(random); router=sk-host-cli-router-$(random); claude=sk-host-cli-claude-$(random)
+printf '%s\n' "$pi_key" | run q1 provider create 'cli pi key' --type codex-api-key --model gpt-6-sol
+printf '%s\n' "$router" | run q2 provider create 'cli pi router' --type openrouter-api-key --model fixture/alpha
+printf '%s\n' "$claude" | run q3 provider create 'cli pi claude' --type claude-api-key --model claude-fixture-opus
+run mixed sandbox create 'agents cli mixed'
+run q4 agent create 'Cli Codex' --type codex --sandbox agents-cli-mixed --provider 'cli host again'
+run q5 agent create 'Cli Pi' --type pi --sandbox agents-cli-mixed --provider 'cli pi router' --provider 'cli pi claude' --provider 'cli pi key'
+apply install mixed
+for text in 'agent Cli Codex: the model answered' 'agent Cli Pi: installed pi 1.11.0' 'agent Cli Pi: requesting model fixture/alpha through provider cli pi router' 'agent Cli Pi: the model answered'; do has install "$text"; done
+mix=/home/claw-agents-cli-mixed; agent_dir=$mix/.pi/agent
+test "$(asked_at /chat/completions "$router")" = 1
+only_in "$router" "$agent_dir/auth.json"; only_in "$claude" "$agent_dir/providers/cli pi claude.json"; only_in "$pi_key" "$agent_dir/providers/cli pi key.json"
+run logs sandbox logs agents-cli-mixed --host test-host; has logs 'agent Cli Pi: the model answered'
+run describe sandbox describe agents-cli-mixed
+has describe 'Agent: Cli Pi (pi, configured, default provider cli pi router) version 1.11.0, providers cli pi router, cli pi claude, cli pi key'
+# One agent that fails does not hide the other's result.
+run edit agent edit cli-pi --version 9.9.9
+rejected 'agent Cli Pi: installing: pi 9.9.9 was not found among its published releases' sandbox sync agents-cli-mixed --host test-host
+has rejected 'agent Cli Codex: the model answered'
+run describe sandbox describe agents-cli-mixed
+has describe 'Host: test-host (failed: agent Cli Pi: installing: pi 9.9.9 was not found among its published releases'
+run edit agent edit cli-pi --version 1.11.0 --default-provider 'cli pi claude'
+apply sync mixed; has sync 'agent Cli Pi: requesting model claude-fixture-opus through provider cli pi claude'
+test "$(asked_at /v1/messages "$claude")" = 1
+# Updating, replacing the credential of and removing a provider Pi holds needs
+# the same sync a Codex agent's provider does.
+router_next=sk-host-cli-router-next-$(random); claude_next=sk-host-cli-claude-next-$(random)
+for each in "cli pi router|$router_next|fixture/gamma" "cli pi claude|$claude_next|claude-fixture-haiku"; do
+  IFS='|' read -r provider next_credential next_model <<<"$each"
+  printf '%s\n' "$next_credential" | run edit provider edit "$provider" --credential
+  has edit 'clawctl sandbox sync agents-cli-mixed --host test-host'; state mixed configured
+  apply sync mixed
+  run edit provider edit "$provider" --model "$next_model"
+  has edit 'clawctl sandbox sync agents-cli-mixed --host test-host'; state mixed configured
+  apply sync mixed
+done
+only_in "$router"; only_in "$claude"
+only_in "$router_next" "$agent_dir/providers/cli pi router.json"; only_in "$claude_next" "$agent_dir/auth.json"
+for provider in 'cli pi router' 'cli pi claude'; do
+  run delete provider delete "$provider" --yes
+  has delete 'clawctl sandbox sync agents-cli-mixed --host test-host'; state mixed configured
+  run agentd agent describe cli-pi; has agentd 'State: failed'
+  apply sync mixed
+done
+only_in "$router_next"; only_in "$claude_next"
+only_in "$pi_key" "$agent_dir/auth.json"
+run q6 agent delete cli-pi --yes
+apply sync mixed; has sync 'removed agent cli-pi and its credentials'
+only_in "$pi_key"
+on_host sh -c "test ! -e $mix/.pi && test -x $mix/.local/bin/codex"
+apply uninstall mixed
+
+for value in "$key" "$next" "$token" "$pi_key" "$router" "$claude" "$router_next" "$claude_next"; do
   if grep -Fq -- "$value" "$seen" || grep -rFq -- "$value" "$CLAWRIUM_CONFIG_DIR"; then echo 'a credential reached clawctl' >&2; exit 1; fi
 done
 held=

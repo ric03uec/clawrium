@@ -29,7 +29,29 @@ import (
 //go:embed playbooks/agent-step.py
 var agentStepScript string
 
-const apiKeyType = "codex-api-key"
+const (
+	signInType = "codex-chatgpt"
+	apiKeyType = "codex-api-key"
+)
+
+// agentRuntime is what differs by agent type on this side of a run; the host
+// program holds the rest under the same name.
+type agentRuntime struct {
+	// program names the agent's program in the operation log.
+	program string
+	// auth is the credential file the program reads for a provider.
+	auth func(kind string, credential []byte) ([]byte, error)
+	// services is the program's own name for each provider type's service,
+	// for a program that has to be told which one to use.
+	services map[string]string
+}
+
+var piServices = map[string]string{apiKeyType: "openai", "openrouter-api-key": "openrouter", "claude-api-key": "anthropic"}
+
+var agentRuntimes = map[string]agentRuntime{
+	"codex": {program: "codex", auth: codexAuth},
+	"pi":    {program: "pi", auth: piAuth, services: piServices},
+}
 
 // plannedProvider is a provider an agent has that still exists.
 type plannedProvider struct {
@@ -38,7 +60,8 @@ type plannedProvider struct {
 }
 
 type plannedAgent struct {
-	ID, Name, Version string
+	// Name is as it is printed, with format characters as escapes.
+	ID, Name, Type, Version string
 	// Providers are in the order they were added; the one at Default is in use.
 	Providers []plannedProvider
 	Default   int
@@ -47,17 +70,17 @@ type plannedAgent struct {
 type plan []plannedAgent
 
 type agentRow struct {
-	ID, Name, Version, Default string
-	Provider                   *string
-	Removed                    *bool
-	Type, Model                *string
-	Sealed                     []byte
+	ID, Name, AgentType, Version, Default string
+	Provider                              *string
+	Removed                               *bool
+	Type, Model                           *string
+	Sealed                                []byte
 }
 
 // readPlan is one statement, so it sees the sandbox's agents, providers and
 // credentials as they were at a single moment.
 func readPlan(ctx context.Context, tx pgx.Tx, sandbox string) (plan, error) {
-	rows, err := tx.Query(ctx, `SELECT a.identifier,a.name,a.version,coalesce(a.default_provider,''),x.provider_name,x.removed_type IS NOT NULL,p.type,p.default_model,c.ciphertext
+	rows, err := tx.Query(ctx, `SELECT a.identifier,a.name,a.type,a.version,coalesce(a.default_provider,''),x.provider_name,x.removed_type IS NOT NULL,p.type,p.default_model,c.ciphertext
 	 FROM agents a
 	 LEFT JOIN agent_providers x ON x.agent_identifier=a.identifier
 	 LEFT JOIN providers p ON p.name=x.provider_name AND x.removed_type IS NULL
@@ -80,7 +103,7 @@ func planOf(rows []agentRow) plan {
 	passed := false
 	for _, row := range rows {
 		if len(out) == 0 || out[len(out)-1].ID != row.ID {
-			out = append(out, plannedAgent{ID: row.ID, Name: row.Name, Version: row.Version})
+			out = append(out, plannedAgent{ID: row.ID, Name: printable.Text(row.Name), Type: row.AgentType, Version: row.Version})
 			passed = false
 		}
 		agent := &out[len(out)-1]
@@ -107,6 +130,7 @@ func (p plan) fingerprint() string {
 	put := func(value string) { fmt.Fprintf(sum, "%d:%s", len(value), value) }
 	for _, agent := range p {
 		put(agent.ID)
+		put(agent.Type)
 		put(agent.Version)
 		for i, provider := range agent.Providers {
 			put(provider.Name)
@@ -142,14 +166,18 @@ func currentPlan(ctx context.Context, tx pgx.Tx, sandbox string) (plan, error) {
 
 type stepAgent struct {
 	ID      string `json:"id"`
+	Type    string `json:"type"`
 	Version string `json:"version"`
 }
 
 type stepPayload struct {
-	Agent *stepAgent        `json:"agent"`
-	Model string            `json:"model,omitempty"`
-	Auth  []byte            `json:"auth"`
-	Held  map[string][]byte `json:"held"`
+	Agent *stepAgent `json:"agent"`
+	// Kept is every agent the sandbox still holds; the rest are removed.
+	Kept     []stepAgent       `json:"kept"`
+	Provider string            `json:"provider,omitempty"`
+	Model    string            `json:"model,omitempty"`
+	Auth     []byte            `json:"auth"`
+	Held     map[string][]byte `json:"held"`
 }
 
 // codexAuth is the file Codex reads a credential from. A sign-in file is stored
@@ -161,9 +189,23 @@ func codexAuth(kind string, credential []byte) ([]byte, error) {
 	return json.Marshal(map[string]string{"auth_mode": "apikey", "OPENAI_API_KEY": string(credential)})
 }
 
+// piAuth is Pi's auth.json for one provider. Pi reads "$NAME" in a key as an
+// environment variable and a leading "!" as a command, so both are escaped.
+func piAuth(kind string, credential []byte) ([]byte, error) {
+	service, ok := piServices[kind]
+	if !ok {
+		return nil, fmt.Errorf("a Pi agent cannot use a provider of type %s", kind)
+	}
+	key := strings.ReplaceAll(string(credential), "$", "$$")
+	if strings.HasPrefix(key, "!") {
+		key = "$" + key
+	}
+	return json.Marshal(map[string]map[string]string{service: {"type": "api_key", "key": key}})
+}
+
 // secrets are the values of a credential that no message may repeat.
 func secrets(kind string, credential []byte) []string {
-	if kind == apiKeyType {
+	if kind != signInType {
 		return []string{string(credential)}
 	}
 	var out []string
@@ -194,8 +236,12 @@ func secrets(kind string, credential []byte) []string {
 
 // payload opens the agent's credentials for one run.
 func (s *Service) payload(agent plannedAgent) (stepPayload, []string, error) {
-	out := stepPayload{Agent: &stepAgent{agent.ID, agent.Version}, Held: map[string][]byte{}}
+	out := stepPayload{Agent: &stepAgent{agent.ID, agent.Type, agent.Version}, Held: map[string][]byte{}}
 	var hidden []string
+	runtime, ok := agentRuntimes[agent.Type]
+	if !ok {
+		return out, nil, fmt.Errorf("agent type %s cannot be deployed", agent.Type)
+	}
 	for i, provider := range agent.Providers {
 		if s.OpenCredential == nil {
 			return out, nil, errors.New("provider credentials are unavailable")
@@ -205,12 +251,12 @@ func (s *Service) payload(agent plannedAgent) (stepPayload, []string, error) {
 			return out, nil, fmt.Errorf("the stored credential of provider %s could not be read", printable.Text(provider.Name))
 		}
 		hidden = append(hidden, secrets(provider.Type, credential)...)
-		auth, err := codexAuth(provider.Type, credential)
+		auth, err := runtime.auth(provider.Type, credential)
 		if err != nil {
 			return out, nil, err
 		}
 		if i == agent.Default {
-			out.Auth, out.Model = auth, provider.Model
+			out.Auth, out.Model, out.Provider = auth, provider.Model, runtime.services[provider.Type]
 		} else {
 			out.Held[provider.Name] = auth
 		}
@@ -291,17 +337,17 @@ func redactAll(message string, hidden []string) string {
 
 // applyAgents brings the sandbox's user space in line with the plan: what is no
 // longer in it is removed, every agent gets its program and credentials, and
-// each agent that has a provider then asks its model once.
+// each agent that has a provider then asks its model once. One agent that fails
+// does not stop the others; only a lost connection or the run's time limit does.
 func (s *Service) applyAgents(ctx context.Context, id string, host operations.Host, user string, encrypted []byte, agents plan) ([]string, error) {
 	client, err := s.sandboxClient(ctx, host, user, encrypted)
 	if err != nil {
 		return nil, err
 	}
 	defer client.Close()
-	// A sandbox holds at most one agent of each type, and Codex is the only one.
 	kept := stepPayload{}
-	if len(agents) > 0 {
-		kept.Agent = &stepAgent{agents[0].ID, agents[0].Version}
+	for _, agent := range agents {
+		kept.Kept = append(kept.Kept, stepAgent{agent.ID, agent.Type, agent.Version})
 	}
 	s.step(id, "removing what is no longer in the sandbox")
 	if err := agentStep(ctx, client, "prune", kept, func(line string) { s.log(id, line) }); err != nil {
@@ -313,28 +359,42 @@ func (s *Service) applyAgents(ctx context.Context, id string, host operations.Ho
 		hidden  []string
 	}
 	var ready []prepared
-	run := func(p prepared, step, label string) error {
+	var failed, unanswered []string
+	// run names the agent in what went wrong. lost is set when nothing more can
+	// be done on this host.
+	run := func(p prepared, step, label string) (message string, lost bool, refused bool) {
 		prefix := "agent " + p.agent.Name + ": "
 		err := agentStep(ctx, client, step, p.payload, func(line string) { s.log(id, prefix+redactAll(line, p.hidden)) })
-		if err != nil {
-			message := prefix + label + ": " + redactAll(err.Error(), p.hidden)
-			var refused *modelError
-			if errors.As(err, &refused) {
-				return &modelError{message}
-			}
-			return errors.New(message)
+		if err == nil {
+			return "", false, false
 		}
-		return nil
+		var model *modelError
+		return prefix + label + ": " + redactAll(err.Error(), p.hidden), errors.Is(err, errConnectionLost) || ctx.Err() != nil, errors.As(err, &model)
+	}
+	fail := func(message string) {
+		s.settle(id, operations.StepFailed, message)
+		failed = append(failed, message)
+	}
+	// outcome is what the run ends with: every agent's failure, and beside them
+	// any model that did not answer, which a failed run keeps nowhere else.
+	outcome := func(last ...string) error {
+		return errors.New(strings.Join(slices.Concat(failed, unanswered, last), "; "))
 	}
 	for _, agent := range agents {
 		payload, hidden, err := s.payload(agent)
 		if err != nil {
-			return nil, fmt.Errorf("agent %s: placing credentials: %w", agent.Name, err)
+			fail(fmt.Sprintf("agent %s: placing credentials: %s", agent.Name, err))
+			continue
 		}
 		p := prepared{agent, payload, hidden}
-		s.step(id, fmt.Sprintf("agent %s: installing codex %s", agent.Name, agent.Version))
-		if err := run(p, "install", "installing"); err != nil {
-			return nil, err
+		s.step(id, fmt.Sprintf("agent %s: installing %s %s", agent.Name, agentRuntimes[agent.Type].program, agent.Version))
+		message, lost, _ := run(p, "install", "installing")
+		if lost {
+			return nil, outcome(message)
+		}
+		if message != "" {
+			fail(message)
+			continue
 		}
 		if len(agent.Providers) == 0 {
 			s.step(id, "agent "+agent.Name+": it has no provider; removing any credential")
@@ -346,13 +406,17 @@ func (s *Service) applyAgents(ctx context.Context, id string, host operations.Ho
 			slices.Sort(names)
 			s.step(id, fmt.Sprintf("agent %s: placing the credentials of %s; default provider %s", agent.Name, strings.Join(names, ", "), printable.Text(agent.Providers[agent.Default].Name)))
 		}
-		if err := run(p, "credentials", "placing credentials"); err != nil {
-			return nil, err
+		message, lost, _ = run(p, "credentials", "placing credentials")
+		if lost {
+			return nil, outcome(message)
+		}
+		if message != "" {
+			fail(message)
+			continue
 		}
 		ready = append(ready, p)
 	}
 	s.settle(id, operations.StepSucceeded, "")
-	var unanswered []string
 	for _, p := range ready {
 		if len(p.agent.Providers) == 0 {
 			s.log(id, "warning: agent "+p.agent.Name+" has no provider and cannot reach a model; no request is made")
@@ -360,17 +424,22 @@ func (s *Service) applyAgents(ctx context.Context, id string, host operations.Ho
 		}
 		provider := p.agent.Providers[p.agent.Default]
 		s.step(id, fmt.Sprintf("agent %s: requesting model %s through provider %s", p.agent.Name, provider.Model, printable.Text(provider.Name)))
-		if err := run(p, "check", "request to the model"); err != nil {
-			var refused *modelError
-			if !errors.As(err, &refused) {
-				return nil, err
-			}
-			s.settle(id, operations.StepWarning, refused.reason)
-			unanswered = append(unanswered, refused.reason)
-			continue
+		message, lost, refused := run(p, "check", "request to the model")
+		switch {
+		case message == "":
+			s.settle(id, operations.StepSucceeded, "")
+			s.log(id, "agent "+p.agent.Name+": the model answered")
+		case refused:
+			s.settle(id, operations.StepWarning, message)
+			unanswered = append(unanswered, message)
+		case lost:
+			return nil, outcome(message)
+		default:
+			fail(message)
 		}
-		s.settle(id, operations.StepSucceeded, "")
-		s.log(id, "agent "+p.agent.Name+": the model answered")
+	}
+	if len(failed) > 0 {
+		return nil, outcome()
 	}
 	return unanswered, nil
 }

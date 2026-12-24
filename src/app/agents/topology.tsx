@@ -1,5 +1,6 @@
 // The Topology tab: one card per host that has been set up, with the agents
 // whose sandbox is on it.
+import { printable } from "@/lib/printable";
 import { useEffect, useState } from "react";
 import { Button } from "@/design-system/button";
 import { Callout } from "@/design-system/callout";
@@ -37,7 +38,7 @@ function agentsOn(host: FleetHost, agents: Agent[]): HostCardAgent[] {
     const failed = on.state === "failed" || agent.state === "failed";
     const light = failed ? "red" : on.state === "installed" && !on.warning ? "green" : "yellow";
     const title = on.warning ? "installed with a warning" : on.state === "configured" ? "needs sync" : on.state;
-    return [{ id: agent.identifier, name: agent.name, kind: agent.type, light, title, href: `/agents/${encodeURIComponent(agent.identifier)}/` }];
+    return [{ id: agent.identifier, name: printable(agent.name), kind: agent.type, light, title, href: `/agents/${encodeURIComponent(agent.identifier)}/` }];
   });
 }
 

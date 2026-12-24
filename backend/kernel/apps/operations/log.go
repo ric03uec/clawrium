@@ -8,6 +8,7 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"github.com/ric03uec/clawrium/backend/kernel/system/printable"
 	"io"
 	"os"
 	"os/exec"
@@ -200,6 +201,8 @@ func RunPlaybook(cmd *exec.Cmd, report func(string)) error {
 
 // AgentWarning picks one agent's part out of the warning a sandbox run kept.
 func AgentWarning(warning, name string) string {
+	// A run writes names with their format characters as escapes.
+	name = printable.Text(name)
 	for i, part := range strings.Split(warning, "; agent ") {
 		if i > 0 {
 			part = "agent " + part
