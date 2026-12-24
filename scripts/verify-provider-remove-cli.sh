@@ -69,7 +69,7 @@ done
 rejected 'read deletion confirmation' provider delete 'remove cli-key' </dev/null
 rejected 'usage is provider delete' provider delete 'remove cli-key' --force
 rejected 'provider not found' provider delete absent --yes
-run same provider describe 'remove cli-key'; has same 'Agent: remove-cli-first (sandbox remove cli one, configured)'
+run same provider describe 'remove cli-key'; has same 'Agent: remove-cli-first (sandbox remove cli one, configured) type codex'
 states installed installed installed
 
 # Another client changes who uses it while the confirmation is open.
@@ -105,7 +105,7 @@ if grep -q '^remove cli-key ' "$tmp/list"; then echo 'the provider is still list
 states configured configured installed
 run first agent describe remove-cli-first
 has first "State: $reason"; has first 'Provider: remove cli-key (codex-api-key) (default) (deleted)'
-run sandbox sandbox describe remove-cli-one; has sandbox "Agent: remove-cli-first (codex, $reason, default provider remove cli-key)"
+run sandbox sandbox describe remove-cli-one; has sandbox "Agent: remove-cli-first (codex, $reason, default provider remove cli-key) version 0.180.0, providers remove cli-key"
 run third agent describe remove-cli-third; has third 'State: configured'
 on_machine "$key"
 for name in one two; do run sync sandbox sync "remove-cli-$name" --host test-host; done

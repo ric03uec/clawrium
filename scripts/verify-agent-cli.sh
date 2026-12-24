@@ -114,10 +114,10 @@ run filtered agent get --sandbox 'agent cli two'
 test "$(wc -l <"$tmp/filtered")" = 1; grep -Fq 'cli second ' "$tmp/filtered"
 rejected 'sandbox not found' agent get --sandbox absent
 run sandbox sandbox describe agent-cli-one
-has sandbox 'Agent: Cli Reviewer (codex, configured, default provider agent cli-key)'
+has sandbox 'Agent: Cli Reviewer (codex, configured, default provider agent cli-key) version 0.180.0, providers agent cli-key'
 run provider provider describe 'agent cli-key'
-has provider 'Agent: Cli Reviewer (sandbox agent cli one, configured)'
-has provider 'Agent: cli second (sandbox agent cli two, configured)'
+has provider 'Agent: Cli Reviewer (sandbox agent cli one, configured) type codex'
+has provider 'Agent: cli second (sandbox agent cli two, configured) type codex'
 
 # Same result: each agent reads the same over HTTP as from clawctl.
 printf '%s\n' "$CLAWRIUM_HOSTOPS_PASSWORD" | jq -Rc '{username:"admin",password:.}' |
@@ -166,7 +166,7 @@ pair configured
 rejected 'agent not found' agent describe cli-reviewer
 test "$(curl -s -o /dev/null -w '%{http_code}' -b "$tmp/cookie" "$CLAWRIUM_HOSTOPS_URL/api/agents/cli-reviewer")" = 404
 run sandbox sandbox describe agent-cli-one; has sandbox 'Agents: none'
-run provider provider describe 'agent cli-key'; has provider 'Agent: cli second (sandbox agent cli two, configured)'
+run provider provider describe 'agent cli-key'; has provider 'Agent: cli second (sandbox agent cli two, configured) type codex'
 apply
 
 # Another client changes the agent while the confirmation is open.

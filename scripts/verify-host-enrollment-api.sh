@@ -213,7 +213,8 @@ CLAWRIUM_HOSTOPS_PROJECT="$CLAWRIUM_HOSTOPS_PROJECT" CLAWRIUM_HOSTOPS_COMPOSE_OV
 ir=$(api -X POST "$base/api/hosts/http-identity/operations" | jq -r .id); waitop http-identity "$ir" failed
 api "$base/api/hosts/http-identity/logs" >"$tmp/identity-logs"
 reject_private_markers identity-logs "$tmp/identity-logs"
-jq -e '.operations[-1].lines|index("host identity changed; refusing to operate")' "$tmp/identity-logs" >/dev/null
+jq -e '.operations[-1].entries|any(.text=="Verify the machine identity" and .result=="failed" and .detail=="the machine identity changed or could not be read")' "$tmp/identity-logs" >/dev/null ||
+  { echo "STAGE=identity-change log: $(jq -c '.operations[-1]|{type,status,lines,entries}' "$tmp/identity-logs")" >&2; false; }
 
 stage=preparation-failure-recovery
 setup http-failing ssh-failing:2222 ssh-failing
