@@ -61,7 +61,7 @@ export function Topology() {
       </Card>
     );
   return (
-    <div className="grid items-start gap-4 lg:grid-cols-3">
+    <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-3">
       {fleet.hosts.map((host) => {
         const agents = agentsOn(host, fleet.agents);
         const { word, light } = health(host);

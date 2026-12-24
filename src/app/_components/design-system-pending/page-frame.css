@@ -4,3 +4,5 @@
 /* Column headers sit left over their values, on one line where there is room. */
 .iteration-design-system th, .iteration-design-system th button { text-align: left; justify-content: flex-start; }
 @media (min-width: 1440px) { .iteration-design-system th { white-space: nowrap; } }
+/* A host card fills its column of the topology grid. */
+.iteration-design-system .ds-host-card { width: 100%; min-width: 0; }
