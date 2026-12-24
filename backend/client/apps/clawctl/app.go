@@ -1283,6 +1283,8 @@ func Run() {
 		}
 		var v struct {
 			DefaultMaxInstallCount int `json:"default_max_install_count"`
+			OperationLimit         int `json:"operation_limit"`
+			GUIPort                int `json:"gui_port"`
 		}
 		if e := json.NewDecoder(r.Body).Decode(&v); e != nil {
 			r.Body.Close()
@@ -1290,6 +1292,12 @@ func Run() {
 		}
 		r.Body.Close()
 		fmt.Printf("Default max install count: %d\n", v.DefaultMaxInstallCount)
+		if v.OperationLimit > 0 {
+			fmt.Printf("Concurrent host operations: %d\n", v.OperationLimit)
+		}
+		if v.GUIPort > 0 {
+			fmt.Printf("GUI port: %d\n", v.GUIPort)
+		}
 		return
 	}
 	if len(args) == 4 && args[0] == "settings" && args[1] == "set" && args[2] == "default-max-install-count" {

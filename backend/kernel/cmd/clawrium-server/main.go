@@ -323,6 +323,8 @@ func main() {
 			log.Printf("sandbox persistence unavailable: %v", persistErr)
 		} else {
 			sandboxService = persisted
+			sandboxService.OperationLimit = operationLimit
+			sandboxService.GUIPort, _ = strconv.Atoi(os.Getenv("CLAWRIUM_PORT"))
 			if hostOperations != nil {
 				hostOperations.SetSandboxCleanup(sandboxService.RemoveHost)
 			}

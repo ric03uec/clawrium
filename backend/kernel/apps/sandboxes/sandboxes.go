@@ -108,6 +108,9 @@ type Service struct {
 	// OpenCredential reads a stored provider credential for delivery to a host.
 	OpenCredential func(provider string, sealed []byte) ([]byte, error)
 	terminals      terminals
+	// What this deployment runs with, reported beside the settings. GUIPort is
+	// the published port, zero when the deployment does not say.
+	OperationLimit, GUIPort int
 }
 
 func New(db *pgxpool.Pool, installationKey []byte, hosts ...*operations.Service) (*Service, error) {
@@ -779,7 +782,7 @@ func (s *Service) SettingsHandler(w http.ResponseWriter, r *http.Request) {
 			write(w, 500, map[string]string{"error": "read settings"})
 			return
 		}
-		write(w, 200, map[string]int{"default_max_install_count": n})
+		write(w, 200, map[string]int{"default_max_install_count": n, "operation_limit": s.OperationLimit, "gui_port": s.GUIPort})
 		return
 	}
 	if r.Method == http.MethodPut {
