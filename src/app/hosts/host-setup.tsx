@@ -291,7 +291,7 @@ export function PendingHostPage({
           )}
         </div>
       </Card>
-      {attempts.length > 0 && <HostLogs operations={attempts} sandboxOperations={[]} opened={null} />}
+      {attempts.length > 0 && <HostLogs host={host.name} operations={attempts} sandboxOperations={[]} opened={null} />}
       {confirming && (
         <ConfirmDialog
           title={`Delete ${host.name}?`}

@@ -1,5 +1,6 @@
 "use client";
 import { PendingIcon } from "@/app/_components/design-system-pending/icon";
+import { formatTime } from "@/app/_components/time";
 import { DividedDialogFooter } from "@/app/_components/design-system-pending/dialog-footer";
 import { CodeText } from "@/app/_components/design-system-pending/code-text";
 import { navigateHost, subscribeLocation } from "./host-location";
@@ -59,11 +60,6 @@ const overview = (host: Host) =>
 async function responseMessage(response: Response) {
   const body = await response.json().catch(() => ({}));
   return body.error || body.message || `Request failed (${response.status}).`;
-}
-function formatTimestamp(value?: string) {
-  if (!value) return "never";
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
 }
 function hostRoute(path: string) {
   const parts = path.split("/").filter(Boolean);
@@ -242,7 +238,9 @@ function HostInventory() {
         header: "Address",
         cell: ({ row }) =>
           row.original.address ? (
-            <CodeText>{row.original.address}</CodeText>
+            <span className="inline-block max-w-[16ch] truncate align-bottom" title={row.original.address}>
+              <CodeText>{row.original.address}</CodeText>
+            </span>
           ) : (
             "pending address"
           ),
@@ -278,17 +276,17 @@ function HostInventory() {
         cell: ({ row }) =>
           row.original.enrollment_id
             ? "—"
-            : formatTimestamp(row.original.last_checked_at),
+            : formatTime(row.original.last_checked_at),
       },
       {
         accessorKey: "created_at",
         header: "Created",
-        cell: ({ row }) => formatTimestamp(row.original.created_at),
+        cell: ({ row }) => formatTime(row.original.created_at),
       },
       {
         accessorKey: "updated_at",
         header: "Updated",
-        cell: ({ row }) => formatTimestamp(row.original.updated_at),
+        cell: ({ row }) => formatTime(row.original.updated_at),
       },
     ],
     [sandboxCounts],
@@ -323,6 +321,7 @@ function HostInventory() {
       />
       <DataTable
         trackingId="hosts.table.list"
+        className="pending-tight-table"
         columns={hostColumns}
         data={hosts}
         searchPlaceholder="Search hosts…"
@@ -390,6 +389,7 @@ function HostInventory() {
               >
                 <Input
                   id="host-name"
+                  placeholder="build-server"
                   trackingId="hosts.input.name"
                   value={name}
                   onChange={(event) => setName(event.target.value)}
@@ -404,6 +404,7 @@ function HostInventory() {
               >
                 <Input
                   id="host-address"
+                  placeholder="192.168.1.100"
                   trackingId="hosts.input.address"
                   value={address}
                   onChange={(event) => setAddress(event.target.value)}
@@ -432,6 +433,7 @@ function HostInventory() {
               >
                 <Input
                   id="host-description"
+                  placeholder="Build machine in the office"
                   trackingId="hosts.input.description"
                   value={description}
                   onChange={(event) => setDescription(event.target.value)}

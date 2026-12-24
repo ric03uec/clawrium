@@ -13,7 +13,10 @@ components and tokens only. `src/design-system` is not edited.
 | `back-link.tsx` | "All ..." link with an arrow | `.ds-link` |
 | `code-text.tsx` | Code style for values in tables and details | none |
 | `data-table-narrow.css` | Keeps a table's search box and actions inside it on narrow screens | `DataTable` |
-| `page-frame.css` | A line under every page header; compact details rows | `PageHeader`, `KeyValueList` |
+| `page-frame.css` | Page spacing, details rows, field labels and dialogs | `PageHeader`, `KeyValueList`, `Field`, `ui/dialog` |
+| `card-heading.tsx` | Heading of a details or credential card | none |
+| `description-card.tsx` | Description with its Edit button | `Card`, `Button` |
+| `fingerprint.tsx` | A long value shortened in the middle | `code-text.tsx` |
 | `select.tsx` | A native drop-down | `Input` |
 | `create-layout.tsx` | Create page with "How it works" beside the form | `Card`, `Eyebrow` |
 | `confirm-dialog.tsx` | Confirmation with a ghost Cancel; destructive only for a final delete | `ui/dialog`, `Button` |

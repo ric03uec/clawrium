@@ -15,7 +15,7 @@ import (
 	"github.com/ric03uec/clawrium/backend/kernel/apps/sandboxes"
 )
 
-const activityLimit = 20
+const activityLimit = 10
 
 type Summary struct {
 	Agents struct {

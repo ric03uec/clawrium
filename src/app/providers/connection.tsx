@@ -7,11 +7,11 @@ import { StatusChip } from "@/design-system/status-chip";
 export type Check = { status: string; detail: string; checked_at: string };
 
 const shown: Record<string, [string, string]> = {
-  valid: ["Valid", "online"],
-  refused: ["Refused", "error"],
-  could_not_test: ["Could not test", "degraded"],
+  valid: ["valid", "online"],
+  refused: ["refused", "error"],
+  could_not_test: ["could not test", "degraded"],
 };
-const words = (check?: Check) => shown[check?.status ?? ""] ?? ["Not tested", "unknown"];
+const words = (check?: Check) => shown[check?.status ?? ""] ?? ["not tested", "unknown"];
 export const connectionWord = (check?: Check) => words(check)[0];
 
 export function ConnectionState({ check }: { check?: Check }) {

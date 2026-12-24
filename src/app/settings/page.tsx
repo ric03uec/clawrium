@@ -5,13 +5,13 @@ import { ActionList, ActionRow } from "@/design-system/action-list";
 import { Button } from "@/design-system/button";
 import { Callout } from "@/design-system/callout";
 import { Card } from "@/design-system/card";
-import { Eyebrow } from "@/design-system/eyebrow";
 import { Field } from "@/design-system/field";
 import { Input } from "@/design-system/input";
 import { KeyValueItem, KeyValueList } from "@/design-system/key-value-list";
 import { PageHeader } from "@/design-system/page-header";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/design-system/ui/dialog";
 import { CodeText } from "@/app/_components/design-system-pending/code-text";
+import { CardHeading } from "@/app/_components/design-system-pending/card-heading";
 import { DividedDialogFooter } from "@/app/_components/design-system-pending/dialog-footer";
 import styles from "@/app/_components/narrow-shell.module.css";
 import { PreviewShell } from "@/app/_components/preview-shell";
@@ -97,9 +97,7 @@ export default function Settings() {
       {notice && <Callout trackingId="settings.callout.result" tone="success" title={notice} role="status" />}
       <div className="grid items-start gap-6 lg:grid-cols-2">
         <Card trackingId="settings.card.controller" className="p-4">
-          <Eyebrow trackingId="settings.card.controller-title" tone="muted">
-            Controller
-          </Eyebrow>
+          <CardHeading>Controller</CardHeading>
           <KeyValueList trackingId="settings.key-value-list.controller">
             <KeyValueItem label="Version">{health ? <CodeText>{health.version}</CodeText> : loading}</KeyValueItem>
             <KeyValueItem label="Status">{health?.status ?? loading}</KeyValueItem>
@@ -109,9 +107,7 @@ export default function Settings() {
           </KeyValueList>
         </Card>
         <Card trackingId="settings.card.gui" className="p-4">
-          <Eyebrow trackingId="settings.card.gui-title" tone="muted">
-            GUI
-          </Eyebrow>
+          <CardHeading>GUI</CardHeading>
           <KeyValueList trackingId="settings.key-value-list.gui">
             <KeyValueItem label="Port">{values ? values.gui_port ? <CodeText>{values.gui_port}</CodeText> : "Not set by this deployment" : loading}</KeyValueItem>
           </KeyValueList>

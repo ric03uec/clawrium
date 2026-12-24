@@ -32,3 +32,42 @@
   .ds-app-topbar .frame-links { gap: 14px; }
   .ds-app-footer .ds-app-footer-links { flex-wrap: wrap; }
 }
+
+/* Content column and the space under a page header: 8px before a list or a
+   form, 24px before tabs, 16px from tabs to their content. */
+@media (min-width: 641px) { .iteration-design-system .ds-app-shell .ds-app-main, .iteration-design-system.ds-app-shell .ds-app-main { padding-inline: 40px; } }
+.iteration-design-system .ds-page-header + :not(.ds-tab-bar) { margin-top: -16px; }
+.iteration-design-system .ds-tab-bar + * { margin-top: -8px; }
+
+/* Details cards: no lines, and a label column as wide as its longest label. */
+.iteration-design-system .ds-kv-item { border-bottom: 0; padding: 4px 0; }
+.iteration-design-system .ds-kv-label { font: 400 14px var(--font-sans); }
+.iteration-design-system .ds-kv-value { font: 400 14px var(--font-sans); }
+@media (min-width: 641px) {
+  .iteration-design-system .ds-kv-list { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 32px; align-items: baseline; }
+  .iteration-design-system .ds-kv-item { display: contents; }
+}
+.iteration-design-system .pending-card-heading { margin: 0 0 16px; font: 600 12px var(--font-sans); text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted-foreground); }
+
+/* The description card of a sandbox, agent, host or provider. */
+.iteration-design-system .pending-description { padding: 16px; gap: 8px; border-radius: 12px; box-shadow: none; background: rgb(250, 250, 250); }
+.iteration-design-system[data-theme="dark"] .pending-description, [data-theme="dark"] .pending-description { background: rgb(23, 23, 23); }
+.pending-description-heading { font: 400 11px var(--font-mono); text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted-foreground); }
+.iteration-design-system .pending-description .ds-button { height: auto; padding: 4px 8px; gap: 4px; font-size: 12px; }
+
+/* Fields. */
+.iteration-design-system .ds-field-label { font: 500 14px var(--font-sans); }
+
+/* Dialogs: the normal border, small footer buttons, a quiet Cancel, and no
+   footer line except in the long Add host form. */
+.iteration-design-system [data-slot="dialog-content"] { border-color: var(--border); border-radius: 16px; }
+.iteration-design-system [data-slot="dialog-title"] { font-size: 16px; font-weight: 600; }
+@media (min-width: 641px) { .iteration-design-system .ds-picker-dialog { max-width: 512px; } }
+.iteration-design-system [data-slot="dialog-footer"] .ds-button { height: 32px; padding: 0 12px; font-size: 13px; }
+.iteration-design-system [data-slot="dialog-footer"]:not([data-i7n-name="hosts.dialog-footer.add"]) { border-top: 0; padding-top: 0; }
+.iteration-design-system [data-slot="dialog-footer"] .ds-button[data-variant="outline"][data-i7n-name$=".cancel"] { border-color: transparent; background: transparent; box-shadow: none; }
+.iteration-design-system [data-slot="dialog-footer"] .ds-button[data-variant="outline"][data-i7n-name$=".cancel"]:hover { background: var(--accent); }
+
+/* A table with many dated columns gives them room without scrolling. */
+.iteration-design-system .pending-tight-table th, .iteration-design-system .pending-tight-table td { padding-inline: 10px; }
+.iteration-design-system .pending-tight-table th:first-child, .iteration-design-system .pending-tight-table td:first-child { padding-left: 20px; }

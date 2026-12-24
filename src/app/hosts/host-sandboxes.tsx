@@ -7,6 +7,7 @@ import { Button } from "@/design-system/button";
 import { Callout } from "@/design-system/callout";
 import { ConfirmDialog } from "@/design-system/confirm-dialog";
 import { DataTable } from "@/design-system/data-table";
+import { formatTime } from "@/app/_components/time";
 import { PickerDialog } from "@/design-system/picker-dialog";
 import { HostState } from "./host-state";
 import { Terminal } from "@/design-system/terminal";
@@ -51,11 +52,6 @@ type Operation = {
 type Row = Install & { user: string; sandbox?: Sandbox };
 type Detail = { identifier: string; name: string };
 
-const timestamp = (value?: string) => {
-  if (!value) return "never";
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
-};
 async function responseMessage(response: Response) {
   const body = await response.json().catch(() => ({}));
   return body.error || body.message || `Request failed (${response.status}).`;
@@ -255,6 +251,11 @@ export function HostSandboxes({
       ),
     },
     {
+      accessorKey: "user",
+      header: "User on this host",
+      cell: ({ row }) => <CodeText>{row.original.user}</CodeText>,
+    },
+    {
       id: "agents",
       header: "Agents",
       accessorFn: (row) =>
@@ -268,7 +269,7 @@ export function HostSandboxes({
                 className="ds-link"
                 href={`/agents/${encodeURIComponent(agent.identifier)}/`}
               >
-                {agent.name} ({agent.type} <CodeText>{agent.version}</CodeText>)
+                {agent.name}
               </a>
             ))}
           </div>
@@ -277,14 +278,9 @@ export function HostSandboxes({
         ),
     },
     {
-      accessorKey: "user",
-      header: "User on this host",
-      cell: ({ row }) => <CodeText>{row.original.user}</CodeText>,
-    },
-    {
       accessorKey: "installed_at",
       header: "Last applied",
-      cell: ({ row }) => timestamp(row.original.installed_at),
+      cell: ({ row }) => formatTime(row.original.installed_at),
     },
     {
       accessorKey: "state",
@@ -309,6 +305,7 @@ export function HostSandboxes({
             trackingId="hosts.sandboxes.uninstall"
             size="sm"
             variant="outline"
+            className="text-destructive!"
             disabled={busy}
             aria-label={`Uninstall ${row.original.name}`}
             onClick={() => setUninstall(row.original)}
@@ -373,6 +370,7 @@ export function HostSandboxes({
         headerActions={
           <Button
             trackingId="hosts.button.install"
+            size="sm"
             onClick={() => setPickerOpen(true)}
             disabled={busy}
           >
@@ -385,7 +383,7 @@ export function HostSandboxes({
         open={pickerOpen}
         onOpenChange={setPickerOpen}
         title={`Install a sandbox on ${hostName}`}
-        description="Lists sandboxes not on this host and below their max install count."
+        description="Installing creates the sandbox's user on the host, installs its agents and tests each agent's model."
         items={candidates.map((sandbox) => ({
           id: sandbox.identifier,
           label: sandbox.name,
@@ -396,7 +394,7 @@ export function HostSandboxes({
           if (sandbox) void run("install", sandbox);
         }}
         confirmLabel="Install"
-        searchPlaceholder="Search sandboxes…"
+        searchPlaceholder="Search sandboxes by name or identifier…"
         emptyMessage="No sandbox can be installed on this host."
         pending={busy}
         error={error}

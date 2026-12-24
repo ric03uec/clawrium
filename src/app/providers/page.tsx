@@ -8,8 +8,9 @@ import { AgentState, call, kindName, reason, Refused, send } from "@/app/agents/
 import { BackLink } from "@/app/_components/design-system-pending/back-link";
 import { CodeText } from "@/app/_components/design-system-pending/code-text";
 import { ConfirmDialog } from "@/app/_components/design-system-pending/confirm-dialog";
+import { CardHeading } from "@/app/_components/design-system-pending/card-heading";
+import { DescriptionCard } from "@/app/_components/design-system-pending/description-card";
 import { DividedDialogFooter } from "@/app/_components/design-system-pending/dialog-footer";
-import { PendingIcon } from "@/app/_components/design-system-pending/icon";
 import { fromRows, LabelRows, toRows, type LabelRow } from "@/app/_components/design-system-pending/label-rows";
 import { Select } from "@/app/_components/design-system-pending/select";
 import { PreviewShell } from "@/app/_components/preview-shell";
@@ -21,7 +22,6 @@ import { Button } from "@/design-system/button";
 import { Callout } from "@/design-system/callout";
 import { Card } from "@/design-system/card";
 import { DataTable } from "@/design-system/data-table";
-import { Eyebrow } from "@/design-system/eyebrow";
 import { Field } from "@/design-system/field";
 import { Icon } from "@/design-system/icon";
 import { Input } from "@/design-system/input";
@@ -504,6 +504,7 @@ function ChangeModel({ provider, onClose, onSave }: EditProps) {
       }}
       trackingId="providers.default-model.picker"
       title="Edit default model"
+      searchPlaceholder="Search models…"
       description={`Currently ${provider.default_model}. Hosts with agents that use this provider need a sync.`}
       confirmLabel="Save"
       pending={busy}
@@ -676,28 +677,12 @@ function ProviderDetail({
       />
       {error && <Callout trackingId="providers.detail.error" tone="danger" title={error} role="alert" />}
       <SyncNotice needed={needed} />
-      <Card trackingId="providers.card.description" className="bg-secondary! p-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <Eyebrow trackingId="providers.eyebrow.description" tone="muted">
-            Description
-          </Eyebrow>
-          <Button
-            trackingId="providers.detail.edit"
-            size="sm"
-            variant="ghost"
-            icon={<PendingIcon name="pencil" size={16} trackingId="providers.icon.edit" />}
-            onClick={() => setEditing("details")}
-          >
-            Edit
-          </Button>
-        </div>
-        {provider.description ? <p className="break-words">{provider.description}</p> : <p className="text-muted-foreground">No description yet.</p>}
+      <DescriptionCard text={provider.description} onEdit={() => setEditing("details")}>
         {labels.length > 0 && <p className="break-words text-sm text-muted-foreground">Labels: {labels.join(", ")}</p>}
-      </Card>
-      <Card trackingId="providers.card.credential" className="grid gap-3 p-4">
-        <Eyebrow trackingId="providers.eyebrow.credential" tone="muted">
-          Credential
-        </Eyebrow>
+      </DescriptionCard>
+      <Card trackingId="providers.card.credential" className="gap-3 p-4">
+        <div>
+        <CardHeading>Credential</CardHeading>
         <KeyValueList trackingId="providers.key-value-list.credential">
           <KeyValueItem className={stacked} label="Kind">{kindName(provider.type)}</KeyValueItem>
           <KeyValueItem className={stacked} label="Stored">On the server. Never shown again.</KeyValueItem>
@@ -724,6 +709,7 @@ function ProviderDetail({
             </KeyValueItem>
           )}
         </KeyValueList>
+        </div>
         {connection.error && <Callout trackingId="providers.credential.error" tone="danger" title={connection.error} role="alert" />}
         <div>
           <TestConnectionButton testing={connection.testing} onClick={() => void connection.test()} />
@@ -760,7 +746,7 @@ function ProviderDetail({
           title="Default model"
           description={
             <>
-              Currently <CodeText>{provider.default_model}</CodeText>.
+              Currently <CodeText>{provider.default_model}</CodeText>. Changing it needs a host sync.
             </>
           }
           action={
@@ -899,7 +885,7 @@ export default function ProvidersPage() {
           }
         />
       )}
-      {(route.create || route.name) && (
+      {route.name && (
         <BackLink trackingId="providers.link.all" href="/providers/">All providers</BackLink>
       )}
       {route.create ? (

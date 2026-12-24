@@ -8,14 +8,16 @@ import { BackLink } from "@/app/_components/design-system-pending/back-link";
 import { ChoiceList } from "@/app/_components/design-system-pending/choice-list";
 import { CreateLayout } from "@/app/_components/design-system-pending/create-layout";
 import { Select } from "@/app/_components/design-system-pending/select";
-import { PendingIcon } from "@/app/_components/design-system-pending/icon";
 import { CodeText } from "@/app/_components/design-system-pending/code-text";
 import { ConfirmDialog } from "@/app/_components/design-system-pending/confirm-dialog";
+import { CardHeading } from "@/app/_components/design-system-pending/card-heading";
+import { DescriptionCard } from "@/app/_components/design-system-pending/description-card";
+import { StatusChip } from "@/design-system/status-chip";
 import { DividedDialogFooter } from "@/app/_components/design-system-pending/dialog-footer";
 import { PreviewShell } from "@/app/_components/preview-shell";
 import { formatAge, formatTime } from "@/app/_components/time";
 import styles from "@/app/_components/narrow-shell.module.css";
-import { connectionWord } from "@/app/providers/connection";
+import { ConnectionState, connectionWord } from "@/app/providers/connection";
 import { ActionList, ActionRow } from "@/design-system/action-list";
 import { AgentLogo } from "@/design-system/agent-logo";
 import { Badge } from "@/design-system/badge";
@@ -23,7 +25,6 @@ import { Button } from "@/design-system/button";
 import { Callout } from "@/design-system/callout";
 import { Card } from "@/design-system/card";
 import { DataTable } from "@/design-system/data-table";
-import { Eyebrow } from "@/design-system/eyebrow";
 import { Field } from "@/design-system/field";
 import { Icon } from "@/design-system/icon";
 import { Input } from "@/design-system/input";
@@ -160,13 +161,19 @@ function ProviderTable({
       id: "default",
       header: "Default",
       accessorFn: (held) => (held.default ? "Default" : ""),
-      cell: ({ row }) => (row.original.default ? <Badge trackingId="agents.provider.default">Default</Badge> : "—"),
+      cell: ({ row }) => (row.original.default ? <StatusChip trackingId="agents.provider.default" status="online" label="default" /> : "—"),
     },
     {
       id: "status",
       header: "Status",
       accessorFn: (held) =>
-        held.removed ? "Deleted" : connectionWord(held.status ? { status: held.status, detail: "", checked_at: "" } : undefined),
+        held.removed ? "deleted" : connectionWord(held.status ? { status: held.status, detail: "", checked_at: "" } : undefined),
+      cell: ({ row }) =>
+        row.original.removed ? (
+          <StatusChip trackingId="agents.provider.status-deleted" status="error" label="deleted" />
+        ) : (
+          <ConnectionState check={row.original.status ? { status: row.original.status, detail: "", checked_at: "" } : undefined} />
+        ),
     },
     {
       id: "actions",
@@ -200,7 +207,7 @@ function ProviderTable({
           trackingId="agents.providers.add"
           type="button"
           variant="primary"
-          icon={<Icon name="plus" size={16} trackingId="agents.icon.add-provider" />}
+          size="sm"
           disabled={busy}
           onClick={onAdd}
         >
@@ -231,6 +238,7 @@ function ProviderPicker({
       }}
       trackingId="agents.providers.picker"
       title="Add provider"
+      searchPlaceholder="Search providers…"
       confirmLabel="Add"
       emptyMessage="No compatible providers are left to add."
       pending={pending}
@@ -588,27 +596,15 @@ function AgentDetail({ id, tab }: { id: string; tab: Tab }) {
       {tab === "overview" && (
         <>
           <Problem message={error} />
-          <Card trackingId="agents.card.description" className="bg-secondary! p-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <Eyebrow trackingId="agents.eyebrow.description" tone="muted">
-                Description
-              </Eyebrow>
-              <Button trackingId="agents.overview.edit-description" size="sm" variant="ghost" icon={<PendingIcon name="pencil" size={16} trackingId="agents.icon.edit" />} onClick={() => setEditor("description")}>
-                Edit
-              </Button>
-            </div>
-            {agent.description ? <p className="break-words">{agent.description}</p> : <p className="text-muted-foreground">No description yet.</p>}
-          </Card>
+          <DescriptionCard text={agent.description} onEdit={() => setEditor("description")} />
           <Card trackingId="agents.card.details" className="p-4">
-            <Eyebrow trackingId="agents.eyebrow.details" tone="muted">
-              Details
-            </Eyebrow>
+            <CardHeading>Details</CardHeading>
             <KeyValueList trackingId="agents.key-value-list.details">
               <KeyValueItem label="Type"><AgentKind type={agent.type} /></KeyValueItem>
               <KeyValueItem label="State">
-                <span className="grid gap-1">
+                <span className="flex flex-wrap items-center gap-x-2">
                   <AgentState agent={agent} />
-                  <span className="text-sm text-muted-foreground">
+                  <span className="text-muted-foreground">
                     {agent.warning ? "Installed, but the model did not answer." : meanings[agent.state]}
                   </span>
                 </span>
@@ -698,7 +694,7 @@ function AgentDetail({ id, tab }: { id: string; tab: Tab }) {
               title="Version"
               description={
                 <>
-                  Currently <CodeText>{agent.version}</CodeText>. Hosts need a sync to get a new version.
+                  Currently <CodeText>{agent.version}</CodeText>. Hosts need a sync to get a new one.
                 </>
               }
               action={
@@ -824,7 +820,7 @@ export default function AgentsPage() {
   );
   return (
     <PreviewShell className={styles.shell} title="Agents" active="/agents">
-      {(route.create || route.id) && (
+      {route.id && (
         <BackLink trackingId="agents.link.all" href="/agents/">All agents</BackLink>
       )}
       {route.create ? <CreateAgent /> : route.id ? <AgentDetail id={route.id} tab={route.tab} /> : <AgentList view={view} />}

@@ -1,9 +1,7 @@
 // Everything recorded against a host, its own operations and its sandboxes',
 // in one list with the newest first.
 import { useState } from "react";
-import { Button } from "@/design-system/button";
 import { Card } from "@/design-system/card";
-import { CardTitle } from "@/design-system/ui/card";
 import { StatusChip } from "@/design-system/status-chip";
 import { StepLog, type LogEntry } from "@/app/_components/step-log";
 import { formatDuration, formatTime } from "@/app/_components/time";
@@ -59,10 +57,12 @@ const chips: Record<string, string> = {
 };
 
 export function HostLogs({
+  host,
   operations,
   sandboxOperations,
   opened,
 }: {
+  host: string;
   operations: HostOperation[];
   sandboxOperations: SandboxOperation[];
   // The operation the page address asks to see.
@@ -95,50 +95,54 @@ export function HostLogs({
       warned: operation.status === "succeeded" && Boolean(operation.warning),
     })),
   ].sort((a, b) => Date.parse(b.started_at || "") - Date.parse(a.started_at || "") || 0);
-  // Until someone picks, the one the address names, else the running one, else
-  // the newest is open.
+  // Until someone picks, the one the address names, else a running one.
   const expanded =
     chosen === undefined
-      ? (opened ?? (rows.find((row) => row.status === "running") ?? rows[0])?.id ?? null)
+      ? (opened ?? rows.find((row) => row.status === "running")?.id ?? null)
       : chosen;
   return (
-    <Card trackingId="hosts.card.logs" className="p-4" aria-label="Operations">
-      <CardTitle>
-        <h2>Operations</h2>
-      </CardTitle>
-      {!rows.length && <p className="pt-3">No operations recorded.</p>}
-      <ul aria-live="polite">
-        {rows.map((row) => (
-          <li key={row.id} data-operation-id={row.id} className="grid gap-2 border-t border-border py-3 first:border-t-0">
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-              <span className="min-w-48 flex-1 font-medium">{row.what}</span>
-              <span className="text-sm text-muted-foreground">{formatTime(row.started_at, "waiting")}</span>
-              <span className="min-w-16 text-sm text-muted-foreground">
-                {row.status === "running" || row.status === "waiting" || row.duration === undefined ? "—" : formatDuration(row.duration)}
-              </span>
-              <span className="min-w-28">
-                <StatusChip
-                  trackingId="hosts.status-chip.operation"
-                  status={row.warned ? "degraded" : chips[row.status] || row.status}
-                  label={row.warned ? "warning" : row.status}
+    <section className="grid gap-2" aria-label="Operations">
+      <h2 className="font-[family-name:var(--font-mono)] text-xs uppercase tracking-widest text-muted-foreground">Logs</h2>
+      <Card trackingId="hosts.card.logs" className="gap-0 px-4 py-1">
+        {!rows.length && <p className="py-3 text-sm">No operations recorded.</p>}
+        <ul aria-live="polite">
+          {rows.map((row) => (
+            <li key={row.id} data-operation-id={row.id} className="border-t border-border first:border-t-0">
+              {/* The button covers the row; a link in the name stays above it. */}
+              <div className="relative flex flex-wrap items-center gap-x-4 gap-y-1 py-2">
+                <button
+                  type="button"
+                  className="absolute inset-0 w-full cursor-pointer rounded-sm"
+                  aria-expanded={expanded === row.id}
+                  aria-label={`Log of ${names[row.type] || sandboxNames[row.type] || row.type}, ${formatTime(row.started_at, "waiting")}`}
+                  onClick={() => setChosen(expanded === row.id ? null : row.id)}
                 />
-              </span>
-              <Button
-                trackingId="hosts.button.operation-log"
-                type="button"
-                variant="ghost"
-                size="sm"
-                aria-expanded={expanded === row.id}
-                onClick={() => setChosen(expanded === row.id ? null : row.id)}
-              >
-                {expanded === row.id ? "Hide log" : "View log"}
-              </Button>
-            </div>
-            {row.note && expanded !== row.id && <p className="text-sm">{row.note}</p>}
-            {expanded === row.id && <StepLog title="Operation output" entries={row.entries} />}
-          </li>
-        ))}
-      </ul>
-    </Card>
+                <span className="min-w-48 flex-1 text-sm font-medium [&_a]:relative [&_a]:z-10">{row.what}</span>
+                <span className="text-xs text-muted-foreground">{formatTime(row.started_at, "waiting")}</span>
+                <span className="min-w-14 text-xs text-muted-foreground">
+                  {row.status === "running" || row.status === "waiting" || row.duration === undefined ? "—" : formatDuration(row.duration)}
+                </span>
+                <span className="min-w-28">
+                  <StatusChip
+                    trackingId="hosts.status-chip.operation"
+                    status={row.warned ? "degraded" : chips[row.status] || row.status}
+                    label={row.warned ? "warning" : row.status}
+                  />
+                </span>
+              </div>
+              {row.note && expanded !== row.id && <p className="pb-2 text-sm text-muted-foreground">{row.note}</p>}
+              {expanded === row.id && (
+                <div className="pb-3">
+                  <StepLog title="Operation output" entries={row.entries} />
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>
+      </Card>
+      <p className="text-xs text-muted-foreground">
+        Same as <code className="font-[family-name:var(--font-mono)]">clawctl host logs {host}</code>. Deleting the host deletes its logs.
+      </p>
+    </section>
   );
 }

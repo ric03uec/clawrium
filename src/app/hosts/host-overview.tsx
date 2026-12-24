@@ -1,10 +1,10 @@
-import { PendingIcon } from "@/app/_components/design-system-pending/icon";
 import { osName } from "./os-name";
+import { CardHeading } from "@/app/_components/design-system-pending/card-heading";
+import { DescriptionCard } from "@/app/_components/design-system-pending/description-card";
+import { Fingerprint } from "@/app/_components/design-system-pending/fingerprint";
 import { formatTime } from "@/app/_components/time";
-import { Button } from "@/design-system/button";
 import { CodeText } from "@/app/_components/design-system-pending/code-text";
 import { Card } from "@/design-system/card";
-import { Eyebrow } from "@/design-system/eyebrow";
 import { KeyValueItem, KeyValueList } from "@/design-system/key-value-list";
 
 type Observation = {
@@ -30,6 +30,7 @@ type HostOverviewData = {
   observation?: Observation;
   last_known_observation?: Observation;
   account?: string;
+  machine_identity?: string;
 };
 export function labelText(labels?: Record<string, string>) {
   const entries = Object.entries(labels || {})
@@ -95,30 +96,9 @@ export function HostOverview({
   const problem = observationReason(host.observation);
   return (
     <div className="space-y-4">
-      <Card trackingId="hosts.card.description" className="bg-secondary! p-4 space-y-2">
-        <div className="flex items-center justify-between gap-2">
-          <Eyebrow trackingId="hosts.eyebrow.description" tone="muted">
-            Description
-          </Eyebrow>
-          <Button
-            trackingId="hosts.button.edit-description"
-            type="button"
-            variant="ghost"
-            size="sm"
-            icon={<PendingIcon name="pencil" size={16} trackingId="hosts.icon.edit" />}
-            onClick={editDescription}
-          >
-            Edit
-          </Button>
-        </div>
-        <p className={host.labels?.description ? undefined : "text-muted-foreground"}>
-          {host.labels?.description || "No description recorded."}
-        </p>
-      </Card>
-      <Card trackingId="hosts.card.details" className="p-4 space-y-3">
-        <Eyebrow trackingId="hosts.eyebrow.details" tone="muted">
-          Details
-        </Eyebrow>
+      <DescriptionCard text={host.labels?.description} onEdit={editDescription} />
+      <Card trackingId="hosts.card.details" className="p-4">
+        <CardHeading>Details</CardHeading>
         <KeyValueList trackingId="hosts.key-value.details">
           {problem && <KeyValueItem label="Status reason">{problem}</KeyValueItem>}
           {host.observation?.reachable === false && host.last_known_observation && (
@@ -128,6 +108,9 @@ export function HostOverview({
           )}
           <KeyValueItem label="Address">
             <CodeText>{host.address || "pending verification"}</CodeText>
+          </KeyValueItem>
+          <KeyValueItem label="Machine identity">
+            <Fingerprint value={host.machine_identity} />
           </KeyValueItem>
           <KeyValueItem label="User">
             <CodeText>{host.account || "pending verification"}</CodeText>

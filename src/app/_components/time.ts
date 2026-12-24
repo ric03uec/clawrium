@@ -5,7 +5,7 @@ export function formatTime(value?: string, missing = "never") {
   const date = new Date(value);
   return Number.isNaN(date.getTime())
     ? value
-    : date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+    : date.toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" }).replace(/\s/g, "\u00a0");
 }
 
 export function formatDuration(milliseconds: number) {
@@ -14,9 +14,6 @@ export function formatDuration(milliseconds: number) {
   if (seconds < 60) return `${seconds} s`;
   return `${Math.floor(seconds / 60)} min ${seconds % 60} s`;
 }
-
-export const formatDate = (value?: string, missing = "Not recorded") =>
-  value ? new Date(value).toLocaleDateString(undefined, { dateStyle: "medium" }) : missing;
 
 // How long ago, in one unit: 45s, 10m, 5h, 3d.
 export function formatAge(value?: string, missing = "Not recorded") {

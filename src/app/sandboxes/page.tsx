@@ -17,15 +17,16 @@ import styles from "@/app/_components/narrow-shell.module.css";
 import { ActionList, ActionRow } from "@/design-system/action-list";
 import { Button } from "@/design-system/button";
 import { Card } from "@/design-system/card";
-import { Eyebrow } from "@/design-system/eyebrow";
 import { Callout } from "@/design-system/callout";
 import { ConfirmDialog } from "@/app/_components/design-system-pending/confirm-dialog";
 import { CodeText } from "@/app/_components/design-system-pending/code-text";
+import { CardHeading } from "@/app/_components/design-system-pending/card-heading";
+import { DescriptionCard } from "@/app/_components/design-system-pending/description-card";
+import { Fingerprint } from "@/app/_components/design-system-pending/fingerprint";
 import { DividedDialogFooter } from "@/app/_components/design-system-pending/dialog-footer";
 import { fromRows, LabelRows, toRows, type LabelRow } from "@/app/_components/design-system-pending/label-rows";
 import { CreateLayout } from "@/app/_components/design-system-pending/create-layout";
-import { PendingIcon } from "@/app/_components/design-system-pending/icon";
-import { formatDate, formatTime } from "@/app/_components/time";
+import { formatTime } from "@/app/_components/time";
 import { Icon } from "@/design-system/icon";
 import { DataTable } from "@/design-system/data-table";
 import { Field } from "@/design-system/field";
@@ -219,7 +220,6 @@ export default function SandboxesPage() {
   const query = new URLSearchParams(search);
   const openHost = query.get("host") ?? "";
   const view = query.get("view") === "ssh" ? "ssh" : "details";
-  const [closed, setClosed] = useState(false);
   // The host whose SSH button was last pressed, which is a request to connect.
   const [asked, setAsked] = useState({ host: "", times: 0 });
   // The host whose SSH tab has been opened, so their terminal stays.
@@ -465,7 +465,6 @@ export default function SandboxesPage() {
         ]);
         // An open terminal on another host keeps its card.
         if (!live || terminalHost === host) {
-          setClosed(false);
           show(host, "details");
         }
         setAnnounced({ id: op.id, text: kind[0].toUpperCase() + kind.slice(1) + " started." });
@@ -486,7 +485,6 @@ export default function SandboxesPage() {
   const openCard = useCallback(
     (host: string, tab: "details" | "ssh") => {
       const open = () => {
-        setClosed(false);
         if (host !== terminalHost) setAsked((a) => ({ host: "", times: a.times }));
         // Pressing SSH again on a connected host only shows it.
         if (tab === "ssh" && !(live && terminalHost === host)) setAsked((a) => ({ host, times: a.times + 1 }));
@@ -498,16 +496,15 @@ export default function SandboxesPage() {
     },
     [live, terminalHost, show],
   );
-  const closeCard = () => {
+  const closeCard = useCallback(() => {
     const close = () => {
-      setClosed(true);
       setTerminalHost("");
       setAsked((a) => ({ host: "", times: a.times }));
       show("", "details");
     };
     if (live) setLeaving({ go: close });
     else close();
-  };
+  }, [live, show]);
   const openPicker = async () => {
     setError("");
     try {
@@ -701,7 +698,7 @@ export default function SandboxesPage() {
       {
         accessorKey: "created_at",
         header: "Created",
-        cell: ({ row }) => <span title={stamp(row.original.created_at)}>{formatDate(row.original.created_at)}</span>,
+        cell: ({ row }) => stamp(row.original.created_at),
       },
     ],
     [],
@@ -721,7 +718,14 @@ export default function SandboxesPage() {
       {
         accessorKey: "address",
         header: "Address",
-        cell: ({ row }) => (row.original.address ? <CodeText>{row.original.address}</CodeText> : "Not recorded"),
+        cell: ({ row }) =>
+          row.original.address ? (
+            <span className="inline-block max-w-[28ch] truncate align-bottom" title={row.original.address}>
+              <CodeText>{row.original.address}</CodeText>
+            </span>
+          ) : (
+            "Not recorded"
+          ),
       },
       {
         accessorKey: "installed_at",
@@ -794,10 +798,10 @@ export default function SandboxesPage() {
               trackingId="sandboxes.host.details"
               size="sm"
               variant="ghost"
-              aria-label={`View details of ${row.original.display_name || row.original.name}`}
-              onClick={() => openCard(row.original.name, "details")}
+              aria-label={`${openHost === row.original.name ? "Hide" : "View"} details of ${row.original.display_name || row.original.name}`}
+              onClick={() => (openHost === row.original.name ? closeCard() : openCard(row.original.name, "details"))}
             >
-              View details
+              {openHost === row.original.name ? "Hide details" : "View details"}
             </Button>
           </div>
           {noTerminal(row.original) && <span className="text-xs text-muted-foreground">No SSH: {noTerminal(row.original).toLowerCase()}</span>}
@@ -805,7 +809,7 @@ export default function SandboxesPage() {
         ),
       },
     ],
-    [busy, run, openCard],
+    [busy, run, openCard, closeCard, openHost],
   );
   const announcing = announced && (operations.find((item) => item.id === announced.id)?.status ?? "running") === "running";
   const messages = (
@@ -862,6 +866,7 @@ export default function SandboxesPage() {
       open={picker}
       onOpenChange={setPicker}
       title={`Install ${selected.name} on a host`}
+      searchPlaceholder="Search hosts by name or address…"
       description={
         atLimit
           ? "Max install count reached: " +
@@ -869,7 +874,7 @@ export default function SandboxesPage() {
             " of " +
             selected.max_install_count +
             "."
-          : "Choose a ready host that does not already have this sandbox."
+          : "Installing creates the sandbox's user on the host, installs its agents and tests each agent's model."
       }
       items={available.map((h) => ({
         id: h.name,
@@ -896,7 +901,6 @@ export default function SandboxesPage() {
   );
   const createPage = (
     <>
-      <BackLink trackingId="sandboxes.link.back" href="/sandboxes/">All sandboxes</BackLink>
       <PageHeader
         trackingId="sandboxes.create.header"
         eyebrow="Sandboxes"
@@ -943,27 +947,9 @@ export default function SandboxesPage() {
   );
   const overview = selected && (
     <>
-      <Card trackingId="sandboxes.card.description" className="bg-secondary! p-4">
-        <div className="flex items-center justify-between gap-3">
-          <Eyebrow trackingId="sandboxes.eyebrow.description" tone="muted">
-            Description
-          </Eyebrow>
-          <Button
-            trackingId="sandboxes.overview.edit-description"
-            size="sm"
-            variant="ghost"
-            icon={<PendingIcon name="pencil" size={16} trackingId="sandboxes.icon.edit" />}
-            onClick={() => openEditor("metadata")}
-          >
-            Edit
-          </Button>
-        </div>
-        {selected.description ? <p>{selected.description}</p> : <p className="text-muted-foreground">No description yet.</p>}
-      </Card>
+      <DescriptionCard text={selected.description} onEdit={() => openEditor("metadata")} />
       <Card trackingId="sandboxes.card.details" className="p-4">
-        <Eyebrow trackingId="sandboxes.eyebrow.details" tone="muted">
-          Details
-        </Eyebrow>
+        <CardHeading>Details</CardHeading>
         <KeyValueList trackingId="sandboxes.key-value-list.details">
           <KeyValueItem label="Name">{selected.name}</KeyValueItem>
           <KeyValueItem label="Identifier">
@@ -1024,7 +1010,7 @@ export default function SandboxesPage() {
           <Button
             trackingId="sandboxes.agents.add"
             variant="primary"
-            icon={<Icon name="plus" size={16} trackingId="sandboxes.icon.add-agent" />}
+            size="sm"
             disabled={full || !agentTypes.length}
             onClick={() => go("/agents/new/?sandbox=" + encodeURIComponent(selected.identifier))}
           >
@@ -1035,9 +1021,9 @@ export default function SandboxesPage() {
       />
     </>
   );
-  // Until someone picks a host or closes the card, the latest operation is open.
+  // The card opens when someone asks for it; its log is the latest change.
   const changes = operations.filter((operation) => operation.type !== "terminal");
-  const cardHost = openHost || (closed ? "" : (changes[0]?.host ?? ""));
+  const cardHost = openHost;
   const detailHost = selected?.hosts.find((host) => host.name === cardHost);
   const detail = changes.find((operation) => operation.host === detailHost?.name);
   // A reload or a link to the SSH tab shows it without connecting.
@@ -1057,11 +1043,12 @@ export default function SandboxesPage() {
         columns={hostCols}
         searchPlaceholder="Search hosts…"
         emptyMessage="Not installed on any host yet."
+        itemLabel={{ one: "host", other: "hosts" }}
         headerActions={
           <Button
             trackingId="sandboxes.hosts.install"
             variant="primary"
-            icon={<Icon name="plus" size={16} trackingId="sandboxes.icon.install" />}
+            size="sm"
             onClick={() => void openPicker()}
           >
             Install on host
@@ -1132,9 +1119,9 @@ export default function SandboxesPage() {
               )}
             </KeyValueItem>
             <KeyValueItem label="State">
-              <span className="grid gap-1">
+              <span className="flex flex-wrap items-center gap-x-2">
                 <StatusChip trackingId="sandboxes.status.host-detail" status={chip(detailHost)} label={detailHost.warning ? detailHost.state + " · warning" : detailHost.state} />
-                <span className="text-sm text-muted-foreground">
+                <span className="text-muted-foreground">
                   {detailHost.warning ? "Installed, but a model request was not answered." : meaning[detailHost.state]}
                 </span>
               </span>
@@ -1184,8 +1171,7 @@ export default function SandboxesPage() {
           title="Max install count"
           description={
             <>
-              The most hosts this sandbox may be installed on. Currently <CodeText>{selected.max_install_count}</CodeText>; installed on{" "}
-              <CodeText>{selected.hosts.length}</CodeText>.
+              Currently <CodeText>{selected.max_install_count}</CodeText>. Installed on {selected.hosts.length === 1 ? "1 host" : `${selected.hosts.length} hosts`}.
             </>
           }
           action={
@@ -1203,7 +1189,7 @@ export default function SandboxesPage() {
           title="SSH keys"
           description={
             <>
-              Fingerprint <CodeText>{selected.key_fingerprint}</CodeText>. Hosts need a sync after rotation.
+              Currently <Fingerprint value={selected.key_fingerprint} />. Hosts need a sync after rotation.
             </>
           }
           action={

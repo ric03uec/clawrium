@@ -29,17 +29,17 @@ export function ChoiceList({
   onChange: (chosen: string[]) => void;
 }) {
   return (
-    <fieldset className="grid gap-2">
+    <fieldset className="grid gap-1.5">
       <legend className="mb-2 text-sm font-medium">{legend}</legend>
       {choices.map((choice) => {
         const checked = chosen.includes(choice.id);
         return (
-          <div key={choice.id} className="flex flex-wrap items-center gap-3 py-1">
-            <label className={`flex min-w-0 flex-1 items-start gap-3 ${choice.disabled ? "text-muted-foreground" : "cursor-pointer"}`}>
+          <div key={choice.id} className="flex min-h-5 flex-wrap items-center gap-3 [&_button]:h-5!">
+            <label className={`flex min-w-0 flex-1 items-start gap-2 text-sm ${choice.disabled ? "text-muted-foreground" : "cursor-pointer"}`}>
               <input
                 type={multiple ? "checkbox" : "radio"}
                 name={name}
-                className="mt-1"
+                className="mt-[3px]"
                 checked={checked}
                 disabled={choice.disabled}
                 onChange={() =>
@@ -48,7 +48,7 @@ export function ChoiceList({
               />
               <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 break-words">
                 <span className="font-medium">{choice.label}</span>
-                {choice.detail && <span className="text-sm text-muted-foreground">{choice.detail}</span>}
+                {choice.detail && <span className="text-xs text-muted-foreground">{choice.detail}</span>}
               </span>
             </label>
             {checked && choice.extra}

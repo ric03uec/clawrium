@@ -6,7 +6,7 @@ import { Eyebrow } from "@/design-system/eyebrow";
 
 export function CreateLayout({ steps, current, children }: { steps: string[]; current: number; children: ReactNode }) {
   return (
-    <div className="grid items-start gap-6 lg:grid-cols-3">
+    <div className="grid gap-6 lg:grid-cols-3">
       <div className="min-w-0 lg:col-span-2">{children}</div>
       <Card trackingId="create-layout.card.how" className="bg-secondary! p-4">
         <Eyebrow trackingId="create-layout.eyebrow.how">How it works</Eyebrow>

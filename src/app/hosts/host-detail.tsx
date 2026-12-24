@@ -1,4 +1,5 @@
 "use client";
+import { Fingerprint } from "@/app/_components/design-system-pending/fingerprint";
 import { DividedDialogFooter } from "@/app/_components/design-system-pending/dialog-footer";
 import { CodeText } from "@/app/_components/design-system-pending/code-text";
 import { BackLink } from "@/app/_components/design-system-pending/back-link";
@@ -637,6 +638,7 @@ export function HostDetail({
       )}
       {tab === "logs" && (
         <HostLogs
+          host={host.name || host.id || ""}
           key={requestedOperation || ""}
           operations={logRows}
           sandboxOperations={sandboxLogs}
@@ -1011,33 +1013,10 @@ function Settings({
           }
         />
         <ActionRow
-          title="Address"
-          description={
-            <>
-              Address used for SSH. A different machine must be confirmed.
-              <span className="block">Address: <CodeText>{host.address || "unknown"}</CodeText></span>
-              <span className="block">Machine identity: <CodeText>{host.machine_identity || "not recorded"}</CodeText></span>
-            </>
-          }
-          action={
-            <Button
-              trackingId="hosts.button.change-address"
-              size="sm"
-              variant="outline"
-              onClick={() => openEditor("address")}
-              disabled={busy}
-              aria-label="Edit address"
-            >
-              Edit
-            </Button>
-          }
-        />
-        <ActionRow
           title="Name"
           description={
             <>
-              History is kept when the name changes.
-              <span className="block">Name: <CodeText>{host.name || host.id}</CodeText></span>
+              Currently <CodeText>{host.name || host.id}</CodeText>. History is kept.
             </>
           }
           action={
@@ -1054,12 +1033,31 @@ function Settings({
           }
         />
         <ActionRow
-          title="Labels"
+          title="Address"
           description={
             <>
-              Key and value pairs stored with the host.
-              <span className="block">Labels: {labelText(host.labels)}</span>
+              Currently <CodeText>{host.address || "unknown"}</CodeText>. A different machine must be confirmed.
             </>
+          }
+          action={
+            <Button
+              trackingId="hosts.button.change-address"
+              size="sm"
+              variant="outline"
+              onClick={() => openEditor("address")}
+              disabled={busy}
+              aria-label="Edit address"
+            >
+              Edit
+            </Button>
+          }
+        />
+        <ActionRow
+          title="Labels"
+          description={
+            <span className="block truncate" title={labelText(host.labels)}>
+              Currently {labelText(host.labels)}. Stored with the host.
+            </span>
           }
           action={
             <Button
@@ -1075,26 +1073,10 @@ function Settings({
           }
         />
         <ActionRow
-          title="Initialization"
-          description="Runs initialization again. Follow it in Logs."
-          action={
-            <Button
-              trackingId="hosts.button.reinitialize"
-              size="sm"
-              variant="outline"
-              onClick={() => action("reinitialize")}
-              disabled={busy}
-            >
-              Reinitialize
-            </Button>
-          }
-        />
-        <ActionRow
           title="SSH key"
           description={
             <>
-              Key Clawrium uses on this host. Follow a rotation in Logs.
-              <span className="block">Key fingerprint: <CodeText>{host.ssh_key_fingerprint || "not recorded"}</CodeText></span>
+              Currently <Fingerprint value={host.ssh_key_fingerprint} />. Follow a rotation in Logs.
             </>
           }
           action={
@@ -1106,6 +1088,21 @@ function Settings({
               disabled={busy}
             >
               Rotate key
+            </Button>
+          }
+        />
+        <ActionRow
+          title="Initialization"
+          description="Runs initialization again. Follow it in Logs."
+          action={
+            <Button
+              trackingId="hosts.button.reinitialize"
+              size="sm"
+              variant="outline"
+              onClick={() => action("reinitialize")}
+              disabled={busy}
+            >
+              Reinitialize
             </Button>
           }
         />

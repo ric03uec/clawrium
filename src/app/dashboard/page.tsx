@@ -97,7 +97,7 @@ export default function Dashboard() {
   }, []);
 
   const name = (icon: ReactNode, text: string) => (
-    <span className="flex items-center gap-2 font-semibold text-foreground">
+    <span className="flex items-center gap-2 text-sm font-normal text-muted-foreground">
       {icon}
       {text}
     </span>
@@ -107,27 +107,27 @@ export default function Dashboard() {
 
   return (
     <PreviewShell className={styles.shell} title="Dashboard" active="/dashboard">
-      <PageHeader trackingId="dashboard.page-header.root" eyebrow="Overview" title="Fleet dashboard" description="What you have, and what happened last." />
+      <PageHeader trackingId="dashboard.page-header.root" eyebrow="Overview" title="Fleet dashboard" description="Agents, hosts and providers across your fleet." />
       {error && <Callout trackingId="dashboard.callout.error" tone="danger" title={error} role="alert" />}
       <div className="grid gap-6 sm:grid-cols-2 xl:grid-cols-4">
         <a href="/agents/" className="grid no-underline">
           <StatBlock trackingId="dashboard.stat.agents" layout="stacked" value={value(summary?.agents.total)} source={summary && `${summary.agents.installed} of ${summary.agents.total} installed`}>
-            {name(<PendingIcon name="bot" size={16} trackingId="dashboard.icon.agents" />, "Agents")}
+            {name(<PendingIcon name="bot" size={14} trackingId="dashboard.icon.agents" />, "Agents")}
           </StatBlock>
         </a>
         <a href="/hosts/" className="grid no-underline">
           <StatBlock trackingId="dashboard.stat.hosts" layout="stacked" value={value(summary?.hosts.total)} source={summary && (summary.hosts.attention ? <span className="text-destructive">{summary.hosts.attention} need attention</span> : "None need attention")}>
-            {name(<PendingIcon name="server" size={16} trackingId="dashboard.icon.hosts" />, "Hosts")}
+            {name(<PendingIcon name="server" size={14} trackingId="dashboard.icon.hosts" />, "Hosts")}
           </StatBlock>
         </a>
         <a href="/providers/" className="grid no-underline">
           <StatBlock trackingId="dashboard.stat.providers" layout="stacked" value={value(summary?.providers.total)} source={summary && `${summary.providers.valid} of ${summary.providers.total} valid`}>
-            {name(<Icon name="sparkles" size={16} trackingId="dashboard.icon.providers" />, "Providers")}
+            {name(<Icon name="sparkles" size={14} trackingId="dashboard.icon.providers" />, "Providers")}
           </StatBlock>
         </a>
         <a href="/sandboxes/" className="grid no-underline">
           <StatBlock trackingId="dashboard.stat.sandboxes" layout="stacked" value={value(summary?.sandboxes.total)} source={summary && `${summary.sandboxes.installed} of ${summary.sandboxes.total} installed`}>
-            {name(<PendingIcon name="box" size={16} trackingId="dashboard.icon.sandboxes" />, "Sandboxes")}
+            {name(<PendingIcon name="box" size={14} trackingId="dashboard.icon.sandboxes" />, "Sandboxes")}
           </StatBlock>
         </a>
       </div>
@@ -150,7 +150,7 @@ export default function Dashboard() {
             </div>
           </div>
         ) : (
-          <ul className="divide-y divide-border pt-1">
+          <ul className="divide-y divide-border pt-1 text-sm">
             {activity.map((item) => {
               const to = addresses(item);
               const failed = item.status === "failed";
