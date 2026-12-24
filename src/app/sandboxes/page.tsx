@@ -147,10 +147,10 @@ type Removal =
 const blank: Form = { name: "", description: "", maximum: "", labels: [] };
 const deletedKey = "clawrium.sandbox-deleted";
 const meaning: Record<string, string> = {
-  installed: "The account and its agents are on this host and match what is defined here.",
-  configured: "Changes made here have not reached this host. Sync to apply them.",
-  installing: "An operation is running on this host.",
-  failed: "The last operation did not finish. The host may be only partly set up.",
+  installed: "Installed and up to date.",
+  configured: "Changes are not yet on this host. Sync to apply them.",
+  installing: "An operation is running.",
+  failed: "The last operation failed. The host may be partly set up.",
 };
 const chip = (host: { state: string; warning?: string }) =>
   host.state === "failed" ? "error" : host.state === "configured" || host.warning ? "degraded" : host.state === "installed" ? "online" : "checking";
@@ -268,7 +268,7 @@ export default function SandboxesPage() {
         id: "actions",
         header: "Actions",
         cell: ({ row }) => (
-          <Button trackingId="sandboxes.agents.delete" size="sm" variant="outline" className="text-destructive!" onClick={() => void openAgentRemoval(row.original.identifier)}>
+          <Button trackingId="sandboxes.agents.delete" size="sm" variant="outline" className="text-destructive!" aria-label={`Delete ${row.original.name}`} onClick={() => void openAgentRemoval(row.original.identifier)}>
             Delete
           </Button>
         ),
@@ -449,10 +449,10 @@ export default function SandboxesPage() {
       );
       if (!r.ok) throw Error(await message(r));
       setSelected((await r.json()).sandbox);
-      setNotice("Sandbox keys replaced.");
+      setNotice("Sandbox keys rotated.");
       setConfirmKeys(false);
     } catch (x) {
-      setError(x instanceof Error ? x.message : "Unable to replace keys.");
+      setError(x instanceof Error ? x.message : "Unable to rotate keys.");
     } finally {
       setBusy(false);
     }
@@ -522,7 +522,7 @@ export default function SandboxesPage() {
       setSelected((await r.json()).sandbox);
       setNotice(
         editor === "rename"
-          ? "Sandbox renamed."
+          ? "Sandbox name updated."
           : editor === "count"
             ? "Max install count updated."
             : "Description and labels updated.",
@@ -661,6 +661,7 @@ export default function SandboxesPage() {
               size="sm"
               variant="outline"
               disabled={busy}
+              aria-label={`Sync on ${row.original.display_name || row.original.name}`}
               onClick={() => void run("sync", row.original.name)}
             >
               Sync
@@ -671,9 +672,10 @@ export default function SandboxesPage() {
                 size="sm"
                 variant="outline"
                 disabled={busy}
-                onClick={() => void run("install", row.original.name)}
+                aria-label={`Reinstall on ${row.original.display_name || row.original.name}`}
+              onClick={() => void run("install", row.original.name)}
               >
-                Reinstall on host
+                Reinstall
               </Button>
             )}
             <Button
@@ -682,6 +684,7 @@ export default function SandboxesPage() {
               variant="outline"
               className="text-destructive!"
               disabled={busy}
+              aria-label={`Uninstall from ${row.original.display_name || row.original.name}`}
               onClick={() =>
                 setRemove({ kind: "uninstall", host: row.original })
               }
@@ -692,9 +695,10 @@ export default function SandboxesPage() {
               trackingId="sandboxes.host.details"
               size="sm"
               variant="ghost"
+              aria-label={`View details of ${row.original.display_name || row.original.name}`}
               onClick={() => setExpanded("host:" + row.original.name)}
             >
-              Show details
+              View details
             </Button>
           </div>
         ),
@@ -747,7 +751,7 @@ export default function SandboxesPage() {
             <CodeText>{selected.identifier}</CodeText> · {summary(selected.hosts)}
           </>
         ) : (
-          "Create a sandbox once, then install it on hosts later."
+          "Create a sandbox, then install it on hosts."
         )
       }
     />
@@ -796,31 +800,31 @@ export default function SandboxesPage() {
         trackingId="sandboxes.create.header"
         eyebrow="Sandboxes"
         title="Create sandbox"
-        description="Nothing is put on any host yet."
+        description="No host changes until the sandbox is installed."
       />
       {messages}
       <CreateLayout
         current={0}
         steps={[
-          "Create the sandbox here. It gets its own SSH key.",
-          "Add an agent to it and give the agent a provider.",
-          "Install it on a host. Sync the host after later changes.",
+          "Create the sandbox. It gets its own SSH key.",
+          "Create an agent in it and add a provider.",
+          "Install it on a host. Sync after later changes.",
         ]}
       >
       <Card trackingId="sandboxes.card.create" className="p-4">
         <form className="grid gap-4" onSubmit={(e) => void submit(e)}>
-          <Field trackingId="sandboxes.field.name" label="Name" htmlFor="sandbox-name" hint="How you refer to it. You can rename it later.">
+          <Field trackingId="sandboxes.field.name" label="Name" htmlFor="sandbox-name" hint="Unique name for this sandbox.">
             <Input id="sandbox-name" trackingId="sandboxes.name.input" placeholder="build-tools" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required />
           </Field>
           <Field
             trackingId="sandboxes.field.maximum"
             label="Max install count"
             htmlFor="sandbox-max"
-            hint={`The most hosts it may be on. Leave empty for the default${defaultMax === null ? "" : `, ${defaultMax}`}.`}
+            hint={`Maximum number of hosts. Leave empty for the default${defaultMax === null ? "" : `, ${defaultMax}`}.`}
           >
             <Input id="sandbox-max" trackingId="sandboxes.maximum.input" type="number" min="1" placeholder={defaultMax === null ? undefined : String(defaultMax)} value={form.maximum} onChange={(e) => setForm({ ...form, maximum: e.target.value })} />
           </Field>
-          <Field trackingId="sandboxes.field.description" label="Description (optional)" htmlFor="sandbox-description" hint="What this sandbox is for.">
+          <Field trackingId="sandboxes.field.description" label="Description (optional)" htmlFor="sandbox-description" hint="Purpose of this sandbox.">
             <Textarea id="sandbox-description" trackingId="sandboxes.description.input" placeholder="Tools for code review" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
           </Field>
           <DividedDialogFooter trackingId="sandboxes.create.footer">
@@ -863,7 +867,7 @@ export default function SandboxesPage() {
           <KeyValueItem label="Name">{selected.name}</KeyValueItem>
           <KeyValueItem label="Identifier">
             <span>
-              <CodeText>{selected.identifier}</CodeText> <span className="text-muted-foreground">never changes</span>
+              <CodeText>{selected.identifier}</CodeText> <span className="text-muted-foreground">cannot change</span>
             </span>
           </KeyValueItem>
           <KeyValueItem label="User on hosts"><CodeText>{selected.user}</CodeText></KeyValueItem>
@@ -896,7 +900,7 @@ export default function SandboxesPage() {
     <>
       {waiting.length > 0 && (
         <p role="status">
-          Changes here have not reached {waiting.length === 1 ? "1 host" : `${waiting.length} hosts`} yet. Sync from the{" "}
+          Changes are not yet on {waiting.length === 1 ? "1 host" : `${waiting.length} hosts`}. Sync from the{" "}
           <a className="ds-link" href={href(selected.identifier, "hosts")}>Hosts tab</a>.
         </p>
       )}
@@ -923,7 +927,7 @@ export default function SandboxesPage() {
             disabled={full || !agentTypes.length}
             onClick={() => go("/agents/new/?sandbox=" + encodeURIComponent(selected.identifier))}
           >
-            Add agent
+            Create agent
           </Button>
           </span>
         }
@@ -952,7 +956,7 @@ export default function SandboxesPage() {
             icon={<Icon name="plus" size={16} trackingId="sandboxes.icon.install" />}
             onClick={() => void openPicker()}
           >
-            Install on the host
+            Install on host
           </Button>
         }
       />
@@ -1016,16 +1020,17 @@ export default function SandboxesPage() {
           title="Name"
           description={
             <>
-              Currently <CodeText>{selected.name}</CodeText>. Renaming changes nothing on any host; the identifier stays.
+              Currently <CodeText>{selected.name}</CodeText>. The identifier does not change.
             </>
           }
           action={
             <Button
               trackingId="sandboxes.settings.edit"
               variant="outline"
+              aria-label="Edit name"
               onClick={() => openEditor("rename")}
             >
-              Rename
+              Edit
             </Button>
           }
         />
@@ -1041,9 +1046,10 @@ export default function SandboxesPage() {
             <Button
               variant="outline"
               trackingId="sandboxes.settings.count"
+              aria-label="Edit max install count"
               onClick={() => openEditor("count")}
             >
-              Change max install count
+              Edit
             </Button>
           }
         />
@@ -1051,7 +1057,7 @@ export default function SandboxesPage() {
           title="SSH keys"
           description={
             <>
-              Fingerprint <CodeText>{selected.key_fingerprint}</CodeText>. Hosts need a sync after replacement.
+              Fingerprint <CodeText>{selected.key_fingerprint}</CodeText>. Hosts need a sync after rotation.
             </>
           }
           action={
@@ -1061,7 +1067,7 @@ export default function SandboxesPage() {
               disabled={busy}
               onClick={() => setConfirmKeys(true)}
             >
-              Replace keys
+              Rotate keys
             </Button>
           }
         />
@@ -1073,7 +1079,7 @@ export default function SandboxesPage() {
       >
         <ActionRow
           title="Delete sandbox"
-          description="Uninstalls the sandbox from every host it is on, then removes it from Clawrium. The agents in the sandbox are removed too."
+          description="Uninstalls the sandbox from all its hosts and deletes it with its agents."
           action={
             <Button
               trackingId="sandboxes.button.delete"
@@ -1126,7 +1132,7 @@ export default function SandboxesPage() {
             data={items}
             columns={cols}
             onRowClick={(x) => go(href(x.identifier))}
-            emptyMessage="No sandboxes yet. A sandbox is a Linux user space that holds agents; create one to start."
+            emptyMessage="No sandboxes yet. Create a sandbox to hold agents."
             itemLabel={{ one: "sandbox", other: "sandboxes" }}
           />
         </>
@@ -1227,12 +1233,12 @@ export default function SandboxesPage() {
           description={
             remove.kind === "delete"
               ? (remove.hosts.length
-                  ? "Remove this sandbox from: " + remove.hosts.join(", ") + "."
+                  ? "Uninstalls this sandbox from: " + remove.hosts.join(", ") + "."
                   : "This sandbox has no hosts.") +
                 (remove.agents.length
-                  ? " Its agents are deleted with it: " + remove.agents.join(", ") + ". Providers are not affected."
+                  ? " Its agents are also deleted: " + remove.agents.join(", ") + ". Providers are not affected."
                   : "")
-              : "Remove the " +
+              : "Deletes the " +
                 (selected?.user || "sandbox") +
                 " account and its files from " +
                 (remove.host.display_name || remove.host.name) +
@@ -1267,17 +1273,17 @@ export default function SandboxesPage() {
             <DialogHeader>
               <DialogTitle>
                 {editor === "rename"
-                  ? "Rename sandbox"
+                  ? "Edit name"
                   : editor === "count"
-                    ? "Change max install count"
+                    ? "Edit max install count"
                     : "Edit description and labels"}
               </DialogTitle>
               <DialogDescription>
                 {editor === "rename"
-                  ? "The identifier stays the same and no host needs a sync."
+                  ? "The identifier does not change. No sync is needed."
                   : editor === "count"
                     ? "Enter a whole number of 1 or more."
-                    : "Update the operator-facing description and labels."}
+                    : "Shown in Clawrium only."}
               </DialogDescription>
             </DialogHeader>
             {editor === "metadata" ? (
@@ -1354,9 +1360,9 @@ export default function SandboxesPage() {
       {confirmKeys && selected && (
         <ConfirmDialog
           onCancel={() => setConfirmKeys(false)}
-          title={"Replace the SSH keys of " + selected.name + "?"}
-          description="Each host it is installed on needs a sync to get the new key."
-          confirmLabel="Replace keys"
+          title={"Rotate the keys of " + selected.name + "?"}
+          description="Each installed host needs a sync to get the new key."
+          confirmLabel="Rotate keys"
           pending={busy}
           error={error}
           onConfirm={() => {

@@ -203,7 +203,7 @@ func printAgent(a agent) {
 			line += " (default)"
 		}
 		if p.Removed {
-			line += " (removed)"
+			line += " (deleted)"
 		}
 		if p.Model != "" {
 			line += " model " + p.Model + ", status " + valueOr(p.Status, "not tested")

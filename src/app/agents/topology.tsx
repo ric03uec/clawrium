@@ -36,7 +36,7 @@ function agentsOn(host: FleetHost, agents: Agent[]): HostCardAgent[] {
     if (!on) return [];
     const failed = on.state === "failed" || agent.state === "failed";
     const light = failed ? "red" : on.state === "installed" && !on.warning ? "green" : "yellow";
-    const title = on.warning ? "installed with a warning" : on.state === "configured" ? "waiting for a sync" : on.state;
+    const title = on.warning ? "installed with a warning" : on.state === "configured" ? "needs sync" : on.state;
     return [{ id: agent.identifier, name: agent.name, kind: agent.type, light, title, href: `/agents/${encodeURIComponent(agent.identifier)}/` }];
   });
 }
@@ -54,7 +54,7 @@ export function Topology() {
   if (!fleet.hosts.length)
     return (
       <Card trackingId="agents.topology.empty" className="grid justify-items-start gap-3 p-6">
-        <p>No host is set up yet. Add a host to see which agents run where.</p>
+        <p>No host is set up yet. Add a host to see which agents run on it.</p>
         <Button trackingId="agents.topology.add-host" variant="primary" onClick={() => go("/hosts/")}>
           Add host
         </Button>

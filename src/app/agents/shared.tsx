@@ -89,8 +89,8 @@ export function DeleteAgent({
       title={`Delete ${agent.name}?`}
       description={
         (hosts
-          ? `Its sandbox ${agent.sandbox.name} is installed on: ${hosts}. Nothing changes on a machine now; the agent and its credentials are removed from a host by the next sync there, or when the sandbox is uninstalled.`
-          : `Its sandbox ${agent.sandbox.name} is on no host.`) + " Its providers and its sandbox are not affected."
+          ? `Its sandbox ${agent.sandbox.name} is installed on: ${hosts}. No host changes now. The agent and its credentials are removed from a host at its next sync or uninstall.`
+          : `Its sandbox ${agent.sandbox.name} is not installed on any host.`) + " Its providers and sandbox are not affected."
       }
       confirmLabel="Delete agent"
       onConfirm={() => void confirm()}

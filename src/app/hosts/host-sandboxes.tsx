@@ -310,6 +310,7 @@ export function HostSandboxes({
             size="sm"
             variant="outline"
             disabled={busy}
+            aria-label={`Uninstall ${row.original.name}`}
             onClick={() => setUninstall(row.original)}
           >
             Uninstall
@@ -318,9 +319,10 @@ export function HostSandboxes({
             trackingId="hosts.sandboxes.details"
             size="sm"
             variant="ghost"
+            aria-label={`View details of ${row.original.name}`}
             onClick={() => selectDetails(row.original)}
           >
-            Show details
+            View details
           </Button>
         </div>
       ),
@@ -374,7 +376,7 @@ export function HostSandboxes({
             onClick={() => setPickerOpen(true)}
             disabled={busy}
           >
-            Install a sandbox
+            Install sandbox
           </Button>
         }
       />
@@ -383,7 +385,7 @@ export function HostSandboxes({
         open={pickerOpen}
         onOpenChange={setPickerOpen}
         title={`Install a sandbox on ${hostName}`}
-        description="Only sandboxes that are not on this host and are below their max install count are listed."
+        description="Lists sandboxes not on this host and below their max install count."
         items={candidates.map((sandbox) => ({
           id: sandbox.identifier,
           label: sandbox.name,
@@ -395,7 +397,7 @@ export function HostSandboxes({
         }}
         confirmLabel="Install"
         searchPlaceholder="Search sandboxes…"
-        emptyMessage="No sandbox is waiting to be installed here."
+        emptyMessage="No sandbox can be installed on this host."
         pending={busy}
         error={error}
       />
@@ -408,7 +410,7 @@ export function HostSandboxes({
         title="Uninstall sandbox"
         description={
           uninstall
-            ? `Uninstall ${uninstall.name} from ${hostName}? Its user and files are removed from this host; the sandbox stays in Clawrium and on its other hosts.`
+            ? `Uninstall ${uninstall.name} from ${hostName}? Its user and files are deleted from this host. The sandbox is kept in Clawrium and on its other hosts.`
             : undefined
         }
         confirmLabel="Uninstall"
@@ -433,7 +435,7 @@ export function HostSandboxes({
               variant="ghost"
               onClick={() => setDetail(null)}
             >
-              Close details
+              Close
             </Button>
           </div>
           {rows.find((row) => row.identifier === detail.identifier)?.reason && (

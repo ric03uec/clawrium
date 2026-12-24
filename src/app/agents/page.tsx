@@ -65,9 +65,9 @@ const Problem = ({ message }: { message: string }) =>
   message ? <Callout trackingId="agents.callout.error" tone="danger" title={message} role="alert" /> : null;
 
 const meanings: Record<string, string> = {
-  created: "It has no provider, so it cannot reach a model.",
-  configured: "It has a provider. It reaches a host when its sandbox is installed or synced there.",
-  failed: "It cannot be used until the cause below is fixed.",
+  created: "No provider. The agent cannot use a model.",
+  configured: "A provider is set. The agent is deployed when its sandbox is installed or synced.",
+  failed: "Unusable until the cause below is fixed.",
 };
 function AgentKind({ type }: { type: string }) {
   return (
@@ -149,7 +149,7 @@ function ProviderTable({
         row.original.removed ? (
           <span className="flex flex-wrap items-center gap-2">
             {row.original.name}
-            <Badge trackingId="agents.provider.removed">Removed</Badge>
+            <Badge trackingId="agents.provider.removed">Deleted</Badge>
           </span>
         ) : (
           <a className="ds-link" href={`/providers/${encodeURIComponent(row.original.name)}/`}>{row.original.name}</a>
@@ -166,7 +166,7 @@ function ProviderTable({
       id: "status",
       header: "Status",
       accessorFn: (held) =>
-        held.removed ? "Removed" : connectionWord(held.status ? { status: held.status, detail: "", checked_at: "" } : undefined),
+        held.removed ? "Deleted" : connectionWord(held.status ? { status: held.status, detail: "", checked_at: "" } : undefined),
     },
     {
       id: "actions",
@@ -174,12 +174,12 @@ function ProviderTable({
       cell: ({ row }) => (
         <div className="flex flex-wrap gap-2">
           {!row.original.default && !row.original.removed && (
-            <Button trackingId="agents.provider.make-default" type="button" size="sm" variant="outline" disabled={busy} onClick={() => onDefault(row.original.name)}>
-              Make default
+            <Button trackingId="agents.provider.make-default" type="button" size="sm" variant="outline" disabled={busy} aria-label={`Set ${row.original.name} as default`} onClick={() => onDefault(row.original.name)}>
+              Set as default
             </Button>
           )}
-          <Button trackingId="agents.provider.remove" type="button" size="sm" variant="outline" className="text-destructive!" disabled={busy} onClick={() => onRemove(row.original)}>
-            Take off
+          <Button trackingId="agents.provider.remove" type="button" size="sm" variant="outline" className="text-destructive!" disabled={busy} aria-label={`Remove ${row.original.name}`} onClick={() => onRemove(row.original)}>
+            Remove
           </Button>
         </div>
       ),
@@ -193,7 +193,7 @@ function ProviderTable({
       columns={columns}
       searchPlaceholder="Search providers…"
       density="compact"
-      emptyMessage="No providers. Add one so that this agent can reach a model."
+      emptyMessage="No providers. Add one so this agent can use a model."
       itemLabel={{ one: "provider", other: "providers" }}
       headerActions={
         <Button
@@ -314,20 +314,20 @@ function CreateAgent() {
         trackingId="agents.create.header"
         eyebrow="Agents"
         title="Create agent"
-        description="Nothing is put on a host here. The agent reaches hosts when its sandbox is installed or synced."
+        description="Agents are deployed when their sandbox is installed or synced."
       />
       <Problem message={error} />
       <CreateLayout
         current={0}
         steps={[
-          "The agent is recorded in its sandbox with the providers you pick.",
-          "Installing or syncing the sandbox puts the program and credentials on the host.",
-          "Each sync asks the model once, to show that it answers.",
+          "The agent is created in its sandbox with the selected providers.",
+          "Installing or syncing the sandbox deploys the agent and its credentials.",
+          "Each sync sends one model request to verify the agent.",
         ]}
       >
         <Card trackingId="agents.card.create" className="p-4">
           <form className="grid gap-5" onSubmit={(event) => void submit(event)}>
-            <Field trackingId="agents.field.name" label="Name" htmlFor="agent-name" hint="How you refer to it. You can rename it later.">
+            <Field trackingId="agents.field.name" label="Name" htmlFor="agent-name" hint="Unique name for this agent.">
               <Input id="agent-name" trackingId="agents.name.input" placeholder="reviewer" value={name} onChange={(event) => setName(event.target.value)} required />
             </Field>
             <Field
@@ -340,7 +340,7 @@ function CreateAgent() {
                     There are no sandboxes yet. <a className="ds-link" href="/sandboxes/new/">Create sandbox</a>
                   </>
                 ) : (
-                  "An agent cannot be moved to another sandbox later."
+                  "The sandbox cannot be changed later."
                 )
               }
             >
@@ -365,14 +365,14 @@ function CreateAgent() {
             </Field>
             {providers && usable.length === 0 ? (
               <p>
-                There are no providers yet, so the agent could not reach a model. <a className="ds-link" href="/providers/new/">Add provider</a>
+                No providers exist. An agent needs one to use a model. <a className="ds-link" href="/providers/new/">Add provider</a>
               </p>
             ) : (
               <ChoiceList
                 legend="Providers"
                 name="providers"
                 multiple
-                hint="The default provider is the one the agent uses."
+                hint="The agent uses the default provider."
                 choices={usable.map((provider) => ({
                   id: provider.name,
                   label: provider.name,
@@ -381,8 +381,8 @@ function CreateAgent() {
                     provider.name === defaultName ? (
                       <Badge trackingId="agents.create.default">Default</Badge>
                     ) : (
-                      <Button trackingId="agents.create.make-default" type="button" variant="ghost" size="sm" onClick={() => setPreferred(provider.name)}>
-                        Make default
+                      <Button trackingId="agents.create.make-default" type="button" variant="ghost" size="sm" aria-label={`Set ${provider.name} as default`} onClick={() => setPreferred(provider.name)}>
+                        Set as default
                       </Button>
                     ),
                 }))}
@@ -416,15 +416,15 @@ function NotYetOnHosts({ agent }: { agent: Agent }) {
   if (!count) return null;
   return (
     <p role="status">
-      Changes have not reached {count === 1 ? "1 host" : `${count} hosts`} yet. Sync from the sandbox&apos;s{" "}
+      Changes are not yet on {count === 1 ? "1 host" : `${count} hosts`}. Sync from the sandbox&apos;s{" "}
       <a className="ds-link" href={sandboxHref(agent.sandbox.identifier, "hosts")}>Hosts tab</a>.
     </p>
   );
 }
 
 const editors: Record<Editable, { title: string; label: string; note: string }> = {
-  name: { title: "Rename agent", label: "Name", note: "The identifier stays the same and no host needs a sync." },
-  version: { title: "Change version", label: "Version", note: "Each host where the sandbox is installed needs a sync to get it." },
+  name: { title: "Edit name", label: "Name", note: "The identifier does not change. No sync is needed." },
+  version: { title: "Edit version", label: "Version", note: "Installed hosts need a sync to get the new version." },
   description: { title: "Edit description", label: "Description", note: "No host needs a sync." },
 };
 
@@ -576,12 +576,12 @@ function AgentDetail({ id, tab }: { id: string; tab: Tab }) {
       <NotYetOnHosts agent={agent} />
       {agent.providers.length === 0 ? (
         <Callout trackingId="agents.callout.no-provider" tone="warning" title="This agent has no provider" role="status">
-          It cannot reach a model until you add one.
+          Add a provider so it can use a model.
         </Callout>
       ) : (
         !agent.default_provider && (
           <Callout trackingId="agents.callout.no-default" tone="warning" title="This agent has no default provider" role="status">
-            Make one of its providers the default.
+            Set one of its providers as the default.
           </Callout>
         )
       )}
@@ -660,15 +660,15 @@ function AgentDetail({ id, tab }: { id: string; tab: Tab }) {
           )}
           {taking && (
             <ConfirmDialog
-              title={`Take ${taking.name} off ${agent.name}?`}
+              title={`Remove ${taking.name} from ${agent.name}?`}
               description={
                 (agent.providers.length === 1
-                  ? "It is the only provider: without it the agent cannot reach a model."
+                  ? "It is the only provider. Without it the agent cannot use a model."
                   : taking.default
                     ? "It is the default provider."
-                    : "The agent keeps its other providers.") + " Hosts get the change at their next sync."
+                    : "The agent keeps its other providers.") + " The provider itself is kept. Hosts are updated at their next sync."
               }
-              confirmLabel="Take off"
+              confirmLabel="Remove"
               destructive
               pending={busy}
               onCancel={() => setTaking(null)}
@@ -685,12 +685,12 @@ function AgentDetail({ id, tab }: { id: string; tab: Tab }) {
               title="Name"
               description={
                 <>
-                  Currently <CodeText>{agent.name}</CodeText>. Renaming changes nothing on any host; the identifier stays.
+                  Currently <CodeText>{agent.name}</CodeText>. The identifier does not change.
                 </>
               }
               action={
-                <Button trackingId="agents.settings.rename" variant="outline" onClick={() => setEditor("name")}>
-                  Rename
+                <Button trackingId="agents.settings.rename" variant="outline" aria-label="Edit name" onClick={() => setEditor("name")}>
+                  Edit
                 </Button>
               }
             />
@@ -698,12 +698,12 @@ function AgentDetail({ id, tab }: { id: string; tab: Tab }) {
               title="Version"
               description={
                 <>
-                  Currently <CodeText>{agent.version}</CodeText>. A new version reaches a host at its next sync.
+                  Currently <CodeText>{agent.version}</CodeText>. Hosts need a sync to get a new version.
                 </>
               }
               action={
-                <Button trackingId="agents.settings.version" variant="outline" onClick={() => setEditor("version")}>
-                  Change version
+                <Button trackingId="agents.settings.version" variant="outline" aria-label="Edit version" onClick={() => setEditor("version")}>
+                  Edit
                 </Button>
               }
             />
@@ -711,7 +711,7 @@ function AgentDetail({ id, tab }: { id: string; tab: Tab }) {
           <ActionList trackingId="agents.settings.danger" title="Danger zone" tone="danger">
             <ActionRow
               title="Delete agent"
-              description="Removes the agent from Clawrium. Its providers and its sandbox stay."
+              description="Deletes the agent. Its providers and sandbox are kept."
               action={
                 <Button trackingId="agents.settings.delete" variant="outline" className="text-destructive!" onClick={() => setRemoval(agent)}>
                   Delete agent
@@ -799,7 +799,7 @@ function AgentList({ view }: { view: "list" | "topology" }) {
           columns={listColumns}
           searchPlaceholder="Search agents…"
           onRowClick={(agent) => go(href(agent.identifier))}
-          emptyMessage="No agents yet. An agent is a program in a sandbox that reaches a model; create one to start."
+          emptyMessage="No agents yet. Create an agent to run it in a sandbox."
           density="compact"
           itemLabel={{ one: "agent", other: "agents" }}
         />

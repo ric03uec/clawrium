@@ -108,7 +108,7 @@ function initializationFailure(entries: LogEntry[] = []) {
       check,
       next: "Confirm that the address reaches the intended machine. Then change the address in Settings, or delete the host and add it again.",
     };
-  if (check.includes("kernel restart")) return { check: "the server restarted while it was running", next: "Retry initialization." };
+  if (check.includes("kernel restart")) return { check: "the server restarted while it was running", next: "Retry." };
   return { check, next: "Read the log, correct the cause, then retry." };
 }
 
@@ -250,7 +250,7 @@ export function HostDetail({
           ? reason
             ? `Host check: ${reason}`
             : "Host check completed."
-          : `${action === "reinitialize" ? "Reinitialize" : action === "rotate-key" ? "SSH key rotation" : "Retry initialization"} operation started; following host logs.`,
+          : `${action === "reinitialize" ? "Reinitialization" : action === "rotate-key" ? "Key rotation" : "Retry"} started. Follow it in Logs.`,
       );
       if (action !== "check" && item.id) {
         navigateHost(
@@ -609,7 +609,7 @@ export function HostDetail({
               onClick={() => void start("operations")}
               disabled={busy}
             >
-              Retry initialization
+              Retry
             </Button>
           }
         >
@@ -676,18 +676,18 @@ export function HostDetail({
         <ConfirmDialog
           title={
             confirmAction === "rotate-key"
-              ? "Replace SSH key?"
-              : "Re-apply initialization?"
+              ? `Rotate the key of ${title}?`
+              : `Reinitialize ${title}?`
           }
           description={
             confirmAction === "rotate-key"
-              ? "Replace the managed SSH key on " + title + "."
-              : "Run preparation again on " + title + "."
+              ? "Replaces the SSH key Clawrium uses on this host."
+              : "Runs initialization again on this host."
           }
           confirmLabel={
             confirmAction === "rotate-key"
-              ? "Rotate SSH key"
-              : "Reinitialize host"
+              ? "Rotate key"
+              : "Reinitialize"
           }
           pending={busy}
           onCancel={() => setConfirmAction(null)}
@@ -703,21 +703,21 @@ export function HostDetail({
             <DialogHeader>
               <DialogTitle>
                 {editor === "rename"
-                  ? "Rename host"
+                  ? "Edit name"
                   : editor === "address"
-                    ? "Change address"
+                    ? "Edit address"
                     : editor === "description"
                       ? "Edit description"
                       : "Edit labels"}
               </DialogTitle>
               <DialogDescription>
                 {editor === "rename"
-                  ? "The host keeps its recorded operations and installed sandboxes."
+                  ? "Operations and installed sandboxes are kept."
                   : editor === "address"
-                    ? "Changing the address verifies the intended machine identity."
+                    ? "Saving verifies the machine identity at the new address."
                     : editor === "description"
-                      ? "A short note shown on this page."
-                      : "Labels are key and value pairs recorded with the host."}
+                      ? "Short note shown on this page."
+                      : "Key and value pairs stored with the host."}
               </DialogDescription>
             </DialogHeader>
             {error && (
@@ -997,7 +997,7 @@ function Settings({
       <ActionList trackingId="hosts.settings.actions" title="Actions">
         <ActionRow
           title="Check status"
-          description="Reach the host and refresh its actual state."
+          description="Connects to the host and refreshes its state."
           action={
             <Button
               trackingId="hosts.button.check"
@@ -1006,15 +1006,15 @@ function Settings({
               onClick={check}
               disabled={busy}
             >
-              Check host
+              Check status
             </Button>
           }
         />
         <ActionRow
-          title="Change address"
+          title="Address"
           description={
             <>
-              Update the SSH address and confirm a changed machine identity.
+              Address used for SSH. A different machine must be confirmed.
               <span className="block">Address: <CodeText>{host.address || "unknown"}</CodeText></span>
               <span className="block">Machine identity: <CodeText>{host.machine_identity || "not recorded"}</CodeText></span>
             </>
@@ -1026,16 +1026,17 @@ function Settings({
               variant="outline"
               onClick={() => openEditor("address")}
               disabled={busy}
+              aria-label="Edit address"
             >
-              Change address
+              Edit
             </Button>
           }
         />
         <ActionRow
-          title="Rename"
+          title="Name"
           description={
             <>
-              Change this host&apos;s name while preserving its history.
+              History is kept when the name changes.
               <span className="block">Name: <CodeText>{host.name || host.id}</CodeText></span>
             </>
           }
@@ -1046,16 +1047,17 @@ function Settings({
               variant="outline"
               onClick={() => openEditor("rename")}
               disabled={busy}
+              aria-label="Edit name"
             >
-              Rename host
+              Edit
             </Button>
           }
         />
         <ActionRow
-          title="Edit labels"
+          title="Labels"
           description={
             <>
-              Replace the labels recorded for this host.
+              Key and value pairs stored with the host.
               <span className="block">Labels: {labelText(host.labels)}</span>
             </>
           }
@@ -1066,14 +1068,15 @@ function Settings({
               variant="outline"
               onClick={() => openEditor("labels")}
               disabled={busy}
+              aria-label="Edit labels"
             >
-              Edit labels
+              Edit
             </Button>
           }
         />
         <ActionRow
-          title="Re-apply initialization"
-          description="Run initialization again and follow it in Logs."
+          title="Initialization"
+          description="Runs initialization again. Follow it in Logs."
           action={
             <Button
               trackingId="hosts.button.reinitialize"
@@ -1082,15 +1085,15 @@ function Settings({
               onClick={() => action("reinitialize")}
               disabled={busy}
             >
-              Reinitialize host
+              Reinitialize
             </Button>
           }
         />
         <ActionRow
-          title="Replace key"
+          title="SSH key"
           description={
             <>
-              Rotate the managed SSH key and follow it in Logs.
+              Key Clawrium uses on this host. Follow a rotation in Logs.
               <span className="block">Key fingerprint: <CodeText>{host.ssh_key_fingerprint || "not recorded"}</CodeText></span>
             </>
           }
@@ -1102,14 +1105,14 @@ function Settings({
               onClick={() => action("rotate-key")}
               disabled={busy}
             >
-              Rotate SSH key
+              Rotate key
             </Button>
           }
         />
         {retry && (
           <ActionRow
             title="Retry initialization"
-            description="Retry the host initialization operation."
+            description="Initialization did not finish."
             action={
               <Button
                 trackingId="hosts.button.retry"
@@ -1118,7 +1121,7 @@ function Settings({
                 onClick={() => action("operations")}
                 disabled={busy}
               >
-                Retry initialization
+                Retry
               </Button>
             }
           />
@@ -1131,7 +1134,7 @@ function Settings({
       >
         <ActionRow
           title="Delete host"
-          description="Delete the host and its recorded operations. Installed sandboxes are named before confirmation."
+          description="Deletes the host and its operations. Installed sandboxes are listed before confirmation."
           action={
             <Button
               trackingId="hosts.button.delete-open"

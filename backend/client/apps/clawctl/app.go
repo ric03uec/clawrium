@@ -752,8 +752,8 @@ Commands:
   host alias <name> <NAME>      rename the host (legacy shortcut)
   host label <name> set KEY=VALUE|remove KEY
                               change a host label (legacy shortcut)
-  host reinitialize <name>      re-apply the supported host initialization and follow its log
-  host rotate-key <name>        replace the host SSH key and follow its log
+  host reinitialize <name>      reinitialize the host and follow its log
+  host rotate-key <name>        rotate the host SSH key and follow its log
   host delete <name> [--confirm-name NAME] [--force]
                               delete a host; type its exact name to confirm, including with --force
   host follow <name> <operation-id> follow an operation log
@@ -768,7 +768,7 @@ Commands:
   sandbox edit <sandbox> [--name TEXT] [--description TEXT] [--label KEY=VALUE] [--max-install-count N] [--replace-keys]
   sandbox install <sandbox> --host <host> install and follow a sandbox operation
   sandbox sync <sandbox> --host <host> sync and follow a sandbox operation
-  sandbox uninstall <sandbox> --host <host> remove a sandbox account from one host and follow it
+  sandbox uninstall <sandbox> --host <host> uninstall a sandbox from one host and follow it
   sandbox delete <sandbox> [--confirm-name NAME] delete a sandbox after confirming its current host inventory
   sandbox logs <sandbox> [--host <host>] read sandbox operations
   settings get
@@ -781,7 +781,7 @@ Commands:
                               the API key comes from a prompt or standard input
   provider check <provider>   test the stored credential against the service
   provider delete <provider> [--yes]
-                              remove a provider and its credential; type its name to confirm, or --yes for scripts
+                              delete a provider and its credential; type its name to confirm, or --yes for scripts
   agent get [--sandbox <sandbox>] list agents
   agent get --types           list agent types and the provider types each accepts
   agent describe <agent>      show an agent by name or identifier
@@ -1337,7 +1337,7 @@ func Run() {
 			fail("host setup returned a malformed response")
 		}
 		fmt.Println(setupInstruction(address, user))
-		fmt.Printf("Run this setup block on %s:\n%s\n\nEnrollment ID: %s\n", name, v.Setup, v.EnrollmentID)
+		fmt.Printf("Run this setup script on %s:\n%s\n\nEnrollment ID: %s\n", name, v.Setup, v.EnrollmentID)
 		fmt.Printf("The host is saved. Print the script again with: clawctl host setup %s\n", name)
 		if v.ExpiresAt != "" {
 			fmt.Printf("Expires at: %s\n", v.ExpiresAt)

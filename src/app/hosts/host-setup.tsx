@@ -58,10 +58,9 @@ export function HostScript({
   return (
     <div className="grid min-w-0 gap-3">
       <p>
-        Sign in to {sshTarget(address)} yourself, with your own account that can
-        use sudo, and run this script once. It creates the {account} account and
-        lets Clawrium sign in to it with a key. Then come back and click
-        Validate host.
+        Sign in to {sshTarget(address)} with your own sudo account and run this
+        script once. It creates the {account} account and lets Clawrium sign in
+        to it with a key. Then click Validate host.
       </p>
       <CodeBlock
         trackingId="hosts.terminal.setup"
@@ -296,7 +295,7 @@ export function PendingHostPage({
       {confirming && (
         <ConfirmDialog
           title={`Delete ${host.name}?`}
-          description="This removes the saved host and its key. A setup script that already ran leaves its account and public key on the machine."
+          description="This deletes the saved host and its key. If the setup script already ran, its account and public key stay on the machine."
           confirmLabel="Delete host"
           destructive
           pending={busy}

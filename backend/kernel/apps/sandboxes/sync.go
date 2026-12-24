@@ -130,7 +130,7 @@ func (s *Service) runSync(id, user string, current syncCredential, retained []sy
 		unanswered, err = s.applyAgents(ctx, id, host, user, current.encrypted, agents)
 	}
 	if errors.Is(err, errSandboxConnection) {
-		err = errors.New("sandbox can no longer be reached on this host with its own key; install it again to recover")
+		err = errors.New("the sandbox key is not accepted on this host; install the sandbox again")
 	}
 	s.conclude(id, err, agents, unanswered...)
 }

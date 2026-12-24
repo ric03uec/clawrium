@@ -33,14 +33,14 @@ export type SandboxOperation = {
 
 const names: Record<string, string> = {
   initialize: "Initialize host",
-  reinitialize: "Re-apply initialization",
-  "rotate-key": "Replace SSH key",
+  reinitialize: "Reinitialize",
+  "rotate-key": "Rotate key",
   delete: "Delete host",
   check: "Check status",
   validate: "Validate host",
-  rename: "Rename host",
+  rename: "Edit name",
   "edit-labels": "Edit labels",
-  "change-address": "Change address",
+  "change-address": "Edit address",
   update: "Update host",
 };
 const sandboxNames: Record<string, string> = {
@@ -130,7 +130,7 @@ export function HostLogs({
                 aria-expanded={expanded === row.id}
                 onClick={() => setChosen(expanded === row.id ? null : row.id)}
               >
-                {expanded === row.id ? "Hide log" : "Show log"}
+                {expanded === row.id ? "Hide log" : "View log"}
               </Button>
             </div>
             {row.note && expanded !== row.id && <p className="text-sm">{row.note}</p>}

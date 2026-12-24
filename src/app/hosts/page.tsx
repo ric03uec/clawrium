@@ -209,7 +209,7 @@ function HostInventory() {
       if (!response.ok) {
         const message = await responseMessage(response);
         if (response.status === 409)
-          setAliasError("A host with this alias already exists.");
+          setAliasError("A host with this name already exists.");
         else setNotice(message);
         return;
       }
@@ -300,7 +300,7 @@ function HostInventory() {
         trackingId="hosts.page-header.root"
         eyebrow="Fleet"
         title="Hosts"
-        description="Manage host connectivity, initialization, and recorded operations."
+        description="Manage host connectivity, initialization and operations."
       />
       <DataTable
         trackingId="hosts.table.list"
@@ -330,7 +330,7 @@ function HostInventory() {
           </Button>
         }
         itemLabel={{ one: "host", other: "hosts" }}
-        emptyMessage="No hosts enrolled yet."
+        emptyMessage="No hosts yet. Add a host to install sandboxes on it."
         onRowClick={(host) => navigateHost(overview(host))}
       />
       {deleted && (
@@ -377,17 +377,17 @@ function HostInventory() {
             <DialogTitle>Add host</DialogTitle>
             <DialogDescription>
               {editing
-                ? "Clawrium cannot sign in to a new machine until you run a setup script on it once. Enter the details to get the script."
-                : `${name} is saved. You can finish now or later from its page.`}
+                ? "Run a setup script on the new machine once so Clawrium can sign in. Enter the details to get the script."
+                : `${name} is saved. Finish now or later from its page.`}
             </DialogDescription>
           </DialogHeader>
           {editing || !setup ? (
             <form onSubmit={requestSetup} className="grid gap-4">
               <Field
                 trackingId="hosts.field.name"
-                label="Alias"
+                label="Name"
                 htmlFor="host-name"
-                hint="A short name for this host in Clawrium."
+                hint="Unique name for this host."
                 error={aliasError}
               >
                 <Input
@@ -454,7 +454,7 @@ function HostInventory() {
                   type="submit"
                   disabled={busy}
                 >
-                  Generate setup block
+                  Add host
                 </Button>
               </DividedDialogFooter>
             </form>

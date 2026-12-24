@@ -908,7 +908,7 @@ func verifyEnrollment(e *enrollment, host, port, known string) (string, string, 
 	scan := exec.Command("ssh-keyscan", "-p", port, host)
 	key, err := scan.Output()
 	if err != nil || len(key) == 0 {
-		return "", "", fmt.Errorf("host unreachable or setup block was not run")
+		return "", "", fmt.Errorf("host unreachable or setup script was not run")
 	}
 	key = stableHostKeys(key)
 	if previous, readErr := os.ReadFile(known); readErr == nil && !sameHostKeys(previous, key) {
@@ -921,7 +921,7 @@ func verifyEnrollment(e *enrollment, host, port, known string) (string, string, 
 	cmd := exec.Command("ssh", "-i", e.IdentityPath, "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "UserKnownHostsFile="+known, "-p", port, e.User+"@"+host, `. /etc/os-release; printf '%s/%s/%s/' "$ID" "$(uname -s)" "$(uname -m)"; cat /etc/machine-id`)
 	out, err := cmd.Output()
 	if err != nil {
-		return "", "", fmt.Errorf("host unreachable or setup block was not run")
+		return "", "", fmt.Errorf("host unreachable or setup script was not run")
 	}
 	bits := strings.Split(strings.TrimSpace(string(out)), "/")
 	if len(bits) != 4 {

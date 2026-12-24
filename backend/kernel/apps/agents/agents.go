@@ -614,7 +614,7 @@ func (s *Service) Edit(ctx context.Context, ref string, req editRequest) (*Chang
 	}
 	for _, provider := range req.AddProviders {
 		if slices.Contains(removed, provider) {
-			return nil, reject(http.StatusConflict, "the agent still lists the removed provider %q; take it off before adding another of that name", provider)
+			return nil, reject(http.StatusConflict, "the agent still lists the deleted provider %q; remove it before adding another of that name", provider)
 		}
 		if slices.Contains(held, provider) {
 			return nil, reject(http.StatusConflict, "the agent already has provider %q", provider)
@@ -638,7 +638,7 @@ func (s *Service) Edit(ctx context.Context, ref string, req editRequest) (*Chang
 			return nil, reject(http.StatusBadRequest, "default provider %q is not one of the agent's providers", req.DefaultProvider)
 		}
 		if slices.Contains(removed, req.DefaultProvider) {
-			return nil, reject(http.StatusBadRequest, "provider %q was removed and cannot be the default", req.DefaultProvider)
+			return nil, reject(http.StatusBadRequest, "provider %q was deleted and cannot be the default", req.DefaultProvider)
 		}
 		next = req.DefaultProvider
 	}

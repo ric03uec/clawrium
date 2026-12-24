@@ -152,7 +152,7 @@ const agentColumns: ColumnDef<Agent>[] = [
 const kinds = [
   {
     type: "codex-chatgpt",
-    note: "Upload the sign-in file Codex writes when you sign in on your own machine. Uses your ChatGPT plan.",
+    note: "Upload the sign-in file that codex login creates on your machine. Uses your ChatGPT plan.",
   },
   { type: "codex-api-key", note: "Paste an OpenAI API key. Billed by usage." },
 ];
@@ -233,7 +233,7 @@ function AddProvider() {
         trackingId="providers.create.header"
         eyebrow="Providers"
         title="Add provider"
-        description="A provider is one credential for a model service. It is stored encrypted and never shown again."
+        description="A provider is one credential for a model service. The credential is stored encrypted and never shown."
       />
         {!kind ? (
           <div className="grid gap-4">
@@ -265,7 +265,7 @@ function AddProvider() {
               <p>
                 Provider: <strong>{kindName(kind.type)}</strong>
               </p>
-              <Field trackingId="providers.field.name" label="Name" htmlFor="provider-name" hint="How you refer to it. It cannot be changed later.">
+              <Field trackingId="providers.field.name" label="Name" htmlFor="provider-name" hint="Unique name for this provider. It cannot be changed.">
                 <Input id="provider-name" trackingId="providers.name.input" placeholder="team-codex" value={name} onChange={(event) => setName(event.target.value)} required />
               </Field>
               {byFile ? (
@@ -281,7 +281,7 @@ function AddProvider() {
                     trackingId="providers.field.file"
                     label="2. Upload the sign-in file"
                     htmlFor="provider-file"
-                    hint="Stored on the server and never shown again. Treat it like a password."
+                    hint="Stored on the server and never shown. Treat it like a password."
                   >
                     <Input
                       id="provider-file"
@@ -295,7 +295,7 @@ function AddProvider() {
                   </Field>
                 </>
               ) : (
-                <Field trackingId="providers.field.key" label="API key" htmlFor="provider-key" hint="Checked with the service before anything is saved. Never shown again.">
+                <Field trackingId="providers.field.key" label="API key" htmlFor="provider-key" hint="Verified before saving. Never shown.">
                   <Input
                     id="provider-key"
                     trackingId="providers.key.input"
@@ -311,7 +311,7 @@ function AddProvider() {
                   />
                 </Field>
               )}
-              <Field trackingId="providers.field.model" label="Default model" htmlFor="provider-model" hint="You can change it later.">
+              <Field trackingId="providers.field.model" label="Default model" htmlFor="provider-model" hint="Can be changed later.">
                 <Select
                   id="provider-model"
                   value={model || kind.default_model}
@@ -434,7 +434,7 @@ function ReplaceCredential({ provider, onClose, onSave }: EditProps) {
   return (
     <EditDialog
       title={`Replace the credential of ${provider.name}`}
-      note="The new credential is checked like a new provider’s. If it is refused, the previous one stays in use."
+      note="The new credential is checked first. If it is refused, the current one stays in use."
       confirmLabel="Replace credential"
       changes={async () => {
         if (!bySignInFile) return { credential: key };
@@ -449,7 +449,7 @@ function ReplaceCredential({ provider, onClose, onSave }: EditProps) {
           trackingId="providers.field.new-file"
           label="Sign-in file"
           htmlFor="provider-new-file"
-          hint="The auth.json that Codex writes to ~/.codex when you run codex login."
+          hint="The auth.json file that codex login writes to ~/.codex."
         >
           <Input id="provider-new-file" trackingId="providers.replace.file" type="file" onChange={(event) => setFile(event.target.files?.[0] ?? null)} />
         </Field>
@@ -471,7 +471,7 @@ function EditDetails({ provider, onClose, onSave }: EditProps) {
   return (
     <EditDialog
       title="Edit description and labels"
-      note="Nothing changes on any host."
+      note="No host changes."
       confirmLabel="Save"
       changes={async () => {
         const changes: Changes = {};
@@ -503,9 +503,9 @@ function ChangeModel({ provider, onClose, onSave }: EditProps) {
         if (!open) onClose();
       }}
       trackingId="providers.default-model.picker"
-      title="Change default model"
-      description={`Currently ${provider.default_model}. Hosts with agents that have this provider need a sync.`}
-      confirmLabel="Change model"
+      title="Edit default model"
+      description={`Currently ${provider.default_model}. Hosts with agents that use this provider need a sync.`}
+      confirmLabel="Save"
       pending={busy}
       error={error}
       items={provider.models
@@ -532,11 +532,11 @@ const hostsOf = (agents: Agent[]) => [...new Map(agents.flatMap((agent) => agent
 
 // What the operator is told before confirming.
 function removalNotice(agents: Agent[]) {
-  if (!agents.length) return <span className="block">No agent uses it. Its credential is destroyed with it.</span>;
+  if (!agents.length) return <span className="block">No agent uses it. Its credential is deleted.</span>;
   const hosts = hostsOf(agents);
   return (
     <>
-      <span className="block">Its credential is destroyed. These agents use it and become Failed:</span>
+      <span className="block">Its credential is deleted. These agents use it and become Failed:</span>
       {agents.map((agent) => (
         <span key={agent.identifier} className="block break-words">
           {agent.name} (sandbox {agent.sandbox})
@@ -544,7 +544,7 @@ function removalNotice(agents: Agent[]) {
       ))}
       <span className="block">
         {hosts.length
-          ? `Their sandboxes are installed on ${hosts.length} ${hosts.length === 1 ? "host" : "hosts"}: ${hosts.map((host) => host.display_name).join(", ")}. Nothing changes on a machine now. The credential stays on each host until the sandbox is synced there or uninstalled.`
+          ? `Their sandboxes are installed on ${hosts.length} ${hosts.length === 1 ? "host" : "hosts"}: ${hosts.map((host) => host.display_name).join(", ")}. No host changes now. Each host keeps the credential until the sandbox is synced or uninstalled there.`
           : "Their sandboxes are installed on 0 hosts."}
       </span>
     </>
@@ -589,9 +589,9 @@ function RemoveProvider({
       destructive
       pending={busy}
       error={error}
-      title={`Remove ${provider.name}?`}
+      title={`Delete ${provider.name}?`}
       description={removalNotice(provider.agents)}
-      confirmLabel="Remove provider"
+      confirmLabel="Delete provider"
       onCancel={onClose}
       onConfirm={() => void confirm()}
     />
@@ -749,7 +749,7 @@ function ProviderDetail({
       <ActionList trackingId="providers.detail.actions" title="Actions">
         <ActionRow
           title="Replace credential"
-          description="The new one is checked first. Hosts that have it need a sync."
+          description="The new credential is checked first. Hosts that use it need a sync."
           action={
             <Button trackingId="providers.detail.replace" variant="outline" onClick={() => setEditing("credential")}>
               Replace credential
@@ -764,19 +764,19 @@ function ProviderDetail({
             </>
           }
           action={
-            <Button trackingId="providers.detail.model" variant="outline" onClick={() => setEditing("model")}>
-              Change default model
+            <Button trackingId="providers.detail.model" variant="outline" aria-label="Edit default model" onClick={() => setEditing("model")}>
+              Edit
             </Button>
           }
         />
       </ActionList>
       <ActionList trackingId="providers.detail.danger" title="Danger zone" tone="danger">
         <ActionRow
-          title="Remove provider"
-          description="Destroys the provider and its credential. Agents that use it stay and become Failed."
+          title="Delete provider"
+          description="Deletes the provider and its credential. Agents that use it are kept and become Failed."
           action={
             <Button trackingId="providers.detail.remove" variant="outline" className="text-destructive!" onClick={() => void openRemoval()}>
-              Remove provider
+              Delete provider
             </Button>
           }
         />
@@ -829,7 +829,7 @@ function ProviderList({ items, loading }: { items: Provider[] | null; loading: b
       />
       {removed && (
         <>
-          <Callout trackingId="providers.list.removed" tone="success" title={`Removed provider ${removed.name}.`} role="status" />
+          <Callout trackingId="providers.list.removed" tone="success" title={`Deleted provider ${removed.name}.`} role="status" />
           <SyncNotice needed={removed.needed} />
         </>
       )}
@@ -841,7 +841,7 @@ function ProviderList({ items, loading }: { items: Provider[] | null; loading: b
           columns={listColumns}
           searchPlaceholder="Search providers…"
           onRowClick={(provider) => go(href(provider.name))}
-          emptyMessage="No providers yet. A provider is one credential for a model service; add one so agents can reach a model."
+          emptyMessage="No providers yet. Add a provider so agents can use a model."
           itemLabel={{ one: "provider", other: "providers" }}
         />
       ) : (
