@@ -3,7 +3,7 @@ package version
 import "testing"
 
 func TestReleaseIsCanonicalSemanticDate(t *testing.T) {
-	if Release != "26.12.4" {
-		t.Fatalf("Release = %q, want 26.12.4", Release)
+	if Release != "26.12.5" {
+		t.Fatalf("Release = %q, want 26.12.5", Release)
 	}
 }

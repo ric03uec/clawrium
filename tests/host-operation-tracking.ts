@@ -30,12 +30,15 @@ export async function expectOperationAcrossClients(
   operation: TrackedOperation,
   status: string,
 ) {
-  const record = await page.evaluate(async ({ hostName, operationID }) => {
+  const read = () => page.evaluate(async ({ hostName, operationID }) => {
     const body = await (await fetch(`/api/hosts/${encodeURIComponent(hostName)}/logs`, { credentials: "same-origin" })).json();
     return body.operations.find((operation: { id: string }) => operation.id === operationID);
-  }, { hostName: operation.host, operationID: operation.id }) as Operation | undefined;
+  }, { hostName: operation.host, operationID: operation.id }) as Promise<Operation | undefined>;
 
-  expect(record).toMatchObject({ id: operation.id, status });
+  // A step line can say "succeeded" before the operation itself does, so wait
+  // on the record rather than on the text of the painted row.
+  let record: Operation | undefined;
+  await expect.poll(async () => (record = await read()), { timeout: 15_000 }).toMatchObject({ id: operation.id, status });
   expect(record?.lines).toContain(operation.startedLine);
   expect(record?.started_at).toBeTruthy();
   if (status === "succeeded") {

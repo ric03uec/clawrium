@@ -1,34 +1,52 @@
-# Kernel scaffold architecture
+# Architecture
 
-Clawrium is an actively rebuilt, self-hosted control-plane scaffold. The
-current boundary deliberately implements server access and administration, not
-host, provider, or agent operations.
+Clawrium is a self-hosted control plane. One server holds every definition and
+performs every host operation; `clawctl` and the browser are its HTTP clients.
 
-- `backend/kernel/cmd/clawrium-server` starts the Go kernel. The kernel's
-  `apps/` package owns HTTP boundaries: `apps/health` reports service state,
-  `apps/access` owns the sole-admin account and session boundary, and
-  `apps/gui` serves the built browser export. Reusable primitives live in
-  `system/`, including encryption-key lifecycle and versioning.
-- `backend/kernel/cmd/clawrium-admin` is a machine-local administrative
-  command used for initial-password delivery and password recovery; it is not
-  a network recovery API.
-- `backend/client/cmd/clawctl` and `backend/client/apps/clawctl` provide the
-  released HTTP client. It selects a server, signs in as `admin`, reports
-  status, changes the password, and signs out. Host/provider/agent commands
-  intentionally report unavailable.
-- The Compose installation runs the kernel and Postgres. Postgres is on the
-  private `database` network with no host port; the kernel joins the `edge`
-  network and, in the default install, binds its HTTP port to loopback. The
-  browser GUI is static content embedded in the kernel image, not a separate
-  Node service.
-- `clawrium-db` retains Postgres state and `clawrium-key` retains the kernel
-  encryption key. Normal `docker compose down` retains them. The key volume has
-  a durable initialization marker: a missing, unreadable, or malformed
-  initialized key is fatal rather than silently replaced.
-- Schema migration is versioned in `schema_migrations` and applied
-  transactionally at kernel startup. A server upgrades older schemas and
-  refuses a newer database schema.
+## Components
 
-Future work may add operation-specific apps and control-plane behavior, but it
-does not exist in this release. The image includes Ansible as a prepared
-runtime dependency; this scaffold does not execute playbooks.
+- `backend/kernel/cmd/clawrium-server` starts the Go kernel. Each package under
+  `backend/kernel/apps/` owns one HTTP boundary:
+  - `access`: the sole-admin account and sessions.
+  - `operations`: host enrollment, initialization, checks, key rotation, moves,
+    deletion and operation history.
+  - `sandboxes`: sandbox records and keys, install, sync, uninstall, the browser
+    terminal and settings.
+  - `agents`: the agents defined inside sandboxes. It acts on no host.
+  - `providers`: model-service credentials, stored encrypted and never returned.
+  - `dashboard`: the read-only fleet summary.
+  - `health` and `gui`: service state and the embedded browser export.
+- `backend/kernel/system/` holds reusable primitives, including encryption-key
+  lifecycle.
+- `backend/kernel/cmd/clawrium-admin` is a machine-local command for initial
+  password delivery and password recovery, not a network API.
+- `backend/client/cmd/clawctl` with `backend/client/apps/clawctl` is the HTTP
+  client. It never opens SSH to a host.
+- `src/` is the browser GUI, exported as static files and embedded in the server
+  image. There is no Node service.
+
+## Host operations
+
+The server reaches hosts over SSH with pinned host identities, using shipped
+Ansible playbooks and fixed commands; there is no general command runner for
+clients. A host is Ubuntu x86_64. A person runs a generated setup script on it
+once, which creates the account the server signs in with and two root helpers
+that add and remove sandbox accounts.
+
+A sandbox is an unprivileged account with its own SSH key. Changes to agents and
+providers are recorded on the server and reach a host only when its sandbox is
+installed or synced there.
+
+## Deployment and data
+
+- The Compose installation runs the server and Postgres. Postgres is on a
+  private `database` network with no host port. By default the server's port is
+  bound to loopback; the HTTPS overlays replace it with Caddy.
+- `clawrium-db` holds Postgres data. `clawrium-key` holds the key that encrypts
+  provider credentials and sandbox keys, and `clawrium-hosts` holds the
+  per-host SSH keys and known hosts. The source Compose file keeps both on
+  `clawrium-key`. `docker compose down` retains the volumes. A missing,
+  unreadable or malformed key after initialization is fatal rather than
+  silently replaced.
+- The schema is versioned in `schema_migrations` and migrated in transactions at
+  startup. A server upgrades older schemas and refuses a newer one.

@@ -9,7 +9,7 @@ case "$run_id" in *[!a-zA-Z0-9-]*|'') echo 'CLAWRIUM_GUI_VERIFY_RUN_ID must be a
 project="clawrium1098gui-${run_id}"
 port="${CLAWRIUM_GUI_VERIFY_PORT:-18098}"
 ssh_port="${CLAWRIUM_GUI_VERIFY_SSH_PORT:-18222}"
-version="${CLAWRIUM_GUI_VERIFY_VERSION:-26.12.4}"
+version="${CLAWRIUM_GUI_VERIFY_VERSION:-26.12.5}"
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/clawrium1098-gui.XXXXXX")
 source_short=$(git -C "$root" rev-parse --short HEAD)
 log="${CLAWRIUM_GUI_VERIFY_LOG:-$root/docs/evidence/1098-gui-${source_short}-${run_id}.log}"

@@ -31,107 +31,120 @@ does not start or stop them. **Integrations** is marked as later and does nothin
 
 The legacy Python product is unsupported. Its source and history remain at the immutable [`legacy-v26.11.0`](https://github.com/ric03uec/clawrium/tree/legacy-v26.11.0) tag.
 
-## Release status
+## Install
 
-The latest published release, [v26.12.4](docs/release.md), has no providers or
-agents. To use what this README describes, build the server and `clawctl` from
-one source checkout, as below.
+Use two machines. The **control-plane machine** runs Docker and serves the GUI
+on `127.0.0.1:12000`. The **host** is the Ubuntu x86_64 machine where the agent
+will be installed, reached from the server over SSH. Run commands on the
+control-plane machine unless a step names the host. The server image provides
+Ansible and the SSH client; the host does not need Docker, Ansible, Node, Codex
+or `clawctl`.
 
-## Install on Ubuntu x86_64
-
-Use two machines for this walkthrough. The **control-plane machine** runs
-Docker and serves the GUI on `127.0.0.1:12000`. The **host** is the Ubuntu
-machine where the agent will be installed, reached from the server over SSH.
-Run commands on the control-plane machine unless a step names the host. The
-Docker build provides Go, Node, Ansible and the kernel's SSH client; the host
-does not need Docker, Go, Ansible, Node, Codex, or `clawctl`. If using a cloud
-image, give the control-plane VM a 30 GB system disk so Docker has room to pull
-images and build the server.
-
-On a clean Ubuntu machine, install the required local tools, start Docker, and
-open a new login shell after adding yourself to the Docker group. If your
-Ubuntu release does not provide `docker-compose-v2`, install Docker Engine and
-its Compose plugin from Docker's official Ubuntu repository before continuing.
+These steps are for an Ubuntu x86_64 control-plane machine. Give a cloud VM a
+30 GB system disk. Install Docker, then log out and back in so that your new
+group membership applies. If your Ubuntu release does not provide
+`docker-compose-v2`, install Docker Engine and its Compose plugin from Docker's
+official repository instead.
 
 ```bash
 sudo apt-get update
-sudo apt-get install -y git make curl ca-certificates docker.io docker-compose-v2
+sudo apt-get install -y curl ca-certificates openssl docker.io docker-compose-v2
 sudo systemctl enable --now docker
 sudo usermod -aG docker "$USER"
 ```
 
-Log out and back in so Docker recognizes the new group membership. In an empty directory you own, verify Docker access and clone the source:
+### Server
+
+In a new `clawrium` directory, download the install file and create an
+owner-only `.env` with two generated passwords. Run every later `docker compose`
+command from this directory.
 
 ```bash
-uname -m  # expected: x86_64
-command -v git make docker
-docker compose version
-docker run --rm hello-world
-git clone --branch main --single-branch https://github.com/ric03uec/clawrium.git clawrium-main
-cd clawrium-main
-git rev-parse --short HEAD
-```
-
-Create the private bootstrap file once. In the editor, set
-`CLAWRIUM_ADMIN_PASSWORD` to a private 12--72-byte admin password. Do not put
-it in command arguments, commit the file, or copy it to a host.
-
-```bash
-(
-set -euo pipefail
-cd build
-test ! -e .env || { printf '%s\n' 'Refusing to overwrite build/.env' >&2; exit 1; }
+mkdir -p clawrium/build && cd clawrium
+curl -fLo build/docker-compose.install.yml https://raw.githubusercontent.com/ric03uec/clawrium/v26.12.5/build/docker-compose.install.yml
 umask 077
-cp .env.example .env
-chmod 0600 .env
-${EDITOR:-vi} .env
-)
+test -e .env || cat > .env <<EOF
+CLAWRIUM_DB_PASSWORD=$(openssl rand -hex 20)
+CLAWRIUM_ADMIN_PASSWORD=$(openssl rand -hex 20)
+EOF
+docker compose -f build/docker-compose.install.yml --env-file .env up -d --wait
 ```
 
-Build the server from the checkout:
+Keep `.env`: the database password in it is needed on every start. Open
+`http://127.0.0.1:12000`, sign in as `admin` with the
+`CLAWRIUM_ADMIN_PASSWORD` from `.env` and change it. To use another port, add
+`CLAWRIUM_PORT=<port>` to `.env` and use it in the addresses below.
+
+### Client
+
+Download `clawctl` and its checksums from the
+[v26.12.5 release](https://github.com/ric03uec/clawrium/releases/tag/v26.12.5),
+verify, and install it to `~/.local/bin`:
 
 ```bash
-make build-server
+curl -fLO https://github.com/ric03uec/clawrium/releases/download/v26.12.5/clawctl-linux-amd64
+curl -fLO https://github.com/ric03uec/clawrium/releases/download/v26.12.5/checksums.txt
+mkdir -p ~/.local/bin
+sha256sum -c --ignore-missing checksums.txt && install -m 0755 clawctl-linux-amd64 ~/.local/bin/clawctl
+export PATH="$HOME/.local/bin:$PATH"
 ```
 
-Start the server and database. These commands use the Compose project name `clawrium-main` throughout.
+For another client machine, take `linux-arm64`, `darwin-amd64` or
+`darwin-arm64` instead; on macOS verify with `shasum -a 256` in place of
+`sha256sum`. The macOS clients are cross-built and have not been run on macOS.
+
+Select the server and sign in. `sign-in` prompts without echo;
+`--password-stdin` is available for automation, but never pass a password as an
+argument.
 
 ```bash
-(
-set -euo pipefail
-cd build
-project=clawrium-main
-docker compose -p "$project" -f docker-compose.yml --env-file .env up -d --wait
-docker compose -p "$project" -f docker-compose.yml --env-file .env ps
-curl -fsS http://127.0.0.1:12000/healthz
-)
+clawctl server set http://127.0.0.1:12000
+clawctl sign-in
+clawctl status
+clawctl --help
 ```
 
-Open `http://127.0.0.1:12000`, sign in as `admin` with the private bootstrap password, and change it. After changing the password, use the new one for subsequent sign-ins.
+`clawctl` keeps the selected server, an opaque session cookie and (for a private
+CA) a CA-file path in owner-only files, by default in `~/.config/clawrium` on
+Linux. The browser and client have separate sessions. Sessions expire after 12
+hours; five failed sign-ins from one address cause a one-minute block.
 
-Build a matching client from the same commit. The result is a static Linux x86_64 binary at `bin/clawctl`; `bin/` is ignored by Git. This source build and the source-built server share the same development release prefix.
+## Upgrade from v26.12.4
+
+- The default port changes from `8080` to `12000`. A `CLAWRIUM_PORT` line in
+  `.env` still chooses the port.
+- The new server upgrades the database when it first starts, and v26.12.4 cannot
+  open it afterwards. **Back up first.**
+
+From the directory that holds your v26.12.4 `.env`, stop the server and back up
+the database and the server's keys. Both files are secrets; keep them private.
+Continue only if both commands succeed.
 
 ```bash
-make build-cli
-./bin/clawctl version
+umask 077
+docker compose -f build/docker-compose.install.yml --env-file .env stop server
+docker compose -f build/docker-compose.install.yml --env-file .env exec -T db pg_dump -U clawrium -d clawrium -Fc > clawrium-26.12.4-db.dump
+docker compose -f build/docker-compose.install.yml --env-file .env cp server:/var/lib/clawrium - > clawrium-26.12.4-keys.tar
 ```
 
-Select this server and sign in. The client keeps its configuration for this walkthrough outside the checkout. `sign-in` prompts without echo; `--password-stdin` is available for automation, but never pass a password as an argument.
+Remove any `CLAWRIUM_VERSION` line from `.env`, then replace the install file and
+start the new server:
 
 ```bash
-(
-set -euo pipefail
-client_state="$HOME/.config/clawrium-main"
-install -d -m 0700 "$client_state"
-export CLAWRIUM_CONFIG_DIR="$client_state"
-./bin/clawctl server set http://127.0.0.1:12000
-./bin/clawctl sign-in
-./bin/clawctl status
-./bin/clawctl --help
-)
+curl -fLo build/docker-compose.install.yml https://raw.githubusercontent.com/ric03uec/clawrium/v26.12.5/build/docker-compose.install.yml
+docker compose -f build/docker-compose.install.yml --env-file .env up -d --wait
 ```
 
-`clawctl` stores only the selected server, an opaque session cookie, and (for an intentionally private CA) a CA-file path in owner-only local state. The browser and client have separate sessions. Sessions expire after 12 hours; five failed sign-ins from one address cause a one-minute block.
+Then replace `clawctl` as in [Client](#client) and run `clawctl server set` with
+the new address and `clawctl sign-in`. With HTTPS, also download the
+[overlay files](docs/release.md#https-inputs) again and add your overlay's
+`-f` to `up`.
+
+For a source-built v26.12.4, use `-p clawrium-main -f build/docker-compose.yml
+--env-file build/.env` in the backup commands. Then remove the
+`CLAWRIUM_VERSION` and `CLAWRIUM_PORT` lines from `build/.env`, check out the
+`v26.12.5` tag and follow [Build from source](#build-from-source) from
+`make build-server`.
 
 ## Add a host
 
@@ -158,23 +171,22 @@ sudo systemctl enable --now ssh
 ```
 
 Clawrium cannot sign in to a new machine until you run a setup script on it
-once. Run the following commands from the checkout. Replace the examples with
+once. Replace the examples with
 the host's reachable address as seen **from the server**: an IP address or DNS
 name, with `:port` only if SSH is not on 22. `--user` names the Clawrium account,
 `clawrium` by default. The setup script creates this account on the host. It is
 not your own login and does not need to exist yet.
 
 ```bash
-export CLAWRIUM_CONFIG_DIR="$HOME/.config/clawrium-main"
 host_name=ubuntu-build-01
 host_address=host.example.ts.net
-./bin/clawctl host create "$host_name" "$host_address" --description 'Build machine' --label role=builder
+clawctl host create "$host_name" "$host_address" --description 'Build machine' --label role=builder
 ```
 
 `host create` saves the host in the `pending` state and prints its setup script,
 which contains only a public key. A pending host is kept until you delete it,
 cannot take a sandbox, and can be finished later. Print the script again with
-`./bin/clawctl host setup "$host_name"`; it writes the script alone to standard
+`clawctl host setup "$host_name"`; it writes the script alone to standard
 output, so it can be redirected to a file.
 
 Sign in to the host yourself, with your own account that can use sudo, and run
@@ -183,11 +195,11 @@ account and lets Clawrium sign in to it with a key. It is safe to run again. The
 come back and validate and initialize:
 
 ```bash
-./bin/clawctl host validate "$host_name"
-./bin/clawctl host initialize "$host_name"
-./bin/clawctl host check "$host_name"
-./bin/clawctl host describe "$host_name"
-./bin/clawctl hosts
+clawctl host validate "$host_name"
+clawctl host initialize "$host_name"
+clawctl host check "$host_name"
+clawctl host describe "$host_name"
+clawctl hosts
 ```
 
 `validate` has Clawrium sign in and check the machine identity and
@@ -195,8 +207,8 @@ come back and validate and initialize:
 operation. A subsequent `host check` performs a fresh bounded observation;
 `describe` and `hosts` display the stored readiness and observation time without
 rechecking. If initialization fails, correct the stated condition and retry with
-`./bin/clawctl host initialize "$host_name"`.
-`./bin/clawctl dashboard` shows the totals and the latest activity that the
+`clawctl host initialize "$host_name"`.
+`clawctl dashboard` shows the totals and the latest activity that the
 browser's **Fleet dashboard** shows.
 
 The browser offers the same workflow at `http://127.0.0.1:12000/hosts`: **Add
@@ -224,22 +236,21 @@ Clawrium uses two SSH credentials:
   `sandbox describe` reports the fingerprint.
 
 ```bash
-export CLAWRIUM_CONFIG_DIR="$HOME/.config/clawrium-main"
 sandbox_name=build-sandbox
-./bin/clawctl sandbox create "$sandbox_name" --description 'Build isolation' --label purpose=build
+clawctl sandbox create "$sandbox_name" --description 'Build isolation' --label purpose=build
 ```
 
 A sandbox can be installed on **three hosts** by default; failed and
 in-progress installs also count. `--max-install-count` (1 or more) sets the
-limit for one sandbox, and `./bin/clawctl settings set
+limit for one sandbox, and `clawctl settings set
 default-max-install-count 3` changes the default for new ones.
-`./bin/clawctl settings get` shows it.
+`clawctl settings get` shows it.
 
 ## Add a Codex provider
 
 There are two provider types. Add the one you have a credential for, or both.
 Clawrium keeps its own encrypted copy of the credential and never shows it
-again. `./bin/clawctl provider get --types` lists each type's models.
+again. `clawctl provider get --types` lists each type's models.
 
 **API key** (`codex-api-key`). `clawctl` prompts for the key without echo, or
 reads it from standard input; it is never an argument. The server checks the key
@@ -247,7 +258,7 @@ by listing models at `api.openai.com` and saves nothing if that is refused, so
 the key needs permission to read models.
 
 ```bash
-./bin/clawctl provider create codex-key --type codex-api-key
+clawctl provider create codex-key --type codex-api-key
 ```
 
 **ChatGPT sign-in file** (`codex-chatgpt`). This is the `auth.json` file that
@@ -257,7 +268,7 @@ machine and name it with `--file`. The file is stored as it is and is not
 checked until a sandbox is installed or synced.
 
 ```bash
-./bin/clawctl provider create codex-signin --type codex-chatgpt --file "$HOME/.codex/auth.json"
+clawctl provider create codex-signin --type codex-chatgpt --file "$HOME/.codex/auth.json"
 ```
 
 Both commands accept `--model NAME`, `--description TEXT` and repeated
@@ -266,8 +277,8 @@ model. In the browser, use **Add provider** at
 `http://127.0.0.1:12000/providers`.
 
 ```bash
-./bin/clawctl provider get
-./bin/clawctl provider describe codex-key
+clawctl provider get
+clawctl provider describe codex-key
 ```
 
 ## Create an agent in the sandbox
@@ -276,14 +287,14 @@ Set `provider_name` to a provider you added.
 
 ```bash
 provider_name=codex-key   # or codex-signin
-./bin/clawctl agent create build-agent --type codex --sandbox "$sandbox_name" --provider "$provider_name"
-./bin/clawctl agent describe build-agent
+clawctl agent create build-agent --type codex --sandbox "$sandbox_name" --provider "$provider_name"
+clawctl agent describe build-agent
 ```
 
 A sandbox holds at most one agent of each type, so one Codex agent. An agent
 cannot move to another sandbox. To give it both providers, repeat `--provider`;
 the first is the default provider unless you add `--default-provider NAME`.
-`--version X.Y.Z` picks a Codex version; `./bin/clawctl agent get --types` shows
+`--version X.Y.Z` picks a Codex version; `clawctl agent get --types` shows
 the default version. An agent may have no provider, but it cannot reach a model
 until you give it one.
 
@@ -296,10 +307,10 @@ In the browser, use **Create agent** at `http://127.0.0.1:12000/agents`, or
 ## Install the sandbox on the host
 
 ```bash
-./bin/clawctl sandbox install "$sandbox_name" --host "$host_name"
-./bin/clawctl sandbox describe "$sandbox_name"
-./bin/clawctl sandbox logs "$sandbox_name" --host "$host_name"
-./bin/clawctl host describe "$host_name"
+clawctl sandbox install "$sandbox_name" --host "$host_name"
+clawctl sandbox describe "$sandbox_name"
+clawctl sandbox logs "$sandbox_name" --host "$host_name"
+clawctl host describe "$host_name"
 ```
 
 The install creates the sandbox's account, downloads Codex as that account,
@@ -348,7 +359,7 @@ host where it was `installed`, until you sync it there.
 with the command to run. The browser shows **Hosts need a sync**.
 
 ```bash
-./bin/clawctl sandbox sync "$sandbox_name" --host "$host_name"
+clawctl sandbox sync "$sandbox_name" --host "$host_name"
 ```
 
 A sync makes the host match the server: it installs the agent's current version,
@@ -360,11 +371,11 @@ that run; the host then shows `configured` and needs another sync.
 ### Change an agent
 
 ```bash
-./bin/clawctl agent edit build-agent --add-provider codex-signin --default-provider codex-signin
-./bin/clawctl agent edit build-agent --remove-provider codex-signin
-./bin/clawctl agent edit build-agent --version 0.179.0
-./bin/clawctl agent edit build-agent --name ci-agent
-./bin/clawctl agent delete ci-agent    # type the agent's name, or add --yes
+clawctl agent edit build-agent --add-provider codex-signin --default-provider codex-signin
+clawctl agent edit build-agent --remove-provider codex-signin
+clawctl agent edit build-agent --version 0.179.0
+clawctl agent edit build-agent --name ci-agent
+clawctl agent delete ci-agent    # type the agent's name, or add --yes
 ```
 
 The first command assumes you added `codex-signin` and created the agent with
@@ -376,10 +387,10 @@ A provider's name and type cannot change. A new API key is checked before it
 replaces the old one.
 
 ```bash
-./bin/clawctl provider edit codex-key --credential   # prompts for the new key
-./bin/clawctl provider edit codex-signin --credential --file "$HOME/.codex/auth.json"
-./bin/clawctl provider edit codex-key --model gpt-6.1-sol
-./bin/clawctl provider delete codex-key              # type the name, or add --yes
+clawctl provider edit codex-key --credential   # prompts for the new key
+clawctl provider edit codex-signin --credential --file "$HOME/.codex/auth.json"
+clawctl provider edit codex-key --model gpt-6.1-sol
+clawctl provider delete codex-key              # type the name, or add --yes
 ```
 
 `provider edit` also takes `--description` and `--label` (which replaces all
@@ -392,8 +403,8 @@ stays until that sandbox is synced or uninstalled. Each affected agent becomes
 ### Replace a sandbox key, uninstall and delete
 
 ```bash
-./bin/clawctl sandbox edit "$sandbox_name" --replace-keys
-./bin/clawctl sandbox sync "$sandbox_name" --host "$host_name"
+clawctl sandbox edit "$sandbox_name" --replace-keys
+clawctl sandbox sync "$sandbox_name" --host "$host_name"
 ```
 
 If a sync can no longer reach the account with the key it has recorded, run
@@ -405,7 +416,7 @@ first. End sessions and workloads running as the sandbox user. If removal fails
 immediately after a sync, let the host finish its user session and retry.
 
 ```bash
-./bin/clawctl sandbox uninstall "$sandbox_name" --host "$host_name"
+clawctl sandbox uninstall "$sandbox_name" --host "$host_name"
 ```
 
 Deleting a sandbox uninstalls it from every associated host and deletes its
@@ -415,9 +426,9 @@ reviewed unattended deletion use `--confirm-name NAME`. If an uninstall fails,
 the sandbox remains so that you can correct the host and retry.
 
 ```bash
-./bin/clawctl sandbox delete "$sandbox_name"
+clawctl sandbox delete "$sandbox_name"
 # At the prompt, type exactly: build-sandbox
-./bin/clawctl sandbox get
+clawctl sandbox get
 ```
 
 ## Optional host maintenance and retirement
@@ -427,14 +438,13 @@ fixed workflow, rotate-key replaces only the kernel-managed SSH credential,
 and logs display operation history.
 
 ```bash
-export CLAWRIUM_CONFIG_DIR="$HOME/.config/clawrium-main"
-./bin/clawctl host edit "$host_name" --label environment=staging
-./bin/clawctl host edit "$host_name" --name ubuntu-builder-primary
+clawctl host edit "$host_name" --label environment=staging
+clawctl host edit "$host_name" --name ubuntu-builder-primary
 host_name=ubuntu-builder-primary
-./bin/clawctl host reinitialize "$host_name"
-./bin/clawctl host rotate-key "$host_name"
-./bin/clawctl host logs "$host_name"
-./bin/clawctl host check "$host_name"
+clawctl host reinitialize "$host_name"
+clawctl host rotate-key "$host_name"
+clawctl host logs "$host_name"
+clawctl host check "$host_name"
 ```
 
 An address move is optional and needs an independently reviewed machine. It
@@ -444,7 +454,7 @@ name. For a reviewed noninteractive move, use `--confirm-name` with that exact
 current name.
 
 ```bash
-./bin/clawctl host edit "$host_name" --address 'new-host.example:22'
+clawctl host edit "$host_name" --address 'new-host.example:22'
 ```
 
 For normal deletion, the kernel first verifies the pinned host, uninstalls its
@@ -453,8 +463,7 @@ fixed workflow, then removes the controller record. `clawctl` asks you to type
 the exact current host name:
 
 ```bash
-export CLAWRIUM_CONFIG_DIR="$HOME/.config/clawrium-main"
-./bin/clawctl host delete "$host_name"
+clawctl host delete "$host_name"
 # At the prompt, type the exact current value of $host_name.
 ```
 
@@ -468,7 +477,7 @@ contacting the machine. Save the host-specific **Operator cleanup command**
 that `clawctl` prints.
 
 ```bash
-./bin/clawctl host delete "$host_name" --force
+clawctl host delete "$host_name" --force
 ```
 
 When that same host is reachable again, review the printed command and run it
@@ -483,81 +492,93 @@ operator's responsibility.
 
 ## Recovery and lifecycle
 
-If the admin password is lost, recover only from the machine that owns this isolated Compose project. The replacement is read from standard input and is never an argument or output; it revokes all sessions.
+Run these from the `clawrium` directory on the control-plane machine.
+
+If the admin password is lost, set a new one. It is read from standard input,
+never from an argument, and all sessions are revoked.
 
 ```bash
-(
-set -euo pipefail
-cd build
-pw=''
-trap 'unset pw' EXIT
-read -rsp 'New admin password: ' pw
-printf '\n'
-printf '%s' "$pw" | docker compose -p clawrium-main -f docker-compose.yml --env-file .env exec -T server clawrium-admin reset-password --password-stdin
-)
+stty -echo; printf 'New admin password: '; read -r pw; stty echo; echo
+printf %s "$pw" | docker compose -f build/docker-compose.install.yml --env-file .env exec -T server clawrium-admin reset-password --password-stdin
+unset pw
 ```
 
-A scoped stop retains persistent Postgres and kernel-key volumes. The key volume holds the key that encrypts provider credentials and sandbox keys, so keep both volumes together:
+Stop the server and database, keeping their data:
 
 ```bash
-(
-set -euo pipefail
-cd build
-docker compose -p clawrium-main -f docker-compose.yml --env-file .env down
-)
+docker compose -f build/docker-compose.install.yml --env-file .env down
 ```
 
-Do not add `-v` unless you have independently decided to permanently destroy this installation's database and encryption key. For the same checkout, start again with the earlier `up -d --wait` command.
+Start them again with the earlier `up -d --wait` command. Do not add `-v` unless
+you have decided to permanently destroy this installation's database and keys.
+The key volume holds the key that encrypts provider credentials and sandbox
+keys, so keep it together with the database volume.
 
 ## Optional HTTPS
 
-The source checkout includes supported Compose overlays for a real deployment.
-They remove the kernel's loopback host port and publish Caddy instead; use the
-same `-p clawrium-main` project and `--env-file .env` arguments. They start the
-image that `make build-server` built. Do not expose
-the local test installation merely to exercise these modes.
+Three Compose overlays remove the loopback port and publish Caddy on ports 80 and
+443. First download the [overlay files](docs/release.md#https-inputs), then add
+the variables for one mode to `.env` and start with that mode's overlay. Do not
+expose a local test installation merely to try these modes.
 
-- **Managed public HTTPS** requires a DNS name you control, its A/AAAA records
-  pointing at this machine, and externally reachable ports 80 and 443. Caddy
-  obtains and renews the public certificate; this is configuration support,
-  not evidence that public certificate issuance or browser trust has been
-  tested here.
+- **Managed public HTTPS** needs a DNS name you control, its A/AAAA records
+  pointing at this machine, and ports 80 and 443 reachable from outside. Caddy
+  obtains and renews the public certificate. Public certificate issuance and
+  browser trust have not been tested.
 
-  ```bash
-  (
-  set -euo pipefail
-  cd build
-  CLAWRIUM_DOMAIN=clawrium.example.net CLAWRIUM_ACME_EMAIL=ops@example.net \
-    docker compose -p clawrium-main -f docker-compose.yml -f docker-compose.https.yml --env-file .env up -d --wait
-  )
+  ```
+  CLAWRIUM_DOMAIN=clawrium.example.net
+  CLAWRIUM_ACME_EMAIL=ops@example.net
   ```
 
-- **Internal HTTPS** is for an IP address or internal hostname. Caddy uses its
-  own internal CA; every browser and `clawctl` client must explicitly trust
-  the exported root. Keep certificate verification enabled and select the
-  server with `clawctl server set https://host:443 --ca-file /path/to/root.pem`.
-
   ```bash
-  (
-  set -euo pipefail
-  cd build
-  CLAWRIUM_ADDRESS=192.0.2.20 \
-    docker compose -p clawrium-main -f docker-compose.yml -f docker-compose.https.internal.yml --env-file .env up -d --wait
-  )
+  docker compose -f build/docker-compose.install.yml -f build/docker-compose.https.yml --env-file .env up -d --wait
   ```
 
-- **Supplied-certificate HTTPS** mounts operator-managed, absolute PEM paths
-  read-only; the operator is responsible for renewal.
+- **Internal HTTPS** is for an internal hostname that every client can resolve.
+  Caddy uses its own CA, which every browser and `clawctl` client must trust. Use
+  a name: with a bare IP address the TLS connection currently fails.
+
+  ```
+  CLAWRIUM_ADDRESS=clawrium.internal
+  ```
 
   ```bash
-  (
-  set -euo pipefail
-  cd build
-  CLAWRIUM_DOMAIN=clawrium.example.net \
-  CLAWRIUM_TLS_CERT_FILE=/secure/path/fullchain.pem \
-  CLAWRIUM_TLS_KEY_FILE=/secure/path/privkey.pem \
-    docker compose -p clawrium-main -f docker-compose.yml -f docker-compose.https.supplied.yml --env-file .env up -d --wait
-  )
+  docker compose -f build/docker-compose.install.yml -f build/docker-compose.https.internal.yml --env-file .env up -d --wait
+  docker compose -f build/docker-compose.install.yml -f build/docker-compose.https.internal.yml --env-file .env cp proxy:/data/caddy/pki/authorities/local/root.crt clawrium-root.crt
+  clawctl server set https://clawrium.internal --ca-file "$PWD/clawrium-root.crt"
+  clawctl sign-in
   ```
+
+- **Supplied-certificate HTTPS** mounts your own PEM files, by absolute path,
+  read-only. You renew them.
+
+  ```
+  CLAWRIUM_DOMAIN=clawrium.example.net
+  CLAWRIUM_TLS_CERT_FILE=/secure/path/fullchain.pem
+  CLAWRIUM_TLS_KEY_FILE=/secure/path/privkey.pem
+  ```
+
+  ```bash
+  docker compose -f build/docker-compose.install.yml -f build/docker-compose.https.supplied.yml --env-file .env up -d --wait
+  ```
+
+To stop an HTTPS installation, add `--remove-orphans` to the `down` command so
+that Caddy is removed too. The password recovery command works unchanged.
+
+## Build from source
+
+This is for development; the steps above need no source. It also needs
+`sudo apt-get install -y git make`.
+
+```bash
+git clone --branch v26.12.5 --single-branch https://github.com/ric03uec/clawrium.git clawrium-source
+cd clawrium-source
+test -e build/.env || install -m 0600 build/.env.example build/.env
+${EDITOR:-vi} build/.env   # set CLAWRIUM_ADMIN_PASSWORD (12-72 bytes)
+make build-server
+docker compose -p clawrium-main -f build/docker-compose.yml --env-file build/.env up -d --wait
+make build-cli             # writes bin/clawctl
+```
 
 For implementation and release detail, see [the architecture notes](docs/architecture.md) and [the release runbook](docs/release.md).

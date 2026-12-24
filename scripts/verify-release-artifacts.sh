@@ -5,7 +5,7 @@
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
-version=${CLAWRIUM_RELEASE_VERSION:-26.12.4}
+version=${CLAWRIUM_RELEASE_VERSION:-26.12.5}
 run_id=${CLAWRIUM_RELEASE_VERIFY_RUN_ID:-$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n')}
 case "$version" in [0-9][0-9].[0-9][0-9].[0-9]) ;; *) echo 'CLAWRIUM_RELEASE_VERSION must be YY.MM.PATCH' >&2; exit 2;; esac
 case "$run_id" in *[!a-zA-Z0-9-]*|'') echo 'CLAWRIUM_RELEASE_VERIFY_RUN_ID must be alphanumeric or hyphenated' >&2; exit 2;; esac
