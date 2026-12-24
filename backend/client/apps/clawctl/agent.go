@@ -193,7 +193,7 @@ func hostSummary(hosts []agentHost) string {
 
 func printAgent(a agent) {
 	fmt.Printf("Name: %s\nIdentifier: %s\nType: %s\nVersion: %s\nDescription: %s\nState: %s\nSandbox: %s (%s)\nDefault provider: %s\n",
-		a.Name, a.Identifier, a.Type, a.Version, valueOr(a.Description, "none"), stateText(a.State, a.StateReason),
+		printable(a.Name), a.Identifier, a.Type, a.Version, valueOr(a.Description, "none"), stateText(a.State, a.StateReason),
 		a.Sandbox.Name, a.Sandbox.Identifier, valueOr(printable(a.DefaultProvider), "none"))
 	if len(a.Providers) == 0 {
 		fmt.Println("Warning: this agent has no provider")
@@ -243,7 +243,7 @@ func deleteAgent(c *client, args []string) {
 	for _, h := range a.Hosts {
 		hosts = append(hosts, h.Name)
 	}
-	fmt.Fprintf(os.Stderr, "Sandbox %s of agent %s is installed on hosts: %s\n", a.Sandbox.Name, a.Name, valueOr(strings.Join(hosts, ", "), "none"))
+	fmt.Fprintf(os.Stderr, "Sandbox %s of agent %s is installed on hosts: %s\n", a.Sandbox.Name, printable(a.Name), valueOr(strings.Join(hosts, ", "), "none"))
 	confirmation := ""
 	if len(args) == 2 {
 		confirmation = a.Name
@@ -251,7 +251,7 @@ func deleteAgent(c *client, args []string) {
 	confirmDeletion("agent", a.Name, confirmation)
 	var reply agentReply
 	agentResponse(c, "delete", http.MethodDelete, "/api/agents/"+url.PathEscape(a.Identifier), agentDelete{a.Name, hosts}, http.StatusOK, &reply)
-	fmt.Printf("Deleted agent: %s\n", reply.Agent.Name)
+	fmt.Printf("Deleted agent: %s\n", printable(reply.Agent.Name))
 	printSyncNeeded(reply.NeedsSync)
 }
 
@@ -277,7 +277,7 @@ func listAgents(c *client, sandbox string) {
 	agentResponse(c, "get", http.MethodGet, path, nil, http.StatusOK, &v)
 	for _, a := range v.Agents {
 		fmt.Printf("%s type=%s state=%s default-provider=%s sandbox=%s hosts=%s\n",
-			a.Name, a.Type, stateText(a.State, a.StateReason), valueOr(printable(a.DefaultProvider), "none"), a.Sandbox.Name, hostSummary(a.Hosts))
+			printable(a.Name), a.Type, stateText(a.State, a.StateReason), valueOr(printable(a.DefaultProvider), "none"), a.Sandbox.Name, hostSummary(a.Hosts))
 	}
 }
 

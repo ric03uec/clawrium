@@ -790,3 +790,12 @@ func TestPlaybookRunnerNeverEmitsRawSubprocessDiagnostics(t *testing.T) {
 		})
 	}
 }
+
+// A run writes an agent's name with format characters as escapes, so its part of
+// a warning is found by the name as it is stored.
+func TestAgentWarningFindsANameHoldingAFormatCharacter(t *testing.T) {
+	warning := `agent a\u202eb: no answer; agent Other: refused`
+	if got := AgentWarning(warning, "a\u202eb"); got != "no answer" {
+		t.Fatalf("%q", got)
+	}
+}

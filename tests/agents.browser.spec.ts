@@ -75,7 +75,7 @@ const openCreate = async (page: Page) => {
   await page.goto(`${base}/agents/`);
   await page.getByRole("button", { name: "Create agent" }).click();
   await expect(page.getByRole("heading", { name: "Create agent" })).toBeVisible();
-  await expect(page.getByLabel("Agent", { exact: true })).toHaveValue("codex");
+  await expect(page.getByRole("radio", { name: /Codex$/ })).toBeChecked();
 };
 const submit = (page: Page) => named(page, "agents.create.button").click();
 
@@ -94,7 +94,7 @@ test("an operator creates Codex agents and gives them providers in the browser @
     await page.goto(`${base}/agents/new/`);
     await expect(page.locator("main")).toContainText(
       "No provider of a type Codex accepts exists. An agent needs one to use a model. Accepted provider types: Codex (API key), Codex (ChatGPT sign-in).");
-    await expect(page.getByLabel("Agent", { exact: true }).locator("option")).toHaveText(["Codex"]);
+    await expect(page.getByRole("group", { name: "Agent" }).locator("label")).toHaveText(["Codex", "Pi"]);
     await api(page, "DELETE", "/api/providers/gui%20agent%20router", { confirm_name: "gui agent router", agents: [], hosts: [] });
     await api(page, "POST", "/api/providers", { name: "gui agent sign-in", type: "codex-chatgpt", credential: harness("signin", "agent-gui"), model: "gpt-6.3-astra" });
     for (const name of ["gui agent key", "gui agent spare"])
@@ -247,7 +247,7 @@ test("an operator creates Codex agents and gives them providers in the browser @
     // The sandbox lists its agent, and the provider the agents that use it.
     await page.goto(`${base}/sandboxes/agent-gui-one/agents/`);
     const onSandbox = named(page, "sandboxes.agents.table").getByRole("row").filter({ hasText: "Gui Reviewer" });
-    for (const value of ["codex", "configured", "gui agent spare"]) await expect(onSandbox).toContainText(value);
+    for (const value of ["Codex", "configured", "gui agent spare"]) await expect(onSandbox).toContainText(value);
     await page.goto(`${base}/providers/gui%20agent%20spare/`);
     const user = named(page, "providers.agents.table").getByRole("row").filter({ hasText: "Gui Reviewer" });
     for (const value of ["agent gui one", "configured"]) await expect(user).toContainText(value);

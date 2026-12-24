@@ -75,6 +75,37 @@ func TestAnswersModelRequestsForEveryRealHost(t *testing.T) {
 	}
 }
 
+func TestAnswersTheRequestsPiMakesOfClaudeAndOpenRouter(t *testing.T) {
+	s := Start(t)
+	s.Refuse("refused-key", "turned away")
+	for url, want := range map[string]string{
+		"https://api.anthropic.com/v1/messages?beta=true": "event: message_stop",
+		"https://openrouter.ai/api/v1/chat/completions":   "data: [DONE]",
+	} {
+		status, body := call(t, s, "POST", url, "fixture-token", `{"model":"stub-model","stream":true}`)
+		if status != 200 || !strings.Contains(body, want) || !strings.Contains(body, `ok`) {
+			t.Fatalf("%s: %d %s", url, status, body)
+		}
+		if status, body = call(t, s, "POST", url, "refused-key", `{"stream":true}`); status != 401 || !strings.Contains(body, "turned away") {
+			t.Fatalf("%s refused: %d %s", url, status, body)
+		}
+	}
+	// Claude also takes the key in its own header.
+	request, err := http.NewRequest("POST", "https://api.anthropic.com/v1/messages", strings.NewReader(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header.Set("X-Api-Key", "header-key")
+	response, err := s.Client().Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response.Body.Close()
+	if got := s.Requests(); response.StatusCode != 200 || got[len(got)-1].Credential != "header-key" {
+		t.Fatalf("x-api-key: %d %+v", response.StatusCode, got[len(got)-1])
+	}
+}
+
 func TestListsArePagedAsEachServiceDoesAndCanFail(t *testing.T) {
 	s := Start(t)
 	get := func(url string) (int, string) {

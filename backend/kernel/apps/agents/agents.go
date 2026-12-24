@@ -33,9 +33,9 @@ var (
 	versionFormat  = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$`)
 )
 
-// The only agent type this release can deploy. The database also holds the
-// types a later release creates, so what they accept can already be read.
-const creatableType = "codex"
+// The agent types this release can deploy. The database also holds the types a
+// later release creates, so what they accept can already be read.
+var creatableTypes = []string{"codex", "pi"}
 
 // Type is an agent type as held in the database, with the provider types it
 // accepts.
@@ -231,6 +231,11 @@ ALTER TABLE agent_providers ALTER COLUMN agent_type SET NOT NULL, ALTER COLUMN p
 `
 }
 
+// PiMigration pins the version a new Pi agent gets.
+func PiMigration() string {
+	return `UPDATE agent_types SET default_version='1.11.0' WHERE type='pi';`
+}
+
 // Names are shown and typed by operators; the identifier derived from one is
 // the agent's address.
 func validName(name string) (string, error) {
@@ -312,7 +317,7 @@ func (s *Service) Types(ctx context.Context) ([]Type, error) {
 	}
 	types, err := pgx.CollectRows(rows, pgx.RowToStructByPos[Type])
 	for i := range types {
-		types[i].Creatable = types[i].Type == creatableType
+		types[i].Creatable = slices.Contains(creatableTypes, types[i].Type)
 	}
 	return types, err
 }
@@ -447,10 +452,10 @@ func (s *Service) Create(ctx context.Context, req createRequest) (*Change, error
 	}
 	index := slices.IndexFunc(types, func(t Type) bool { return t.Type == req.Type })
 	if index < 0 {
-		return nil, reject(http.StatusBadRequest, "unsupported agent type %q; supported types: %s", req.Type, creatableType)
+		return nil, reject(http.StatusBadRequest, "unsupported agent type %q; supported types: %s", req.Type, strings.Join(creatableTypes, ", "))
 	}
 	if !types[index].Creatable {
-		return nil, reject(http.StatusBadRequest, "a %s agent cannot be created yet; types that can be created: %s", types[index].Label, creatableType)
+		return nil, reject(http.StatusBadRequest, "a %s agent cannot be created yet; types that can be created: %s", types[index].Label, strings.Join(creatableTypes, ", "))
 	}
 	name := strings.TrimSpace(req.Name)
 	id, err := validName(name)

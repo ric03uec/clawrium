@@ -57,13 +57,12 @@ for request in 'GET /api/agents' 'GET /api/agents/anything' 'GET /api/agent-type
 done
 ok 200 GET /api/agent-types
 body '[.agent_types[]|[.type,.label,.creatable,.provider_types]]==[["codex","Codex",true,["codex-api-key","codex-chatgpt"]],
-  ["pi","Pi",false,["claude-api-key","codex-api-key","openrouter-api-key"]],["claude-code","Claude Code",false,["claude-api-key"]]] and (.agent_types[0].default_version|test("^[0-9.]+$"))'
+  ["pi","Pi",true,["claude-api-key","codex-api-key","openrouter-api-key"]],["claude-code","Claude Code",false,["claude-api-key"]]] and (.agent_types[0].default_version|test("^[0-9.]+$")) and .agent_types[1].default_version=="1.11.0"'
 version=$(jq -r '.agent_types[0].default_version' "$tmp/body")
-# No route changes what is accepted, and the later types cannot be created yet.
+# No route changes what is accepted, and Claude Code cannot be created yet.
 for method in POST PUT PATCH DELETE; do
   refused 405 'method not allowed' "$method" /api/agent-types '{}'
 done
-refused 400 'a Pi agent cannot be created yet' POST /api/agents '{"name":"x","type":"pi","sandbox":"x"}'
 refused 400 'a Claude Code agent cannot be created yet' POST /api/agents '{"name":"x","type":"claude-code","sandbox":"x"}'
 
 "$harness" acquire
@@ -108,7 +107,7 @@ pair configured
 
 refused 409 'already has a Codex agent' POST /api/agents '{"name":"second","type":"codex","sandbox":"agent-api-one"}'
 refused 409 'already exists' POST /api/agents '{"name":"Api Reviewer","type":"codex","sandbox":"agent-api-two"}'
-refused 400 'supported types: codex' POST /api/agents '{"name":"other","type":"claude","sandbox":"agent-api-two"}'
+refused 400 'supported types: codex, pi' POST /api/agents '{"name":"other","type":"claude","sandbox":"agent-api-two"}'
 refused 404 'sandbox not found' POST /api/agents '{"name":"other","type":"codex","sandbox":"absent"}'
 refused 400 'a sandbox is required' POST /api/agents '{"name":"other","type":"codex"}'
 refused 400 'invalid agent request' POST /api/agents '{"name":"other","type":"codex","sandbox":"agent-api-two","host":"test-host"}'
@@ -233,6 +232,31 @@ body '.needs_sync==[] and .agent.hosts==[]'
 ok 200 DELETE /api/agents/api-second '{"confirm_name":"api second","hosts":[]}'
 body '.deleted and .needs_sync==[]'
 pair configured
+
+# #1204: a Pi agent, beside the Codex one, is created, changed and deleted the
+# same way. It takes the three API-key types and not the ChatGPT sign-in.
+for each in 'pi router|openrouter-api-key|fixture/alpha' 'pi claude|claude-api-key|claude-fixture-opus'; do
+  IFS='|' read -r name type chosen <<<"$each"
+  ok 201 POST /api/providers "$(jq -nc --arg n "agent $name" --arg t "$type" --arg m "$chosen" --arg c "sk-fixture-agent-${name// /-}" '{name:$n,type:$t,credential:$c,model:$m}')"
+done
+reason='provider "agent api sign-in" is of type codex-chatgpt, which a pi agent does not accept; accepted provider types: claude-api-key, codex-api-key, openrouter-api-key'
+refused 422 "$reason" POST /api/agents '{"name":"Api Pi","type":"pi","sandbox":"agent-api-one","providers":["agent api sign-in"]}'
+ok 201 POST /api/agents '{"name":"Api Pi","type":"pi","sandbox":"agent-api-one","providers":["agent pi router","agent pi claude","agent api-key"]}'
+body ".needs_sync==$needs and (.agent|.type==\"pi\" and .version==\"1.11.0\" and .state==\"configured\" and .default_provider==\"agent pi router\"
+  and [.providers[].type]==[\"openrouter-api-key\",\"claude-api-key\",\"codex-api-key\"])"
+refused 409 'already has a Pi agent' POST /api/agents '{"name":"second pi","type":"pi","sandbox":"agent-api-one"}'
+refused 422 "$reason" PATCH /api/agents/api-pi '{"add_providers":["agent api sign-in"]}'
+ok 200 PATCH /api/agents/api-pi '{"default_provider":"agent pi claude","remove_providers":["agent api-key"]}'
+body '.agent | .default_provider=="agent pi claude" and (.providers|length)==2'
+ok 200 PATCH /api/agents/api-pi '{"name":"Api Pi Renamed","description":"over HTTP"}'
+body '.needs_sync==[] and (.agent|.identifier=="api-pi" and .name=="Api Pi Renamed")'
+ok 200 GET /api/sandboxes/agent-api-one
+body '[.sandbox.agents[]|[.name,.type]]|sort==[["Api Pi Renamed","pi"],["Api Reviewer","codex"]]'
+ok 200 DELETE /api/agents/api-pi '{"confirm_name":"Api Pi Renamed","hosts":["test-host"]}'
+body ".deleted and .needs_sync==$needs"
+for name in 'agent%20pi%20router' 'agent%20pi%20claude'; do
+  ok 200 DELETE "/api/providers/$name" "$(curl -fsS -b "$cookie" "$base/api/providers/$name" | jq -c '.provider|{confirm_name:.name,agents:[],hosts:[]}')"
+done
 
 # Deleting the sandbox confirms its agents, uninstalls it and takes them with it.
 refused 409 'confirm current agents: Api Reviewer' DELETE /api/sandboxes/agent-api-one '{"confirm_name":"agent api one","hosts":["test-host"]}'

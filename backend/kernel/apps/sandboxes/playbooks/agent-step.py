@@ -19,17 +19,11 @@ import threading
 import urllib.error
 import urllib.request
 
-REGISTRY = "https://registry.npmjs.org/@openai/codex/"
 HOME = os.environ["HOME"]
 DATA = os.path.join(HOME, ".local/share/clawrium")
-VERSIONS = os.path.join(DATA, "codex")
-MARKER = os.path.join(DATA, "codex-agent")
-CODEX_HOME = os.path.join(HOME, ".codex")
-AUTH = os.path.join(CODEX_HOME, "auth.json")
-CONFIG = os.path.join(CODEX_HOME, "config.toml")
-HELD = os.path.join(CODEX_HOME, "providers")
-LINK = os.path.join(HOME, ".local/bin/codex")
 MODEL_TIMEOUT = 90
+PROMPT = "Reply with the single word ok."
+PATH = "/usr/local/bin:/usr/bin:/bin"
 
 child = None
 
@@ -60,106 +54,11 @@ def abandon_when_disconnected():
     os._exit(75)
 
 
-def binary(version):
-    return os.path.join(VERSIONS, version, "bin/codex")
-
-
-def installed(version):
-    try:
-        out = subprocess.run([binary(version), "--version"], capture_output=True, text=True, timeout=30)
-    except (OSError, subprocess.TimeoutExpired):
-        return False
-    return out.returncode == 0 and out.stdout.split()[-1:] == [version]
-
-
 def remove(path):
     if os.path.isdir(path) and not os.path.islink(path):
         shutil.rmtree(path)
     elif os.path.lexists(path):
         os.unlink(path)
-
-
-def forget():
-    """Everything of the agent that was here, its credentials included."""
-    for path in (CODEX_HOME, LINK, DATA):
-        remove(path)
-
-
-def prune(agent, _):
-    if not os.path.lexists(MARKER):
-        return
-    with open(MARKER) as marker:
-        previous = marker.read().strip()
-    if agent is None or previous != agent["id"]:
-        forget()
-        say("LOG", "removed agent %s and its credentials, which are no longer in the sandbox" % previous)
-
-
-def download(version, destination):
-    platform = version + "-linux-x64"
-    try:
-        with urllib.request.urlopen(REGISTRY + platform, timeout=60) as reply:
-            dist = json.load(reply)["dist"]
-        algorithm, expected = dist["integrity"].split("-", 1)
-        digest = hashlib.new(algorithm)
-        with urllib.request.urlopen(dist["tarball"], timeout=60) as reply, open(destination, "wb") as target:
-            for block in iter(lambda: reply.read(1 << 20), b""):
-                digest.update(block)
-                target.write(block)
-    except urllib.error.HTTPError as error:
-        if error.code == 404:
-            raise Failed("codex %s was not found in the package registry" % version)
-        raise Failed("the package registry answered %d" % error.code)
-    except (OSError, ValueError, KeyError) as error:
-        raise Failed("codex %s could not be downloaded: %s" % (version, getattr(error, "reason", error)))
-    if base64.b64encode(digest.digest()).decode() != expected:
-        raise Failed("the downloaded codex %s does not match its published checksum" % version)
-
-
-def unpack(archive, destination):
-    # The package holds vendor/<target>/...; only that tree is the program. The
-    # voice libraries are not used by Clawrium and are left out.
-    with tarfile.open(archive, "r:gz") as package:
-        members = []
-        for member in package:
-            parts = member.name.split("/")
-            if parts[:2] != ["package", "vendor"] or len(parts) < 4 or ".." in parts:
-                continue
-            if not (member.isfile() or member.isdir()) or parts[3:5] == ["codex-resources", "voice"]:
-                continue
-            member.name = "/".join(parts[3:])
-            members.append(member)
-        package.extractall(destination, members=members)
-
-
-def install(agent, _):
-    os.makedirs(VERSIONS, mode=0o700, exist_ok=True)
-    # Written first: whatever a later step leaves behind is known to be ours.
-    write(MARKER, (agent["id"] + "\n").encode())
-    version = agent["version"]
-    if installed(version):
-        say("LOG", "codex %s is already installed" % version)
-    else:
-        say("LOG", "downloading codex %s" % version)
-        partial = os.path.join(VERSIONS, ".partial")
-        remove(partial)
-        os.mkdir(partial, 0o700)
-        archive = os.path.join(partial, "package.tgz")
-        download(version, archive)
-        unpack(archive, os.path.join(partial, "tree"))
-        remove(os.path.join(VERSIONS, version))
-        os.rename(os.path.join(partial, "tree"), os.path.join(VERSIONS, version))
-        remove(partial)
-        if not installed(version):
-            raise Failed("codex %s does not run on this host" % version)
-        say("LOG", "installed codex %s" % version)
-    for name in os.listdir(VERSIONS):
-        if name != version:
-            remove(os.path.join(VERSIONS, name))
-    os.makedirs(os.path.dirname(LINK), exist_ok=True)
-    if not os.path.islink(LINK) or os.readlink(LINK) != binary(version):
-        remove(LINK)
-        os.symlink(binary(version), LINK)
 
 
 def write(path, content):
@@ -185,49 +84,298 @@ def private_directory(path):
     os.chmod(path, 0o700)
 
 
-def credentials(agent, payload):
-    private_directory(CODEX_HOME)
-    held = {name + ".json": base64.b64decode(value) for name, value in (payload["held"] or {}).items()}
-    for directory in (CODEX_HOME, HELD):
-        remove(os.path.join(directory, ".clawrium-partial"))
-    if held:
-        private_directory(HELD)
-        for name, content in held.items():
-            write(os.path.join(HELD, name), content)
-    if os.path.isdir(HELD):
-        for name in os.listdir(HELD):
-            if name not in held:
-                remove(os.path.join(HELD, name))
-        if not held:
-            remove(HELD)
-    if payload["auth"] is None:
-        remove(AUTH)
-        remove(CONFIG)
-    else:
-        write(AUTH, base64.b64decode(payload["auth"]))
-        write(CONFIG, ("model = %s\n" % json.dumps(payload["model"])).encode())
-
-
-def check(agent, payload):
-    global child
-    workspace = os.path.join(DATA, "check")
-    private_directory(workspace)
-    command = [binary(agent["version"]), "exec", "--skip-git-repo-check", "--ephemeral", "--color", "never",
-               "--disable", "apps", "--disable", "plugins", "--disable", "enable_request_compression",
-               "Reply with the single word ok."]
-    environment = {"HOME": HOME, "PATH": "/usr/local/bin:/usr/bin:/bin", "CODEX_HOME": CODEX_HOME}
-    child = subprocess.Popen(command, cwd=workspace, env=environment, stdin=subprocess.DEVNULL,
-                             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, start_new_session=True)
+def fetch(address, destination, digest, missing, what):
+    """Download address into destination, feeding digest."""
     try:
-        _, errors = child.communicate(timeout=MODEL_TIMEOUT)
-    except subprocess.TimeoutExpired:
-        os.killpg(child.pid, signal.SIGKILL)
-        child.communicate()
-        raise Unanswered("the model did not answer within %d seconds" % MODEL_TIMEOUT)
-    if child.returncode != 0:
-        lines = errors.decode(errors="replace").splitlines()
-        reasons = [line[len("ERROR:"):].strip() for line in lines if line.startswith("ERROR:")]
-        raise Unanswered(reasons[-1][:600] if reasons else "codex exited with status %d" % child.returncode)
+        with urllib.request.urlopen(address, timeout=60) as reply, open(destination, "wb") as target:
+            for block in iter(lambda: reply.read(1 << 20), b""):
+                digest.update(block)
+                target.write(block)
+    except urllib.error.HTTPError as error:
+        if error.code == 404:
+            raise Failed(missing)
+        raise Failed("the package registry answered %d" % error.code)
+    except (OSError, ValueError) as error:
+        raise Failed("%s could not be downloaded: %s" % (what, getattr(error, "reason", error)))
+
+
+def unpack(archive, destination, keep):
+    # keep returns the path a member is written to, or None to leave it out.
+    with tarfile.open(archive, "r:gz") as package:
+        members = []
+        for member in package:
+            parts = member.name.split("/")
+            if ".." in parts or not (member.isfile() or member.isdir()):
+                continue
+            name = keep(parts)
+            if name:
+                member.name = name
+                members.append(member)
+        package.extractall(destination, members=members)
+
+
+class Agent:
+    """What one agent type puts in the sandbox user's home. A subclass names its
+    program and says how it is downloaded, configured and asked."""
+
+    program = ""  # the command, and the name of its versions directory
+    executable = ""  # inside a version's directory
+
+    def __init__(self):
+        self.versions = os.path.join(DATA, self.program)
+        self.marker = os.path.join(DATA, self.program + "-agent")
+        self.link = os.path.join(HOME, ".local/bin", self.program)
+
+    def binary(self, version):
+        return os.path.join(self.versions, version, self.executable)
+
+    def installed(self, version):
+        try:
+            out = subprocess.run([self.binary(version), "--version"], capture_output=True, text=True,
+                                 timeout=60, env=self.environment())
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+        return out.returncode == 0 and out.stdout.split()[-1:] == [version]
+
+    def environment(self):
+        return {"HOME": HOME, "PATH": PATH}
+
+    def forget(self):
+        """Everything of the agent that was here, its credentials included."""
+        for path in (self.home, self.link, self.versions, self.marker):
+            remove(path)
+
+    def install(self, agent):
+        os.makedirs(self.versions, mode=0o700, exist_ok=True)
+        # Written first: whatever a later step leaves behind is known to be ours.
+        write(self.marker, (agent["id"] + "\n").encode())
+        version = agent["version"]
+        named = "%s %s" % (self.program, version)
+        if self.installed(version):
+            say("LOG", "%s is already installed" % named)
+        else:
+            say("LOG", "downloading %s" % named)
+            partial = os.path.join(self.versions, ".partial")
+            remove(partial)
+            os.mkdir(partial, 0o700)
+            tree = os.path.join(partial, "tree")
+            self.download(version, os.path.join(partial, "package.tgz"), tree)
+            remove(os.path.join(self.versions, version))
+            os.rename(tree, os.path.join(self.versions, version))
+            remove(partial)
+            if not self.installed(version):
+                raise Failed("%s does not run on this host" % named)
+            say("LOG", "installed %s" % named)
+        for name in os.listdir(self.versions):
+            if name != version:
+                remove(os.path.join(self.versions, name))
+        os.makedirs(os.path.dirname(self.link), exist_ok=True)
+        if not os.path.islink(self.link) or os.readlink(self.link) != self.binary(version):
+            remove(self.link)
+            os.symlink(self.binary(version), self.link)
+
+    def credentials(self, agent, payload):
+        """The default provider's credential in the program's own file, every
+        other one beside it, and nothing else."""
+        private_directory(self.home)
+        private_directory(os.path.dirname(self.auth))
+        held_in = os.path.join(os.path.dirname(self.auth), "providers")
+        held = {name + ".json": base64.b64decode(value) for name, value in (payload["held"] or {}).items()}
+        for directory in (os.path.dirname(self.auth), held_in):
+            remove(os.path.join(directory, ".clawrium-partial"))
+        if held:
+            private_directory(held_in)
+            for name, content in held.items():
+                write(os.path.join(held_in, name), content)
+        if os.path.isdir(held_in):
+            for name in os.listdir(held_in):
+                if name not in held:
+                    remove(os.path.join(held_in, name))
+            if not held:
+                remove(held_in)
+        if payload["auth"] is None:
+            for path in (self.auth,) + self.configuration:
+                remove(path)
+        else:
+            write(self.auth, base64.b64decode(payload["auth"]))
+            self.configure(agent, payload)
+
+    def ask(self, command):
+        """Run the program once; returns its exit status and error output."""
+        global child
+        workspace = os.path.join(DATA, "check")
+        private_directory(workspace)
+        child = subprocess.Popen(command, cwd=workspace, env=self.environment(), stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, start_new_session=True)
+        try:
+            _, errors = child.communicate(timeout=MODEL_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            os.killpg(child.pid, signal.SIGKILL)
+            child.communicate()
+            raise Unanswered("the model did not answer within %d seconds" % MODEL_TIMEOUT)
+        return child.returncode, errors.decode(errors="replace").splitlines()
+
+
+class Codex(Agent):
+    program = "codex"
+    executable = "bin/codex"
+    registry = "https://registry.npmjs.org/@openai/codex/"
+
+    def __init__(self):
+        super().__init__()
+        self.home = os.path.join(HOME, ".codex")
+        self.auth = os.path.join(self.home, "auth.json")
+        self.config = os.path.join(self.home, "config.toml")
+        self.configuration = (self.config,)
+
+    def environment(self):
+        return {"HOME": HOME, "PATH": PATH, "CODEX_HOME": self.home}
+
+    def download(self, version, archive, tree):
+        missing = "codex %s was not found in the package registry" % version
+        try:
+            with urllib.request.urlopen(self.registry + version + "-linux-x64", timeout=60) as reply:
+                dist = json.load(reply)["dist"]
+            algorithm, expected = dist["integrity"].split("-", 1)
+            tarball, digest = dist["tarball"], hashlib.new(algorithm)
+        except urllib.error.HTTPError as error:
+            if error.code == 404:
+                raise Failed(missing)
+            raise Failed("the package registry answered %d" % error.code)
+        except (OSError, ValueError, KeyError) as error:
+            raise Failed("codex %s could not be downloaded: %s" % (version, getattr(error, "reason", error)))
+        fetch(tarball, archive, digest, missing, "codex " + version)
+        if base64.b64encode(digest.digest()).decode() != expected:
+            raise Failed("the downloaded codex %s does not match its published checksum" % version)
+        # The package holds vendor/<target>/...; only that tree is the program.
+        # The voice libraries are not used by Clawrium and are left out.
+        unpack(archive, tree, lambda parts: "/".join(parts[3:])
+               if parts[:2] == ["package", "vendor"] and len(parts) >= 4 and parts[3:5] != ["codex-resources", "voice"]
+               else None)
+
+    def configure(self, agent, payload):
+        write(self.config, ("model = %s\n" % json.dumps(payload["model"])).encode())
+
+    def check(self, agent, payload):
+        status, lines = self.ask([self.binary(agent["version"]), "exec", "--skip-git-repo-check", "--ephemeral",
+                                  "--color", "never", "--disable", "apps", "--disable", "plugins",
+                                  "--disable", "enable_request_compression", PROMPT])
+        if status != 0:
+            reasons = [line[len("ERROR:"):].strip() for line in lines if line.startswith("ERROR:")]
+            raise Unanswered(reasons[-1][:600] if reasons else "codex exited with status %d" % status)
+
+
+class Pi(Agent):
+    # Pi's standalone Linux build, from the releases of earendil-works/pi.
+    program = "pi"
+    executable = "pi"
+    releases = "https://github.com/earendil-works/pi/releases/download/v%s/"
+    archive_name = "pi-linux-x64.tar.gz"
+    # Any value makes Pi list a service's models; none of these is a credential.
+    listing_keys = {"openai": "OPENAI_API_KEY", "anthropic": "ANTHROPIC_API_KEY", "openrouter": "OPENROUTER_API_KEY"}
+
+    def __init__(self):
+        super().__init__()
+        self.home = os.path.join(HOME, ".pi")
+        self.agent_dir = os.path.join(self.home, "agent")
+        self.auth = os.path.join(self.agent_dir, "auth.json")
+        self.settings = os.path.join(self.agent_dir, "settings.json")
+        self.models = os.path.join(self.agent_dir, "models.json")
+        self.configuration = (self.settings, self.models)
+
+    def environment(self):
+        # PI_OFFLINE stops Pi's own update and catalogue requests, not the model
+        # request. Pi carries its own certificate list; also trust the host's.
+        environment = {"HOME": HOME, "PATH": PATH, "PI_OFFLINE": "1"}
+        if os.path.exists("/etc/ssl/certs/ca-certificates.crt"):
+            environment["NODE_EXTRA_CA_CERTS"] = "/etc/ssl/certs/ca-certificates.crt"
+        return environment
+
+    def download(self, version, archive, tree):
+        missing = "pi %s was not found among its published releases" % version
+        sums = archive + ".sums"
+        fetch(self.releases % version + "SHA256SUMS", sums, hashlib.sha256(), missing, "pi " + version)
+        with open(sums, errors="replace") as listed:
+            expected = [fields[0] for fields in map(str.split, listed) if fields[1:] == [self.archive_name]]
+        if not expected:
+            raise Failed("pi %s has no published checksum for this platform" % version)
+        digest = hashlib.sha256()
+        fetch(self.releases % version + self.archive_name, archive, digest, missing, "pi " + version)
+        if digest.hexdigest() != expected[0]:
+            raise Failed("the downloaded pi %s does not match its published checksum" % version)
+        unpack(archive, tree, lambda parts: "/".join(parts[1:]) if parts[0] == "pi" else None)
+
+    def listed(self, version, provider, model):
+        """Whether Pi's own catalogue has the model, asked in an empty
+        directory so that no credential is read."""
+        empty = os.path.join(DATA, "pi-catalogue")
+        remove(empty)
+        private_directory(empty)
+        environment = dict(self.environment(), PI_CODING_AGENT_DIR=empty)
+        environment[self.listing_keys[provider]] = "none"
+        try:
+            out = subprocess.run([self.binary(version), "--list-models"], capture_output=True, text=True,
+                                 timeout=60, env=environment, cwd=empty, stdin=subprocess.DEVNULL)
+        except subprocess.TimeoutExpired:
+            raise Failed("pi did not list its models in time")
+        finally:
+            remove(empty)
+        if out.returncode != 0:
+            raise Failed("pi could not list its models: it exited with status %d" % out.returncode)
+        return any(line.split()[:2] == [provider, model] for line in out.stdout.splitlines())
+
+    def configure(self, agent, payload):
+        provider, model = payload["provider"], payload["model"]
+        write(self.settings, (json.dumps({"defaultProvider": provider, "defaultModel": model}) + "\n").encode())
+        # A model newer than the pinned Pi is added to it, or Pi would use another.
+        if self.listed(agent["version"], provider, model):
+            remove(self.models)
+        else:
+            added = {"providers": {provider: {"models": [{"id": model}]}}}
+            write(self.models, (json.dumps(added) + "\n").encode())
+
+    def check(self, agent, payload):
+        status, lines = self.ask([self.binary(agent["version"]), "--print", "--no-session", "--no-tools",
+                                  "--no-extensions", "--no-skills", "--no-prompt-templates",
+                                  "--no-context-files", "--no-themes", "--no-approve",
+                                  "--provider", payload["provider"], "--model", payload["model"], PROMPT])
+        if status != 0:
+            reason = " ".join(line.strip() for line in lines if line.strip() and not line.startswith("Warning:"))
+            raise Unanswered(reason[:600] or "pi exited with status %d" % status)
+
+
+# One entry per agent type Clawrium deploys, by the type's name.
+KINDS = {"codex": Codex(), "pi": Pi()}
+
+
+def prune(payload):
+    kept = {agent["type"]: agent["id"] for agent in payload["kept"] or []}
+    removed = False
+    for name, kind in KINDS.items():
+        if not os.path.lexists(kind.marker):
+            continue
+        with open(kind.marker) as marker:
+            previous = marker.read().strip()
+        if kept.get(name) != previous:
+            kind.forget()
+            removed = True
+            say("LOG", "removed agent %s and its credentials, which are no longer in the sandbox" % previous)
+    if removed and not any(os.path.lexists(kind.marker) for kind in KINDS.values()):
+        remove(DATA)
+
+
+def run(step, payload):
+    if step == "prune":
+        prune(payload)
+        return
+    agent = payload["agent"]
+    kind = KINDS[agent["type"]]
+    if step == "install":
+        kind.install(agent)
+    elif step == "credentials":
+        kind.credentials(agent, payload)
+    elif step == "check":
+        kind.check(agent, payload)
 
 
 def main():
@@ -238,7 +386,7 @@ def main():
     lock = os.open(HOME, os.O_RDONLY)
     fcntl.flock(lock, fcntl.LOCK_EX)
     try:
-        {"prune": prune, "install": install, "credentials": credentials, "check": check}[step](payload["agent"], payload)
+        run(step, payload)
     except Unanswered as failure:
         say("MODEL", failure)
         sys.exit(1)

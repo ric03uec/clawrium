@@ -308,9 +308,9 @@ func printProvider(p provider) {
 		fmt.Println("Agents: none use this provider")
 	}
 	for _, a := range p.Agents {
-		fmt.Printf("Agent: %s (sandbox %s, %s) type %s\n", a.Name, a.Sandbox, stateText(a.State, a.StateReason), a.Type)
+		fmt.Printf("Agent: %s (sandbox %s, %s) type %s\n", printable(a.Name), a.Sandbox, stateText(a.State, a.StateReason), a.Type)
 		if a.Warning != "" {
-			fmt.Printf("Warning for %s: %s\n", a.Name, a.Warning)
+			fmt.Printf("Warning for %s: %s\n", printable(a.Name), a.Warning)
 		}
 	}
 }
@@ -422,7 +422,7 @@ func removalNotice(p provider) (string, providerDelete) {
 	fmt.Fprintf(&out, "Provider %s is used by these agents, which become Failed:\n", printable(p.Name))
 	var shown []string
 	for _, a := range p.Agents {
-		fmt.Fprintf(&out, "  %s (sandbox %s)\n", a.Name, a.Sandbox)
+		fmt.Fprintf(&out, "  %s (sandbox %s)\n", printable(a.Name), a.Sandbox)
 		request.Agents = append(request.Agents, a.Identifier)
 		for _, h := range a.Hosts {
 			if !slices.Contains(request.Hosts, h.Name) {
@@ -471,7 +471,7 @@ func deleteProvider(c *client, args []string) {
 	providerResponse(c, "delete", http.MethodDelete, address, request, http.StatusOK, &reply)
 	fmt.Printf("Deleted provider: %s\n", printable(reply.Provider.Name))
 	for _, a := range reply.Provider.Agents {
-		fmt.Printf("Agent: %s (sandbox %s, %s)\n", a.Name, a.Sandbox, stateText(a.State, a.StateReason))
+		fmt.Printf("Agent: %s (sandbox %s, %s)\n", printable(a.Name), a.Sandbox, stateText(a.State, a.StateReason))
 	}
 	printSyncNeeded(reply.NeedsSync)
 }

@@ -5,7 +5,7 @@
 import { printable } from "@/lib/printable";
 import { FormEvent, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
-import { AgentState, call, kindName, reason, Refused, send } from "@/app/agents/shared";
+import { AgentState, call, kindName, reason, Refused, send, AgentKind } from "@/app/agents/shared";
 import { BackLink } from "@/app/_components/design-system-pending/back-link";
 import { CodeText } from "@/app/_components/design-system-pending/code-text";
 import { ConfirmDialog } from "@/app/_components/design-system-pending/confirm-dialog";
@@ -118,8 +118,8 @@ const listColumns: ColumnDef<Provider>[] = [
   { accessorKey: "credential_changed_at", header: "Credential changed", cell: ({ row }) => formatTime(row.original.credential_changed_at) },
 ];
 const agentColumns: ColumnDef<Agent>[] = [
-  { accessorKey: "name", header: "Agent", cell: ({ row }) => <a className="ds-link" href={agentHref(row.original.identifier)}>{row.original.name}</a> },
-  { accessorKey: "type", header: "Type" },
+  { accessorKey: "name", header: "Agent", cell: ({ row }) => <a className="ds-link" href={agentHref(row.original.identifier)}>{printable(row.original.name)}</a> },
+  { accessorKey: "type", header: "Type", cell: ({ row }) => <AgentKind type={row.original.type} /> },
   { id: "state", header: "State", accessorFn: (agent) => (agent.warning ? "warning" : agent.state), cell: ({ row }) => <AgentState agent={row.original} /> },
   { accessorKey: "sandbox", header: "Sandbox", cell: ({ row }) => <a className="ds-link" href={sandboxHref(row.original.sandbox)}>{row.original.sandbox}</a> },
 ];
@@ -519,7 +519,7 @@ function removalNotice(agents: Agent[]) {
       <span className="block">Its credential is deleted. These agents use it and become Failed:</span>
       {agents.map((agent) => (
         <span key={agent.identifier} className="block break-words">
-          {agent.name} (sandbox {agent.sandbox})
+          {printable(agent.name)} (sandbox {agent.sandbox})
         </span>
       ))}
       <span className="block">

@@ -28,7 +28,7 @@ import (
 	"github.com/ric03uec/clawrium/backend/system/version"
 )
 
-var schemaVersion = "24" // Set at image build time; a server never accepts a newer database schema.
+var schemaVersion = "25" // Set at image build time; a server never accepts a newer database schema.
 
 var errNewerSchema = errors.New("database schema is newer than this server")
 
@@ -120,6 +120,7 @@ var migrations = []string{
 	operations.LogMigration() + sandboxes.LogMigration(),
 	sandboxes.TerminalMigration(),
 	agents.CompatibilityMigration(),
+	agents.PiMigration(),
 }
 
 func targetSchema() (int, error) {

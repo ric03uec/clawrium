@@ -1,7 +1,9 @@
 "use client";
 // What the agent pages and the sandbox's Agents tab share: the agent as the
 // kernel returns it, the calls to it and the confirmation that deletes it.
+import { AgentLogo } from "@/design-system/agent-logo";
 import { StatusChip } from "@/design-system/status-chip";
+import { printable } from "@/lib/printable";
 import { useState } from "react";
 import { ConfirmDialog } from "@/app/_components/design-system-pending/confirm-dialog";
 
@@ -33,6 +35,20 @@ const providerKinds: Record<string, string> = {
 export const kindName = (type: string) => providerKinds[type] ?? type;
 const agentKinds: Record<string, string> = { codex: "Codex", pi: "Pi", "claude-code": "Claude Code" };
 export const agentName = (type: string) => agentKinds[type] ?? type;
+// An agent type with its logo, wherever a type is shown.
+export const AgentKind = ({ type }: { type: string }) => (
+  <span className="inline-flex items-center gap-2">
+    <AgentLogo kind={type} trackingId="agents.agent-logo.type" />
+    {agentName(type)}
+  </span>
+);
+// An agent named in a list that has no column for its type.
+export const AgentLink = ({ agent }: { agent: { name: string; identifier: string; type: string } }) => (
+  <span className="inline-flex items-center gap-2">
+    <AgentLogo kind={agent.type} trackingId="agents.agent-logo.link" />
+    <a className="ds-link" href={`/agents/${encodeURIComponent(agent.identifier)}/`}>{printable(agent.name)}</a>
+  </span>
+);
 export const acceptedNames = (kind?: AgentType) => (kind?.provider_types ?? []).map(kindName).join(", ");
 export type Sandbox = { name: string; identifier: string; agents: { name: string; type: string }[] };
 export type Change = { add_providers?: string[]; remove_providers?: string[]; default_provider?: string };
@@ -95,7 +111,7 @@ export function DeleteAgent({
       destructive
       pending={busy}
       error={error}
-      title={`Delete ${agent.name}?`}
+      title={`Delete ${printable(agent.name)}?`}
       description={
         (hosts
           ? `Its sandbox ${agent.sandbox.name} is installed on: ${hosts}. No host changes now. The agent and its credentials are removed from a host at its next sync or uninstall.`

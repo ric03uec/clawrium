@@ -1,16 +1,19 @@
 // The model-service container of the Compose test fixtures. It serves the
 // modelstub stand-in over TLS for the real service names, publishes the CA the
 // fixtures trust, and exposes its control surface over plain HTTP. It also
-// answers for the package registry, from packages the harness fetched once, so
-// that installing an agent on a test host does not download it every time.
+// answers for the package registry and for Pi's releases, from packages the
+// harness fetched once, so that installing an agent on a test host does not
+// download it every time.
 package main
 
 import (
+	"crypto/sha256"
 	"crypto/sha512"
 	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
 	"flag"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
@@ -34,7 +37,7 @@ func main() {
 		}
 		return
 	}
-	certificate, ca, err := modelstub.Certificate(registryHost)
+	certificate, ca, err := modelstub.Certificate(registryHost, releaseHost)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -47,13 +50,52 @@ func main() {
 		log.Fatal(err)
 	}
 	stub := modelstub.New()
-	service := &http.Server{Addr: ":443", Handler: withRegistry(*packages, stub), ReadHeaderTimeout: 5 * time.Second, TLSConfig: &tls.Config{Certificates: []tls.Certificate{certificate}, MinVersion: tls.VersionTLS12}}
+	service := &http.Server{Addr: ":443", Handler: withReleases(*packages, withRegistry(*packages, stub)), ReadHeaderTimeout: 5 * time.Second, TLSConfig: &tls.Config{Certificates: []tls.Certificate{certificate}, MinVersion: tls.VersionTLS12}}
 	go func() { log.Fatal(service.ListenAndServeTLS("", "")) }()
 	control := &http.Server{Addr: ":9000", Handler: stub.Control(), ReadHeaderTimeout: 5 * time.Second}
 	log.Fatal(control.ListenAndServe())
 }
 
-const registryHost = "registry.npmjs.org"
+const (
+	registryHost = "registry.npmjs.org"
+	releaseHost  = "github.com"
+	piArchive    = "pi-linux-x64.tar.gz"
+)
+
+// withReleases answers, for Pi's Linux build only, the two requests an install
+// makes of a release: its checksums and its archive. A release with no archive
+// in dir does not exist.
+func withReleases(dir string, service http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Host != releaseHost {
+			service.ServeHTTP(w, r)
+			return
+		}
+		tail, ok := strings.CutPrefix(r.URL.Path, "/earendil-works/pi/releases/download/v")
+		version, file, found := strings.Cut(tail, "/")
+		if !ok || !found || (file != "SHA256SUMS" && file != piArchive) {
+			http.NotFound(w, r)
+			return
+		}
+		archive := filepath.Join(dir, "pi-"+filepath.Base(version)+"-linux-x64.tar.gz")
+		if file == piArchive {
+			http.ServeFile(w, r, archive)
+			return
+		}
+		content, err := os.Open(archive)
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		defer content.Close()
+		digest := sha256.New()
+		if _, err = io.Copy(digest, content); err != nil {
+			http.Error(w, "unreadable package", http.StatusInternalServerError)
+			return
+		}
+		fmt.Fprintf(w, "%x  %s\n", digest.Sum(nil), piArchive)
+	})
+}
 
 // withRegistry answers, for the Codex platform packages only, the two requests
 // an install makes: the version's metadata and its archive. A version with no

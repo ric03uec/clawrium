@@ -60,7 +60,7 @@ pair configured
 
 rejected 'already has a Codex agent' agent create second --type codex --sandbox agent-cli-one
 rejected 'already exists' agent create 'Cli Reviewer' --type codex --sandbox agent-cli-two
-rejected 'supported types: codex' agent create other --type claude --sandbox agent-cli-two
+rejected 'supported types: codex, pi' agent create other --type claude --sandbox agent-cli-two
 rejected 'sandbox not found' agent create other --type codex --sandbox absent
 rejected '--sandbox is required' agent create other --type codex
 rejected 'unknown option --host' agent create other --type codex --sandbox agent-cli-two --host test-host
@@ -108,10 +108,10 @@ rejected "$reason" agent edit cli-reviewer --add-provider 'agent router'
 run p5 provider delete 'agent router' --yes
 run types agent get --types
 has types 'codex Codex default-version=0.180.0 provider-types=codex-api-key,codex-chatgpt'
-has types 'pi Pi default-version=none provider-types=claude-api-key,codex-api-key,openrouter-api-key (cannot be created yet)'
+has types 'pi Pi default-version=1.11.0 provider-types=claude-api-key,codex-api-key,openrouter-api-key'
 has types 'claude-code Claude Code default-version=none provider-types=claude-api-key (cannot be created yet)'
 test "$(wc -l <"$tmp/types")" = 3
-rejected 'a Pi agent cannot be created yet' agent create other --type pi --sandbox agent-cli-two
+rejected 'a Claude Code agent cannot be created yet' agent create other --type claude-code --sandbox agent-cli-two
 run edit agent edit cli-reviewer --add-provider 'agent cli-key'
 
 # Shown with its state wherever it is.
@@ -191,6 +191,30 @@ if wait "$deleting"; then echo 'a stale confirmation was accepted' >&2; exit 1; 
 grep -Fq 'must match the agent name "cli moved"' "$tmp/stale"
 run delete agent delete cli-second --yes
 grep -Fq 'Deleted agent: cli moved' "$tmp/delete"; unsynced delete
+
+# #1204: a Pi agent is created, changed and deleted from clawctl the same way.
+# It takes the three API-key types and not the ChatGPT sign-in.
+printf 'sk-fixture-agent-pi-router\n' | run p6 provider create 'agent pi router' --type openrouter-api-key --model fixture/alpha
+printf 'sk-fixture-agent-pi-claude\n' | run p7 provider create 'agent pi claude' --type claude-api-key --model claude-fixture-opus
+pi_reason='provider "agent cli sign-in" is of type codex-chatgpt, which a pi agent does not accept; accepted provider types: claude-api-key, codex-api-key, openrouter-api-key'
+rejected "$pi_reason" agent create 'cli pi' --type pi --sandbox agent-cli-one --provider 'agent cli sign-in'
+run pi agent create 'cli pi' --type pi --sandbox agent-cli-one --provider 'agent pi router' --provider 'agent pi claude' --provider 'agent cli-key'
+for line in 'Type: pi' 'Version: 1.11.0' 'State: configured' 'Default provider: agent pi router' \
+  'Provider: agent pi claude (claude-api-key) model claude-fixture-opus, status valid'; do has pi "$line"; done
+rejected 'already has a Pi agent' agent create 'second pi' --type pi --sandbox agent-cli-one
+rejected "$pi_reason" agent edit cli-pi --add-provider 'agent cli sign-in'
+run edit agent edit cli-pi --default-provider 'agent pi claude' --remove-provider 'agent cli-key'
+has edit 'Default provider: agent pi claude'
+run edit agent edit cli-pi --name "$(printf 'cli\342\200\256pi')"
+has edit 'Name: cli\u202epi'
+run list agent get; has list 'cli\u202epi type=pi state=configured default-provider=agent pi claude sandbox=agent cli one hosts=1 configured'
+if grep -q "$(printf '\342\200\256')" "$tmp/list" "$tmp/edit"; then echo 'a format character was printed' >&2; exit 1; fi
+curl -fsS -b "$tmp/cookie" "$CLAWRIUM_HOSTOPS_URL/api/agents/cli-pi" | jq -e '.agent|.type=="pi" and .default_provider=="agent pi claude" and [.providers[].name]==["agent pi router","agent pi claude"]' >/dev/null
+printf 'cli\\u202epi\n' | run delete agent delete cli-pi
+# The confirmation prompt is on the same line.
+grep -Fq 'Deleted agent: cli\u202epi' "$tmp/delete"
+run p8 provider delete 'agent pi router' --yes
+run p9 provider delete 'agent pi claude' --yes
 
 # The sandbox holds a new agent of the type, and takes it when it is deleted.
 run create agent create 'cli again' --type codex --sandbox agent-cli-one --provider 'agent cli-key'

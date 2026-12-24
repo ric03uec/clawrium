@@ -2,6 +2,8 @@
 
 import { CodeText } from "@/app/_components/design-system-pending/code-text";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AgentLink } from "@/app/agents/shared";
+import { printable } from "@/lib/printable";
 import type { ColumnDef } from "@tanstack/react-table";
 import { Button } from "@/design-system/button";
 import { Callout } from "@/design-system/callout";
@@ -259,18 +261,12 @@ export function HostSandboxes({
       id: "agents",
       header: "Agents",
       accessorFn: (row) =>
-        (row.agents ?? []).map((agent) => agent.name).join(", "),
+        (row.agents ?? []).map((agent) => printable(agent.name)).join(", "),
       cell: ({ row }) =>
         row.original.agents?.length ? (
           <div className="flex flex-col gap-1">
             {row.original.agents.map((agent) => (
-              <a
-                key={agent.identifier}
-                className="ds-link"
-                href={`/agents/${encodeURIComponent(agent.identifier)}/`}
-              >
-                {agent.name}
-              </a>
+              <AgentLink key={agent.identifier} agent={agent} />
             ))}
           </div>
         ) : (

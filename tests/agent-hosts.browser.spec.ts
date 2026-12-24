@@ -3,7 +3,7 @@
 // host-operations fixture with the test host; every credential is made up.
 import { expect, test, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
-import { openHostDetail, pickerChoices } from "./browser-fixture";
+import { composeArgs, openHostDetail, pickerChoices } from "./browser-fixture";
 import { captureScreen } from "./screen-captures";
 
 const base = process.env.CLAWRIUM_LIVE_BASE_URL;
@@ -257,6 +257,239 @@ test("installing and syncing a sandbox in the browser puts its agents on the hos
     await page.getByRole("dialog", { name: "Uninstall gui host two from test-host?" }).getByRole("button", { name: "Uninstall" }).click();
     await expect(sandboxRow(page, "gui host two")).toHaveCount(0, { timeout: 60_000 });
     await expect.poll(() => onHost("getent passwd claw-gui-host-two || echo gone"), { timeout: 60_000 }).toBe("gone");
+  } finally {
+    harness("release");
+  }
+});
+
+// #1204: a Codex and a Pi agent share a sandbox. Pi is created in the browser,
+// installed beside Codex, fails without hiding Codex's result, and follows its
+// OpenRouter and Claude providers as they change. Every credential is made up.
+test("a Codex and a Pi agent in one sandbox work from the browser @agent-1204", async ({ page }) => {
+  test.setTimeout(480_000);
+  await signIn(page);
+  harness("acquire");
+  try {
+    const router = "sk-fixture-gui-pi-router";
+    const claude = "sk-fixture-gui-pi-claude";
+    const piKey = "sk-fixture-gui-pi-key";
+    const codexKey = "sk-fixture-gui-mixed-codex";
+    const routerNext = "sk-fixture-gui-next-router";
+    const claudeNext = "sk-fixture-gui-next-claude";
+    const noCredential = async () => {
+      const content = await page.content();
+      for (const value of [router, claude, piKey, codexKey, routerNext, claudeNext]) expect(content).not.toContain(value);
+    };
+    await api(page, "POST", "/api/sandboxes", { name: "gui mixed" });
+    for (const [name, type, credential, model] of [
+      ["gui mixed codex", "codex-api-key", codexKey, "gpt-6-sol"],
+      ["gui mixed router", "openrouter-api-key", router, "fixture/alpha"],
+      ["gui mixed claude", "claude-api-key", claude, "claude-fixture-opus"],
+      ["gui mixed key", "codex-api-key", piKey, "gpt-6-sol"],
+      ["gui mixed sign-in", "codex-chatgpt", harness("signin", "gui-mixed"), "gpt-6.3-astra"],
+    ])
+      await api(page, "POST", "/api/providers", { name, type, credential, model });
+    await api(page, "POST", "/api/agents", { name: "Gui Mixed Codex", type: "codex", sandbox: "gui-mixed", providers: ["gui mixed codex"] });
+
+    // Pi can be the only agent of a sandbox.
+    await api(page, "POST", "/api/sandboxes", { name: "gui lone" });
+    await page.goto(`${base}/agents/new/?sandbox=gui-lone`);
+    await page.getByRole("radio", { name: /Pi$/ }).check();
+    await page.getByLabel("Name").fill("Gui Lone Pi");
+    await named(page, "agents.create.button").click();
+    await expect(page).toHaveURL(/\/agents\/gui-lone-pi\/$/);
+    await expect(named(page, "agents.key-value-list.details")).toContainText("Pi");
+
+    // With Codex alone the sandbox still takes a Pi agent.
+    await page.goto(`${base}/sandboxes/gui-mixed/agents/`);
+    await expect(named(page, "sandboxes.agents.add")).toBeEnabled();
+    await named(page, "sandboxes.agents.add").click();
+    await expect(page.getByRole("radio", { name: /Codex$/ })).toBeChecked();
+    await page.getByRole("radio", { name: /Pi$/ }).check();
+    await expect(page.getByRole("group", { name: "Agent" }).locator('img[data-kind="pi"]')).toHaveAttribute("src", "/agents/pi.svg");
+    await page.locator("#agent-sandbox").selectOption("gui-mixed");
+    await expect(page.getByRole("checkbox", { name: /gui mixed sign-in/ })).toHaveCount(0);
+    await page.getByLabel("Name").fill("Gui Mixed Pi");
+    for (const provider of ["router", "claude", "key"]) await page.getByRole("checkbox", { name: new RegExp(`gui mixed ${provider}`) }).check();
+    const asDefault = page.getByRole("button", { name: "Set gui mixed router as default", exact: true });
+    if (await asDefault.count()) await asDefault.click();
+    await captureScreen(page, "agent-create-pi");
+    await named(page, "agents.create.button").click();
+    await expect(page).toHaveURL(/\/agents\/gui-mixed-pi\/$/);
+    for (const value of ["Pi", "1.11.0", "configured", "gui mixed"]) await expect(named(page, "agents.key-value-list.details")).toContainText(value);
+
+    // One agent of each type: the create page and the sandbox page say so.
+    await page.goto(`${base}/agents/new/?sandbox=gui-mixed`);
+    await page.getByRole("radio", { name: /Pi$/ }).check();
+    const taken = page.locator('#agent-sandbox option[value="gui-mixed"]');
+    await expect(taken).toHaveText("gui mixed (already has a Pi agent: Gui Mixed Pi)");
+    await expect(taken).toBeDisabled();
+    await page.goto(`${base}/sandboxes/gui-mixed/agents/`);
+    await expect(named(page, "sandboxes.agents.add")).toBeDisabled();
+    await expect(page.getByText("This sandbox already has a Codex and a Pi agent.", { exact: true })).toBeVisible();
+
+    // Both lists show each agent with its logo.
+    for (const [path, table] of [["/sandboxes/gui-mixed/agents/", "sandboxes.agents.table"], ["/agents/", "agents.list.table"]]) {
+      await page.goto(`${base}${path}`);
+      for (const [name, type, label] of [["Gui Mixed Codex", "codex", "Codex"], ["Gui Mixed Pi", "pi", "Pi"]]) {
+        const row = named(page, table).getByRole("row").filter({ has: page.getByRole("link", { name, exact: true }) });
+        await expect(row).toContainText(label);
+        await expect(row.locator(`img[data-kind="${type}"]`)).toBeVisible();
+      }
+    }
+    await captureScreen(page, "agents-list-mixed");
+
+    // A provider Pi does not accept is not offered. One that changes type
+    // while the picker is open is refused with the reason and accepted types.
+    const sql = (statement: string) =>
+      execFileSync("docker", [...composeArgs(project!), "exec", "-T", "db", "psql", "-v", "ON_ERROR_STOP=1", "-U", "clawrium", "-d", "clawrium", "-Atqc", statement]);
+    await api(page, "POST", "/api/providers", { name: "gui mixed moved", type: "codex-api-key", credential: "sk-fixture-gui-pi-moved", model: "gpt-6-sol" });
+    await page.goto(`${base}/agents/gui-mixed-pi/providers/`);
+    await named(page, "agents.providers.add").click();
+    const picker = page.getByRole("dialog", { name: "Add provider" });
+    await expect(picker).not.toContainText("gui mixed sign-in");
+    sql("UPDATE providers SET type='codex-chatgpt' WHERE name='gui mixed moved'");
+    await pickerChoices(picker).filter({ hasText: "gui mixed moved" }).click();
+    await picker.getByRole("button", { name: "Add" }).click();
+    await expect(page.locator("main, [role=dialog]").getByRole("alert").first()).toContainText(
+      'provider "gui mixed moved" is of type codex-chatgpt, which a pi agent does not accept; accepted provider types: claude-api-key, codex-api-key, openrouter-api-key');
+    sql("DELETE FROM providers WHERE name='gui mixed moved'");
+
+    // Its providers, default and name change from its page as Codex's do.
+    await page.reload();
+    const providerRow = (name: string) => named(page, "agents.providers.table").getByRole("row").filter({ hasText: name });
+    const defaultMark = (name: string) => providerRow(name).locator('[data-i7n-name="agents.provider.default"]');
+    await page.getByRole("button", { name: "Remove gui mixed claude", exact: true }).click();
+    await page.getByRole("dialog", { name: /^Remove gui mixed claude from / }).getByRole("button", { name: "Remove", exact: true }).click();
+    await expect(providerRow("gui mixed claude")).toHaveCount(0);
+    await named(page, "agents.providers.add").click();
+    await pickerChoices(picker).filter({ hasText: "gui mixed claude" }).click();
+    await picker.getByRole("button", { name: "Add" }).click();
+    await expect(providerRow("gui mixed claude")).toBeVisible();
+    for (const name of ["gui mixed key", "gui mixed router"]) {
+      await page.getByRole("button", { name: `Set ${name} as default`, exact: true }).click();
+      await expect(defaultMark(name)).toBeVisible();
+    }
+    await page.goto(`${base}/agents/gui-mixed-pi/settings/`);
+    for (const name of ["Gui Pi Renamed", "Gui Mixed Pi"]) {
+      await page.getByRole("button", { name: "Edit name", exact: true }).click();
+      const renaming = page.getByRole("dialog", { name: "Edit name" });
+      await renaming.getByLabel("Name").fill(name);
+      await renaming.getByRole("button", { name: "Save" }).click();
+      await expect(page.getByRole("heading", { name })).toBeVisible();
+    }
+
+    // Install puts both on the host, and Pi asks its default provider.
+    await openHosts(page, "gui-mixed");
+    await page.getByRole("button", { name: "Install on host", exact: true }).click();
+    const hostPicker = page.getByRole("dialog", { name: "Install gui mixed on a host" });
+    await pickerChoices(hostPicker).filter({ hasText: "test-host" }).click();
+    await hostPicker.getByRole("button", { name: "Install" }).click();
+    for (const text of ["agent Gui Mixed Codex: the model answered", "agent Gui Mixed Pi: installed pi 1.11.0",
+      "agent Gui Mixed Pi: requesting model fixture/alpha through provider gui mixed router", "agent Gui Mixed Pi: the model answered"])
+      await expect(card(page)).toContainText(text, { timeout: 120_000 });
+    await expect(hostRow(page)).toContainText("installed", { timeout: 30_000 });
+    const home = "/home/claw-gui-mixed";
+    const auth = `${home}/.pi/agent/auth.json`;
+    expect(holding(router)).toEqual([auth]);
+    expect(holding(claude)).toEqual([`${home}/.pi/agent/providers/gui mixed claude.json`]);
+    expect(holding(piKey)).toEqual([`${home}/.pi/agent/providers/gui mixed key.json`]);
+    await noCredential();
+    await openHostDetail(page, "test-host", "sandboxes");
+    for (const [name, type] of [["Gui Mixed Codex", "codex"], ["Gui Mixed Pi", "pi"]]) {
+      await expect(sandboxRow(page, "gui mixed")).toContainText(name);
+      await expect(sandboxRow(page, "gui mixed").locator(`img[data-kind="${type}"]`)).toBeVisible();
+    }
+    await captureScreen(page, "host-sandbox-agents-mixed");
+
+    // One agent that fails does not hide the other's result.
+    await api(page, "PATCH", "/api/agents/gui-mixed-pi", { version: "9.9.9" });
+    await openHosts(page, "gui-mixed");
+    const failed = await start(page, "Sync");
+    const reason = "agent Gui Mixed Pi: installing: pi 9.9.9 was not found among its published releases";
+    await expect(hostRow(page)).toContainText("failed", { timeout: 90_000 });
+    await expect(shown(page, failed)).toContainText("agent Gui Mixed Codex: the model answered");
+    await expect(shown(page, failed).locator('[data-result="failed"]')).toContainText("pi 9.9.9 was not found among its published releases");
+    expect((await operation(page, "gui-mixed", failed)).reason).toBe(reason);
+    await openHostDetail(page, "test-host", "sandboxes");
+    await expect(named(page, "hosts.sandboxes.failed")).toContainText(`gui mixed: ${reason}`);
+    cli("", "server", "set", base!);
+    cli(password + "\n", "sign-in", "--password-stdin");
+    expect(cli("", "sandbox", "describe", "gui-mixed")).toContain(reason);
+    await api(page, "PATCH", "/api/agents/gui-mixed-pi", { version: "1.11.0" });
+    await openHosts(page, "gui-mixed");
+    await finished(page, "gui-mixed", await start(page, "Sync"), "succeeded");
+
+    // Replacing the credential of, updating and removing an OpenRouter and a
+    // Claude provider that Pi holds: the same pages ask for the same sync.
+    const syncAgain = async () => {
+      await openHosts(page, "gui-mixed");
+      await expect(hostRow(page)).toContainText("configured");
+      await finished(page, "gui-mixed", await start(page, "Sync"), "succeeded");
+      await expect(hostRow(page)).toContainText("installed");
+    };
+    const needsSync = page.locator('[data-i7n-name="providers.detail.needs-sync"]');
+    const command = "clawctl sandbox sync gui-mixed --host test-host";
+    for (const [name, next, model] of [["gui mixed router", routerNext, "fixture/gamma"], ["gui mixed claude", claudeNext, "claude-fixture-haiku"]]) {
+      const address = `${base}/providers/${encodeURIComponent(name)}/`;
+      await page.goto(address);
+      await page.getByRole("button", { name: "Replace credential" }).click();
+      const replace = page.getByRole("dialog", { name: /^Replace the credential of / });
+      await replace.getByLabel("API key").fill(next);
+      await replace.getByRole("button", { name: "Replace credential" }).click();
+      await expect(replace).toHaveCount(0);
+      await expect(needsSync).toContainText(command);
+      await expect(page.locator('[data-i7n-name="providers.agents.table"]').getByRole("row").filter({ hasText: "Gui Mixed Pi" })).toContainText("configured");
+      await syncAgain();
+      await page.goto(address);
+      await page.getByRole("button", { name: "Edit default model", exact: true }).click();
+      const editing = page.getByRole("dialog", { name: "Edit default model" });
+      await editing.getByLabel("Default model").fill(model);
+      await editing.getByRole("button", { name: "Save", exact: true }).click();
+      await expect(editing).toHaveCount(0);
+      await expect(needsSync).toContainText(command);
+      await syncAgain();
+    }
+    expect(holding(router)).toEqual([]);
+    expect(holding(claude)).toEqual([]);
+    expect(holding(routerNext)).toEqual([auth]);
+    expect(holding(claudeNext)).toEqual([`${home}/.pi/agent/providers/gui mixed claude.json`]);
+    for (const name of ["gui mixed router", "gui mixed claude"]) {
+      await page.goto(`${base}/providers/${encodeURIComponent(name)}/`);
+      await page.getByRole("button", { name: "Delete provider" }).click();
+      const dialog = page.getByRole("dialog", { name: `Delete ${name}?` });
+      await expect(dialog).toContainText("Gui Mixed Pi (sandbox gui mixed)");
+      await dialog.getByRole("button", { name: "Delete provider" }).click();
+      await expect(needsSync).toContainText(command);
+      await page.goto(`${base}/agents/gui-mixed-pi/`);
+      await expect(named(page, "agents.key-value-list.details")).toContainText(name === "gui mixed router"
+        ? "provider gui mixed router was removed"
+        : "providers gui mixed router, gui mixed claude were removed");
+      await syncAgain();
+    }
+    expect(holding(routerNext)).toEqual([]);
+    expect(holding(claudeNext)).toEqual([]);
+    expect(holding(piKey)).toEqual([auth]);
+
+    // A format character in a name is shown as an escape, and nowhere raw.
+    await api(page, "PATCH", "/api/agents/gui-mixed-pi", { name: "Mixed\u202ePi" });
+    for (const path of ["/agents/", "/agents/gui-mixed-pi/", "/sandboxes/gui-mixed/agents/"]) {
+      await page.goto(`${base}${path}`);
+      await expect(page.getByText("Mixed\\u202ePi").first()).toBeVisible();
+      expect(await page.locator("body").innerText()).not.toContain("\u202e");
+    }
+
+    // Deleting Pi takes what it put on the host and leaves Codex.
+    await page.goto(`${base}/agents/gui-mixed-pi/settings/`);
+    await named(page, "agents.settings.delete").click();
+    const confirmation = page.getByRole("dialog", { name: /^Delete / });
+    await confirmation.getByRole("button", { name: "Delete agent" }).click();
+    await expect(page).toHaveURL(/\/agents\/$/);
+    await openHosts(page, "gui-mixed");
+    await finished(page, "gui-mixed", await start(page, "Sync"), "succeeded");
+    expect(holding(piKey)).toEqual([]);
+    expect(onHost(`test ! -e ${home}/.pi && test ! -e ${home}/.local/bin/pi && test -x ${home}/.local/bin/codex && echo gone`)).toBe("gone");
+    await noCredential();
   } finally {
     harness("release");
   }

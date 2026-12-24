@@ -35,6 +35,9 @@ export const screenCaptures = {
   "sandbox-hosts-warning": "Sandbox Hosts tab installed with a warning about an agent with no provider",
   "sandbox-hosts-failure": "Sandbox Hosts tab with a failed operation naming the agent and the step",
   "host-sandbox-agents": "Host page listing its sandboxes with their agents",
+  "agent-create-pi": "Create agent page with Pi chosen, each type shown with its logo",
+  "agents-list-mixed": "Agents list with a Codex and a Pi agent in one sandbox",
+  "host-sandbox-agents-mixed": "Host page listing a sandbox with a Codex and a Pi agent",
 } as const;
 
 export type ScreenCapture = keyof typeof screenCaptures;

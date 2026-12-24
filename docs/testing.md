@@ -31,12 +31,17 @@ unchanged, so use made-up credentials only.
 
 ## Agent packages
 
-A sandbox install or sync downloads each Codex agent's published program. In a
-fixture the stand-in also answers `registry.npmjs.org`, from packages that
-`scripts/test-host.sh packages` (run by `acquire`) downloads from the real
-registry once per machine into `CLAWRIUM_TEST_PACKAGES`, by default
-`~/.cache/clawrium-test/packages`. Only versions 0.180.0 and 0.179.0 are there;
-any other version is reported as not found.
+A sandbox install or sync downloads each agent's published program. In a
+fixture the stand-in also answers `registry.npmjs.org` (Codex) and `github.com`
+(Pi's releases), from packages that `scripts/test-host.sh packages` (run by
+`acquire`) downloads from the real services once per machine into
+`CLAWRIUM_TEST_PACKAGES`, by default `~/.cache/clawrium-test/packages`. Only
+Codex 0.180.0 and 0.179.0 and Pi 1.11.0 and 1.10.0 are there; any other version
+is reported as not found.
+
+The stand-in answers the model requests both programs make: `/responses`
+(OpenAI and ChatGPT), `/v1/messages` (Claude) and `/api/v1/chat/completions`
+(OpenRouter).
 
 ## Host ports
 
