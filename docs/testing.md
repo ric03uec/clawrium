@@ -53,6 +53,7 @@ Call it from a verifier script there, or with `execFileSync` from Playwright.
 | `acquire` | wait until no other test holds the host, then create a clean Ubuntu machine and enroll it as `test-host` |
 | `release` | uninstall every sandbox on it, remove the host record, destroy the machine |
 | `exec ARGS` | run a command on the machine as root |
+| `listing` | print accounts, the files under `/home` and the sudoers entries; `diff` two to show a test changed nothing |
 | `signin MARKER` | print a made-up ChatGPT sign-in file Codex accepts; use it for any `codex-chatgpt` provider that may reach a host |
 
 `acquire` can take longer than Playwright's default 30 seconds; raise the
