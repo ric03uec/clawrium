@@ -104,7 +104,7 @@ func TestPostgresCompatibility(t *testing.T) {
 
 	// Every agent type with every provider type: stored only if allowed.
 	exec(
-		"INSERT INTO providers(name,type,default_model) SELECT t,t,'m' FROM provider_types",
+		"INSERT INTO providers(name,type,default_model) SELECT type,type,'m' FROM provider_types",
 		"INSERT INTO agents(identifier,name,type,sandbox_identifier,version) VALUES('codex','codex','codex','three','1'),('pi','pi','pi','three','1'),('claude-code','claude-code','claude-code','three','1')",
 	)
 	for _, agent := range []string{"codex", "pi", "claude-code"} {
