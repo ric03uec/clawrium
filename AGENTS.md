@@ -25,6 +25,13 @@ When a check fails, read its log, fix the cause and rerun that test once. Do not
 use repetition loops or stress runs to prove the fix.
 [Proof far larger than its test-script fix](https://github.com/ric03uec/clawrium/pull/1183).
 
+## Binary files
+
+Never commit screenshots, images, videos or any other binary file. Keep review
+captures as test output or workflow artifacts. The only exception is the logos
+the application displays: `public/clawrium-logo.png` and the files in
+`public/agents`.
+
 ## Evidence-aware delivery
 
 1. **Prove the operator surface that changed.** Exercise the interactive CLI or
@@ -60,8 +67,8 @@ use repetition loops or stress runs to prove the fix.
    and [#1097 / PR #1108](https://github.com/ric03uec/clawrium/pull/1108).
 
 5. **Compare rendered screens with the approved design.** Wait for navigation and dialog
-   transitions to settle. Open the captures linked for review beside the
-   reference. Verify the populated screen and usable controls at both widths.
+   transitions to settle. Open the review captures, kept as test output or
+   workflow artifacts, beside the reference. Verify the populated screen and usable controls at both widths.
    If the repository has no approved design for a screen, say so and leave that
    comparison to the maintainer ([#1179](https://github.com/ric03uec/clawrium/pull/1191)).
    [Narrow install controls](https://github.com/ric03uec/clawrium/pull/1162),

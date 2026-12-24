@@ -5,12 +5,13 @@ against the exported preview. That test intercepts only `/api/auth/session` with
 a successful fixture response; it is fixture-authenticated evidence, not a
 claim about a real deployment or default-trust browser session.
 
-| Surface | Capture |
-| --- | --- |
-| Populated desktop catalogue, including the danger action list | [desktop](1144-catalogue-fixture-desktop.png) |
-| Populated narrow catalogue, including the wrapped danger action row | [narrow](1144-catalogue-fixture-narrow.png) |
-| Desktop searchable picker dialog | [desktop picker](1144-catalogue-fixture-picker-desktop.png) |
-| Narrow searchable picker dialog | [narrow picker](1144-catalogue-fixture-picker-narrow.png) |
+The image files have since been removed from the repository. The captured
+surfaces were:
+
+- Populated desktop catalogue, including the danger action list
+- Populated narrow catalogue, including the wrapped danger action row
+- Desktop searchable picker dialog
+- Narrow searchable picker dialog
 
 The narrow captures are viewport captures at `window.innerWidth === 390`, not
 full-page captures: their PNG width therefore cannot silently expand to the
