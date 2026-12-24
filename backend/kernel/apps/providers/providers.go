@@ -30,6 +30,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/ric03uec/clawrium/backend/kernel/apps/operations"
 	"github.com/ric03uec/clawrium/backend/kernel/system/redact"
 )
 
@@ -56,7 +57,9 @@ type Model struct {
 	ContextWindow   int      `json:"context_window"`
 	MaxOutputTokens int      `json:"max_output_tokens"`
 	ThinkingModes   []string `json:"thinking_modes"`
-	Default         bool     `json:"default"`
+	// What the model accepts, as Codex publishes it.
+	Input   []string `json:"input"`
+	Default bool     `json:"default"`
 }
 
 type Type struct {
@@ -71,6 +74,15 @@ type Type struct {
 type Host struct {
 	Name        string `json:"name"`
 	DisplayName string `json:"display_name"`
+	// The warning the last run kept on this host, read to give each agent its own.
+	Warning string `json:"warning,omitempty"`
+}
+
+// Unapplied is a host that may still hold the previous credential.
+type Unapplied struct {
+	Name        string `json:"name"`
+	DisplayName string `json:"display_name"`
+	Sandbox     string `json:"sandbox"`
 }
 
 // Agent is an agent that uses a provider, shown on the provider's detail.
@@ -80,6 +92,8 @@ type Agent struct {
 	Sandbox     string `json:"sandbox"`
 	State       string `json:"state"`
 	StateReason string `json:"state_reason"`
+	Type        string `json:"type"`
+	Warning     string `json:"warning,omitempty"`
 	Hosts       []Host `json:"hosts"`
 }
 
@@ -94,6 +108,9 @@ type Provider struct {
 	CredentialChangedAt string            `json:"credential_changed_at"`
 	Models              []Model           `json:"models"`
 	Agents              []Agent           `json:"agents"`
+	// NotApplied is the hosts that have had no successful run since the
+	// credential was last replaced.
+	NotApplied []Unapplied `json:"not_applied"`
 	// Check is absent until the stored credential has been tested.
 	Check *Check `json:"check,omitempty"`
 }
@@ -608,20 +625,27 @@ func markConfigured(ctx context.Context, tx pgx.Tx, agents []string) ([]SyncNeed
 }
 
 const projection = `SELECT name,type,description,labels,default_model,created_at,credential_changed_at,
- COALESCE((SELECT jsonb_agg(jsonb_build_object('name',r.name,'identifier',r.identifier,'sandbox',r.sandbox_name,'state',r.state,'state_reason',r.state_reason,'hosts',
-     (SELECT coalesce(jsonb_agg(jsonb_build_object('name',h.host_name,'display_name',coalesce(nullif(m.name,''),h.host_name)) ORDER BY h.host_name), '[]'::jsonb)
+ COALESCE((SELECT jsonb_agg(jsonb_build_object('name',r.name,'identifier',r.identifier,'sandbox',r.sandbox_name,'state',r.state,'state_reason',r.state_reason,'type',r.type,'hosts',
+     (SELECT coalesce(jsonb_agg(jsonb_build_object('name',h.host_name,'display_name',coalesce(nullif(m.name,''),h.host_name),'warning',h.warning) ORDER BY h.host_name), '[]'::jsonb)
        FROM sandbox_hosts h JOIN hosts m ON m.id=h.host_name WHERE h.sandbox_name=r.sandbox_name)) ORDER BY r.name)
    FROM agent_providers x JOIN agent_records r ON r.identifier=x.agent_identifier WHERE x.provider_name=providers.name AND x.removed_type IS NULL), '[]'::jsonb)
- ,check_status,check_detail,checked_at
+ ,check_status,check_detail,checked_at,
+ COALESCE((SELECT jsonb_agg(jsonb_build_object('name',h.host_name,'display_name',coalesce(nullif(m.name,''),h.host_name),'sandbox',h.sandbox_name) ORDER BY h.sandbox_name,h.host_name)
+   FROM sandbox_hosts h JOIN hosts m ON m.id=h.host_name
+   WHERE providers.credential_changed_at > providers.created_at
+     AND h.sandbox_name IN (SELECT r.sandbox_name FROM agent_providers x JOIN agent_records r ON r.identifier=x.agent_identifier WHERE x.provider_name=providers.name AND x.removed_type IS NULL)
+     AND EXISTS (SELECT 1 FROM sandbox_operations o WHERE o.sandbox_name=h.sandbox_name AND o.host_name=h.host_name AND o.operation_type<>'uninstall' AND o.started_at < providers.credential_changed_at)
+     AND NOT EXISTS (SELECT 1 FROM sandbox_operations o WHERE o.sandbox_name=h.sandbox_name AND o.host_name=h.host_name AND o.operation_type<>'uninstall' AND o.status='succeeded' AND o.started_at >= providers.credential_changed_at)
+ ), '[]'::jsonb)
  FROM providers`
 
 func scan(row pgx.CollectableRow) (Provider, error) {
 	var p Provider
-	var labels, agents []byte
+	var labels, agents, unapplied []byte
 	var created, changed time.Time
 	var status, detail string
 	var checked *time.Time
-	if err := row.Scan(&p.Name, &p.Type, &p.Description, &labels, &p.DefaultModel, &created, &changed, &agents, &status, &detail, &checked); err != nil {
+	if err := row.Scan(&p.Name, &p.Type, &p.Description, &labels, &p.DefaultModel, &created, &changed, &agents, &status, &detail, &checked, &unapplied); err != nil {
 		return p, err
 	}
 	if checked != nil {
@@ -638,7 +662,22 @@ func scan(row pgx.CollectableRow) (Provider, error) {
 	}
 	p.Models = kind.Models
 	markDefault(p.Models, p.DefaultModel)
-	return p, json.Unmarshal(agents, &p.Agents)
+	if err := json.Unmarshal(unapplied, &p.NotApplied); err != nil {
+		return p, err
+	}
+	if err := json.Unmarshal(agents, &p.Agents); err != nil {
+		return p, err
+	}
+	for i := range p.Agents {
+		a := &p.Agents[i]
+		for _, host := range a.Hosts {
+			if warning := operations.AgentWarning(host.Warning, a.Name); warning != "" {
+				a.Warning = warning
+				break
+			}
+		}
+	}
+	return p, nil
 }
 
 func (s *Service) Get(ctx context.Context, name string) (*Provider, error) {

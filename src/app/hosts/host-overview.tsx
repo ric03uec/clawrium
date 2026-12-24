@@ -4,7 +4,7 @@ import { formatTime } from "@/app/_components/time";
 import { Button } from "@/design-system/button";
 import { CodeText } from "@/app/_components/design-system-pending/code-text";
 import { Card } from "@/design-system/card";
-import { CardTitle } from "@/design-system/ui/card";
+import { Eyebrow } from "@/design-system/eyebrow";
 import { KeyValueItem, KeyValueList } from "@/design-system/key-value-list";
 
 type Observation = {
@@ -95,11 +95,11 @@ export function HostOverview({
   const problem = observationReason(host.observation);
   return (
     <div className="space-y-4">
-      <Card trackingId="hosts.card.description" className="bg-muted p-4 space-y-2">
+      <Card trackingId="hosts.card.description" className="bg-muted! p-4 space-y-2">
         <div className="flex items-center justify-between gap-2">
-          <CardTitle>
-            <h2>Description</h2>
-          </CardTitle>
+          <Eyebrow trackingId="hosts.eyebrow.description" tone="muted">
+            Description
+          </Eyebrow>
           <Button
             trackingId="hosts.button.edit-description"
             type="button"
@@ -116,9 +116,9 @@ export function HostOverview({
         </p>
       </Card>
       <Card trackingId="hosts.card.details" className="p-4 space-y-3">
-        <CardTitle>
-          <h2>Details</h2>
-        </CardTitle>
+        <Eyebrow trackingId="hosts.eyebrow.details" tone="muted">
+          Details
+        </Eyebrow>
         <KeyValueList trackingId="hosts.key-value.details">
           {problem && <KeyValueItem label="Status reason">{problem}</KeyValueItem>}
           {host.observation?.reachable === false && host.last_known_observation && (

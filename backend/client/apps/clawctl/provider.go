@@ -32,6 +32,7 @@ type providerModel struct {
 	ContextWindow   int      `json:"context_window"`
 	MaxOutputTokens int      `json:"max_output_tokens"`
 	ThinkingModes   []string `json:"thinking_modes"`
+	Input           []string `json:"input"`
 	Default         bool     `json:"default"`
 }
 type providerType struct {
@@ -47,7 +48,11 @@ type provider struct {
 	Labels              map[string]string `json:"labels"`
 	DefaultModel        string            `json:"default_model"`
 	CredentialChangedAt string            `json:"credential_changed_at"`
-	Check               *struct {
+	NotApplied          []struct {
+		DisplayName string `json:"display_name"`
+		Sandbox     string `json:"sandbox"`
+	} `json:"not_applied"`
+	Check *struct {
 		Status    string `json:"status"`
 		Detail    string `json:"detail"`
 		CheckedAt string `json:"checked_at"`
@@ -59,6 +64,8 @@ type provider struct {
 		State       string `json:"state"`
 		StateReason string `json:"state_reason"`
 		Identifier  string `json:"identifier"`
+		Type        string `json:"type"`
+		Warning     string `json:"warning"`
 		Hosts       []struct {
 			Name        string `json:"name"`
 			DisplayName string `json:"display_name"`
@@ -282,7 +289,7 @@ func promptHidden(label string) ([]byte, error) {
 }
 
 func modelLine(m providerModel) string {
-	line := fmt.Sprintf("Model: %s context-window=%d max-output=%d thinking=%s", m.Name, m.ContextWindow, m.MaxOutputTokens, strings.Join(m.ThinkingModes, ","))
+	line := fmt.Sprintf("Model: %s context-window=%d max-output=%d thinking=%s input=%s", m.Name, m.ContextWindow, m.MaxOutputTokens, strings.Join(m.ThinkingModes, ","), strings.Join(m.Input, ","))
 	if m.Default {
 		line += " (default)"
 	}
@@ -310,6 +317,9 @@ func printProvider(p provider) {
 		fmt.Printf("Labels: %s\n", strings.Join(labels, ", "))
 	}
 	fmt.Println(checkLine(p))
+	for _, h := range p.NotApplied {
+		fmt.Printf("New credential not applied yet: %s (sandbox %s)\n", h.DisplayName, h.Sandbox)
+	}
 	for _, m := range p.Models {
 		fmt.Println(modelLine(m))
 	}
@@ -317,7 +327,10 @@ func printProvider(p provider) {
 		fmt.Println("Agents: none use this provider")
 	}
 	for _, a := range p.Agents {
-		fmt.Printf("Agent: %s (sandbox %s, %s)\n", a.Name, a.Sandbox, stateText(a.State, a.StateReason))
+		fmt.Printf("Agent: %s (sandbox %s, %s) type %s\n", a.Name, a.Sandbox, stateText(a.State, a.StateReason), a.Type)
+		if a.Warning != "" {
+			fmt.Printf("Warning for %s: %s\n", a.Name, a.Warning)
+		}
 	}
 }
 

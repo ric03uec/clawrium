@@ -24,7 +24,7 @@ export type Agent = {
   created_at?: string;
 };
 export type Provider = { name: string; type: string; default_model?: string };
-export const kindName = (type: string) => (type === "codex-chatgpt" ? "ChatGPT sign-in" : type === "codex-api-key" ? "API key" : type);
+export const kindName = (type: string) => (type === "codex-chatgpt" ? "Codex (ChatGPT sign-in)" : type === "codex-api-key" ? "Codex (API key)" : type);
 export type Sandbox = { name: string; identifier: string; agents: { name: string; type: string }[] };
 export type Change = { add_providers?: string[]; remove_providers?: string[]; default_provider?: string };
 export type SyncNeeded = { host: string; command: string };

@@ -2,26 +2,21 @@
 // The test itself runs on the server, which alone holds the credential.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@/design-system/button";
-import { StatusLight, type StatusLightTone } from "@/design-system/status-light";
+import { StatusChip } from "@/design-system/status-chip";
 
 export type Check = { status: string; detail: string; checked_at: string };
 
-const shown: Record<string, [string, StatusLightTone]> = {
-  valid: ["Valid", "green"],
-  refused: ["Refused", "red"],
-  could_not_test: ["Could not test", "yellow"],
+const shown: Record<string, [string, string]> = {
+  valid: ["Valid", "online"],
+  refused: ["Refused", "error"],
+  could_not_test: ["Could not test", "degraded"],
 };
-const words = (check?: Check) => shown[check?.status ?? ""] ?? ["Not tested", "gray"];
+const words = (check?: Check) => shown[check?.status ?? ""] ?? ["Not tested", "unknown"];
 export const connectionWord = (check?: Check) => words(check)[0];
 
 export function ConnectionState({ check }: { check?: Check }) {
   const [word, tone] = words(check);
-  return (
-    <span className="inline-flex items-center gap-2">
-      <StatusLight trackingId="providers.status-light.connection" tone={tone} />
-      {word}
-    </span>
-  );
+  return <StatusChip trackingId="providers.status.connection" status={tone} label={word} />;
 }
 
 // A page that has just saved a ChatGPT sign-in asks for one test on arrival,

@@ -34,7 +34,7 @@ export function ChoiceList({
       {choices.map((choice) => {
         const checked = chosen.includes(choice.id);
         return (
-          <div key={choice.id} className="flex flex-wrap items-center gap-3 rounded-md border border-border p-3">
+          <div key={choice.id} className="flex flex-wrap items-center gap-3 py-1">
             <label className={`flex min-w-0 flex-1 items-start gap-3 ${choice.disabled ? "text-muted-foreground" : "cursor-pointer"}`}>
               <input
                 type={multiple ? "checkbox" : "radio"}
@@ -46,7 +46,7 @@ export function ChoiceList({
                   onChange(!multiple ? [choice.id] : checked ? chosen.filter((id) => id !== choice.id) : [...chosen, choice.id])
                 }
               />
-              <span className="grid min-w-0 break-words">
+              <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 break-words">
                 <span className="font-medium">{choice.label}</span>
                 {choice.detail && <span className="text-sm text-muted-foreground">{choice.detail}</span>}
               </span>

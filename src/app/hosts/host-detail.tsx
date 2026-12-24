@@ -23,7 +23,6 @@ import { HostLogs, type HostOperation, type SandboxOperation } from "./host-logs
 import { Field } from "@/design-system/field";
 import { Input } from "@/design-system/input";
 import { PageHeader } from "@/design-system/page-header";
-import { Badge } from "@/design-system/badge";
 import { HostState } from "./host-state";
 import { TabNav, TabNavItem } from "@/design-system/tab-nav";
 import { Terminal } from "@/design-system/terminal";
@@ -517,10 +516,7 @@ export function HostDetail({
           active={tab === "sandboxes"}
           trackingId="hosts.tab.sandboxes"
         >
-          Sandboxes{" "}
-          <Badge tone="neutral" trackingId="hosts.badge.sandbox-count">
-            {host.sandboxes?.length || 0}
-          </Badge>
+          Sandboxes ({host.sandboxes?.length || 0})
         </TabNavItem>
         <TabNavItem
           href={route(reference, "logs")}

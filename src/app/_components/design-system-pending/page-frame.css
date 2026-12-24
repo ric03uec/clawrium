@@ -1,3 +1,6 @@
 /* A thin line closes every page header, and rows of a details card are compact. */
 .iteration-design-system .ds-page-header { padding-bottom: 16px; border-bottom: 1px solid var(--border); }
 .iteration-design-system .ds-kv-item { padding: 7px 0; }
+/* Column headers sit left over their values, on one line where there is room. */
+.iteration-design-system th, .iteration-design-system th button { text-align: left; justify-content: flex-start; }
+@media (min-width: 1440px) { .iteration-design-system th { white-space: nowrap; } }

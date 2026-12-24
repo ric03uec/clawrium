@@ -838,7 +838,7 @@ export default function SandboxesPage() {
   );
   const overview = selected && (
     <>
-      <Card trackingId="sandboxes.card.description" className="bg-muted p-4">
+      <Card trackingId="sandboxes.card.description" className="bg-muted! p-4">
         <div className="flex items-center justify-between gap-3">
           <Eyebrow trackingId="sandboxes.eyebrow.description" tone="muted">
             Description

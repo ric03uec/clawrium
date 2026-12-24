@@ -83,9 +83,32 @@ const listColumns: ColumnDef<Agent>[] = [
     id: "providers",
     header: "Providers",
     accessorFn: (agent) => agent.providers.map((provider) => provider.name).join(", ") || "none",
-    cell: ({ getValue }) => (getValue() === "none" ? <span className="text-destructive">none</span> : String(getValue())),
+    cell: ({ row }) =>
+      row.original.providers.length ? (
+        <span className="flex flex-wrap gap-2">
+          {row.original.providers.map((provider) =>
+            provider.removed ? (
+              <span key={provider.name}>{provider.name}</span>
+            ) : (
+              <a key={provider.name} className="ds-link" href={`/providers/${encodeURIComponent(provider.name)}/`}>{provider.name}</a>
+            ),
+          )}
+        </span>
+      ) : (
+        <span className="text-destructive">none</span>
+      ),
   },
-  { id: "default", header: "Default provider", accessorFn: (agent) => agent.default_provider || "None" },
+  {
+    id: "default",
+    header: "Default provider",
+    accessorFn: (agent) => agent.default_provider || "None",
+    cell: ({ row }) =>
+      row.original.default_provider ? (
+        <a className="ds-link" href={`/providers/${encodeURIComponent(row.original.default_provider)}/`}>{row.original.default_provider}</a>
+      ) : (
+        "None"
+      ),
+  },
   { accessorKey: "version", header: "Version", cell: ({ row }) => <CodeText>{row.original.version}</CodeText> },
   { id: "state", header: "Agent state", accessorFn: (agent) => (agent.warning ? "warning" : agent.state), cell: ({ row }) => <AgentState agent={row.original} /> },
   {
@@ -563,7 +586,7 @@ function AgentDetail({ id, tab }: { id: string; tab: Tab }) {
       {tab === "overview" && (
         <>
           <Problem message={error} />
-          <Card trackingId="agents.card.description" className="bg-muted p-4">
+          <Card trackingId="agents.card.description" className="bg-muted! p-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <Eyebrow trackingId="agents.eyebrow.description" tone="muted">
                 Description
@@ -575,6 +598,9 @@ function AgentDetail({ id, tab }: { id: string; tab: Tab }) {
             {agent.description ? <p className="break-words">{agent.description}</p> : <p className="text-muted-foreground">No description yet.</p>}
           </Card>
           <Card trackingId="agents.card.details" className="p-4">
+            <Eyebrow trackingId="agents.eyebrow.details" tone="muted">
+              Details
+            </Eyebrow>
             <KeyValueList trackingId="agents.key-value-list.details">
               <KeyValueItem label="Type"><AgentKind type={agent.type} /></KeyValueItem>
               <KeyValueItem label="State">
@@ -655,7 +681,11 @@ function AgentDetail({ id, tab }: { id: string; tab: Tab }) {
           <ActionList trackingId="agents.settings.actions" title="Actions">
             <ActionRow
               title="Name"
-              description={`Currently ${agent.name}. Renaming changes nothing on any host; the identifier stays.`}
+              description={
+                <>
+                  Currently <CodeText>{agent.name}</CodeText>. Renaming changes nothing on any host; the identifier stays.
+                </>
+              }
               action={
                 <Button trackingId="agents.settings.rename" variant="outline" onClick={() => setEditor("name")}>
                   Rename
@@ -664,7 +694,11 @@ function AgentDetail({ id, tab }: { id: string; tab: Tab }) {
             />
             <ActionRow
               title="Version"
-              description={`Currently ${agent.version}. A new version reaches a host at its next sync.`}
+              description={
+                <>
+                  Currently <CodeText>{agent.version}</CodeText>. A new version reaches a host at its next sync.
+                </>
+              }
               action={
                 <Button trackingId="agents.settings.version" variant="outline" onClick={() => setEditor("version")}>
                   Change version
