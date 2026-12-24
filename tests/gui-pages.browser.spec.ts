@@ -52,7 +52,18 @@ test("the provider, agent, sandbox and host pages work together @gui-1179", asyn
     if (["document", "fetch", "xhr"].includes(request.resourceType())) requests.push(request.url());
   });
   page.on("requestfinished", (request) => bodies.push(request.response().then((response) => response?.text() ?? "").catch(() => "")));
+  // Addresses outside the product are blocked for the whole flow (#1201).
+  const outside: string[] = [];
+  await page.context().route((url) => url.origin !== new URL(base!).origin, (route) => {
+    outside.push(route.request().url());
+    return route.abort();
+  });
   await signIn(page);
+  // The kernel serves the bundle's fonts itself.
+  const faces = await page.evaluate(async () =>
+    (await Promise.all(['16px "Inter"', '16px "JetBrains Mono"'].map((font) => document.fonts.load(font)))).map((loaded) => loaded.map((face) => face.status)),
+  );
+  expect(faces).toEqual([["loaded"], ["loaded"]]);
   harness("acquire");
   try {
     const key = "sk-fixture-gui-pages-key";
@@ -184,6 +195,7 @@ test("the provider, agent, sandbox and host pages work together @gui-1179", asyn
       expect(pathname).toMatch(/^\/(api\/|_next\/|(sign-in|hosts|sandboxes|agents|providers|integrations|settings)(\/|$)|[^/]+\.txt$|$)/);
     }
     expect([await page.content(), ...(await Promise.all(bodies))].join("\n")).not.toContain(key);
+    expect(outside).toEqual([]);
   } finally {
     harness("release");
   }

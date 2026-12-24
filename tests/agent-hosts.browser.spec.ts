@@ -3,7 +3,7 @@
 // host-operations fixture with the test host; every credential is made up.
 import { expect, test, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
-import { openHostDetail } from "./browser-fixture";
+import { openHostDetail, pickerChoices } from "./browser-fixture";
 import { captureScreen } from "./screen-captures";
 
 const base = process.env.CLAWRIUM_LIVE_BASE_URL;
@@ -93,7 +93,7 @@ test("installing and syncing a sandbox in the browser puts its agents on the hos
     await openHostDetail(page, "test-host", "sandboxes");
     await page.getByRole("button", { name: "Install sandbox", exact: true }).click();
     const picker = page.getByRole("dialog", { name: /^Install a sandbox on / });
-    await picker.getByRole("listitem").filter({ hasText: "gui host one" }).click();
+    await pickerChoices(picker).filter({ hasText: "gui host one" }).click();
     await picker.getByRole("button", { name: "Install" }).click();
     const details = page.getByRole("region", { name: "Sandbox details" });
     await expect(details).toContainText("agent Gui Host: the model answered", { timeout: 90_000 });
@@ -109,7 +109,7 @@ test("installing and syncing a sandbox in the browser puts its agents on the hos
     await openHosts(page, "gui-host-two");
     await page.getByRole("button", { name: "Install on host", exact: true }).click();
     const hostPicker = page.getByRole("dialog", { name: "Install gui host two on a host" });
-    await hostPicker.getByRole("listitem").filter({ hasText: "test-host" }).click();
+    await pickerChoices(hostPicker).filter({ hasText: "test-host" }).click();
     await hostPicker.getByRole("button", { name: "Install" }).click();
     const warning = "agent Gui Bare has no provider and cannot reach a model";
     await expect(card(page)).toContainText(warning, { timeout: 90_000 });
@@ -210,7 +210,7 @@ test("installing and syncing a sandbox in the browser puts its agents on the hos
     await openHosts(page, "gui-host-three");
     await page.getByRole("button", { name: "Install on host", exact: true }).click();
     const lastPicker = page.getByRole("dialog", { name: "Install gui host three on a host" });
-    await lastPicker.getByRole("listitem").filter({ hasText: "test-host" }).click();
+    await pickerChoices(lastPicker).filter({ hasText: "test-host" }).click();
     await lastPicker.getByRole("button", { name: "Install" }).click();
     await expect(hostRow(page)).toContainText("installed", { timeout: 60_000 });
     const empty = await finished(page, "gui-host-three", await start(page, "Sync"), "succeeded");

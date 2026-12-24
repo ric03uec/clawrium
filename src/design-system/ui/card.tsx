@@ -83,13 +83,23 @@ function CardContent({ className, ...props }: React.ComponentProps<"div">) {
   );
 }
 
-function CardFooter({ className, ...props }: React.ComponentProps<"div">) {
+type CardFooterProps = React.ComponentProps<"div"> & {
+  /** Actions shown at the start of the footer row. */
+  actions?: React.ReactNode;
+  /** Optional muted context shown after the actions. */
+  note?: React.ReactNode;
+};
+
+function CardFooter({ className, actions, note, children, ...props }: CardFooterProps) {
   return (
     <div
       data-slot="card-footer"
-      className={cn("flex items-center px-6 [.border-t]:pt-6", className)}
+      className={cn("flex items-center gap-2.5 px-6 [.border-t]:pt-6", className)}
       {...props}
-    />
+    >
+      {actions ?? children}
+      {note && <span data-slot="card-footer-note" className="ds-card-footer-note">{note}</span>}
+    </div>
   );
 }
 

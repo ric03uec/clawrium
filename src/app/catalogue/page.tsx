@@ -31,12 +31,14 @@ import { Button } from "@/design-system/button";
 import { Callout } from "@/design-system/callout";
 import { Card } from "@/design-system/card";
 import { ChatMessage } from "@/design-system/chat-message";
+import { Checklist, ChecklistItem } from "@/design-system/checklist";
 import { Chip } from "@/design-system/chip";
 import { ComparisonTable } from "@/design-system/comparison-table";
 import { ConfirmDialog } from "@/design-system/confirm-dialog";
 import { DataChart } from "@/design-system/data-chart";
 import { DataTable } from "@/design-system/data-table";
 import { EmailCapture } from "@/design-system/email-capture";
+import { ExternalLink } from "@/design-system/external-link";
 import { Eyebrow } from "@/design-system/eyebrow";
 import { FeatureCard } from "@/design-system/feature-card";
 import { Field } from "@/design-system/field";
@@ -44,16 +46,23 @@ import { HostCard } from "@/design-system/host-card";
 import { Input } from "@/design-system/input";
 import { KeyValueItem, KeyValueList } from "@/design-system/key-value-list";
 import { Logo } from "@/design-system/logo";
+import { MetricCard } from "@/design-system/metric-card";
+import { MetricCardGrid } from "@/design-system/metric-card-grid";
 import { PageHeader } from "@/design-system/page-header";
 import { PickerDialog } from "@/design-system/picker-dialog";
+import { PlanCard } from "@/design-system/plan-card";
+import { PlanCardGrid } from "@/design-system/plan-card-grid";
+import { RowAction, RowActions } from "@/design-system/row-action";
 import { SegmentedControl } from "@/design-system/segmented-control";
 import { StatBlock } from "@/design-system/stat-block";
 import { StatusChip } from "@/design-system/status-chip";
 import { StatusLegend } from "@/design-system/status-legend";
 import { StatusLight } from "@/design-system/status-light";
+import { StepIndicator } from "@/design-system/step-indicator";
 import { TabBar } from "@/design-system/tab-bar";
 import { TabNav, TabNavItem } from "@/design-system/tab-nav";
 import { Terminal } from "@/design-system/terminal";
+import { Trash2 } from "lucide-react";
 import { Textarea } from "@/design-system/textarea";
 import { PreviewShell } from "@/app/_components/preview-shell";
 import styles from "@/app/_components/narrow-shell.module.css";
@@ -196,6 +205,9 @@ export default function Catalogue() {
         ]}
       />
       <AgentLogo trackingId="catalogue.agent-logo.example" kind="openai" />
+      <AgentLogo trackingId="catalogue.agent-logo.pi" kind="pi" />
+      <AgentLogo trackingId="catalogue.agent-logo.openrouter" kind="openrouter" />
+      <AgentLogo trackingId="catalogue.agent-logo.claude" kind="claude" />
       <HostCard
         trackingId="catalogue.host-card.example"
         name="Preview host"
@@ -280,6 +292,57 @@ export default function Catalogue() {
         }}
         trackingId="catalogue.picker-dialog.example"
       />
+      <StepIndicator
+        trackingId="catalogue.step-indicator.example"
+        steps={["Name", "Provider", "Review"]}
+        current={1}
+      />
+      <MetricCardGrid trackingId="catalogue.metric-card-grid.example">
+        <MetricCard
+          trackingId="catalogue.metric-card.title-first"
+          emphasis="title"
+          title="Sandboxes"
+          value="2 ready"
+          detail="Preview data"
+          help="A sandbox is a user space that agents run in."
+          helpLabel="About sandboxes"
+        />
+        <MetricCard
+          trackingId="catalogue.metric-card.value-first"
+          title="Agents"
+          value="4"
+        />
+      </MetricCardGrid>
+      <Checklist trackingId="catalogue.checklist.example">
+        <ChecklistItem title="Add a provider" detail="Done in this preview" done />
+        <ChecklistItem title="Install on a host" />
+      </Checklist>
+      <PlanCardGrid trackingId="catalogue.plan-card-grid.example">
+        <PlanCard
+          trackingId="catalogue.plan-card.example"
+          name="Preview plan"
+          badge="Current"
+          price="Free"
+          audience="Reference only."
+          features={["One sandbox", "One agent"]}
+          actionLabel="Choose plan"
+          current
+        />
+      </PlanCardGrid>
+      <RowActions>
+        <RowAction
+          trackingId="catalogue.row-action.remove"
+          icon={<Trash2 aria-hidden="true" />}
+          label="Remove preview row"
+          tone="destructive"
+        />
+      </RowActions>
+      <ExternalLink
+        trackingId="catalogue.external-link.repository"
+        href="https://github.com/ric03uec/clawrium"
+      >
+        Project repository
+      </ExternalLink>
       <Eyebrow number="03" trackingId="catalogue.eyebrow.data">
         Data
       </Eyebrow>

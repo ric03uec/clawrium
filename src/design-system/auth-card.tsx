@@ -12,12 +12,14 @@ export interface AuthCardProps extends Omit<HTMLAttributes<HTMLElement>, "title"
   subtitle?: ReactNode;
   /** Muted line under the card content (e.g. a help link). */
   footer?: ReactNode;
+  /** Iteration logo tile colour. */
+  tile?: "blue" | "dark";
   /** Required analytics name. Format: `<surface>.<component>.<purpose>` (kebab-case). */
   trackingId: string;
 }
 
 /** Full-viewport centred card for sign-in and similar unauthenticated pages. */
-export function AuthCard({ title, subtitle, footer, className, trackingId, children, ...props }: AuthCardProps) {
+export function AuthCard({ title, subtitle, footer, tile = "blue", className, trackingId, children, ...props }: AuthCardProps) {
   return (
     <div className="ds-auth-page">
       <section
@@ -26,7 +28,7 @@ export function AuthCard({ title, subtitle, footer, className, trackingId, child
         data-i7n-name={trackingId}
         {...props}
       >
-        <Brand title={title} subtitle={subtitle} trackingId={`${trackingId}.brand`} />
+        <Brand title={title} subtitle={subtitle} tile={tile} trackingId={`${trackingId}.brand`} />
         {children}
         {footer && <div className="ds-auth-footer">{footer}</div>}
       </section>

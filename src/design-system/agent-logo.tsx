@@ -13,6 +13,13 @@ const AGENT_LOGOS: Record<string, string> = {
   cursor: "/agents/cursor.svg",
   warp: "/agents/warp.svg",
   herdr: "/agents/herdr.png",
+  pi: "/agents/pi.svg",
+  openrouter: "/agents/openrouter.svg",
+};
+
+/** Marks whose owner publishes a separate file for dark backgrounds. */
+const AGENT_LOGOS_DARK: Record<string, string> = {
+  openrouter: "/agents/openrouter-dark.svg",
 };
 
 export interface AgentLogoProps extends HTMLAttributes<HTMLElement> {
@@ -35,7 +42,25 @@ export function AgentLogo({ kind, size = 16, className, trackingId, ...props }: 
         aria-label={kind}
         {...props}
       >
-        {kind === "pi" ? "π" : kind.charAt(0).toUpperCase()}
+        {kind.charAt(0).toUpperCase()}
+      </span>
+    );
+  }
+  const darkSrc = AGENT_LOGOS_DARK[kind];
+  if (darkSrc) {
+    return (
+      <span
+        className={cn("ds-agent-logo-themed", className)}
+        data-i7n-component="agent-logo"
+        data-i7n-name={trackingId}
+        data-kind={kind}
+        style={{ width: size, height: size }}
+        role="img"
+        aria-label={kind}
+        {...props}
+      >
+        <img data-on="light" src={src} alt="" width={size} height={size} />
+        <img data-on="dark" src={darkSrc} alt="" width={size} height={size} />
       </span>
     );
   }
