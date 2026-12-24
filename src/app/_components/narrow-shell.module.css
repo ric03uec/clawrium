@@ -44,6 +44,11 @@
     padding: 12px 16px;
   }
 
+  /* Every tab stays on screen; four do not fit on one line. */
+  .shell :global(.ds-tab-bar) {
+    flex-wrap: wrap;
+  }
+
   .shell :global(.ds-app-topbar-title) {
     flex-wrap: wrap;
   }

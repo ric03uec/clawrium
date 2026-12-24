@@ -126,7 +126,12 @@ test("installing and syncing a sandbox in the browser puts its agents on the hos
     const reason = "agent Gui Host: installing: codex 9.9.9 was not found in the package registry";
     await expect(shown(page, failed).getByRole("alert")).toContainText(reason, { timeout: 90_000 });
     await expect(hostRow(page)).toContainText("failed");
+    await expect(named(page, "sandboxes.host.failure")).toContainText(`test-host: ${reason}`);
     await captureScreen(page, "sandbox-hosts-failure", shown(page, failed));
+    await openHostDetail(page, "test-host", "sandboxes");
+    await expect(named(page, "hosts.sandboxes.failed")).toContainText(`gui host one: ${reason}`);
+    await openHosts(page, "gui-host-one");
+    await hostRow(page).getByRole("button", { name: "Show details" }).click();
     expect((await operation(page, "gui-host-one", failed)).reason).toBe(reason);
     expect((await api(page, "GET", "/api/sandboxes/gui-host-two")).sandbox.hosts[0].state).toBe("installed");
     // Followed by its ID with clawctl.
@@ -221,7 +226,7 @@ test("installing and syncing a sandbox in the browser puts its agents on the hos
     expect(holding(lateKey)).toEqual(["/home/claw-gui-host-three/.codex/auth.json"]);
 
     // The sandbox lists its agent; the host's log lists the agent steps.
-    await page.goto(`${base}/sandboxes/gui-host-three/overview/`);
+    await page.goto(`${base}/sandboxes/gui-host-three/agents/`);
     await expect(named(page, "sandboxes.agents.table")).toContainText("Gui Late");
     await openHostDetail(page, "test-host", "logs");
     const logged = page.locator(`article[data-operation-id="${late}"]`);

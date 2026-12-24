@@ -1,0 +1,99 @@
+"use client";
+// What the agent pages and the sandbox's Agents tab share: the agent as the
+// kernel returns it, the calls to it and the confirmation that deletes it.
+import { useState } from "react";
+import { ConfirmDialog } from "@/design-system/confirm-dialog";
+
+export type AgentType = { type: string; label: string; default_version: string; provider_types: string[] };
+export type Host = { name: string; display_name: string; state: string };
+export type Held = { name: string; type: string; default: boolean; removed?: boolean };
+export type Agent = {
+  name: string;
+  identifier: string;
+  type: string;
+  version: string;
+  description: string;
+  state: string;
+  state_reason: string;
+  default_provider: string;
+  sandbox: { name: string; identifier: string };
+  providers: Held[];
+  hosts: Host[];
+};
+export type Provider = { name: string; type: string };
+export type Sandbox = { name: string; identifier: string; agents: { name: string; type: string }[] };
+export type Change = { add_providers?: string[]; remove_providers?: string[]; default_provider?: string };
+export type SyncNeeded = { host: string; command: string };
+export type Editable = "name" | "version" | "description";
+
+export class Refused extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+  }
+}
+export async function call<T>(url: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(url, { credentials: "same-origin", cache: "no-store", ...init });
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Refused(body.error || "Request failed (" + response.status + ").", response.status);
+  return body as T;
+}
+export const send = <T,>(url: string, method: string, body: unknown) =>
+  call<T>(url, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+export const reason = (cause: unknown) => (cause instanceof Error ? cause.message : "The request failed.");
+
+// The confirmation keeps what it showed when it opened. If the kernel says that
+// has changed, it shows the new scope and waits for a fresh decision.
+export function DeleteAgent({
+  url,
+  shown,
+  onClose,
+  onDeleted,
+}: {
+  url: string;
+  shown: Agent;
+  onClose: () => void;
+  onDeleted: (name: string, needed: SyncNeeded[]) => void;
+}) {
+  const [agent, setAgent] = useState(shown);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const hosts = agent.hosts.map((host) => host.display_name).join(", ");
+  const confirm = async () => {
+    setError("");
+    setBusy(true);
+    try {
+      const body = await send<{ needs_sync: SyncNeeded[] }>(url, "DELETE", {
+        confirm_name: agent.name,
+        hosts: agent.hosts.map((host) => host.name),
+      });
+      onDeleted(agent.name, body.needs_sync);
+    } catch (cause) {
+      if (cause instanceof Refused && cause.status === 409) {
+        const latest = await call<{ agent: Agent }>(url).catch(() => null);
+        if (latest) setAgent(latest.agent);
+      }
+      setError(reason(cause));
+      setBusy(false);
+    }
+  };
+  return (
+    <ConfirmDialog
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+      trackingId="agents.confirm-dialog.delete"
+      tone="destructive"
+      pending={busy}
+      error={error}
+      title={`Delete ${agent.name}?`}
+      description={
+        (hosts
+          ? `Its sandbox ${agent.sandbox.name} is installed on: ${hosts}. Nothing changes on a machine now; the agent and its credentials are removed from a host by the next sync there, or when the sandbox is uninstalled.`
+          : `Its sandbox ${agent.sandbox.name} is on no host.`) + " Its providers and its sandbox are not affected."
+      }
+      confirmLabel="Delete agent"
+      onConfirm={() => void confirm()}
+    />
+  );
+}

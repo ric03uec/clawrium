@@ -81,9 +81,9 @@ Tests run only when a pull request is opened or updated, not again after merge.
    [sync interrupted between key generations](https://github.com/ric03uec/clawrium/pull/1163).
 
 10. **Wait for the state a concurrent test depends on.** Observe readiness before inducing
-    a failure. Give parallel cases separate mutable fixtures and outputs. If a
-    test step exceeds its budget, measure end-to-end fixture times before splitting
-    independent work. Verify any state passed between cases. [Queue timing](https://github.com/ric03uec/clawrium/issues/1120#issuecomment-7900962355),
+    a failure. Give parallel cases separate mutable fixtures and outputs. A step
+    over its time budget warns and does not fail. Measure end-to-end fixture times
+    before splitting independent work. Verify any state passed between cases. [Queue timing](https://github.com/ric03uec/clawrium/issues/1120#issuecomment-7900962355),
     [suite timing and fixture split](https://github.com/ric03uec/clawrium/pull/1165).
 
 11. **Review what the operator confirmed.** For an action affecting multiple

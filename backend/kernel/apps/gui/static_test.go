@@ -90,7 +90,7 @@ func TestSandboxDocumentsUseCatalogueExport(t *testing.T) {
 		"sandboxes/index.html":     {Data: []byte("catalogue")},
 		"sandboxes/new/index.html": {Data: []byte("create")},
 	})
-	for _, route := range []string{"/sandboxes/alpha", "/sandboxes/alpha-2/overview", "/sandboxes/new/hosts/", "/sandboxes/alpha/settings"} {
+	for _, route := range []string{"/sandboxes/alpha", "/sandboxes/alpha-2/overview", "/sandboxes/new/hosts/", "/sandboxes/alpha/settings", "/sandboxes/alpha/agents/"} {
 		w := request(t, h, http.MethodGet, route)
 		if w.Code != 200 || w.Body.String() != "catalogue" || w.Header().Get("Cache-Control") != "no-store" {
 			t.Fatalf("GET %s: %d %q", route, w.Code, w.Body.String())
@@ -144,6 +144,8 @@ func TestProviderDocumentRoutes(t *testing.T) {
 func TestAgentDocumentRoutes(t *testing.T) {
 	for route, want := range map[string]bool{
 		"agents/reviewer": true, "agents/codex-1": true,
+		"agents/reviewer/overview": true, "agents/reviewer/providers": true, "agents/reviewer/settings": true,
+		"agents/new/settings": false, "agents/reviewer/hosts": false,
 		"agents/new": false, "agents/": false, "agents/a/b": false, "agents": false, "agents/index.txt": false,
 	} {
 		if got := agentDocument(route); got != want {

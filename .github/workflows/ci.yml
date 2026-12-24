@@ -22,7 +22,7 @@ jobs:
         with:
           go-version: '1.26.0'
           check-latest: true
-      - name: Run ${{ matrix.tier }} tier (180 second budget per step)
+      - name: Run ${{ matrix.tier }} tier (warns when a step passes 180 seconds)
         run: make test-${{ matrix.tier }}
     strategy:
       fail-fast: false
@@ -43,7 +43,7 @@ jobs:
         with:
           go-version: '1.26.0'
           check-latest: true
-      - name: Run UI frontend and export shard (180 second budget per step)
+      - name: Run UI frontend and export shard (warns when a step passes 180 seconds)
         run: make test-ui-frontend
 
   test-ui-hosts-initialize:
@@ -60,7 +60,7 @@ jobs:
         with:
           go-version: '1.26.0'
           check-latest: true
-      - name: Run UI initialize host-fixture shard (180 second budget per step)
+      - name: Run UI initialize host-fixture shard (warns when a step passes 180 seconds)
         run: make test-ui-hosts-initialize
 
   test-ui-hosts-update:
@@ -77,7 +77,7 @@ jobs:
         with:
           go-version: '1.26.0'
           check-latest: true
-      - name: Run UI update host-fixture shard (180 second budget per step)
+      - name: Run UI update host-fixture shard (warns when a step passes 180 seconds)
         run: make test-ui-hosts-update
 
   test-ui-hosts-delete:
@@ -94,7 +94,7 @@ jobs:
         with:
           go-version: '1.26.0'
           check-latest: true
-      - name: Run UI delete host-fixture shard (180 second budget per step)
+      - name: Run UI delete host-fixture shard (warns when a step passes 180 seconds)
         run: make test-ui-hosts-delete
 
   test-ui-hosts-other:
@@ -111,7 +111,7 @@ jobs:
         with:
           go-version: '1.26.0'
           check-latest: true
-      - name: Run UI history host-fixture shard (180 second budget per step)
+      - name: Run UI history host-fixture shard (warns when a step passes 180 seconds)
         run: make test-ui-hosts-other
 
   test-ui:

@@ -26,13 +26,18 @@ func sandboxDocument(route string) bool {
 	}
 	id, tab, hasTab := strings.Cut(ref, "/")
 	return len(id) <= 63 && sandboxID.MatchString(id) &&
-		(!hasTab || tab == "overview" || tab == "hosts" || tab == "settings")
+		(!hasTab || tab == "overview" || tab == "agents" || tab == "hosts" || tab == "settings")
 }
 
 // An agent's address is its identifier, which survives a rename.
 func agentDocument(route string) bool {
-	id, ok := strings.CutPrefix(route, "agents/")
-	return ok && id != "new" && len(id) <= 63 && sandboxID.MatchString(id)
+	ref, ok := strings.CutPrefix(route, "agents/")
+	if !ok {
+		return false
+	}
+	id, tab, hasTab := strings.Cut(ref, "/")
+	return id != "new" && len(id) <= 63 && sandboxID.MatchString(id) &&
+		(!hasTab || tab == "overview" || tab == "providers" || tab == "settings")
 }
 
 // A provider's address is its name; "new" is the page that adds one.

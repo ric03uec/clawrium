@@ -5,6 +5,12 @@ Use these for provider, agent and sandbox tests. Each is exercised by
 `backend/kernel/system/modelstub` (`make test-unit`) or
 `tests/screen-captures.test.tsx` (`make test-ui`).
 
+## Step times
+
+`scripts/run-test-tier.sh` prints `TEST_DURATION` for every step. A step over 180
+seconds also prints `WARNING: TEST_BUDGET_EXCEEDED`; it fails only when its test
+fails.
+
 ## Model service stand-in
 
 No automated test calls the real service.

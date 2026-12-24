@@ -62,6 +62,8 @@ export async function captureScreen(page: Page, name: ScreenCapture, subject?: L
     await page.setViewportSize(viewport);
     if (subject) await subject.scrollIntoViewIfNeeded();
     await page.evaluate(() => document.fonts.ready);
+    // Let the resized page paint, or part of the image can be blank.
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
     await page.screenshot({ path: join(directory, `${name}-${width}.png`), animations: "disabled" });
   }
   if (original) await page.setViewportSize(original);
