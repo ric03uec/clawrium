@@ -8,7 +8,7 @@ export function CreateLayout({ steps, current, children }: { steps: string[]; cu
   return (
     <div className="grid items-start gap-6 lg:grid-cols-3">
       <div className="min-w-0 lg:col-span-2">{children}</div>
-      <Card trackingId="create-layout.card.how" className="bg-muted! p-4">
+      <Card trackingId="create-layout.card.how" className="bg-secondary! p-4">
         <Eyebrow trackingId="create-layout.eyebrow.how">How it works</Eyebrow>
         <ol className="grid list-decimal gap-2 pl-5 pt-2 text-sm">
           {steps.map((step, index) => (

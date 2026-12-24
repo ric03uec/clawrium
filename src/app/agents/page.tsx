@@ -32,6 +32,8 @@ import { PageHeader } from "@/design-system/page-header";
 import { PickerDialog } from "@/design-system/picker-dialog";
 import { TabNav, TabNavItem } from "@/design-system/tab-nav";
 import { Textarea } from "@/design-system/textarea";
+import { StatusLegend } from "@/design-system/status-legend";
+import { Topology } from "./topology";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/design-system/ui/dialog";
 import { AgentState, call, DeleteAgent, kindName, reason, Refused, send, type Agent, type AgentType, type Change, type Held, type Host, type Provider, type Sandbox } from "./shared";
 
@@ -586,7 +588,7 @@ function AgentDetail({ id, tab }: { id: string; tab: Tab }) {
       {tab === "overview" && (
         <>
           <Problem message={error} />
-          <Card trackingId="agents.card.description" className="bg-muted! p-4">
+          <Card trackingId="agents.card.description" className="bg-secondary! p-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <Eyebrow trackingId="agents.eyebrow.description" tone="muted">
                 Description
@@ -746,7 +748,7 @@ function AgentDetail({ id, tab }: { id: string; tab: Tab }) {
   );
 }
 
-function AgentList() {
+function AgentList({ view }: { view: "list" | "topology" }) {
   const [items, setItems] = useState<Agent[] | null>(null);
   const [error, setError] = useState("");
   useEffect(() => {
@@ -767,8 +769,30 @@ function AgentList() {
           </Button>
         }
       />
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <TabNav trackingId="agents.tab-nav.views">
+          <TabNavItem href="/agents/" active={view === "list"} trackingId="agents.tab.list">
+            List
+          </TabNavItem>
+          <TabNavItem href="/agents/?view=topology" active={view === "topology"} trackingId="agents.tab.topology">
+            Topology
+          </TabNavItem>
+        </TabNav>
+        {view === "topology" && (
+          <StatusLegend
+            trackingId="agents.topology.legend"
+            items={[
+              { tone: "green", label: "Healthy" },
+              { tone: "yellow", label: "Degraded" },
+              { tone: "red", label: "Offline" },
+            ]}
+          />
+        )}
+      </div>
       <Problem message={error} />
-      {items ? (
+      {view === "topology" ? (
+        <Topology />
+      ) : items ? (
         <DataTable
           trackingId="agents.list.table"
           data={items}
@@ -793,12 +817,17 @@ export default function AgentsPage() {
     () => "/agents/",
   );
   const route = parseRoute(path);
+  const view = useSyncExternalStore(
+    subscribeLocation,
+    () => (new URLSearchParams(window.location.search).get("view") === "topology" ? "topology" : "list"),
+    () => "list" as const,
+  );
   return (
     <PreviewShell className={styles.shell} title="Agents" subtitle={route.create ? "Create agent" : route.id ? decodeURIComponent(route.id) : "All agents"} active="/agents">
       {(route.create || route.id) && (
         <BackLink trackingId="agents.link.all" href="/agents/">All agents</BackLink>
       )}
-      {route.create ? <CreateAgent /> : route.id ? <AgentDetail id={route.id} tab={route.tab} /> : <AgentList />}
+      {route.create ? <CreateAgent /> : route.id ? <AgentDetail id={route.id} tab={route.tab} /> : <AgentList view={view} />}
     </PreviewShell>
   );
 }

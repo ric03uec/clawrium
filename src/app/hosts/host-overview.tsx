@@ -95,7 +95,7 @@ export function HostOverview({
   const problem = observationReason(host.observation);
   return (
     <div className="space-y-4">
-      <Card trackingId="hosts.card.description" className="bg-muted! p-4 space-y-2">
+      <Card trackingId="hosts.card.description" className="bg-secondary! p-4 space-y-2">
         <div className="flex items-center justify-between gap-2">
           <Eyebrow trackingId="hosts.eyebrow.description" tone="muted">
             Description

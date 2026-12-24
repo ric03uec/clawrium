@@ -8,7 +8,6 @@ import { AgentState, call, kindName, reason, Refused, send } from "@/app/agents/
 import { BackLink } from "@/app/_components/design-system-pending/back-link";
 import { CodeText } from "@/app/_components/design-system-pending/code-text";
 import { ConfirmDialog } from "@/app/_components/design-system-pending/confirm-dialog";
-import { CreateLayout } from "@/app/_components/design-system-pending/create-layout";
 import { DividedDialogFooter } from "@/app/_components/design-system-pending/dialog-footer";
 import { PendingIcon } from "@/app/_components/design-system-pending/icon";
 import { fromRows, LabelRows, toRows, type LabelRow } from "@/app/_components/design-system-pending/label-rows";
@@ -214,10 +213,6 @@ function AddProvider() {
         title="Add provider"
         description="A provider is one credential for a model service. It is stored encrypted and never shown again."
       />
-      <CreateLayout
-        current={kind ? 1 : 0}
-        steps={["Choose how Codex reaches the model.", "Give a name and the credential.", "Give the provider to an agent."]}
-      >
         {!kind ? (
           <div className="grid gap-4">
             <div className="grid gap-4 sm:grid-cols-2">
@@ -299,7 +294,6 @@ function AddProvider() {
             </form>
           </Card>
         )}
-      </CreateLayout>
     </>
   );
 }
@@ -616,7 +610,7 @@ function ProviderDetail({
       />
       {error && <Callout trackingId="providers.detail.error" tone="danger" title={error} role="alert" />}
       <SyncNotice needed={needed} />
-      <Card trackingId="providers.card.description" className="bg-muted! p-4">
+      <Card trackingId="providers.card.description" className="bg-secondary! p-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <Eyebrow trackingId="providers.eyebrow.description" tone="muted">
             Description
