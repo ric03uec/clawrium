@@ -167,6 +167,16 @@ function AddProvider() {
   const [model, setModel] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [tested, setTested] = useState<Check | null>(null);
+  // A result for a form that has changed since it was asked for is dropped.
+  const asked = useRef(0);
+  const changed = () => {
+    asked.current += 1;
+    setTested(null);
+    setTesting(false);
+    setError("");
+  };
   useEffect(() => {
     call<{ provider_types: ProviderType[] }>("/api/provider-types")
       .then((body) => setTypes(body.provider_types))
@@ -174,13 +184,32 @@ function AddProvider() {
   }, []);
   const kind = types.find((candidate) => candidate.type === chosen);
   const byFile = kind?.credential === "file";
-  const ready = Boolean(kind && name.trim() && (byFile ? file : key.trim()));
+  const given = Boolean(byFile ? file : key.trim());
+  const ready = Boolean(kind && name.trim() && given);
   const choose = (next: string) => {
     setChosen(next);
     setModel("");
     setKey("");
     setFile(null);
-    setError("");
+    changed();
+  };
+  const input = async () => ({
+    type: kind!.type,
+    credential: byFile ? await fileText(file!) : key,
+    model: model || kind!.default_model,
+  });
+  const test = async () => {
+    changed();
+    setTesting(true);
+    const mine = asked.current;
+    try {
+      const body = await send<{ check: Check }>("/api/provider-tests", "POST", await input());
+      if (mine === asked.current) setTested(body.check);
+    } catch (cause) {
+      if (mine === asked.current) setError(reason(cause));
+    } finally {
+      if (mine === asked.current) setTesting(false);
+    }
   };
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -188,16 +217,9 @@ function AddProvider() {
     setError("");
     setBusy(true);
     try {
-      const credential = byFile ? await fileText(file!) : key;
-      const body = await send<{ provider: Provider }>("/api/providers", "POST", {
-        name,
-        type: kind.type,
-        credential,
-        model: model || kind.default_model,
-        description,
-      });
-      // Nothing has asked the service about a sign-in file yet, so its page does.
-      if (byFile) testOnArrival(body.provider.name);
+      const body = await send<{ provider: Provider }>("/api/providers", "POST", { name, description, ...(await input()) });
+      // Nothing has asked the service about this sign-in file yet, so its page does.
+      if (byFile && !body.provider.check) testOnArrival(body.provider.name);
       go(href(body.provider.name));
     } catch (cause) {
       const why = reason(cause);
@@ -261,16 +283,43 @@ function AddProvider() {
                     htmlFor="provider-file"
                     hint="Stored on the server and never shown again. Treat it like a password."
                   >
-                    <Input id="provider-file" trackingId="providers.file.input" type="file" onChange={(event) => setFile(event.target.files?.[0] ?? null)} />
+                    <Input
+                      id="provider-file"
+                      trackingId="providers.file.input"
+                      type="file"
+                      onChange={(event) => {
+                        changed();
+                        setFile(event.target.files?.[0] ?? null);
+                      }}
+                    />
                   </Field>
                 </>
               ) : (
                 <Field trackingId="providers.field.key" label="API key" htmlFor="provider-key" hint="Checked with the service before anything is saved. Never shown again.">
-                  <Input id="provider-key" trackingId="providers.key.input" type="password" autoComplete="off" placeholder="sk-…" value={key} onChange={(event) => setKey(event.target.value)} required />
+                  <Input
+                    id="provider-key"
+                    trackingId="providers.key.input"
+                    type="password"
+                    autoComplete="off"
+                    placeholder="sk-…"
+                    value={key}
+                    onChange={(event) => {
+                      changed();
+                      setKey(event.target.value);
+                    }}
+                    required
+                  />
                 </Field>
               )}
               <Field trackingId="providers.field.model" label="Default model" htmlFor="provider-model" hint="You can change it later.">
-                <Select id="provider-model" value={model || kind.default_model} onChange={(event) => setModel(event.target.value)}>
+                <Select
+                  id="provider-model"
+                  value={model || kind.default_model}
+                  onChange={(event) => {
+                    changed();
+                    setModel(event.target.value);
+                  }}
+                >
                   {kind.models.map((offered) => (
                     <option key={offered.name} value={offered.name}>
                       {offered.name}
@@ -281,15 +330,32 @@ function AddProvider() {
               <Field trackingId="providers.field.description" label="Description (optional)" htmlFor="provider-description">
                 <Textarea id="provider-description" trackingId="providers.description.input" placeholder="Shared by the review agents" value={description} onChange={(event) => setDescription(event.target.value)} />
               </Field>
+              {(testing || tested) && (
+                <div className="flex flex-wrap items-center gap-3" role="status">
+                  {testing || !tested ? (
+                    <span>Testing…</span>
+                  ) : (
+                    <>
+                      <ConnectionState check={tested} />
+                      <span className="min-w-0 break-words">{tested.detail}</span>
+                    </>
+                  )}
+                </div>
+              )}
               {busy && <p role="status">{byFile ? "Adding the provider…" : "Checking the key with the service…"}</p>}
               {error && <Callout trackingId="providers.create.error" tone="danger" title={error} role="alert" />}
               <DividedDialogFooter trackingId="providers.create.footer" className="sm:justify-between!">
                 <Button trackingId="providers.create.back" type="button" variant="ghost" disabled={busy} onClick={() => choose("")}>
                   Back
                 </Button>
-                <Button trackingId="providers.create.button" type="submit" variant="primary" disabled={busy || !ready}>
-                  {busy ? "Checking…" : "Check and add"}
-                </Button>
+                <span className="flex flex-col-reverse gap-2 sm:flex-row">
+                  <Button trackingId="providers.create.test" type="button" variant="outline" disabled={busy || testing || !given} onClick={() => void test()}>
+                    {testing ? "Testing…" : "Test connection"}
+                  </Button>
+                  <Button trackingId="providers.create.button" type="submit" variant="primary" disabled={busy || !ready}>
+                    {busy ? "Adding…" : "Add provider"}
+                  </Button>
+                </span>
               </DividedDialogFooter>
             </form>
           </Card>

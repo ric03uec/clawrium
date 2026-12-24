@@ -391,6 +391,13 @@ func main() {
 	mux.HandleFunc("/api/providers", providerHandler)
 	mux.HandleFunc("/api/providers/", providerHandler)
 	mux.HandleFunc("/api/provider-types", providers.TypesHandler)
+	mux.HandleFunc("/api/provider-tests", func(w http.ResponseWriter, r *http.Request) {
+		if providerService == nil {
+			providerHandler(w, r)
+			return
+		}
+		providerService.TestHandler(w, r)
+	})
 	mux.HandleFunc("/api/sandboxes", sandboxHandler)
 	mux.HandleFunc("/api/sandboxes/", sandboxHandler)
 	mux.HandleFunc("/api/settings", settingsHandler)

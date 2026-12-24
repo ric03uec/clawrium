@@ -8,7 +8,10 @@ package providers
 // but itself.
 
 import (
+	"cmp"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -16,6 +19,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -81,6 +85,115 @@ func (s *Service) Check(ctx context.Context, name string) (*Provider, error) {
 		return nil, err
 	}
 	return s.Get(ctx, name)
+}
+
+// How long a form's test result may follow the credential into a new provider.
+const testedFor = 10 * time.Minute
+
+// recentTests remembers results of tested, unsaved credentials in memory. It
+// holds a keyed digest of each credential, never the credential.
+type recentTests struct {
+	sync.Mutex
+	results map[[sha256.Size]byte]Check
+}
+
+func (s *Service) digest(kind Type, model, credential string) (sum [sha256.Size]byte) {
+	mac := hmac.New(sha256.New, s.key)
+	for _, part := range []string{"provider-test", kind.Type, model, credential} {
+		fmt.Fprintf(mac, "%d:%s", len(part), part)
+	}
+	mac.Sum(sum[:0])
+	return sum
+}
+
+func (s *Service) fresh(check Check) bool {
+	at, err := time.Parse(time.RFC3339Nano, check.CheckedAt)
+	return err == nil && s.now().Sub(at) < testedFor
+}
+
+func (s *Service) remember(sum [sha256.Size]byte, check Check) {
+	s.tested.Lock()
+	defer s.tested.Unlock()
+	if s.tested.results == nil {
+		s.tested.results = map[[sha256.Size]byte]Check{}
+	}
+	for old, result := range s.tested.results {
+		if !s.fresh(result) || len(s.tested.results) >= 100 {
+			delete(s.tested.results, old)
+		}
+	}
+	s.tested.results[sum] = check
+}
+
+func (s *Service) recall(kind Type, model, credential string) (Check, bool) {
+	s.tested.Lock()
+	defer s.tested.Unlock()
+	check, ok := s.tested.results[s.digest(kind, model, credential)]
+	return check, ok && s.fresh(check)
+}
+
+type testRequest struct {
+	Type       string `json:"type"`
+	Credential string `json:"credential"`
+	Model      string `json:"model"`
+}
+
+// Test asks the service about a credential that is not stored. One test at a
+// time runs for a session.
+func (s *Service) Test(ctx context.Context, session string, req testRequest) (*Check, error) {
+	kind, err := lookup(req.Type)
+	if err != nil {
+		return nil, err
+	}
+	model := cmp.Or(req.Model, kind.DefaultModel)
+	if err := offers(kind, model); err != nil {
+		return nil, err
+	}
+	credential, err := credentialForm(kind, req.Credential)
+	if err != nil {
+		return nil, err
+	}
+	// Provider names cannot hold a slash, so this cannot collide with one.
+	running := "session/" + session
+	if _, busy := s.checking.LoadOrStore(running, true); busy {
+		return nil, reject(http.StatusConflict, "a connection test is already running")
+	}
+	defer s.checking.Delete(running)
+	var check Check
+	if kind.Credential == credentialFile {
+		check.Status, check.Detail = s.checkSignIn(ctx, []byte(credential))
+	} else {
+		check.Status, check.Detail = s.checkKey(ctx, credential, model)
+	}
+	check.CheckedAt = s.now().UTC().Format(time.RFC3339Nano)
+	s.remember(s.digest(kind, model, credential), check)
+	return &check, nil
+}
+
+// TestHandler serves POST /api/provider-tests for a signed-in session.
+func (s *Service) TestHandler(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		write(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		return
+	}
+	cookie, err := r.Cookie("clawrium_session")
+	if err != nil || cookie.Value == "" {
+		write(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
+		return
+	}
+	var req testRequest
+	// The decoder's error can quote the body, so it is never passed on.
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, maxRequest)).Decode(&req) != nil {
+		write(w, http.StatusBadRequest, map[string]string{"error": "invalid provider request"})
+		return
+	}
+	session := sha256.Sum256([]byte(cookie.Value))
+	check, err := s.Test(r.Context(), string(session[:]), req)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	write(w, http.StatusOK, map[string]any{"check": check})
 }
 
 func (s *Service) checkKey(ctx context.Context, key, defaultModel string) (string, string) {

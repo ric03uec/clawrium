@@ -204,6 +204,7 @@ type Service struct {
 	CheckTimeout time.Duration
 	key          []byte
 	checking     sync.Map
+	tested       recentTests
 	now          func() time.Time
 }
 
@@ -316,6 +317,15 @@ func validLabels(labels map[string]string) error {
 // validCredential checks the form of a credential and returns what is stored.
 // A sign-in file is considered valid as uploaded and is stored byte for byte.
 func (s *Service) validCredential(ctx context.Context, kind Type, credential string) (string, error) {
+	stored, err := credentialForm(kind, credential)
+	if err != nil || kind.Credential == credentialFile {
+		return stored, err
+	}
+	return stored, s.validateKey(ctx, stored)
+}
+
+// credentialForm checks a credential's form and returns what would be stored.
+func credentialForm(kind Type, credential string) (string, error) {
 	if len(credential) > maxCredential {
 		return "", reject(http.StatusBadRequest, "the credential is larger than %d bytes", maxCredential)
 	}
@@ -332,7 +342,7 @@ func (s *Service) validCredential(ctx context.Context, kind Type, credential str
 	if strings.ContainsFunc(key, func(r rune) bool { return r <= ' ' || r > '~' }) {
 		return "", reject(http.StatusBadRequest, "the API key must be one line without spaces")
 	}
-	return key, s.validateKey(ctx, key)
+	return key, nil
 }
 
 func (s *Service) validateKey(ctx context.Context, key string) error {
@@ -420,6 +430,16 @@ func (s *Service) Create(ctx context.Context, req createRequest) (*Provider, err
 	}
 	if _, err := tx.Exec(ctx, "INSERT INTO provider_credentials(provider_name,ciphertext) VALUES($1,$2)", name, sealed); err != nil {
 		return nil, err
+	}
+	// A test the server itself just ran on this credential stays with it.
+	if check, ok := s.recall(kind, model, credential); ok {
+		at, err := time.Parse(time.RFC3339Nano, check.CheckedAt)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := tx.Exec(ctx, "UPDATE providers SET check_status=$2,check_detail=$3,checked_at=$4 WHERE name=$1", name, check.Status, check.Detail, at); err != nil {
+			return nil, err
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return nil, err
