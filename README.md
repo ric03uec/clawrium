@@ -1,32 +1,52 @@
 # Clawrium
 
-Clawrium is a self-hosted **control plane**. Its **server** contains the
-kernel, stores controller state in Postgres, serves the browser GUI, and is
-the only component that performs host operations. `clawctl` is an HTTP client
-to that server; it never opens SSH to a host.
+Clawrium is a self-hosted **control plane** for running Codex agents on your
+own Ubuntu machines. You add a Codex provider, create a Codex agent in a
+sandbox and give it the provider. When you install or sync the sandbox on a
+host, the agent is installed there with its credentials and reaches its model.
 
-A **host** is a managed Ubuntu machine. A **sandbox** is an independently
-named, server-owned SSH identity and a dedicated unprivileged account that the
-kernel can install on one or more ready hosts. An **install** creates that
-account and verifies a connection with the sandbox key. A **sync** reconciles
-the sandbox's current key on an installed host. Providers, agents, and
-integrations have placeholder pages.
+## Terms
+
+| Term | Meaning |
+| --- | --- |
+| **control plane** | Your Clawrium installation: the server and its Postgres database. It holds everything you define. |
+| **server** | The program you run with Docker. It serves the HTTP interface and the browser GUI. `clawctl` and the browser are its clients. |
+| **kernel** | The part of the server that stores your records and performs every operation on a host. `clawctl` never opens SSH to a host. |
+| **host** | An Ubuntu x86_64 machine that you enroll with the server. |
+| **sandbox** | A named, unprivileged user account with its own SSH key, defined on the server and installed on one or more hosts. |
+| **agent** | A Codex program, defined with a version and providers inside one sandbox. It lives in that sandbox for its whole life. |
+| **provider** | A named Codex credential with a default model. Agents use it to reach the model; several agents can share one. |
+| **default provider** | The one of an agent's providers that it uses. |
+| **install** | The operation that creates a sandbox's account on a host and puts the sandbox's agent in it. |
+| **sync** | The operation that brings an installed sandbox on a host up to date with the server. |
+
+An agent exists on the server as soon as you create it. It **reaches a host only
+when its sandbox is installed or synced there**. Creating or editing a provider
+or agent changes no machine.
+
+This version has one agent type, Codex, and two provider types:
+`codex-chatgpt` (a ChatGPT sign-in file) and `codex-api-key` (an API key). The
+only supported host platform is Ubuntu x86_64. Clawrium installs agents; it
+does not start or stop them. The **Integrations** page is a placeholder.
 
 The legacy Python product is unsupported. Its source and history remain at the immutable [`legacy-v26.11.0`](https://github.com/ric03uec/clawrium/tree/legacy-v26.11.0) tag.
 
 ## Release status
 
-For a source-free installation of the server and matching `clawctl` client, use the [v26.12.4 release runbook](docs/release.md). The walkthrough below builds both from the same checkout.
+The latest published release, [v26.12.4](docs/release.md), has no providers or
+agents. To use what this README describes, build the server and `clawctl` from
+one source checkout, as below.
 
 ## Install on Ubuntu x86_64
 
 Use two machines for this walkthrough. The **control-plane machine** runs
-Docker and serves the GUI on `127.0.0.1:8080`. The **target host** is the
-Ubuntu machine you want to manage over SSH. Run commands on the control-plane
-machine unless a step names the target. The Docker build provides Go, Node,
-Ansible and the kernel's SSH client; the target does not need Docker, Go,
-Ansible, or `clawctl`. If using a cloud image, give the control-plane VM a 30
-GB system disk so Docker has room to pull images and build the server.
+Docker and serves the GUI on `127.0.0.1:8080`. The **host** is the Ubuntu
+machine where the agent will be installed, reached from the server over SSH.
+Run commands on the control-plane machine unless a step names the host. The
+Docker build provides Go, Node, Ansible and the kernel's SSH client; the host
+does not need Docker, Go, Ansible, Node, Codex, or `clawctl`. If using a cloud
+image, give the control-plane VM a 30 GB system disk so Docker has room to pull
+images and build the server.
 
 On a clean Ubuntu machine, install the required local tools, start Docker, and
 open a new login shell after adding yourself to the Docker group. If your
@@ -114,25 +134,32 @@ export CLAWRIUM_CONFIG_DIR="$client_state"
 
 `clawctl` stores only the selected server, an opaque session cookie, and (for an intentionally private CA) a CA-file path in owner-only local state. The browser and client have separate sessions. Sessions expire after 12 hours; five failed sign-ins from one address cause a one-minute block.
 
-## Add and manage one host
+## Add a host
 
-The only supported host platform is **Ubuntu x86_64** (`ubuntu/x86_64`). Other operating systems and architectures are discovered during validation and refused. The kernel, not `clawctl`, creates and owns the managed SSH key, pins the host identity, runs fixed platform-specific workflows, and retains controller artifacts. `clawctl` never opens SSH to the host.
+The only supported host platform is **Ubuntu x86_64** (`ubuntu/x86_64`). Other
+operating systems and architectures are discovered during validation and
+refused.
 
-Prepare the target first. It must be an Ubuntu x86_64 machine that you are
-authorized to administer, have `python3` and a reachable `sshd`, and allow the
-control-plane machine to connect to its SSH port. The initial setup needs
-`sudo` on the target: it creates the enrolled SSH user and the narrowly scoped
-root helper used later for sandbox account provisioning. A clean target needs
-no other utility. On the target, an administrator can run:
+Prepare the host first. It must be a machine you are authorized to administer,
+and the control-plane machine must be able to connect to its SSH port. The
+initial setup needs `sudo` on the host: it creates the enrolled SSH user and the
+narrowly scoped root helper used later for sandbox account provisioning.
+
+A sandbox with an agent also needs outbound HTTPS from the host: to
+`registry.npmjs.org` to download Codex, and to the model service
+(`api.openai.com` for an API key; `chatgpt.com` and `auth.openai.com` for a
+ChatGPT sign-in file). The server needs `api.openai.com` to check an API key.
+
+On the host, an administrator runs:
 
 ```bash
 sudo apt-get update
-sudo apt-get install -y openssh-server python3 sudo
+sudo apt-get install -y openssh-server python3 sudo ca-certificates
 sudo systemctl enable --now ssh
 ```
 
 Then run the following commands from the checkout. Replace the examples with
-the target's reachable address as seen **from the server** and the intended SSH
+the host's reachable address as seen **from the server** and the intended SSH
 user. `--port` defaults to `22`; `--user` defaults to `clawrium`.
 
 ```bash
@@ -168,109 +195,213 @@ observation time without rechecking. If initialization fails after
 registration, correct the stated condition and retry with
 `./bin/clawctl host initialize "$host_name"`.
 
-The signed-in browser offers the same host workflow at
-`http://127.0.0.1:8080/hosts`: use **Add host**, select a host from the
-inventory for its detail view, and use its actions and operation logs. **Check
-host** samples the host now. The detail view labels the current observation
-separately from **Last known state**, which is retained when a current check is
-unreachable. Its **Sandboxes** tab shows sandbox associations and links to
-their detail pages. The **Providers**, **Agents**, and **Integrations**
-navigation pages are placeholders.
+The browser offers the same workflow at `http://127.0.0.1:8080/hosts`: use
+**Add host**, select a host for its detail view, and use its actions and
+operation logs. **Check host** samples the host now. The detail view labels the
+current observation separately from **Last known state**, which is retained when
+a current check is unreachable. Its **Sandboxes** tab shows the sandboxes on the
+host and their agents.
 
-## Create and install a sandbox
+## Create a sandbox
 
-Creating a sandbox adds its name, immutable identifier, installation limit,
-and encrypted private key to the control plane. Its Ubuntu account and home
-directory are created when you install it on a host.
+Creating a sandbox records its name and encrypted private key on the server.
+Nothing changes on a host until you install it.
 
 Clawrium uses two SSH credentials:
 
-- **Host access key.** The kernel creates this key during enrollment. The
-  server uses it to sign in as the enrolled host user for initialization,
-  status checks, sandbox installation and removal. The setup block grants
-  that user permission to run the two sandbox account-management helpers
-  with `sudo`. The target SSH server also presents its own identity, which
-  the kernel pins during validation.
-- **Sandbox key.** Each sandbox has its own key. The kernel uses it to sign
-  in as the sandbox's unprivileged account to verify installation and sync a
-  replacement key. The control plane retains the private key and installs
-  only the public key on a host. `sandbox describe` reports the fingerprint.
-
-A fresh installation defaults to **three hosts per sandbox**. Failed and
-in-progress associations also occupy slots. To see the current default:
-
-```bash
-./bin/clawctl settings get
-```
-
-To change the default for future sandboxes, use Settings in the browser or
-`./bin/clawctl settings set default-max-install-count 3` with the desired count.
-
-Create a sandbox and install it on the ready host. The optional
-`--max-install-count` is a whole number of 1 or more and overrides the current
-default. Installation prints an operation ID. Use it to find the same run in the
-browser or in the sandbox log.
+- **Host access key.** The kernel creates this key during enrollment and uses it
+  to sign in as the enrolled host user for initialization, status checks,
+  sandbox installation and removal. The setup block grants that user permission
+  to run the two sandbox account-management helpers with `sudo`. The host also
+  presents its own SSH identity, which the kernel pins during validation.
+- **Sandbox key.** Each sandbox has its own key. The kernel uses it to sign in
+  as the sandbox's unprivileged account, both to verify the account and to put
+  the agent and its credentials there. The private key stays on the server.
+  `sandbox describe` reports the fingerprint.
 
 ```bash
 export CLAWRIUM_CONFIG_DIR="$HOME/.config/clawrium-main"
 sandbox_name=build-sandbox
-./bin/clawctl sandbox create "$sandbox_name" --description 'Build isolation' --label purpose=build --max-install-count 3
+./bin/clawctl sandbox create "$sandbox_name" --description 'Build isolation' --label purpose=build
+```
+
+A sandbox can be installed on **three hosts** by default; failed and
+in-progress installs also count. `--max-install-count` (1 or more) sets the
+limit for one sandbox, and `./bin/clawctl settings set
+default-max-install-count 3` changes the default for new ones.
+`./bin/clawctl settings get` shows it.
+
+## Add a Codex provider
+
+There are two provider types. Add the one you have a credential for, or both.
+Clawrium keeps its own encrypted copy of the credential and never shows it
+again. `./bin/clawctl provider get --types` lists each type's models.
+
+**API key** (`codex-api-key`). `clawctl` prompts for the key without echo, or
+reads it from standard input; it is never an argument. The server checks the key
+by listing models at `api.openai.com` and saves nothing if that is refused, so
+the key needs permission to read models.
+
+```bash
+./bin/clawctl provider create codex-key --type codex-api-key
+```
+
+**ChatGPT sign-in file** (`codex-chatgpt`). This is the `auth.json` file that
+Codex writes when you sign in with ChatGPT, by default `~/.codex/auth.json` on
+the machine where you signed in. Put a private copy on the control-plane
+machine and name it with `--file`. The file is stored as it is and is not
+checked until a sandbox is installed or synced.
+
+```bash
+./bin/clawctl provider create codex-signin --type codex-chatgpt --file "$HOME/.codex/auth.json"
+```
+
+Both commands accept `--model NAME`, `--description TEXT` and repeated
+`--label KEY=VALUE`. Without `--model`, the provider gets its type's default
+model. In the browser, use **Add provider** at
+`http://127.0.0.1:8080/providers`.
+
+```bash
+./bin/clawctl provider get
+./bin/clawctl provider describe codex-key
+```
+
+## Create an agent in the sandbox
+
+Set `provider_name` to a provider you added.
+
+```bash
+provider_name=codex-key   # or codex-signin
+./bin/clawctl agent create build-agent --type codex --sandbox "$sandbox_name" --provider "$provider_name"
+./bin/clawctl agent describe build-agent
+```
+
+A sandbox holds at most one agent of each type, so one Codex agent. An agent
+cannot move to another sandbox. To give it both providers, repeat `--provider`;
+the first is the default provider unless you add `--default-provider NAME`.
+`--version X.Y.Z` picks a Codex version; `./bin/clawctl agent get --types` shows
+the default version. An agent may have no provider, but it cannot reach a model
+until you give it one.
+
+The agent's state is `configured` when it has a provider, `created` when it has
+none, and `failed` when a provider it lists has been removed.
+
+In the browser, use **Create agent** at `http://127.0.0.1:8080/agents`, or
+**Add agent** on the sandbox's **Agents** tab.
+
+## Install the sandbox on the host
+
+```bash
 ./bin/clawctl sandbox install "$sandbox_name" --host "$host_name"
 ./bin/clawctl sandbox describe "$sandbox_name"
 ./bin/clawctl sandbox logs "$sandbox_name" --host "$host_name"
+./bin/clawctl host describe "$host_name"
 ```
 
-After a successful install, `sandbox describe` lists the host as
-`installed`. The host-scoped log shows the operation ID and its outcome.
+The install creates the sandbox's account, downloads Codex as that account,
+places the credentials there (readable by that account only), and sends **one
+real request** to the model through the default provider. Success means the
+model answered, and `sandbox describe` lists the host as `installed`. The first
+install downloads well over 100 MB and can take several minutes.
 
-### Sync, uninstall and delete
+If a step fails, the output, the log and `sandbox describe` name the agent, the
+step and the reason, and the host is `failed`. Fix the cause and run the same
+`sandbox install` again. An agent with no provider is installed with a warning
+and no request.
 
-After replacing the sandbox key, run a sync for each installed host listed by
-`sandbox describe`. Sync reaches the account with its own
-recorded sandbox key, updates that account's authorized keys, and verifies the
-current key. If it can no longer reach the account with that key, run install
-again to recover it. Check the operation log for the failed step before retrying.
+In the browser, open the sandbox at `http://127.0.0.1:8080/sandboxes`; its
+**Hosts** tab offers install, sync, uninstall and the log of each operation.
+
+## Change providers and agents, then sync
+
+A change is made on the server only. The sandbox becomes `configured` on each
+host where it was `installed`, until you sync it there.
+
+| Change | Host needs a sync |
+| --- | --- |
+| Create or delete an agent | Yes |
+| Change an agent's version | Yes |
+| Add or remove an agent's provider, or change its default provider | Yes |
+| Replace a provider's credential or change its default model | Yes, for every sandbox with an agent that has it |
+| Delete a provider | Yes, for every sandbox with an agent that had it |
+| Replace a sandbox's key | Yes |
+| Rename an agent; change a description or labels; rename a sandbox or change its limit | No |
+
+`agent` and `provider` commands that leave hosts waiting print `Needs sync:`
+with the command to run. The browser shows **Hosts need a sync**.
+
+```bash
+./bin/clawctl sandbox sync "$sandbox_name" --host "$host_name"
+```
+
+A sync makes the host match the server: it installs the agent's current version,
+writes the current credentials over what is there, removes deleted agents,
+credentials taken off or removed and old versions, and sends one request to the
+model again. A change made while an install or sync is running is not part of
+that run; the host then shows `configured` and needs another sync.
+
+### Change an agent
+
+```bash
+./bin/clawctl agent edit build-agent --add-provider codex-signin --default-provider codex-signin
+./bin/clawctl agent edit build-agent --remove-provider codex-signin
+./bin/clawctl agent edit build-agent --version 0.179.0
+./bin/clawctl agent edit build-agent --name ci-agent
+./bin/clawctl agent delete ci-agent    # type the agent's name, or add --yes
+```
+
+The first command assumes you added `codex-signin` and created the agent with
+`codex-key`. `agent edit` also takes `--description`.
+
+### Change or delete a provider
+
+A provider's name and type cannot change. A new API key is checked before it
+replaces the old one.
+
+```bash
+./bin/clawctl provider edit codex-key --credential   # prompts for the new key
+./bin/clawctl provider edit codex-signin --credential --file "$HOME/.codex/auth.json"
+./bin/clawctl provider edit codex-key --model gpt-6.1-sol
+./bin/clawctl provider delete codex-key              # type the name, or add --yes
+```
+
+`provider edit` also takes `--description` and `--label` (which replaces all
+labels). Deleting a provider first shows the agents, sandboxes and hosts it
+affects. It destroys the server's copy of the credential; the copy on a host
+stays until that sandbox is synced or uninstalled. Each affected agent becomes
+`failed` until you take the provider off it with
+`agent edit <agent> --remove-provider <provider>`.
+
+### Replace a sandbox key, uninstall and delete
 
 ```bash
 ./bin/clawctl sandbox edit "$sandbox_name" --replace-keys
 ./bin/clawctl sandbox sync "$sandbox_name" --host "$host_name"
-./bin/clawctl sandbox logs "$sandbox_name" --host "$host_name"
 ```
 
-Uninstall removes the sandbox account, its home directory and the association
-with the selected host. Save any files you need from that home directory
-first. End sessions and workloads running as the sandbox user. If removal
-fails immediately after a sync, let the host finish its user session and
-retry the same uninstall.
+If a sync can no longer reach the account with the key it has recorded, run
+install again to recover it.
+
+Uninstall removes the sandbox account, its home directory, including the agent
+and its credentials, and the association with the host. Save any files you need
+first. End sessions and workloads running as the sandbox user. If removal fails
+immediately after a sync, let the host finish its user session and retry.
 
 ```bash
 ./bin/clawctl sandbox uninstall "$sandbox_name" --host "$host_name"
 ```
 
-To delete a sandbox entirely, `clawctl` accepts its display name or immutable
-identifier, displays the current host inventory, then asks you to type the
-exact current display name. The deletion uninstalls it from every associated
-host and deletes its catalogue record and operation history. If an uninstall
-fails, the sandbox remains so that you can correct the host and retry; there
-is no sandbox force-delete command.
+Deleting a sandbox uninstalls it from every associated host and deletes its
+agents, record and operation history. Providers stay. `clawctl` shows the hosts
+and agents, then asks you to type the exact current sandbox name; for an already
+reviewed unattended deletion use `--confirm-name NAME`. If an uninstall fails,
+the sandbox remains so that you can correct the host and retry.
 
 ```bash
 ./bin/clawctl sandbox delete "$sandbox_name"
 # At the prompt, type exactly: build-sandbox
 ./bin/clawctl sandbox get
 ```
-
-For an already reviewed unattended deletion, add
-`--confirm-name "$sandbox_name"`; it must be the current display name even if
-the command used the immutable identifier.
-
-In the browser, open `http://127.0.0.1:8080/sandboxes` and select a sandbox.
-**Overview** shows its key fingerprint and lets you edit the description and
-labels. **Hosts** offers install, sync, uninstall, and the log for each
-operation. **Settings** lets you rename the sandbox, change its limit,
-replace its key, or review the affected hosts before deleting it. On a host's
-page, **Sandboxes** shows the same associations and **Logs** includes their
-operation history.
 
 ## Optional host maintenance and retirement
 
@@ -289,7 +420,7 @@ host_name=ubuntu-builder-primary
 ./bin/clawctl host check "$host_name"
 ```
 
-An address move is optional and needs an independently reviewed target. It
+An address move is optional and needs an independently reviewed machine. It
 verifies the candidate machine identity; if it differs, `clawctl` displays the
 candidate address, platform, and identity and prompts for the current host
 name. For a reviewed noninteractive move, use `--confirm-name` with that exact
@@ -349,7 +480,7 @@ printf '%s' "$pw" | docker compose -p clawrium-main -f docker-compose.yml --env-
 )
 ```
 
-A scoped stop retains persistent Postgres and kernel-key volumes:
+A scoped stop retains persistent Postgres and kernel-key volumes. The key volume holds the key that encrypts provider credentials and sandbox keys, so keep both volumes together:
 
 ```bash
 (
