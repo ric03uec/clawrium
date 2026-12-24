@@ -210,14 +210,41 @@ model_reached() {
   return 1
 }
 
+# What a failed restart step left behind: compose's own output, the server
+# container's state and its last log lines. The fixture's sign-in password and
+# any password in an address are blanked.
+restart_diagnosis() {
+  local container report
+  report=$(
+    printf '%s\n' "$1"
+    echo '-- server container'
+    container=$(dc ps -aq server 2>&1) || true
+    docker inspect -f 'status={{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}} health={{if .State.Health}}{{.State.Health.Status}}{{end}} error={{.State.Error}}' "$container" 2>&1 || true
+    echo '-- last server log lines'
+    dc logs --no-color --tail 40 server 2>&1 || true
+  )
+  printf '%s\n' "${report//"$password"/[redacted]}" | sed -E 's#(://[^:/@ ]+:)[^@/ ]+@#\1[redacted]@#g'
+}
+# Run one compose step of a restart. When it fails, name it, show what was left
+# behind and keep its exit status.
+restart_step() {
+  local step=$1 output status=0
+  shift
+  output=$(dc "$@" 2>&1) || status=$?
+  test "$status" != 0 || return 0
+  printf 'interrupt restart: %s failed (exit %s)\n' "$step" "$status" >&2
+  restart_diagnosis "$output" >&2 || true
+  return "$status"
+}
+
 # interrupt restart: the server dies mid-operation. interrupt disconnect: every
 # SSH connection to the test host drops while the server stays up.
 interrupt() {
   case "${1:-}" in
     restart)
-      dc kill server >/dev/null 2>&1
-      dc up -d --no-deps --wait server >/dev/null 2>&1
-      sign_in
+      restart_step kill kill server
+      restart_step up up -d --no-deps --wait server
+      sign_in || { local status=$?; echo "interrupt restart: the harness sign-in failed (exit $status)" >&2; return "$status"; }
       ;;
     disconnect)
       on_host sh -c 'for p in /proc/[0-9]*; do

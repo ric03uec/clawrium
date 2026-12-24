@@ -26,6 +26,8 @@ dc() { "${compose[@]}" "$@"; }
 on_host() { dc exec -T test-host "$@"; }
 sql() { dc exec -T db psql -v ON_ERROR_STOP=1 -U clawrium -d clawrium -Atqc "$1"; }
 sign_in() { curl -fsS -c "$cookie" -H 'Content-Type: application/json' --data '{"username":"admin","password":"isolated-operations-password"}' "$base/api/auth/sign-in" >/dev/null; }
+# The sign-in after an interrupt, told apart from the harness's own.
+sign_in_again() { sign_in || { local status=$?; echo "interrupt: the caller's sign-in after it failed (exit $status)" >&2; return "$status"; }; }
 call() { # METHOD PATH [JSON]; prints the status, leaves the body in $tmp/body
   local data=()
   test -z "${3:-}" || data=(-H 'Content-Type: application/json' --data "$3")
@@ -276,7 +278,7 @@ ok 200 PATCH /api/agents/keyed '{"remove_providers":["host key"],"add_providers"
 for how in restart disconnect; do
   "$harness" hold-model /responses
   start sync agents-two; "$harness" model-reached
-  "$harness" interrupt "$how"; sign_in
+  "$harness" interrupt "$how"; sign_in_again
   finished failed
   case "$how" in
     restart) record '.reason=="workflow interrupted by kernel restart"' ;;
@@ -290,7 +292,7 @@ done
 start uninstall agents-two; finished succeeded
 "$harness" hold-model /responses
 start install agents-two; "$harness" model-reached
-"$harness" interrupt restart; sign_in
+"$harness" interrupt restart; sign_in_again
 finished failed; state agents-two failed
 "$harness" release-model
 apply install agents-two; state agents-two installed
