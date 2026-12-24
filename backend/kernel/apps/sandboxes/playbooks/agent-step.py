@@ -454,8 +454,9 @@ class ClaudeCode(Agent):
         try:
             reply = json.loads(output)
             failed, reason = bool(reply["is_error"]), str(reply.get("result") or "")
-            if reply.get("api_error_status"):
-                reason += " (HTTP %s)" % reply["api_error_status"]
+            code = str(reply.get("api_error_status") or "")
+            if code and code not in reason:
+                reason += " (HTTP %s)" % code
         except (ValueError, KeyError, TypeError, AttributeError):
             failed, reason = True, ""
         if status != 0 or failed:

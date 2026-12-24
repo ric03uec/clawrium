@@ -515,14 +515,14 @@ ok 200 PATCH /api/agents/trio-codex '{"version":"9.9.9"}'
 jq -nc --arg c "$cc_key" '{credential:$c,reason:"this key was turned away"}' | curl -fsS --data @- "$model/refuse" >/dev/null
 start sync agents-claude; finished failed
 record '.reason|startswith("agent Trio Codex: installing: codex 9.9.9 was not found in the package registry; agent Solo Claude: request to the model: ")'
-record '.reason|contains("Invalid API key") and contains("(HTTP 401)")'
+record '.reason|contains("401 this key was turned away")'
 line "agent Solo Claude: installed claude $claude_earlier"; line 'agent Trio Pi: the model answered'
 test "$(on_host ls "$cc/.local/share/clawrium/claude")" = "$claude_earlier"
 ok 200 PATCH /api/agents/trio-codex '{"version":"0.180.0"}'
 apply sync agents-claude
 record '.warning|startswith("agent Solo Claude: request to the model: ")'
 line 'agent Trio Codex: the model answered'
-ok 200 GET /api/agents/solo-claude; body '.agent.warning|contains("Invalid API key")'
+ok 200 GET /api/agents/solo-claude; body '.agent.warning|contains("this key was turned away")'
 ok 200 GET /api/agents/trio-codex; body '(.agent.warning//"")==""'
 jq -nc --arg c "$cc_key" '{credential:$c}' | curl -fsS --data @- "$model/accept" >/dev/null
 ok 200 PATCH /api/agents/solo-claude "{\"version\":\"$claude_version\"}"
