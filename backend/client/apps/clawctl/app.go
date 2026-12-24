@@ -136,7 +136,11 @@ func printSandbox(s sandbox) {
 		fmt.Println("Agents: none")
 	}
 	for _, a := range s.Agents {
-		fmt.Printf("Agent: %s (%s, %s, default provider %s)\n", a.Name, a.Type, stateText(a.State, a.StateReason), valueOr(a.DefaultProvider, "none"))
+		names := make([]string, len(a.Providers))
+		for i, p := range a.Providers {
+			names[i] = p.Name
+		}
+		fmt.Printf("Agent: %s (%s, %s, default provider %s) version %s, providers %s\n", a.Name, a.Type, stateText(a.State, a.StateReason), valueOr(a.DefaultProvider, "none"), a.Version, valueOr(strings.Join(names, ", "), "none"))
 	}
 }
 func sandboxEditArgs(args []string) (string, map[string]any, error) {
@@ -276,6 +280,7 @@ type observation struct {
 	Platform     *struct {
 		OS           string `json:"os"`
 		Architecture string `json:"architecture"`
+		Version      string `json:"version"`
 	} `json:"platform"`
 	CPU *struct {
 		LogicalCores int `json:"logical_cores"`
@@ -370,6 +375,9 @@ func printObservation(o observation, label string) {
 	}
 	if o.Platform != nil {
 		parts = append(parts, "platform="+o.Platform.OS+"/"+o.Platform.Architecture)
+		if o.Platform.Version != "" {
+			parts = append(parts, "version="+o.Platform.Version)
+		}
 	}
 	if o.CPU != nil {
 		parts = append(parts, fmt.Sprintf("cpu=%d logical cores", o.CPU.LogicalCores))

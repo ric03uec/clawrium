@@ -54,6 +54,10 @@ type Agent struct {
 	StateReason     string `json:"state_reason"`
 	DefaultProvider string `json:"default_provider"`
 	Warning         string `json:"warning,omitempty"`
+	Providers       []struct {
+		Name    string `json:"name"`
+		Removed bool   `json:"removed,omitempty"`
+	} `json:"providers"`
 }
 type Host struct {
 	DisplayName string `json:"display_name"`
@@ -563,7 +567,9 @@ const sandboxProjection = `SELECT s.name, s.identifier, s.description, s.labels,
  COALESCE((
    SELECT jsonb_agg(jsonb_build_object(
      'name', r.name, 'identifier', r.identifier, 'type', r.type, 'version', r.version,
-     'state', r.state, 'state_reason', r.state_reason, 'default_provider', r.default_provider
+     'state', r.state, 'state_reason', r.state_reason, 'default_provider', r.default_provider,
+     'providers', COALESCE((SELECT jsonb_agg(jsonb_build_object('name', x.provider_name, 'removed', x.removed_type IS NOT NULL) ORDER BY x.position)
+       FROM agent_providers x WHERE x.agent_identifier=r.identifier), '[]'::jsonb)
    ) ORDER BY r.name)
    FROM agent_records r WHERE r.sandbox_identifier=s.identifier
  ), '[]'::jsonb)

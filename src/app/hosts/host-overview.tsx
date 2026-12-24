@@ -1,3 +1,4 @@
+import { osName } from "./os-name";
 import { formatTime } from "@/app/_components/time";
 import { Button } from "@/design-system/button";
 import { CodeText } from "@/app/_components/design-system-pending/code-text";
@@ -9,7 +10,7 @@ type Observation = {
   reachable?: boolean;
   reason?: string;
   managed_state?: string;
-  platform?: { os?: string; architecture?: string };
+  platform?: { os?: string; architecture?: string; version?: string };
   cpu?: { logical_cores?: number };
   memory?: { total_bytes?: number };
   disk?: { path?: string; total_bytes?: number; free_bytes?: number };
@@ -133,7 +134,7 @@ export function HostOverview({
             <CodeText>{host.platform || "pending verification"}</CodeText>
           </KeyValueItem>
           <KeyValueItem label="Operating system">
-            {host.platform_details?.os || host.observation?.platform?.os || "unknown"}
+            {osName(host.observation?.platform?.os || host.platform_details?.os, host.observation?.platform?.version) || "Not checked yet"}
           </KeyValueItem>
           <KeyValueItem label="CPU">
             {host.observation?.cpu?.logical_cores === undefined

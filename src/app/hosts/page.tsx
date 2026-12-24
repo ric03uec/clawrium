@@ -22,6 +22,7 @@ import { Button } from "@/design-system/button";
 import { Input } from "@/design-system/input";
 import { Field } from "@/design-system/field";
 import { Icon } from "@/design-system/icon";
+import { osName } from "./os-name";
 import { HostState } from "./host-state";
 import { DataTable } from "@/design-system/data-table";
 import { Callout } from "@/design-system/callout";
@@ -44,7 +45,7 @@ type Host = {
   updated_at?: string;
   operation_running?: boolean;
   observation?: {
-    platform?: { os?: string; architecture?: string };
+    platform?: { version?: string; os?: string; architecture?: string };
   };
   platform?: string;
   enrollment_id?: string;
@@ -270,7 +271,7 @@ function HostInventory() {
         accessorFn: (host) =>
           host.enrollment_id
             ? "—"
-            : host.observation?.platform?.os || host.platform || "unknown",
+            : osName(host.observation?.platform?.os, host.observation?.platform?.version) || host.platform || "unknown",
       },
       {
         accessorKey: "last_checked_at",

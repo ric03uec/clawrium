@@ -198,6 +198,7 @@ func managedKeyFingerprint(publicKey, hostID string) string {
 type PlatformObservation struct {
 	OS           string `json:"os"`
 	Architecture string `json:"architecture"`
+	Version      string `json:"version,omitempty"`
 }
 type CPUObservation struct {
 	LogicalCores int `json:"logical_cores"`
