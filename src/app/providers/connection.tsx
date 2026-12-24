@@ -19,11 +19,6 @@ export function ConnectionState({ check }: { check?: Check }) {
   return <StatusChip trackingId="providers.status.connection" status={tone} label={word} />;
 }
 
-// A page that has just saved a ChatGPT sign-in asks for one test on arrival,
-// because nothing checked the file when it was saved.
-const pending = "clawrium.provider-check";
-export const testOnArrival = (name: string) => sessionStorage.setItem(pending, name);
-
 export function useConnectionTest<P>(name: string, onTested: (provider: P) => void) {
   const [testing, setTesting] = useState(false);
   const [error, setError] = useState("");
@@ -48,14 +43,6 @@ export function useConnectionTest<P>(name: string, onTested: (provider: P) => vo
       setTesting(false);
     }
   }, [name]);
-  useEffect(() => {
-    if (sessionStorage.getItem(pending) !== name) return;
-    const timer = window.setTimeout(() => {
-      sessionStorage.removeItem(pending);
-      void test();
-    }, 0);
-    return () => window.clearTimeout(timer);
-  }, [name, test]);
   return { testing, error, test };
 }
 

@@ -4,6 +4,7 @@
 package clawctl
 
 import (
+	"bufio"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -22,24 +24,15 @@ import (
 )
 
 const (
-	// Adding or replacing an API key waits for the kernel's request to the model service.
+	// Adding or replacing a credential waits for the kernel's requests to the model service.
 	providerCreateTimeout = 30 * time.Second
 	maxCredential         = 64 << 10
 )
 
-type providerModel struct {
-	Name            string   `json:"name"`
-	ContextWindow   int      `json:"context_window"`
-	MaxOutputTokens int      `json:"max_output_tokens"`
-	ThinkingModes   []string `json:"thinking_modes"`
-	Input           []string `json:"input"`
-	Default         bool     `json:"default"`
-}
 type providerType struct {
-	Type       string          `json:"type"`
-	Label      string          `json:"label"`
-	Credential string          `json:"credential"`
-	Models     []providerModel `json:"models"`
+	Type       string `json:"type"`
+	Label      string `json:"label"`
+	Credential string `json:"credential"`
 }
 type provider struct {
 	Name                string            `json:"name"`
@@ -57,7 +50,6 @@ type provider struct {
 		Detail    string `json:"detail"`
 		CheckedAt string `json:"checked_at"`
 	} `json:"check"`
-	Models []providerModel `json:"models"`
 	Agents []struct {
 		Name        string `json:"name"`
 		Sandbox     string `json:"sandbox"`
@@ -288,14 +280,6 @@ func promptHidden(label string) ([]byte, error) {
 	return []byte(line), err
 }
 
-func modelLine(m providerModel) string {
-	line := fmt.Sprintf("Model: %s context-window=%d max-output=%d thinking=%s input=%s", m.Name, m.ContextWindow, m.MaxOutputTokens, strings.Join(m.ThinkingModes, ","), strings.Join(m.Input, ","))
-	if m.Default {
-		line += " (default)"
-	}
-	return line
-}
-
 // checkWords names a test result as the other clients do.
 var checkWords = map[string]string{"valid": "valid", "refused": "refused", "could_not_test": "could not test"}
 
@@ -303,11 +287,11 @@ func checkLine(p provider) string {
 	if p.Check == nil {
 		return "Connection: not tested"
 	}
-	return fmt.Sprintf("Connection: %s\nLast checked: %s\n%s", valueOr(checkWords[p.Check.Status], p.Check.Status), p.Check.CheckedAt, p.Check.Detail)
+	return fmt.Sprintf("Connection: %s\nLast checked: %s\n%s", valueOr(checkWords[p.Check.Status], p.Check.Status), p.Check.CheckedAt, printable(p.Check.Detail))
 }
 
 func printProvider(p provider) {
-	fmt.Printf("Name: %s\nType: %s\nDescription: %s\nDefault model: %s\nCredential changed: %s\n", p.Name, p.Type, valueOr(p.Description, "none"), p.DefaultModel, p.CredentialChangedAt)
+	fmt.Printf("Name: %s\nType: %s\nDescription: %s\nDefault model: %s\nCredential changed: %s\n", printable(p.Name), p.Type, valueOr(p.Description, "none"), printable(p.DefaultModel), p.CredentialChangedAt)
 	labels := make([]string, 0, len(p.Labels))
 	for k, v := range p.Labels {
 		labels = append(labels, k+"="+v)
@@ -320,9 +304,6 @@ func printProvider(p provider) {
 	for _, h := range p.NotApplied {
 		fmt.Printf("New credential not applied yet: %s (sandbox %s)\n", h.DisplayName, h.Sandbox)
 	}
-	for _, m := range p.Models {
-		fmt.Println(modelLine(m))
-	}
 	if len(p.Agents) == 0 {
 		fmt.Println("Agents: none use this provider")
 	}
@@ -332,6 +313,50 @@ func printProvider(p provider) {
 			fmt.Printf("Warning for %s: %s\n", a.Name, a.Warning)
 		}
 	}
+}
+
+// pickModel is the second step of adding: it shows the models the service lists
+// for the credential, as they came, and returns the one the operator picks. The
+// credential stays in this process between the two.
+func pickModel(c *client, kind, credential string) string {
+	var v struct {
+		Check struct {
+			Status string `json:"status"`
+			Detail string `json:"detail"`
+		} `json:"check"`
+		Models []string `json:"models"`
+	}
+	providerResponse(c, "create", http.MethodPost, "/api/provider-tests", map[string]string{"type": kind, "credential": credential}, http.StatusOK, &v)
+	if v.Check.Status != "valid" {
+		fail("provider create failed: %s", printable(v.Check.Detail))
+	}
+	for i, model := range v.Models {
+		fmt.Printf("%3d  %s\n", i+1, printable(model))
+	}
+	// Standard input that is not a terminal has already been used for the key.
+	if !term.IsTerminal(int(os.Stdin.Fd())) {
+		fail("provider create: nothing was added; a default model is required, so give one of these with --model NAME")
+	}
+	fmt.Fprint(os.Stderr, "Default model (name or number): ")
+	line, err := bufio.NewReader(os.Stdin).ReadString('\n')
+	if err != nil && line == "" {
+		fail("provider create: nothing was added; read default model: %v", err)
+	}
+	model, err := chosenModel(v.Models, strings.TrimSpace(line))
+	if err != nil {
+		fail("provider create: %v", err)
+	}
+	return model
+}
+
+func chosenModel(models []string, given string) (string, error) {
+	if slices.Contains(models, given) {
+		return given, nil
+	}
+	if number, err := strconv.Atoi(given); err == nil && number >= 1 && number <= len(models) {
+		return models[number-1], nil
+	}
+	return "", errors.New("nothing was added; a default model is required: a listed name or its number")
 }
 
 func providerResponse(c *client, action, method, path string, body any, want int, into any) {
@@ -391,10 +416,10 @@ func removalNotice(p provider) (string, providerDelete) {
 	request := providerDelete{ConfirmName: p.Name, Agents: []string{}, Hosts: []string{}}
 	var out strings.Builder
 	if len(p.Agents) == 0 {
-		fmt.Fprintf(&out, "No agent uses provider %s. Its credential is destroyed with it.\n", p.Name)
+		fmt.Fprintf(&out, "No agent uses provider %s. Its credential is destroyed with it.\n", printable(p.Name))
 		return out.String(), request
 	}
-	fmt.Fprintf(&out, "Provider %s is used by these agents, which become Failed:\n", p.Name)
+	fmt.Fprintf(&out, "Provider %s is used by these agents, which become Failed:\n", printable(p.Name))
 	var shown []string
 	for _, a := range p.Agents {
 		fmt.Fprintf(&out, "  %s (sandbox %s)\n", a.Name, a.Sandbox)
@@ -444,7 +469,7 @@ func deleteProvider(c *client, args []string) {
 		NeedsSync []syncNeeded `json:"needs_sync"`
 	}
 	providerResponse(c, "delete", http.MethodDelete, address, request, http.StatusOK, &reply)
-	fmt.Printf("Deleted provider: %s\n", reply.Provider.Name)
+	fmt.Printf("Deleted provider: %s\n", printable(reply.Provider.Name))
 	for _, a := range reply.Provider.Agents {
 		fmt.Printf("Agent: %s (sandbox %s, %s)\n", a.Name, a.Sandbox, stateText(a.State, a.StateReason))
 	}
@@ -463,14 +488,11 @@ func runProvider(c *client, args []string) {
 			if p.Check != nil {
 				status, checked = valueOr(checkWords[p.Check.Status], p.Check.Status), p.Check.CheckedAt
 			}
-			fmt.Printf("%s %s default-model=%s credential-changed=%s status=%q last-checked=%s\n", p.Name, p.Type, p.DefaultModel, p.CredentialChangedAt, status, checked)
+			fmt.Printf("%s %s default-model=%s credential-changed=%s status=%q last-checked=%s\n", printable(p.Name), p.Type, printable(p.DefaultModel), p.CredentialChangedAt, status, checked)
 		}
 	case len(args) == 2 && args[0] == "get" && args[1] == "--types":
 		for _, kind := range providerTypes(c) {
 			fmt.Printf("%s %s\n", kind.Type, kind.Label)
-			for _, m := range kind.Models {
-				fmt.Println("  " + modelLine(m))
-			}
 		}
 	case len(args) == 2 && args[0] == "describe":
 		var v struct {
@@ -501,6 +523,9 @@ func runProvider(c *client, args []string) {
 			}
 			if request.Credential, err = readCredential(kind, request.file); err != nil {
 				fail("provider create: %v", err)
+			}
+			if request.Model == "" {
+				request.Model = pickModel(c, request.Type, request.Credential)
 			}
 		}
 		var v struct {

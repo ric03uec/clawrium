@@ -18,10 +18,13 @@ No automated test calls the real service.
 - **Kernel Go tests:** `stub := modelstub.Start(t)`, give `stub.Client()` to the
   code under test, then `stub.Refuse(credential, reason)` and `stub.Requests()`.
 - **API, CLI and browser tests:** every host-operations Compose project runs it
-  as `model-service`, answering for `api.openai.com`, `chatgpt.com` and
-  `auth.openai.com` from the server and the test hosts. `scripts/test-host.sh
-  model-url` prints its control address: `POST /refuse` `{credential,reason}`,
-  `POST /accept` `{credential}`, `GET /requests`, `POST /reset`.
+  as `model-service`, answering for `api.openai.com`, `chatgpt.com`,
+  `auth.openai.com`, `api.anthropic.com` and `openrouter.ai` from the server and
+  the test hosts. `scripts/test-host.sh model-url` prints its control address:
+  `POST /refuse` `{credential,reason}` rejects a credential, `POST /unlist`
+  `{credential,reason}` makes only its model lists fail, `POST /accept`
+  `{credential}` undoes both, then `GET /requests` and `POST /reset`. Model lists
+  are paged as each service pages them, two to a page.
 
 It accepts any credential it was not told to refuse, and records each request
 unchanged, so use made-up credentials only.

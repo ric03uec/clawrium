@@ -46,9 +46,9 @@ pair() { run pair sandbox describe agent-cli-one; grep -Eq "^Host: test-host \($
 pair installed
 
 "$harness" signin agent-cli >"$tmp/auth.json"
-run p1 provider create 'agent cli sign-in' --type codex-chatgpt --file "$tmp/auth.json"
-printf 'sk-fixture-agent-cli-1\n' | run p2 provider create 'agent cli-key' --type codex-api-key
-printf 'sk-fixture-agent-cli-2\n' | run p3 provider create 'agent cli spare' --type codex-api-key
+run p1 provider create 'agent cli sign-in' --type codex-chatgpt --model gpt-6.3-astra --file "$tmp/auth.json"
+printf 'sk-fixture-agent-cli-1\n' | run p2 provider create 'agent cli-key' --type codex-api-key --model gpt-6.3-astra
+printf 'sk-fixture-agent-cli-2\n' | run p3 provider create 'agent cli spare' --type codex-api-key --model gpt-6.3-astra
 
 run create agent create 'Cli Reviewer' --type codex --sandbox 'agent cli one' --description 'from clawctl'
 for line in 'Name: Cli Reviewer' 'Identifier: cli-reviewer' 'Type: codex' "Version: $version" 'Description: from clawctl' \
@@ -69,8 +69,8 @@ rejected 'is not one of' agent create other --type codex --sandbox agent-cli-two
 rejected 'agent not found' agent describe other
 
 run second agent create 'cli second' --type codex --sandbox agent-cli-two --version 0.1.0 --provider 'agent cli-key' --provider 'agent cli sign-in'
-for line in 'Version: 0.1.0' 'State: configured' 'Default provider: agent cli-key' 'Provider: agent cli-key (codex-api-key) (default) model gpt-6.3-astra, status not tested' \
-  'Provider: agent cli sign-in (codex-chatgpt) model gpt-6.3-astra, status not tested' 'Sandbox on hosts: no hosts'; do
+for line in 'Version: 0.1.0' 'State: configured' 'Default provider: agent cli-key' 'Provider: agent cli-key (codex-api-key) (default) model gpt-6.3-astra, status valid' \
+  'Provider: agent cli sign-in (codex-chatgpt) model gpt-6.3-astra, status valid' 'Sandbox on hosts: no hosts'; do
   has second "$line"
 done
 
@@ -80,7 +80,7 @@ has edit 'State: configured'; has edit 'Default provider: agent cli-key'
 pair configured
 apply
 run edit agent edit 'Cli Reviewer' --default-provider 'agent cli sign-in'
-has edit 'Provider: agent cli sign-in (codex-chatgpt) (default) model gpt-6.3-astra, status not tested'
+has edit 'Provider: agent cli sign-in (codex-chatgpt) (default) model gpt-6.3-astra, status valid'
 pair configured
 apply
 rejected 'already has provider' agent edit cli-reviewer --add-provider 'agent cli spare'
@@ -101,11 +101,11 @@ compose=(docker compose -p "$CLAWRIUM_HOSTOPS_PROJECT" -f "$root/build/docker-co
 test -z "${CLAWRIUM_VERIFIER_IMAGE:-}" || compose+=(-f "$root/build/docker-compose.verifier.yml")
 test -z "${CLAWRIUM_HOSTOPS_COMPOSE_OVERRIDE:-}" || compose+=(-f "$CLAWRIUM_HOSTOPS_COMPOSE_OVERRIDE")
 sql() { "${compose[@]}" --env-file /dev/null exec -T db psql -v ON_ERROR_STOP=1 -U clawrium -d clawrium -Atqc "$1"; }
-# A provider of a type Codex does not accept, stored as a later release would.
-sql "INSERT INTO providers(name,type,default_model) VALUES('agent router','openrouter-api-key','m')"
+# A provider of a type Codex does not accept.
+printf 'sk-fixture-agent-router\n' | run p4 provider create 'agent router' --type openrouter-api-key --model fixture/alpha
 reason='provider "agent router" is of type openrouter-api-key, which a codex agent does not accept; accepted provider types: codex-api-key, codex-chatgpt'
 rejected "$reason" agent edit cli-reviewer --add-provider 'agent router'
-sql "DELETE FROM providers WHERE name='agent router'"
+run p5 provider delete 'agent router' --yes
 run types agent get --types
 has types 'codex Codex default-version=0.180.0 provider-types=codex-api-key,codex-chatgpt'
 has types 'pi Pi default-version=none provider-types=claude-api-key,codex-api-key,openrouter-api-key (cannot be created yet)'

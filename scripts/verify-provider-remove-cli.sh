@@ -41,9 +41,9 @@ printf '%s\n' "$CLAWRIUM_HOSTOPS_PASSWORD" | cli sign-in --password-stdin >/dev/
 held=1
 key=sk-$(secret key); refresh=$(secret file)
 "$harness" signin "$refresh" >"$tmp/auth.json"
-printf '%s\n' "$key" | run p1 provider create 'remove cli-key' --type codex-api-key
-run p2 provider create 'remove cli sign-in' --type codex-chatgpt --file "$tmp/auth.json"
-run p3 provider create 'remove cli spare' --type codex-chatgpt --file "$tmp/auth.json"
+printf '%s\n' "$key" | run p1 provider create 'remove cli-key' --type codex-api-key --model gpt-6.3-astra
+run p2 provider create 'remove cli sign-in' --type codex-chatgpt --model gpt-6.3-astra --file "$tmp/auth.json"
+run p3 provider create 'remove cli spare' --type codex-chatgpt --model gpt-6.3-astra --file "$tmp/auth.json"
 for name in one two three; do run sandbox sandbox create "remove cli $name"; done
 run a1 agent create remove-cli-first --type codex --sandbox remove-cli-one --provider 'remove cli-key'
 run a2 agent create remove-cli-second --type codex --sandbox remove-cli-two --provider 'remove cli-key' --provider 'remove cli sign-in'

@@ -57,11 +57,11 @@ test -z "${CLAWRIUM_HOSTOPS_COMPOSE_OVERRIDE:-}" || compose+=(-f "$CLAWRIUM_HOST
   test "$(printf "Authorization: Bearer fixture-refused\n" | curl -s -o /dev/null -w "%{http_code}" -H @- https://api.openai.com/v1/models)" = 401
   printf "Authorization: Bearer fixture-kernel\n" | curl -fsS -H @- https://api.openai.com/v1/models >/dev/null'
 model_request='import urllib.request as u
-for name in ("api.openai.com", "chatgpt.com", "auth.openai.com"):
+for name in ("api.openai.com", "chatgpt.com", "auth.openai.com", "api.anthropic.com", "openrouter.ai"):
     u.urlopen(u.Request("https://%s/v1/responses" % name, b"{}", {"Authorization": "Bearer fixture-host"}), timeout=60).read()'
 printf '%s\n' "$model_request" | "$harness" exec python3 - >/dev/null
 curl -fsS "$model/requests" | jq -e '[.requests[]|.credential+" "+.host] as $seen
-  | all("fixture-refused api.openai.com","fixture-kernel api.openai.com","fixture-host api.openai.com","fixture-host chatgpt.com","fixture-host auth.openai.com"; . as $want | $seen|index($want))' >/dev/null
+  | all("fixture-refused api.openai.com","fixture-kernel api.openai.com","fixture-host api.openai.com","fixture-host chatgpt.com","fixture-host auth.openai.com","fixture-host api.anthropic.com","fixture-host openrouter.ai"; . as $want | $seen|index($want))' >/dev/null
 # A model request is a step that can be held like any other.
 "$harness" hold-model /responses
 printf '%s\n' "$model_request" | "$harness" exec python3 - >/dev/null & request=$!

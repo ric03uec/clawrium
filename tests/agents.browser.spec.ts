@@ -88,17 +88,17 @@ test("an operator creates Codex agents and gives them providers in the browser @
   harness("acquire");
   try {
     for (const name of ["agent gui one", "agent gui two", "agent gui three"]) await api(page, "POST", "/api/sandboxes", { name });
-    // A provider of a type Codex does not accept, stored as a later release
-    // would: it is not offered, and the page says what is accepted.
-    sql("INSERT INTO providers(name,type,default_model) VALUES('gui agent router','openrouter-api-key','m')");
+    // A provider of a type Codex does not accept is not offered, and the page
+    // says what is accepted.
+    await api(page, "POST", "/api/providers", { name: "gui agent router", type: "openrouter-api-key", credential: "sk-fixture-gui-router", model: "fixture/alpha" });
     await page.goto(`${base}/agents/new/`);
     await expect(page.locator("main")).toContainText(
       "No provider of a type Codex accepts exists. An agent needs one to use a model. Accepted provider types: Codex (API key), Codex (ChatGPT sign-in).");
     await expect(page.getByLabel("Agent", { exact: true }).locator("option")).toHaveText(["Codex"]);
-    sql("DELETE FROM providers WHERE name='gui agent router'");
-    await api(page, "POST", "/api/providers", { name: "gui agent sign-in", type: "codex-chatgpt", credential: harness("signin", "agent-gui") });
+    await api(page, "DELETE", "/api/providers/gui%20agent%20router", { confirm_name: "gui agent router", agents: [], hosts: [] });
+    await api(page, "POST", "/api/providers", { name: "gui agent sign-in", type: "codex-chatgpt", credential: harness("signin", "agent-gui"), model: "gpt-6.3-astra" });
     for (const name of ["gui agent key", "gui agent spare"])
-      await api(page, "POST", "/api/providers", { name, type: "codex-api-key", credential: `sk-fixture-${name.replaceAll(" ", "-")}` });
+      await api(page, "POST", "/api/providers", { name, type: "codex-api-key", credential: `sk-fixture-${name.replaceAll(" ", "-")}`, model: "gpt-6.3-astra" });
     await apply(page, "install");
 
     // A name and a sandbox are enough. No host is asked for.
@@ -190,7 +190,7 @@ test("an operator creates Codex agents and gives them providers in the browser @
 
     // Rejections show their reason: another surface may have changed a provider
     // or the agent since the page was read.
-    await api(page, "POST", "/api/providers", { name: "gui agent moved", type: "codex-api-key", credential: "sk-fixture-gui-moved" });
+    await api(page, "POST", "/api/providers", { name: "gui agent moved", type: "codex-api-key", credential: "sk-fixture-gui-moved", model: "gpt-6.3-astra" });
     await named(page, "agents.providers.add").click();
     await expect(pickerChoices(page.getByRole("dialog", { name: "Add provider" }))).toHaveText([/gui agent sign-in/, /gui agent moved/]);
     await captureScreen(page, "agent-add-provider-dialog");
@@ -290,7 +290,7 @@ test("an operator changes and deletes agents in the browser @agent-1175", async 
         .toBe("succeeded");
     };
     for (const name of ["change gui one", "change gui two"]) await api(page, "POST", "/api/sandboxes", { name });
-    await api(page, "POST", "/api/providers", { name: "gui change key", type: "codex-api-key", credential: "sk-fixture-gui-change" });
+    await api(page, "POST", "/api/providers", { name: "gui change key", type: "codex-api-key", credential: "sk-fixture-gui-change", model: "gpt-6.3-astra" });
     await api(page, "POST", "/api/agents", { name: "Gui Change", type: "codex", sandbox: "change-gui-one", providers: ["gui change key"] });
     await api(page, "POST", "/api/agents", { name: "Gui Other", type: "codex", sandbox: "change-gui-two" });
     await run("install");

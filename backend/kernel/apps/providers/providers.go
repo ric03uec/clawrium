@@ -1,7 +1,9 @@
 // Package providers owns the model-service providers. A provider is one
 // credential for a model service and exists before any agent uses it. The
 // credential is validated when it is added or replaced, stored encrypted in a
-// record apart from the provider, and never returned, printed or logged. A new
+// record apart from the provider, and never returned, printed or logged. The
+// default model is the only model setting held: it is picked from the list the
+// service gives while the provider is added, and no list is stored. A new
 // credential or default model acts on no host: it marks Configured every
 // sandbox with an agent that has the provider, and the next sync applies it.
 // Removing a provider destroys its record and credential; its agents keep it
@@ -15,11 +17,9 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
-	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"slices"
 	"strings"
@@ -31,7 +31,6 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/ric03uec/clawrium/backend/kernel/apps/operations"
-	"github.com/ric03uec/clawrium/backend/kernel/system/redact"
 )
 
 const (
@@ -41,33 +40,20 @@ const (
 	// A Codex sign-in file is a few kilobytes and an API key far less.
 	maxCredential = 64 << 10
 	// JSON escaping can grow a credential several times over.
-	maxRequest = 8 * maxCredential
-	// The only request made to validate an API key: it costs nothing.
-	validationURL     = "https://api.openai.com/v1/models"
+	maxRequest        = 8 * maxCredential
 	validationTimeout = 15 * time.Second
+	maxModelName      = 256
+
+	codexChatGPT  = "codex-chatgpt"
+	codexKey      = "codex-api-key"
+	openRouterKey = "openrouter-api-key"
+	claudeKey     = "claude-api-key"
 )
 
-// The models offered by each provider type are shipped with Clawrium.
-//
-//go:embed models.json
-var shipped []byte
-
-type Model struct {
-	Name            string   `json:"name"`
-	ContextWindow   int      `json:"context_window"`
-	MaxOutputTokens int      `json:"max_output_tokens"`
-	ThinkingModes   []string `json:"thinking_modes"`
-	// What the model accepts, as Codex publishes it.
-	Input   []string `json:"input"`
-	Default bool     `json:"default"`
-}
-
 type Type struct {
-	Type         string  `json:"type"`
-	Label        string  `json:"label"`
-	Credential   string  `json:"credential"`
-	DefaultModel string  `json:"default_model"`
-	Models       []Model `json:"models"`
+	Type       string `json:"type"`
+	Label      string `json:"label"`
+	Credential string `json:"credential"`
 }
 
 // Host is a host the sandbox of an agent is installed on.
@@ -106,7 +92,6 @@ type Provider struct {
 	DefaultModel        string            `json:"default_model"`
 	CreatedAt           string            `json:"created_at"`
 	CredentialChangedAt string            `json:"credential_changed_at"`
-	Models              []Model           `json:"models"`
 	Agents              []Agent           `json:"agents"`
 	// NotApplied is the hosts that have had no successful run since the
 	// credential was last replaced.
@@ -165,30 +150,15 @@ func reject(status int, format string, args ...any) error {
 	return rejection{status, fmt.Sprintf(format, args...)}
 }
 
-// Types returns the supported provider types with their models, each type's
-// default marked.
+// Types returns the supported provider types.
 func Types() []Type {
-	var file struct {
-		Types []Type `json:"types"`
-	}
-	if err := json.Unmarshal(shipped, &file); err != nil {
-		panic("shipped provider models are invalid: " + err.Error())
-	}
-	for _, kind := range file.Types {
-		markDefault(kind.Models, kind.DefaultModel)
-	}
-	return file.Types
-}
-
-func markDefault(models []Model, name string) {
-	for i := range models {
-		models[i].Default = models[i].Name == name
+	return []Type{
+		{codexChatGPT, "Codex (ChatGPT sign-in)", credentialFile},
+		{codexKey, "Codex (API key)", credentialKey},
+		{openRouterKey, "OpenRouter (API key)", credentialKey},
+		{claudeKey, "Claude (API key)", credentialKey},
 	}
 }
-
-// Provider types the database holds that this release cannot yet create. Such a
-// provider is listed without models.
-var notYetCreatable = []string{"openrouter-api-key", "claude-api-key"}
 
 func lookup(name string) (Type, error) {
 	var supported []string
@@ -197,9 +167,6 @@ func lookup(name string) (Type, error) {
 			return kind, nil
 		}
 		supported = append(supported, kind.Type)
-	}
-	if slices.Contains(notYetCreatable, name) {
-		return Type{}, reject(http.StatusBadRequest, "a provider of type %q cannot be created yet; supported types: %s", name, strings.Join(supported, ", "))
 	}
 	return Type{}, reject(http.StatusBadRequest, "unsupported provider type %q; supported types: %s", name, strings.Join(supported, ", "))
 }
@@ -211,7 +178,7 @@ type Service struct {
 	CheckTimeout time.Duration
 	key          []byte
 	checking     sync.Map
-	tested       recentTests
+	recent       recentLists
 	now          func() time.Time
 }
 
@@ -301,13 +268,13 @@ func validName(name string) error {
 	return nil
 }
 
-func offers(kind Type, model string) error {
-	var offered []string
-	for _, m := range kind.Models {
-		offered = append(offered, m.Name)
-	}
-	if !slices.Contains(offered, model) {
-		return reject(http.StatusBadRequest, "%s does not offer model %q; choose one of: %s", kind.Type, model, strings.Join(offered, ", "))
+// validModel is a default model as a service could name it.
+func validModel(model string) error {
+	switch {
+	case model == "":
+		return reject(http.StatusBadRequest, "a provider must have a default model; it cannot be left out or cleared")
+	case len(model) > maxModelName || strings.ContainsFunc(model, unicode.IsControl) || strings.TrimSpace(model) != model:
+		return reject(http.StatusBadRequest, "the default model must be a model's name of at most %d characters", maxModelName)
 	}
 	return nil
 }
@@ -321,14 +288,29 @@ func validLabels(labels map[string]string) error {
 	return nil
 }
 
-// validCredential checks the form of a credential and returns what is stored.
-// A sign-in file is considered valid as uploaded and is stored byte for byte.
+// validCredential checks a replacement credential and returns what is stored.
+// An API key is checked with one request; a sign-in file is considered valid as
+// uploaded and is stored byte for byte.
 func (s *Service) validCredential(ctx context.Context, kind Type, credential string) (string, error) {
 	stored, err := credentialForm(kind, credential)
 	if err != nil || kind.Credential == credentialFile {
 		return stored, err
 	}
-	return stored, s.validateKey(ctx, stored)
+	if failed := s.checkKeyRequest(ctx, kind.Type, stored); failed != nil {
+		status := http.StatusUnprocessableEntity
+		if failed.code == 0 {
+			status = http.StatusBadGateway
+		}
+		return "", reject(status, "%s and nothing was saved: %s", notAccepted(kind), failed.why)
+	}
+	return stored, nil
+}
+
+func notAccepted(kind Type) string {
+	if kind.Credential == credentialFile {
+		return "the ChatGPT sign-in was not accepted"
+	}
+	return "the API key was not accepted"
 }
 
 // credentialForm checks a credential's form and returns what would be stored.
@@ -352,34 +334,6 @@ func credentialForm(kind Type, credential string) (string, error) {
 	return key, nil
 }
 
-func (s *Service) validateKey(ctx context.Context, key string) error {
-	const prefix = "the API key was not accepted and nothing was saved: "
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, validationURL, nil)
-	if err != nil {
-		return err
-	}
-	request.Header.Set("Authorization", "Bearer "+key)
-	response, err := s.Client.Do(request)
-	if err != nil {
-		return reject(http.StatusBadGateway, prefix+"the model service could not be reached")
-	}
-	defer response.Body.Close()
-	if response.StatusCode >= 200 && response.StatusCode < 300 {
-		return nil
-	}
-	var body struct {
-		Error struct {
-			Message string `json:"message"`
-		} `json:"error"`
-	}
-	_ = json.NewDecoder(io.LimitReader(response.Body, 8192)).Decode(&body)
-	reason := redact.Secret(body.Error.Message, key)
-	if reason == "" {
-		reason = "no reason was given"
-	}
-	return reject(http.StatusUnprocessableEntity, prefix+"the model service answered %d: %s", response.StatusCode, reason)
-}
-
 func (s *Service) Create(ctx context.Context, req createRequest) (*Provider, error) {
 	kind, err := lookup(req.Type)
 	if err != nil {
@@ -393,10 +347,7 @@ func (s *Service) Create(ctx context.Context, req createRequest) (*Provider, err
 		return nil, err
 	}
 	model := req.Model
-	if model == "" {
-		model = kind.DefaultModel
-	}
-	if err := offers(kind, model); err != nil {
+	if err := validModel(model); err != nil {
 		return nil, err
 	}
 	duplicate := reject(http.StatusConflict, "a provider named %q already exists", name)
@@ -407,9 +358,28 @@ func (s *Service) Create(ctx context.Context, req createRequest) (*Provider, err
 	if exists {
 		return nil, duplicate
 	}
-	credential, err := s.validCredential(ctx, kind, req.Credential)
+	credential, err := credentialForm(kind, req.Credential)
 	if err != nil {
 		return nil, err
+	}
+	// The list the operator just picked from, or else the one fetch it takes.
+	digest := s.digest(kind, credential)
+	list, ok := s.recall(digest)
+	if !ok {
+		models, failed := s.models(ctx, kind, credential)
+		switch {
+		case failed == nil:
+			list = fetched{models, s.now()}
+		case failed.refused():
+			return nil, reject(http.StatusUnprocessableEntity, "%s and nothing was saved: %s", notAccepted(kind), failed.why)
+		default:
+			return nil, reject(http.StatusBadGateway, "the list of models could not be fetched and nothing was saved: %s", failed.why)
+		}
+	}
+	if !slices.Contains(list.models, model) {
+		// Kept, so that picking again does not fetch again.
+		s.remember(digest, list.models)
+		return nil, reject(http.StatusBadRequest, "the service does not list model %q for this credential; nothing was saved", model)
 	}
 	sealed, err := s.seal(name, []byte(credential))
 	if err != nil {
@@ -438,19 +408,14 @@ func (s *Service) Create(ctx context.Context, req createRequest) (*Provider, err
 	if _, err := tx.Exec(ctx, "INSERT INTO provider_credentials(provider_name,ciphertext) VALUES($1,$2)", name, sealed); err != nil {
 		return nil, err
 	}
-	// A test the server itself just ran on this credential stays with it.
-	if check, ok := s.recall(kind, model, credential); ok {
-		at, err := time.Parse(time.RFC3339Nano, check.CheckedAt)
-		if err != nil {
-			return nil, err
-		}
-		if _, err := tx.Exec(ctx, "UPDATE providers SET check_status=$2,check_detail=$3,checked_at=$4 WHERE name=$1", name, check.Status, check.Detail, at); err != nil {
-			return nil, err
-		}
+	// Fetching the list showed the service accepts this credential.
+	if _, err := tx.Exec(ctx, "UPDATE providers SET check_status=$2,check_detail=$3,checked_at=$4 WHERE name=$1", name, CheckValid, works(kind, list.models, model), list.at); err != nil {
+		return nil, err
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return nil, err
 	}
+	s.forget(digest)
 	return s.Get(ctx, name)
 }
 
@@ -472,7 +437,7 @@ func (s *Service) Edit(ctx context.Context, name string, req editRequest) (*Chan
 		return nil, err
 	}
 	if req.Model != nil {
-		if err := offers(kind, *req.Model); err != nil {
+		if err := validModel(*req.Model); err != nil {
 			return nil, err
 		}
 	}
@@ -683,15 +648,6 @@ func scan(row pgx.CollectableRow) (Provider, error) {
 	}
 	p.CreatedAt = created.UTC().Format(time.RFC3339Nano)
 	p.CredentialChangedAt = changed.UTC().Format(time.RFC3339Nano)
-	kind, err := lookup(p.Type)
-	if slices.Contains(notYetCreatable, p.Type) {
-		kind, err = Type{Models: []Model{}}, nil
-	}
-	if err != nil {
-		return p, err
-	}
-	p.Models = kind.Models
-	markDefault(p.Models, p.DefaultModel)
 	if err := json.Unmarshal(unapplied, &p.NotApplied); err != nil {
 		return p, err
 	}
@@ -783,7 +739,7 @@ func decodeEdit(w http.ResponseWriter, r *http.Request) (editRequest, error) {
 	return req, nil
 }
 
-// TypesHandler serves the supported provider types and their models.
+// TypesHandler serves the supported provider types.
 func TypesHandler(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		write(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})

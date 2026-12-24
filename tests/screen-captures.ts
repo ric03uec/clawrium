@@ -7,12 +7,14 @@ import { join } from "node:path";
 import type { Locator, Page } from "@playwright/test";
 
 export const screenCaptures = {
-  "providers-list": "Providers list with both provider types",
+  "providers-list": "Providers list with every provider type",
+  "provider-add-types": "Add provider page, the four types with their marks",
+  "provider-add-openrouter": "Add provider page, OpenRouter list fetched and a model picked",
   "provider-add-chatgpt": "Add provider page, ChatGPT sign-in file chosen",
   "provider-add-api-key": "Add provider page, API key chosen",
-  "provider-detail": "Provider page with models and agents",
+  "provider-detail": "Provider page with its default model and agents",
   "provider-replace-credential-dialog": "Replace credential dialog",
-  "provider-default-model-dialog": "Change default model dialog",
+  "provider-default-model-dialog": "Edit default model dialog",
   "provider-edit-dialog": "Edit description and labels dialog",
   "provider-remove-dialog": "Remove provider confirmation naming agents and hosts",
   "agents-list": "Agents list across sandboxes",

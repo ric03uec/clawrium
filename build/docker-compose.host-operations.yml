@@ -44,7 +44,7 @@ services:
       retries: 30
     networks:
       edge:
-        aliases: [api.openai.com, chatgpt.com, auth.openai.com, registry.npmjs.org]
+        aliases: [api.openai.com, chatgpt.com, auth.openai.com, api.anthropic.com, openrouter.ai, registry.npmjs.org]
 
   ssh-target: &trusts-model-service
     volumes:

@@ -21,6 +21,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/ric03uec/clawrium/backend/kernel/apps/operations"
+	"github.com/ric03uec/clawrium/backend/kernel/system/printable"
 	"github.com/ric03uec/clawrium/backend/kernel/system/redact"
 	"golang.org/x/crypto/ssh"
 )
@@ -201,7 +202,7 @@ func (s *Service) payload(agent plannedAgent) (stepPayload, []string, error) {
 		}
 		credential, err := s.OpenCredential(provider.Name, provider.Sealed)
 		if err != nil {
-			return out, nil, fmt.Errorf("the stored credential of provider %s could not be read", provider.Name)
+			return out, nil, fmt.Errorf("the stored credential of provider %s could not be read", printable.Text(provider.Name))
 		}
 		hidden = append(hidden, secrets(provider.Type, credential)...)
 		auth, err := codexAuth(provider.Type, credential)
@@ -340,10 +341,10 @@ func (s *Service) applyAgents(ctx context.Context, id string, host operations.Ho
 		} else {
 			names := make([]string, len(agent.Providers))
 			for i, provider := range agent.Providers {
-				names[i] = provider.Name
+				names[i] = printable.Text(provider.Name)
 			}
 			slices.Sort(names)
-			s.step(id, fmt.Sprintf("agent %s: placing the credentials of %s; default provider %s", agent.Name, strings.Join(names, ", "), agent.Providers[agent.Default].Name))
+			s.step(id, fmt.Sprintf("agent %s: placing the credentials of %s; default provider %s", agent.Name, strings.Join(names, ", "), printable.Text(agent.Providers[agent.Default].Name)))
 		}
 		if err := run(p, "credentials", "placing credentials"); err != nil {
 			return nil, err
@@ -358,7 +359,7 @@ func (s *Service) applyAgents(ctx context.Context, id string, host operations.Ho
 			continue
 		}
 		provider := p.agent.Providers[p.agent.Default]
-		s.step(id, fmt.Sprintf("agent %s: requesting model %s through provider %s", p.agent.Name, provider.Model, provider.Name))
+		s.step(id, fmt.Sprintf("agent %s: requesting model %s through provider %s", p.agent.Name, provider.Model, printable.Text(provider.Name)))
 		if err := run(p, "check", "request to the model"); err != nil {
 			var refused *modelError
 			if !errors.As(err, &refused) {

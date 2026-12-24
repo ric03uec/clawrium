@@ -87,9 +87,9 @@ done
 "$harness" acquire
 held=1
 key=sk-$(secret key); file=$("$harness" signin "$(secret file)")
-ok 201 POST /api/providers "$(jq -nc --arg c "$key" '{name:"remove key",type:"codex-api-key",credential:$c}')"
-ok 201 POST /api/providers "$(jq -nc --arg c "$file" '{name:"remove sign-in",type:"codex-chatgpt",credential:$c}')"
-ok 201 POST /api/providers "$(jq -nc --arg c "$file" '{name:"remove spare",type:"codex-chatgpt",credential:$c}')"
+ok 201 POST /api/providers "$(jq -nc --arg c "$key" '{name:"remove key",type:"codex-api-key",credential:$c,model:"gpt-6.3-astra"}')"
+ok 201 POST /api/providers "$(jq -nc --arg c "$file" '{name:"remove sign-in",type:"codex-chatgpt",credential:$c,model:"gpt-6.3-astra"}')"
+ok 201 POST /api/providers "$(jq -nc --arg c "$file" '{name:"remove spare",type:"codex-chatgpt",credential:$c,model:"gpt-6.3-astra"}')"
 # "remove key" is the only provider of the first agent and the default of the
 # second; the third's agent and the empty fourth sandbox do not have it.
 for name in one two three four; do ok 201 POST /api/sandboxes "{\"name\":\"remove api $name\"}"; done
@@ -160,7 +160,7 @@ agent_is remove-api-first failed "$reason" 'remove key'
 
 # A later provider of the same name is another one; the removed entry comes off
 # first, and recovers the agent.
-ok 201 POST /api/providers "$(jq -nc --arg c "$file" '{name:"remove key",type:"codex-chatgpt",credential:$c}')"
+ok 201 POST /api/providers "$(jq -nc --arg c "$file" '{name:"remove key",type:"codex-chatgpt",credential:$c,model:"gpt-6.3-astra"}')"
 body '.provider.agents==[]'
 agent_is remove-api-first failed "$reason" 'remove key'
 refused 409 'still lists the deleted provider' PATCH /api/agents/remove-api-first '{"add_providers":["remove key"]}'

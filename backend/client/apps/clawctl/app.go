@@ -142,9 +142,9 @@ func printSandbox(s sandbox) {
 	for _, a := range s.Agents {
 		names := make([]string, len(a.Providers))
 		for i, p := range a.Providers {
-			names[i] = p.Name
+			names[i] = printable(p.Name)
 		}
-		fmt.Printf("Agent: %s (%s, %s, default provider %s) version %s, providers %s\n", a.Name, a.Type, stateText(a.State, a.StateReason), valueOr(a.DefaultProvider, "none"), a.Version, valueOr(strings.Join(names, ", "), "none"))
+		fmt.Printf("Agent: %s (%s, %s, default provider %s) version %s, providers %s\n", a.Name, a.Type, stateText(a.State, a.StateReason), valueOr(printable(a.DefaultProvider), "none"), a.Version, valueOr(strings.Join(names, ", "), "none"))
 	}
 }
 func sandboxEditArgs(args []string) (string, map[string]any, error) {
@@ -425,7 +425,8 @@ func confirmDeletion(kind, name, confirmation string) {
 		}
 		confirmation = strings.TrimSpace(line)
 	}
-	if confirmation != name {
+	// A name's format characters are prompted for as escapes, so those are accepted too.
+	if confirmation != name && confirmation != printable(name) {
 		fail("%s deletion declined: confirmation must exactly match %q", kind, name)
 	}
 }
@@ -774,10 +775,12 @@ Commands:
   dashboard              show fleet totals and recent activity
   settings get
   settings set default-max-install-count <n>
-  provider get [--types]  list providers, or the supported types and their models
+  provider get [--types]  list providers, or the supported types
   provider describe <provider>
   provider create <name> --type codex-chatgpt --file PATH [--model NAME] [--description TEXT] [--label KEY=VALUE]
-  provider create <name> --type codex-api-key [--model NAME] [--description TEXT] [--label KEY=VALUE]
+  provider create <name> --type codex-api-key|openrouter-api-key|claude-api-key [--model NAME] [--description TEXT] [--label KEY=VALUE]
+                              an API key is read from a prompt or standard input; without --model the
+                              service's models are listed to pick the default from
   provider edit <provider> [--credential [--file PATH]] [--model NAME] [--description TEXT] [--label KEY=VALUE]
                               the API key comes from a prompt or standard input
   provider check <provider>   test the stored credential against the service

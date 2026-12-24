@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/ric03uec/clawrium/backend/kernel/apps/agents"
@@ -29,30 +30,17 @@ func statusOf(err error) int {
 	return 0
 }
 
-func TestShippedTypesAndModels(t *testing.T) {
-	types := Types()
-	if len(types) != 2 || types[0].Type != "codex-chatgpt" || types[0].Credential != credentialFile || types[1].Type != "codex-api-key" || types[1].Credential != credentialKey {
-		t.Fatalf("types = %+v", types)
+func TestSupportedTypes(t *testing.T) {
+	var got []string
+	for _, kind := range Types() {
+		got = append(got, kind.Type+"/"+kind.Label+"/"+kind.Credential)
 	}
-	for _, kind := range types {
-		defaults := 0
-		for _, m := range kind.Models {
-			if m.Name == "" || m.ContextWindow <= 0 || m.MaxOutputTokens <= 0 || len(m.ThinkingModes) == 0 {
-				t.Errorf("%s: incomplete model %+v", kind.Type, m)
-			}
-			if m.Default {
-				defaults++
-				if m.Name != kind.DefaultModel {
-					t.Errorf("%s: default is %s, want %s", kind.Type, m.Name, kind.DefaultModel)
-				}
-			}
-		}
-		if defaults != 1 {
-			t.Errorf("%s: %d defaults", kind.Type, defaults)
-		}
+	want := []string{"codex-chatgpt/Codex (ChatGPT sign-in)/file", "codex-api-key/Codex (API key)/api-key", "openrouter-api-key/OpenRouter (API key)/api-key", "claude-api-key/Claude (API key)/api-key"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("types = %v", got)
 	}
 	_, err := lookup("claude")
-	if statusOf(err) != http.StatusBadRequest || !strings.Contains(err.Error(), "codex-chatgpt, codex-api-key") {
+	if statusOf(err) != http.StatusBadRequest || !strings.Contains(err.Error(), "codex-chatgpt, codex-api-key, openrouter-api-key, claude-api-key") {
 		t.Fatalf("unsupported type: %v", err)
 	}
 }
@@ -163,7 +151,8 @@ func TestHandlerRejectionsBeforeTheDatabase(t *testing.T) {
 		{"PATCH", "/api/providers/x", `{"secret":"y"}`, http.StatusBadRequest},
 		{"PATCH", "/api/providers/x", `{}`, http.StatusBadRequest},
 		{"POST", "/api/providers", `{"name":"x","type":"claude"}`, http.StatusBadRequest},
-		{"POST", "/api/providers", `{"name":"x","type":"codex-api-key","model":"nope"}`, http.StatusBadRequest},
+		{"POST", "/api/providers", `{"name":"x","type":"codex-api-key","credential":"k"}`, http.StatusBadRequest},
+		{"POST", "/api/providers", `{"name":"x","type":"claude-api-key","credential":"k","model":""}`, http.StatusBadRequest},
 		{"POST", "/api/providers", `{"credential":"` + strings.Repeat("k", maxRequest) + `"}`, http.StatusBadRequest},
 		{"DELETE", "/api/providers/x", "", http.StatusBadRequest},
 		{"DELETE", "/api/providers/x", `{"force":true}`, http.StatusBadRequest},
@@ -211,7 +200,7 @@ func TestPostgresProviders(t *testing.T) {
 	}
 	// The stored copy is Clawrium's own: the original can change or go away.
 	path := t.TempDir() + "/auth.json"
-	original := `{"tokens":"fixture-sign-in"}`
+	original := signInFile(time.Now().Add(time.Hour))
 	if err := os.WriteFile(path, []byte(original), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -219,14 +208,14 @@ func TestPostgresProviders(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, err := s.Create(ctx, createRequest{Name: " sign in ", Type: "codex-chatgpt", Credential: string(content), Description: "d", Labels: map[string]string{"a": "b"}})
+	p, err := s.Create(ctx, createRequest{Name: " sign in ", Type: "codex-chatgpt", Credential: string(content), Model: "gpt-6.3-astra", Description: "d", Labels: map[string]string{"a": "b"}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
-	if p.Name != "sign in" || p.DefaultModel != "gpt-6.3-astra" || p.CredentialChangedAt == "" || p.Agents == nil || len(p.Agents) != 0 || p.Labels["a"] != "b" || len(p.Models) == 0 {
+	if p.Name != "sign in" || p.DefaultModel != "gpt-6.3-astra" || p.CredentialChangedAt == "" || p.Agents == nil || len(p.Agents) != 0 || p.Labels["a"] != "b" || p.Check == nil || p.Check.Status != CheckValid {
 		t.Fatalf("created = %+v", p)
 	}
 	if stored, err := s.Credential(ctx, p.Name); err != nil || string(stored) != original {
@@ -236,17 +225,12 @@ func TestPostgresProviders(t *testing.T) {
 	if err != nil || chosen.DefaultModel != "gpt-6-sol" {
 		t.Fatalf("chosen model: %+v %v", chosen, err)
 	}
-	for _, m := range chosen.Models {
-		if m.Default != (m.Name == "gpt-6-sol") {
-			t.Errorf("default mark on %s = %v", m.Name, m.Default)
-		}
-	}
 	before := len(stub.Requests())
-	if _, err := s.Create(ctx, createRequest{Name: "key", Type: "codex-api-key", Credential: "sk-fixture-db-2"}); statusOf(err) != http.StatusConflict || !strings.Contains(err.Error(), "already exists") {
+	if _, err := s.Create(ctx, createRequest{Name: "key", Type: "codex-api-key", Credential: "sk-fixture-db-2", Model: "gpt-6-sol"}); statusOf(err) != http.StatusConflict || !strings.Contains(err.Error(), "already exists") {
 		t.Fatalf("duplicate: %v", err)
 	}
 	stub.Refuse("sk-fixture-db-refused", "fixture refusal")
-	if _, err := s.Create(ctx, createRequest{Name: "refused", Type: "codex-api-key", Credential: "sk-fixture-db-refused"}); statusOf(err) != http.StatusUnprocessableEntity {
+	if _, err := s.Create(ctx, createRequest{Name: "refused", Type: "codex-api-key", Credential: "sk-fixture-db-refused", Model: "gpt-6-sol"}); statusOf(err) != http.StatusUnprocessableEntity {
 		t.Fatalf("refused: %v", err)
 	}
 	// Once added, a credential is not checked again.
@@ -258,6 +242,7 @@ func TestPostgresProviders(t *testing.T) {
 	if _, err := s.Get(ctx, "key"); err != nil {
 		t.Fatal(err)
 	}
+	// The duplicate asked nothing; the refused key stopped at its first page.
 	if got := len(stub.Requests()); got != before+1 {
 		t.Fatalf("model service requests = %d, want %d", got, before+1)
 	}
@@ -279,6 +264,8 @@ func TestPostgresProviders(t *testing.T) {
 	}
 	editContracts(t, ctx, s, stub)
 	removalContracts(t, ctx, s)
+	addContracts(t, ctx, s, stub)
+	upgradeContracts(t, ctx, s)
 }
 
 // Changing a provider marks the sandboxes of the agents that have it, on the
@@ -350,7 +337,8 @@ func editContracts(t *testing.T, ctx context.Context, s *Service, stub *modelstu
 		{"absent", editRequest{Description: text("x")}, http.StatusNotFound, "not found"},
 		{"key", editRequest{Credential: text("sk-fixture-db-next-refused"), Model: text("gpt-6-sol"), Description: text("x")}, http.StatusUnprocessableEntity, "the previous credential stays in use"},
 		{"key", editRequest{Credential: text("")}, http.StatusBadRequest, "API key is required"},
-		{"key", editRequest{Model: text("gpt-unknown"), Description: text("x")}, http.StatusBadRequest, "does not offer model"},
+		{"key", editRequest{Model: text(""), Description: text("x")}, http.StatusBadRequest, "cannot be left out or cleared"},
+		{"key", editRequest{Model: text(" gpt-6-sol"), Description: text("x")}, http.StatusBadRequest, "a model's name"},
 		{"key", editRequest{Labels: map[string]string{"a": ""}}, http.StatusBadRequest, "labels"},
 		{"sign in", editRequest{Credential: text("")}, http.StatusBadRequest, "must not be empty"},
 	} {

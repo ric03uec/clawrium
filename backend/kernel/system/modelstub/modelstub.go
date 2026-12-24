@@ -1,6 +1,7 @@
-// Package modelstub is the one test stand-in for the model service that
-// Codex providers, agents and sandboxes talk to. Tests tell it which
-// credential to refuse and read back what it received. Kernel tests use it in
+// Package modelstub is the one test stand-in for the model services that
+// providers, agents and sandboxes talk to. Tests tell it which credential to
+// refuse, or whose list of models to fail, and read back what it received.
+// Its lists are paged at two models, so that reading one to its end is tested. Kernel tests use it in
 // process (Start); the Compose fixtures run it as the model-service container,
 // which answers for the real hostnames. It is never part of the product.
 package modelstub
@@ -21,6 +22,7 @@ import (
 	"net"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -29,7 +31,18 @@ import (
 
 // Hosts are the real service names the stand-in answers for. The Compose
 // overlay aliases each of them to the model-service container.
-var Hosts = []string{"api.openai.com", "chatgpt.com", "auth.openai.com"}
+var Hosts = []string{"api.openai.com", "chatgpt.com", "auth.openai.com", "api.anthropic.com", "openrouter.ai"}
+
+// Lists is what each service lists unless Offer replaces it. Each holds models
+// no product would pick by itself, to show a list is not filtered.
+var Lists = map[string][]string{
+	"api.openai.com":    {"gpt-6.3-astra", "gpt-6.1-sol", "gpt-6-sol", "gpt-6-luna", "fixture-embedding"},
+	"chatgpt.com":       {"gpt-6.3-astra", "gpt-6-sol", "gpt-6-luna", "fixture-hidden"},
+	"api.anthropic.com": {"claude-fixture-opus", "claude-fixture-sonnet", "claude-fixture-haiku"},
+	"openrouter.ai":     {"fixture/alpha", "fixture/beta:free", "fixture/gamma", "~fixture/latest", "fixture/embedding"},
+}
+
+const pageSize = 2
 
 // Request is one call the stand-in received. Only fixture credentials ever
 // reach it, so they are recorded unchanged.
@@ -37,6 +50,7 @@ type Request struct {
 	Method     string      `json:"method"`
 	Host       string      `json:"host"`
 	Path       string      `json:"path"`
+	Query      string      `json:"query"`
 	Credential string      `json:"credential"`
 	Header     http.Header `json:"header"`
 	Body       string      `json:"body"`
@@ -46,6 +60,7 @@ type Request struct {
 type Stub struct {
 	mu       sync.Mutex
 	refused  map[string]string
+	unlisted map[string]string
 	offered  []string
 	requests []Request
 	held     string
@@ -53,7 +68,7 @@ type Stub struct {
 	waiting  int
 }
 
-func New() *Stub { return &Stub{refused: map[string]string{}} }
+func New() *Stub { return &Stub{refused: map[string]string{}, unlisted: map[string]string{}} }
 
 // Refuse makes every later request carrying credential fail with reason.
 func (s *Stub) Refuse(credential, reason string) {
@@ -62,11 +77,21 @@ func (s *Stub) Refuse(credential, reason string) {
 	s.refused[credential] = reason
 }
 
-// Accept undoes Refuse. A credential that was never refused is accepted.
+// Unlist makes every later request for a list of models carrying credential
+// fail with reason, while the credential itself stays good.
+func (s *Stub) Unlist(credential, reason string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.unlisted[credential] = reason
+}
+
+// Accept undoes Refuse and Unlist. A credential that was never refused is
+// accepted.
 func (s *Stub) Accept(credential string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.refused, credential)
+	delete(s.unlisted, credential)
 }
 
 func (s *Stub) Requests() []Request {
@@ -75,7 +100,7 @@ func (s *Stub) Requests() []Request {
 	return slices.Clone(s.requests)
 }
 
-// Offer sets the models the API lists; without it, one placeholder.
+// Offer sets the models every service lists, in place of Lists.
 func (s *Stub) Offer(models ...string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -112,7 +137,7 @@ func (s *Stub) Reset() {
 	s.Release()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.refused, s.requests, s.offered = map[string]string{}, nil, nil
+	s.refused, s.unlisted, s.requests, s.offered = map[string]string{}, map[string]string{}, nil, nil
 }
 
 // ServeHTTP is the model service itself.
@@ -124,16 +149,26 @@ func (s *Stub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	credential, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 
+	host := r.Host
+	if name, _, err := net.SplitHostPort(host); err == nil {
+		host = name
+	}
+	// OpenRouter's list of models is public: it says nothing about a key.
+	public := host == "openrouter.ai" && r.URL.Path == "/api/v1/models"
+	listing := r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/models")
+
 	s.mu.Lock()
 	reason, refused := s.refused[credential]
 	if credential == "" {
 		reason, refused = "missing credential", true
 	}
-	s.requests = append(s.requests, Request{Method: r.Method, Host: r.Host, Path: r.URL.Path, Credential: credential, Header: r.Header.Clone(), Body: string(body), Accepted: !refused})
+	refused = refused && !public
+	unlisted, failing := s.unlisted[credential]
+	s.requests = append(s.requests, Request{Method: r.Method, Host: r.Host, Path: r.URL.Path, Query: r.URL.RawQuery, Credential: credential, Header: r.Header.Clone(), Body: string(body), Accepted: !refused})
 	release := s.release
 	offered := s.offered
 	if offered == nil {
-		offered = []string{"stub-model"}
+		offered = Lists[host]
 	}
 	if release != nil && strings.HasSuffix(r.URL.Path, s.held) {
 		s.waiting++
@@ -150,26 +185,63 @@ func (s *Stub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case refused:
 		writeJSON(w, http.StatusUnauthorized, map[string]any{"error": map[string]string{"message": reason, "type": "invalid_request_error", "code": "invalid_api_key"}})
+	case listing && host == "api.anthropic.com" && r.Header.Get("Anthropic-Version") == "":
+		writeJSON(w, http.StatusBadRequest, map[string]any{"type": "error", "error": map[string]string{"type": "invalid_request_error", "message": "anthropic-version: header is required"}})
+	case listing && failing:
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": map[string]string{"message": unlisted}})
 	case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/responses") && r.Header.Get("Upgrade") != "":
 		// Codex tries a websocket first; this answer makes it use HTTPS at once.
 		writeJSON(w, http.StatusUpgradeRequired, map[string]string{"error": "the model service stand-in has no websocket endpoint"})
 	case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/wham/accounts/check"):
 		// With a ChatGPT sign-in, Codex first asks where its account is served.
 		writeJSON(w, http.StatusOK, map[string]any{"accounts": []any{map[string]string{"id": r.Header.Get("Chatgpt-Account-Id"), "workspace_backend_origin": "https://chatgpt.com", "account_routing_override": "NO_CONSTRAINT"}}})
-	case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/codex/models"):
-		writeJSON(w, http.StatusOK, map[string]any{"models": []any{}})
-	case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/models"):
+	case host == "openrouter.ai" && r.Method == http.MethodGet && r.URL.Path == "/api/v1/key":
+		writeJSON(w, http.StatusOK, map[string]any{"data": map[string]any{"label": "fixture key", "limit": nil}})
+	case listing && strings.HasSuffix(r.URL.Path, "/codex/models"):
 		listed := []any{}
 		for _, id := range offered {
-			listed = append(listed, map[string]string{"id": id, "object": "model"})
+			listed = append(listed, map[string]string{"slug": id})
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"object": "list", "data": listed})
+		writeJSON(w, http.StatusOK, map[string]any{"models": listed})
+	case listing && host == "openrouter.ai":
+		from, _ := strconv.Atoi(r.URL.Query().Get("offset"))
+		from = min(max(from, 0), len(offered))
+		to := min(from+pageSize, len(offered))
+		var next any
+		if to < len(offered) {
+			next = "/api/v1/models?offset=" + strconv.Itoa(to)
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"data": entries(offered[from:to]), "total_count": len(offered), "links": map[string]any{"next": next}})
+	case listing:
+		// OpenAI pages with after, Claude with after_id.
+		after := r.URL.Query().Get("after")
+		if host == "api.anthropic.com" {
+			after = r.URL.Query().Get("after_id")
+		}
+		from := 0
+		if after != "" {
+			from = slices.Index(offered, after) + 1
+		}
+		to := min(from+pageSize, len(offered))
+		page := map[string]any{"object": "list", "data": entries(offered[from:to]), "has_more": to < len(offered)}
+		if to > from {
+			page["first_id"], page["last_id"] = offered[from], offered[to-1]
+		}
+		writeJSON(w, http.StatusOK, page)
 	case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/responses"):
 		// A compressed body cannot be read for "stream", so ask what is accepted.
 		respond(w, body, strings.Contains(r.Header.Get("Accept"), "text/event-stream"))
 	default:
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "the model service stand-in has no such endpoint"})
 	}
+}
+
+func entries(ids []string) []any {
+	listed := []any{}
+	for _, id := range ids {
+		listed = append(listed, map[string]string{"id": id, "object": "model"})
+	}
+	return listed
 }
 
 func respond(w http.ResponseWriter, body []byte, stream bool) {
@@ -213,6 +285,15 @@ func (s *Stub) Control() http.Handler {
 			return
 		}
 		s.Refuse(in.Credential, in.Reason)
+		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.HandleFunc("POST /unlist", func(w http.ResponseWriter, r *http.Request) {
+		in, ok := input(r)
+		if !ok || in.Credential == "" || in.Reason == "" {
+			http.Error(w, "credential and reason are required", http.StatusBadRequest)
+			return
+		}
+		s.Unlist(in.Credential, in.Reason)
 		w.WriteHeader(http.StatusNoContent)
 	})
 	mux.HandleFunc("POST /accept", func(w http.ResponseWriter, r *http.Request) {

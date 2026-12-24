@@ -102,3 +102,27 @@ func TestProviderRemovalNotice(t *testing.T) {
 		t.Errorf("unused = %q %+v", notice, request)
 	}
 }
+
+func TestChosenModel(t *testing.T) {
+	models := []string{"gpt-first", "vendor/model:free", "3"}
+	for given, want := range map[string]string{"gpt-first": "gpt-first", "2": "vendor/model:free", "3": "3", "1": "gpt-first"} {
+		if got, err := chosenModel(models, given); err != nil || got != want {
+			t.Errorf("chosenModel(%q) = %q %v", given, got, err)
+		}
+	}
+	for _, given := range []string{"", "0", "4", "gpt-unlisted"} {
+		if _, err := chosenModel(models, given); err == nil {
+			t.Errorf("accepted %q", given)
+		}
+	}
+}
+
+func TestFormatCharactersArePrintedAsEscapes(t *testing.T) {
+	if got := printable("team\u202etxt\u2066"); got != `team\u202etxt\u2066` {
+		t.Fatalf("printable = %q", got)
+	}
+	notice, request := removalNotice(provider{Name: "spare\u202e"})
+	if !strings.Contains(notice, `spare\u202e`) || strings.ContainsRune(notice, '\u202e') || request.ConfirmName != "spare\u202e" {
+		t.Errorf("notice = %q %+v", notice, request)
+	}
+}
