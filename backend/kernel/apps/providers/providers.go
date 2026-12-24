@@ -199,7 +199,7 @@ func lookup(name string) (Type, error) {
 		supported = append(supported, kind.Type)
 	}
 	if slices.Contains(notYetCreatable, name) {
-		return Type{}, reject(http.StatusBadRequest, "a provider of type %q cannot be created yet; types that can be created: %s", name, strings.Join(supported, ", "))
+		return Type{}, reject(http.StatusBadRequest, "a provider of type %q cannot be created yet; supported types: %s", name, strings.Join(supported, ", "))
 	}
 	return Type{}, reject(http.StatusBadRequest, "unsupported provider type %q; supported types: %s", name, strings.Join(supported, ", "))
 }
