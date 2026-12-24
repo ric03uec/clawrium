@@ -100,13 +100,19 @@ export function PreviewShell({
         </AppSidebarHeader>
         <AppNav>
           <AppNavItem
+            href="/sandboxes"
+            icon={<Icon name="layers" trackingId="preview.icon.sandboxes" />}
+            title="Sandboxes"
+            active={active === "/sandboxes"}
+            trackingId="preview.nav.sandboxes"
+          />
+          <AppNavItem
             href="/agents"
-            icon={<Icon name="layers" trackingId="preview.icon.agents" />}
+            icon={<Icon name="zap" trackingId="preview.icon.agents" />}
             title="Agents"
             active={active === "/agents"}
             trackingId="preview.nav.agents"
           />
-          <AppNavSection>Configuration</AppNavSection>
           <AppNavItem
             href="/hosts"
             icon={<Icon name="activity" trackingId="preview.icon.hosts" />}
@@ -114,7 +120,7 @@ export function PreviewShell({
             active={active === "/hosts"}
             trackingId="preview.nav.hosts"
           />
-          <AppNavItem href="/sandboxes" icon={<Icon name="layers" trackingId="preview.icon.sandboxes" />} title="Sandboxes" active={active === "/sandboxes"} trackingId="preview.nav.sandboxes" />
+          <AppNavSection>Configuration</AppNavSection>
           <AppNavItem
             href="/providers"
             icon={<Icon name="cpu" trackingId="preview.icon.providers" />}
@@ -124,9 +130,7 @@ export function PreviewShell({
           />
           <AppNavItem
             href="/integrations"
-            icon={
-              <Icon name="sparkles" trackingId="preview.icon.integrations" />
-            }
+            icon={<Icon name="sparkles" trackingId="preview.icon.integrations" />}
             title="Integrations"
             active={active === "/integrations"}
             trackingId="preview.nav.integrations"

@@ -78,13 +78,19 @@ describe("GUI preview DOM composition", () => {
   it("composes the approved plain shell, footer, placeholders, and fixed-admin preview", () => {
     const { rerender } = render(<HostsPage />);
     for (const [name, href] of [
-      ["Hosts", "/hosts"],
+      ["Sandboxes", "/sandboxes"],
       ["Agents", "/agents"],
+      ["Hosts", "/hosts"],
       ["Providers", "/providers"],
       ["Integrations", "/integrations"],
       ["Settings", "/settings"],
     ])
       expect(screen.getByRole("link", { name })).toHaveAttribute("href", href);
+    expect(
+      within(document.querySelector("nav")!)
+        .getAllByRole("link")
+        .map((link) => link.getAttribute("href")),
+    ).toEqual(["/sandboxes", "/agents", "/hosts", "/providers", "/integrations"]);
     expect(screen.getByRole("link", { name: "GitHub" })).toHaveAttribute(
       "href",
       "https://github.com/ric03uec/clawrium",
