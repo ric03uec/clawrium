@@ -194,10 +194,7 @@ func (s *Service) installPlaybook(ctx context.Context, h operations.Host, user, 
 	if h.User == "" || h.IdentityPath == "" || h.KnownHostsPath == "" || h.Port < 1 {
 		return errors.New("host connection is not enrolled")
 	}
-	target := h.Address
-	if x, _, e := net.SplitHostPort(target); e == nil {
-		target = x
-	}
+	target := operations.HostOf(h.Address)
 	if target == "" {
 		target = h.ID
 	}
@@ -280,13 +277,11 @@ func (s *Service) sandboxClient(ctx context.Context, h operations.Host, user str
 	if e != nil {
 		return nil, errors.New("host identity verification is unavailable")
 	}
-	target := h.Address
+	target := operations.HostOf(h.Address)
 	if target == "" {
-		target = net.JoinHostPort(h.ID, fmt.Sprint(h.Port))
+		target = h.ID
 	}
-	if _, _, e = net.SplitHostPort(target); e != nil {
-		target = net.JoinHostPort(target, fmt.Sprint(h.Port))
-	}
+	target = net.JoinHostPort(target, fmt.Sprint(h.Port))
 	dialer := net.Dialer{}
 	conn, e := dialer.DialContext(ctx, "tcp", target)
 	if e != nil {

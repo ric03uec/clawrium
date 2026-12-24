@@ -216,6 +216,8 @@ type host struct {
 	DesiredState          string            `json:"desired_state"`
 	ActualState           string            `json:"actual_state"`
 	Readiness             string            `json:"readiness"`
+	CreatedAt             string            `json:"created_at"`
+	UpdatedAt             string            `json:"updated_at"`
 	LastCheckedAt         string            `json:"last_checked_at"`
 	LastObservedAt        string            `json:"last_observed_at"`
 	ObservationAgeSeconds *int64            `json:"observation_age_seconds"`
@@ -268,7 +270,7 @@ func hostName(h host) string {
 }
 
 func printHostSummary(h host) {
-	fmt.Printf("%s %s %s %s address=%s readiness=%s last observed=%s\n", hostName(h), h.Platform, h.DesiredState, h.ActualState, h.Address, valueOr(h.Readiness, "unknown"), observedText(h))
+	fmt.Printf("%s %s %s %s address=%s readiness=%s last observed=%s created=%s updated=%s\n", hostName(h), h.Platform, h.DesiredState, h.ActualState, h.Address, valueOr(h.Readiness, "unknown"), observedText(h), valueOr(h.CreatedAt, "unknown"), valueOr(h.UpdatedAt, "unknown"))
 }
 
 func printHost(h host) {
@@ -277,7 +279,7 @@ func printHost(h host) {
 		labels = append(labels, key+"="+value)
 	}
 	sort.Strings(labels)
-	fmt.Printf("Name: %s\nKind: %s\nAddress: %s\nPlatform: %s\nDesired state: %s\nActual state: %s\nReadiness: %s\nLast checked: %s\nLast observed: %s\n", hostName(h), h.Kind, h.Address, h.Platform, h.DesiredState, h.ActualState, valueOr(h.Readiness, "unknown"), valueOr(h.LastCheckedAt, "never"), observedText(h))
+	fmt.Printf("Name: %s\nKind: %s\nAddress: %s\nPlatform: %s\nDesired state: %s\nActual state: %s\nReadiness: %s\nCreated: %s\nUpdated: %s\nLast checked: %s\nLast observed: %s\n", hostName(h), h.Kind, h.Address, h.Platform, h.DesiredState, h.ActualState, valueOr(h.Readiness, "unknown"), valueOr(h.CreatedAt, "unknown"), valueOr(h.UpdatedAt, "unknown"), valueOr(h.LastCheckedAt, "never"), observedText(h))
 	if h.EnrollmentID != "" {
 		fmt.Printf("Enrollment ID: %s\nSetup script: clawctl host setup %s\n", h.EnrollmentID, hostName(h))
 	}
@@ -541,10 +543,7 @@ func startHostOperation(c *client, name, action string) {
 // setupInstruction says who runs a host's setup script and what it does.
 func setupInstruction(address, account string) string {
 	if host, port, err := net.SplitHostPort(address); err == nil {
-		address = host
-		if port != "22" {
-			address += " (port " + port + ")"
-		}
+		address = host + " (port " + port + ")"
 	}
 	return fmt.Sprintf("Sign in to %s yourself, with your own account that can use sudo, and run this script once. It creates the %s account and lets Clawrium sign in to it with a key. Then come back and validate the host.", address, valueOr(account, "clawrium"))
 }
@@ -555,7 +554,7 @@ func setupInstruction(address, account string) string {
 func parseHostCreate(args []string) (name, address, user string, labels map[string]string, err error) {
 	labels = map[string]string{}
 	var positional []string
-	port, alias := 22, ""
+	port, alias := 0, ""
 	user = "clawrium"
 	for i := 0; i < len(args); i++ {
 		a := args[i]
@@ -607,7 +606,10 @@ func parseHostCreate(args []string) (name, address, user string, labels map[stri
 		if alias != "" {
 			name = alias
 		}
-		address = net.JoinHostPort(positional[0], strconv.Itoa(port))
+		address = positional[0]
+		if port != 0 {
+			address = net.JoinHostPort(strings.TrimSuffix(strings.TrimPrefix(address, "["), "]"), strconv.Itoa(port))
+		}
 		return name, address, user, labels, nil
 	}
 	if len(positional) == 2 {

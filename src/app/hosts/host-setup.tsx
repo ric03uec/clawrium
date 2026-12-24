@@ -23,10 +23,10 @@ async function responseMessage(response: Response) {
   return body.error || body.message || `Request failed (${response.status}).`;
 }
 
-// Stored addresses are always host:port.
+// A port is present only when the person entered one: name:port or [IPv6]:port.
 function sshTarget(address: string) {
-  const [host, port] = address.split(":");
-  return port === "22" || !port ? host : `${host} (port ${port})`;
+  const match = /^(?:\[(.+)\]|([^:]+)):(\d+)$/.exec(address);
+  return match ? `${match[1] ?? match[2]} (port ${match[3]})` : address;
 }
 
 export function HostScript({

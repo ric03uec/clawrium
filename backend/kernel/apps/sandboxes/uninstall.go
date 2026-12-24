@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
 	"os/exec"
 	"slices"
 	"strings"
@@ -133,10 +132,7 @@ func (s *Service) uninstallRemote(ctx context.Context, h operations.Host, user, 
 	if h.MachineIdentity == "" {
 		return errors.New("host machine identity is unavailable")
 	}
-	target := h.Address
-	if host, _, e := net.SplitHostPort(target); e == nil {
-		target = host
-	}
+	target := operations.HostOf(h.Address)
 	if target == "" {
 		target = h.ID
 	}

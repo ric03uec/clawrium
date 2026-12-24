@@ -605,7 +605,7 @@ func (s *Service) Get(ctx context.Context, ref string) (*Sandbox, error) {
 	return &x, nil
 }
 func (s *Service) List(ctx context.Context) ([]Sandbox, error) {
-	rows, err := s.DB.Query(ctx, sandboxProjection+" ORDER BY s.name")
+	rows, err := s.DB.Query(ctx, sandboxProjection+" ORDER BY s.created_at,s.name")
 	if err != nil {
 		return nil, err
 	}

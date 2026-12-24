@@ -3,6 +3,7 @@
 package operations
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -14,12 +15,12 @@ import (
 	"fmt"
 	"io"
 	"maps"
-	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -72,6 +73,17 @@ func SynchronousActionMigration() string {
 	return `ALTER TABLE host_operations DROP CONSTRAINT IF EXISTS host_operations_operation_type_check; ALTER TABLE host_operations ADD CONSTRAINT host_operations_operation_type_check CHECK(operation_type IN ('initialize','reinitialize','rotate-key','delete','check','rename','edit-labels','change-address','update'));`
 }
 
+// TimesMigration adds when a host was last saved. Hosts that already exist take
+// their creation and update times from what was recorded for them; status checks
+// do not count as updates. It also drops ":22" from saved addresses, where a
+// default cannot be told apart from a typed one.
+func TimesMigration() string {
+	return `ALTER TABLE hosts ADD COLUMN IF NOT EXISTS updated_at timestamptz; UPDATE hosts h SET created_at=LEAST(h.created_at,(SELECT min(o.started_at) FROM host_operations o WHERE o.host_id=h.id)), updated_at=GREATEST(h.created_at,(SELECT max(COALESCE(o.finished_at,o.started_at)) FROM host_operations o WHERE o.host_id=h.id AND o.operation_type<>'check')) WHERE h.updated_at IS NULL; ALTER TABLE hosts ALTER COLUMN updated_at SET DEFAULT now(), ALTER COLUMN updated_at SET NOT NULL; ALTER TABLE host_enrollments ADD COLUMN IF NOT EXISTS updated_at timestamptz; UPDATE host_enrollments SET updated_at=GREATEST(created_at,verified_at) WHERE updated_at IS NULL; ALTER TABLE host_enrollments ALTER COLUMN updated_at SET DEFAULT now(), ALTER COLUMN updated_at SET NOT NULL; UPDATE hosts SET address=regexp_replace(regexp_replace(address,'^\[(.*)\]:22$','\1'),'^([^:]+):22$','\1') WHERE address LIKE '%:22'; UPDATE host_enrollments SET address=regexp_replace(regexp_replace(address,'^\[(.*)\]:22$','\1'),'^([^:]+):22$','\1') WHERE address LIKE '%:22';`
+}
+
+// timestamp is the precision PostgreSQL keeps, so a time reads back unchanged.
+func timestamp() time.Time { return time.Now().UTC().Truncate(time.Microsecond) }
+
 type Operation struct {
 	ID          string            `json:"id"`
 	Type        string            `json:"type"`
@@ -88,6 +100,8 @@ type Host struct {
 	Kind           string            `json:"kind"`
 	Address        string            `json:"address"`
 	Labels         map[string]string `json:"labels"`
+	CreatedAt      time.Time         `json:"created_at"`
+	UpdatedAt      time.Time         `json:"updated_at"`
 	DesiredState   string            `json:"desired_state"`
 	Actual         string            `json:"actual_state"`
 	Readiness      string            `json:"readiness"`
@@ -101,6 +115,8 @@ type Host struct {
 	// Setup, its script, only on that host's own description.
 	EnrollmentID string `json:"enrollment_id,omitempty"`
 	Setup        string `json:"setup,omitempty"`
+	// OperationRunning is set in the host list, which omits operations.
+	OperationRunning bool `json:"operation_running,omitempty"`
 	// Account and SSHKeyFingerprint are safe operator projections.  The
 	// controller-only paths and key material below must never cross HTTP.
 	Account           string           `json:"account,omitempty"`
@@ -207,6 +223,7 @@ type enrollment struct {
 	mu                                                                            sync.Mutex
 	ID, HostID, Address, User, IdentityPath, PublicKey, MachineIdentity, Platform string
 	Labels                                                                        map[string]string
+	CreatedAt, UpdatedAt                                                          time.Time
 }
 type connection struct {
 	User           string `json:"user"`
@@ -299,10 +316,7 @@ func (r PlaybookRunner) Run(ctx context.Context, host Host, output func(string))
 	if target == "" {
 		target = host.ID
 	}
-	sshTarget := target
-	if parsed, _, splitErr := net.SplitHostPort(target); splitErr == nil {
-		sshTarget = parsed
-	}
+	sshTarget := HostOf(target)
 	if host.MachineIdentity != "" {
 		identity, err := exec.CommandContext(ctx, "ssh", "-i", host.IdentityPath, "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "UserKnownHostsFile="+host.KnownHostsPath, "-p", fmt.Sprint(port), host.User+"@"+sshTarget, "cat /etc/machine-id").Output()
 		if err != nil || strings.TrimSpace(string(identity)) != host.MachineIdentity {
@@ -354,10 +368,7 @@ func (r StatusPlaybookRunner) Check(ctx context.Context, host Host) (*Observatio
 	if host.Platform != "ubuntu/x86_64" || host.User == "" || host.IdentityPath == "" || host.KnownHostsPath == "" || host.Port < 1 || host.Port > 65535 {
 		return &Observation{Reachable: false, Reason: "host connection is not enrolled"}, nil
 	}
-	target := host.Address
-	if parsed, _, err := net.SplitHostPort(target); err == nil {
-		target = parsed
-	}
+	target := HostOf(host.Address)
 	if host.MachineIdentity != "" {
 		identity, err := exec.CommandContext(ctx, "ssh", "-i", host.IdentityPath, "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "UserKnownHostsFile="+host.KnownHostsPath, "-p", fmt.Sprint(host.Port), host.User+"@"+target, "cat /etc/machine-id").Output()
 		// A stopped or otherwise unreachable target must remain distinguishable
@@ -544,7 +555,7 @@ func NewPersistent(limit int, runner Runner, db *pgxpool.Pool) (*Service, error)
 	// Recovery may schedule durable waiting work below, so production rotation
 	// must be registered before that scheduler can observe an operation.
 	s.keyRotator = SSHKeyRotationRunner{KeyDir: s.keyDir}
-	rows, err := db.Query(context.Background(), `SELECT id,COALESCE(name,id), platform,COALESCE(ssh_user,''),COALESCE(ssh_identity_path,''),COALESCE(ssh_known_hosts_path,''),COALESCE(ssh_port,0),COALESCE(address,''),labels,actual_state,machine_identity,readiness,observation,last_known_observation,last_checked_at,last_observed_at FROM hosts`)
+	rows, err := db.Query(context.Background(), `SELECT id,COALESCE(name,id), platform,COALESCE(ssh_user,''),COALESCE(ssh_identity_path,''),COALESCE(ssh_known_hosts_path,''),COALESCE(ssh_port,0),COALESCE(address,''),labels,actual_state,machine_identity,readiness,observation,last_known_observation,last_checked_at,last_observed_at,created_at,updated_at FROM hosts`)
 	if err != nil {
 		return nil, err
 	}
@@ -552,7 +563,7 @@ func NewPersistent(limit int, runner Runner, db *pgxpool.Pool) (*Service, error)
 	for rows.Next() {
 		h := &Host{}
 		var labels, observation, lastKnown []byte
-		if err := rows.Scan(&h.ID, &h.Name, &h.Platform, &h.User, &h.IdentityPath, &h.KnownHostsPath, &h.Port, &h.Address, &labels, &h.Actual, &h.MachineIdentity, &h.Readiness, &observation, &lastKnown, &h.LastCheckedAt, &h.LastObservedAt); err != nil {
+		if err := rows.Scan(&h.ID, &h.Name, &h.Platform, &h.User, &h.IdentityPath, &h.KnownHostsPath, &h.Port, &h.Address, &labels, &h.Actual, &h.MachineIdentity, &h.Readiness, &observation, &lastKnown, &h.LastCheckedAt, &h.LastObservedAt, &h.CreatedAt, &h.UpdatedAt); err != nil {
 			return nil, err
 		}
 		_ = json.Unmarshal(labels, &h.Labels)
@@ -571,14 +582,14 @@ func NewPersistent(limit int, runner Runner, db *pgxpool.Pool) (*Service, error)
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	pending, err := db.Query(context.Background(), `SELECT id,host_id,address,ssh_user,labels,identity_path,public_key,COALESCE(machine_identity,''),COALESCE(platform,'') FROM host_enrollments`)
+	pending, err := db.Query(context.Background(), `SELECT id,host_id,address,ssh_user,labels,identity_path,public_key,COALESCE(machine_identity,''),COALESCE(platform,''),created_at,updated_at FROM host_enrollments`)
 	if err != nil {
 		return nil, err
 	}
 	for pending.Next() {
 		e := &enrollment{}
 		var labels []byte
-		if err := pending.Scan(&e.ID, &e.HostID, &e.Address, &e.User, &labels, &e.IdentityPath, &e.PublicKey, &e.MachineIdentity, &e.Platform); err != nil {
+		if err := pending.Scan(&e.ID, &e.HostID, &e.Address, &e.User, &labels, &e.IdentityPath, &e.PublicKey, &e.MachineIdentity, &e.Platform, &e.CreatedAt, &e.UpdatedAt); err != nil {
 			pending.Close()
 			return nil, err
 		}
@@ -810,7 +821,7 @@ func (s *Service) persistTerminal(o *Operation, now time.Time, state []byte, lin
 	}
 	observation, _ := json.Marshal(h.Observation)
 	lastKnown, _ := json.Marshal(h.LastKnown)
-	if _, err = tx.Exec(context.Background(), `UPDATE hosts SET actual_state=$2,readiness=$3,observation=$4,last_known_observation=$5,last_observed_at=$6 WHERE id=$1`, h.ID, h.Actual, h.Readiness, observation, lastKnown, h.LastObservedAt); err != nil {
+	if _, err = tx.Exec(context.Background(), `UPDATE hosts SET actual_state=$2,readiness=$3,observation=$4,last_known_observation=$5,last_observed_at=$6,updated_at=$7 WHERE id=$1`, h.ID, h.Actual, h.Readiness, observation, lastKnown, h.LastObservedAt, h.UpdatedAt); err != nil {
 		return err
 	}
 	for _, line := range lines {
@@ -831,30 +842,6 @@ func (s *Service) enrollmentDir() string {
 		return s.keyDir
 	}
 	return filepath.Join(os.TempDir(), "clawrium-host-keys")
-}
-func endpoint(address string) (string, string, error) {
-	host, port, err := net.SplitHostPort(address)
-	if err != nil || !safeTarget.MatchString(host) {
-		return "", "", fmt.Errorf("invalid host address")
-	}
-	n, err := strconv.Atoi(port)
-	if err != nil || n < 1 || n > 65535 {
-		return "", "", fmt.Errorf("invalid host address")
-	}
-	return host, port, nil
-}
-
-// normalizeAddress accepts a hostname, FQDN or IPv4 address with an optional
-// port, so that every stored address is host:port.
-func normalizeAddress(address string) (string, error) {
-	address = strings.TrimSpace(address)
-	if !strings.Contains(address, ":") {
-		address = net.JoinHostPort(address, "22")
-	}
-	if _, _, err := endpoint(address); err != nil {
-		return "", err
-	}
-	return address, nil
 }
 
 const sandboxProvisioner = `#!/bin/sh
@@ -989,11 +976,12 @@ func (s *Service) Validate(id string) (*Host, error) {
 	if s.enrollments[id] != e {
 		return nil, fmt.Errorf("host changed during validation; retry")
 	}
-	if err := s.persist(`UPDATE host_enrollments SET machine_identity=$2,platform=$3,verified_at=now() WHERE id=$1`, e.ID, machine, platform); err != nil {
+	now := timestamp()
+	if err := s.persist(`UPDATE host_enrollments SET machine_identity=$2,platform=$3,verified_at=now(),updated_at=$4 WHERE id=$1`, e.ID, machine, platform, now); err != nil {
 		return nil, fmt.Errorf("persist verified enrollment: %w", err)
 	}
-	e.Platform, e.MachineIdentity = platform, machine
-	h := &Host{ID: e.HostID, Name: e.HostID, Kind: "host", Address: e.Address, Labels: maps.Clone(e.Labels), Platform: e.Platform, DesiredState: "ready", Actual: "verified", User: e.User, IdentityPath: e.IdentityPath, KnownHostsPath: known, Port: mustPort(port)}
+	e.Platform, e.MachineIdentity, e.UpdatedAt = platform, machine, now
+	h := &Host{ID: e.HostID, Name: e.HostID, Kind: "host", Address: e.Address, Labels: maps.Clone(e.Labels), Platform: e.Platform, DesiredState: "ready", Actual: "verified", CreatedAt: e.CreatedAt, UpdatedAt: e.UpdatedAt, User: e.User, IdentityPath: e.IdentityPath, KnownHostsPath: known, Port: mustPort(port)}
 	h.setIdentityProjection(e.PublicKey)
 	return h, nil
 }
@@ -1031,10 +1019,7 @@ func verifyEnrollment(e *enrollment, host, port, known string) (string, string, 
 // ObservedPlatform reuses the pinned enrolled identity to reject platform
 // drift before a privileged workflow can mutate the remote machine.
 func ObservedPlatform(ctx context.Context, h Host) (string, error) {
-	target := h.Address
-	if x, _, err := net.SplitHostPort(target); err == nil {
-		target = x
-	}
+	target := HostOf(h.Address)
 	if target == "" {
 		target = h.ID
 	}
@@ -1141,7 +1126,7 @@ func (s *Service) InitializeEnrollment(id string) (*Host, *Operation, error) {
 		s.mu.Unlock()
 		return out, nil, fmt.Errorf("host name already exists")
 	}
-	h.Actual = "initializing"
+	h.Actual, h.UpdatedAt = "initializing", timestamp()
 	labels, _ := json.Marshal(h.Labels)
 	h.MachineIdentity = e.MachineIdentity
 	b := make([]byte, 12)
@@ -1157,7 +1142,7 @@ func (s *Service) InitializeEnrollment(id string) (*Host, *Operation, error) {
 			return nil, nil, err
 		}
 		defer tx.Rollback(context.Background())
-		if _, err = tx.Exec(context.Background(), `INSERT INTO hosts(id,name,platform,ssh_user,ssh_identity_path,ssh_known_hosts_path,ssh_port,address,labels,actual_state,machine_identity) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`, h.ID, h.Name, h.Platform, h.User, h.IdentityPath, h.KnownHostsPath, h.Port, h.Address, labels, h.Actual, h.MachineIdentity); err == nil {
+		if _, err = tx.Exec(context.Background(), `INSERT INTO hosts(id,name,platform,ssh_user,ssh_identity_path,ssh_known_hosts_path,ssh_port,address,labels,actual_state,machine_identity,created_at,updated_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`, h.ID, h.Name, h.Platform, h.User, h.IdentityPath, h.KnownHostsPath, h.Port, h.Address, labels, h.Actual, h.MachineIdentity, h.CreatedAt, h.UpdatedAt); err == nil {
 			_, err = tx.Exec(context.Background(), `INSERT INTO host_operations(id,host_id,operation_type,status) VALUES($1,$2,$3,$4)`, o.ID, h.ID, o.Type, o.Status)
 		}
 		if err == nil {
@@ -1246,10 +1231,11 @@ func (s *Service) Enroll(id, platform string) error {
 	if _, ok := s.hosts[id]; ok || s.pendingLocked(id) != nil {
 		return fmt.Errorf("host already enrolled")
 	}
-	if err := s.persist(`INSERT INTO hosts(id,name,platform,ssh_user,ssh_identity_path,ssh_known_hosts_path,ssh_port) VALUES($1,$2,$3,$4,$5,$6,$7)`, id, id, platform, c.User, c.IdentityPath, c.KnownHostsPath, c.Port); err != nil {
+	now := timestamp()
+	if err := s.persist(`INSERT INTO hosts(id,name,platform,ssh_user,ssh_identity_path,ssh_known_hosts_path,ssh_port,created_at,updated_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$8)`, id, id, platform, c.User, c.IdentityPath, c.KnownHostsPath, c.Port, now); err != nil {
 		return fmt.Errorf("persist host: %w", err)
 	}
-	h := &Host{ID: id, Name: id, Kind: "host", DesiredState: "ready", Actual: "ready", Readiness: "unknown", Labels: map[string]string{}, Platform: platform, Address: id, User: c.User, IdentityPath: c.IdentityPath, KnownHostsPath: c.KnownHostsPath, Port: c.Port, statusMu: newStatusGate()}
+	h := &Host{ID: id, Name: id, Kind: "host", DesiredState: "ready", Actual: "ready", Readiness: "unknown", Labels: map[string]string{}, Platform: platform, Address: id, User: c.User, IdentityPath: c.IdentityPath, KnownHostsPath: c.KnownHostsPath, Port: c.Port, CreatedAt: now, UpdatedAt: now, statusMu: newStatusGate()}
 	h.setIdentityProjectionFromPath()
 	s.hosts[id] = h
 	return nil
@@ -1498,10 +1484,10 @@ func (s *Service) run(host Host, o *Operation) {
 			if live == nil {
 				return fmt.Errorf("host not found")
 			}
-			if err := s.persist(`UPDATE hosts SET ssh_identity_path=$2 WHERE id=$1`, live.ID, identityPath); err != nil {
+			if err := s.persist(`UPDATE hosts SET ssh_identity_path=$2,updated_at=$3 WHERE id=$1`, live.ID, identityPath, timestamp()); err != nil {
 				return fmt.Errorf("persist rotated key: %w", err)
 			}
-			live.IdentityPath = identityPath
+			live.IdentityPath, live.UpdatedAt = identityPath, timestamp()
 			live.setIdentityProjectionFromPath()
 			return nil
 		})
@@ -1577,6 +1563,9 @@ func (s *Service) run(host Host, o *Operation) {
 		}
 		o.Lines = append(o.Lines, "host "+o.Type+" succeeded", "workflow "+o.Type+" succeeded")
 	}
+	if o.Type != Delete {
+		staged.UpdatedAt = now
+	}
 	o.FinishedAt = &now
 	o.DurationMS = now.Sub(o.StartedAt).Milliseconds()
 	state, _ := json.Marshal(o.ActualState)
@@ -1602,7 +1591,7 @@ func (s *Service) run(host Host, o *Operation) {
 		o.Status = "failed"
 		o.Lines = append(o.Lines, "terminal persistence failed")
 	} else {
-		owner.Actual, owner.Readiness = staged.Actual, staged.Readiness
+		owner.Actual, owner.Readiness, owner.UpdatedAt = staged.Actual, staged.Readiness, staged.UpdatedAt
 		owner.Observation, owner.LastKnown, owner.LastObservedAt = staged.Observation, staged.LastKnown, staged.LastObservedAt
 	}
 	s.running--
@@ -1647,7 +1636,7 @@ func (s *Service) sandboxOperations(ctx context.Context, reference string) ([]Sa
 	}
 	rows, err := s.db.Query(ctx, `SELECT o.id,o.sandbox_name,s.identifier,o.operation_type,o.status,o.reason,o.warning,
 	 ARRAY(SELECT l.line FROM sandbox_operation_logs l WHERE l.operation_id=o.id ORDER BY l.sequence)
-	 FROM sandbox_operations o JOIN sandboxes s ON s.name=o.sandbox_name WHERE o.host_name=$1 ORDER BY o.started_at DESC LIMIT 200`, host)
+	 FROM sandbox_operations o JOIN sandboxes s ON s.name=o.sandbox_name WHERE o.host_name=$1 ORDER BY o.started_at DESC,o.id LIMIT 200`, host)
 	if err != nil {
 		return nil, err
 	}
@@ -1676,6 +1665,9 @@ func (s *Service) Hosts() []*Host {
 	out := make([]*Host, 0, len(s.hosts))
 	for _, h := range s.hosts {
 		x := *h
+		x.OperationRunning = slices.ContainsFunc(h.Operations, func(o *Operation) bool {
+			return o.Status == "waiting" || o.Status == "running"
+		})
 		x.Operations = nil
 		x.Labels = maps.Clone(h.Labels)
 		x.Observation = cloneObservation(h.Observation)
@@ -1688,6 +1680,10 @@ func (s *Service) Hosts() []*Host {
 			out = append(out, pendingHost(e))
 		}
 	}
+	// Both sources are maps, so the order has to be imposed here.
+	slices.SortFunc(out, func(a, b *Host) int {
+		return cmp.Or(a.CreatedAt.Compare(b.CreatedAt), strings.Compare(a.ID, b.ID))
+	})
 	return out
 }
 func (s *Service) Host(id string) (*Host, error) {
@@ -1712,7 +1708,7 @@ func (s *Service) Host(id string) (*Host, error) {
 	setObservationAge(&x)
 	if s.db != nil {
 		rows, err := s.db.Query(context.Background(), `SELECT sb.name,sb.identifier,sh.state,sh.reason,sh.warning,sh.installed_at,
-		 coalesce((SELECT jsonb_agg(jsonb_build_object('name',a.name,'identifier',a.identifier,'type',a.type,'version',a.version) ORDER BY a.name) FROM agents a WHERE a.sandbox_identifier=sb.identifier),'[]'::jsonb) FROM sandbox_hosts sh JOIN sandboxes sb ON sb.name=sh.sandbox_name WHERE sh.host_name=$1 ORDER BY sb.name`, x.ID)
+		 coalesce((SELECT jsonb_agg(jsonb_build_object('name',a.name,'identifier',a.identifier,'type',a.type,'version',a.version) ORDER BY a.name) FROM agents a WHERE a.sandbox_identifier=sb.identifier),'[]'::jsonb) FROM sandbox_hosts sh JOIN sandboxes sb ON sb.name=sh.sandbox_name WHERE sh.host_name=$1 ORDER BY sb.created_at,sb.name`, x.ID)
 		if err == nil {
 			defer rows.Close()
 			for rows.Next() {
@@ -1886,16 +1882,13 @@ func (s *Service) Update(reference string, in UpdateInput) (result *Host, retErr
 		}
 		in.Address = &normalized
 	}
-	if in.Address != nil && *in.Address != snapshot.Address {
+	if in.Address != nil && !sameAddress(*in.Address, snapshot.Address) {
 		var err error
 		candidate, err = s.observeAddress(snapshot, *in.Address)
 		if err != nil {
 			return nil, err
 		}
-		oldHost, oldPort, endpointErr := endpoint(snapshot.Address)
-		if endpointErr != nil {
-			oldHost, oldPort = snapshot.Address, strconv.Itoa(snapshot.Port)
-		}
+		oldHost, oldPort := HostOf(snapshot.Address), strconv.Itoa(snapshot.Port)
 		pinned, pinErr := trustedHostKeys(snapshot.KnownHostsPath, oldHost, oldPort)
 		if pinErr != nil {
 			return nil, fmt.Errorf("read pinned host identity: %w", pinErr)
@@ -1926,11 +1919,8 @@ func (s *Service) Update(reference string, in UpdateInput) (result *Host, retErr
 	}
 	staged := cloneHost(h)
 	var stagedPin string
-	if in.Address != nil && *in.Address != h.Address {
-		oldHost, oldPort, endpointErr := endpoint(h.Address)
-		if endpointErr != nil {
-			oldHost, oldPort = h.Address, strconv.Itoa(h.Port)
-		}
+	if in.Address != nil && !sameAddress(*in.Address, h.Address) {
+		oldHost, oldPort := HostOf(h.Address), strconv.Itoa(h.Port)
 		pinned, pinErr := trustedHostKeys(h.KnownHostsPath, oldHost, oldPort)
 		if pinErr != nil {
 			return nil, fmt.Errorf("read pinned host identity: %w", pinErr)
@@ -1961,17 +1951,22 @@ func (s *Service) Update(reference string, in UpdateInput) (result *Host, retErr
 			staged.Platform = candidate.Platform
 		}
 	}
+	if in.Address != nil {
+		// A new spelling of the same endpoint is saved without moving the pin.
+		staged.Address = *in.Address
+	}
 	if in.Name != nil {
 		staged.Name = *in.Name
 	}
 	if in.Labels != nil {
 		staged.Labels = maps.Clone(*in.Labels)
 	}
+	staged.UpdatedAt = timestamp()
 	terminal := stagedSynchronousTerminal(action, "succeeded")
 	if err := commitSynchronousTerminal(action, terminal, func() error {
 		return s.persistSynchronousTerminal(terminal, staged, true, func(tx pgx.Tx) error {
 			labels, _ := json.Marshal(staged.Labels)
-			_, err := tx.Exec(context.Background(), `UPDATE hosts SET name=$2,address=$3,ssh_port=$4,ssh_known_hosts_path=$5,labels=$6,machine_identity=$7,platform=$8 WHERE id=$1`, staged.ID, staged.Name, staged.Address, staged.Port, staged.KnownHostsPath, labels, staged.MachineIdentity, staged.Platform)
+			_, err := tx.Exec(context.Background(), `UPDATE hosts SET name=$2,address=$3,ssh_port=$4,ssh_known_hosts_path=$5,labels=$6,machine_identity=$7,platform=$8,updated_at=$9 WHERE id=$1`, staged.ID, staged.Name, staged.Address, staged.Port, staged.KnownHostsPath, labels, staged.MachineIdentity, staged.Platform, staged.UpdatedAt)
 			return err
 		})
 	}); err != nil {
@@ -1984,6 +1979,7 @@ func (s *Service) Update(reference string, in UpdateInput) (result *Host, retErr
 		}
 		return nil, fmt.Errorf("persist host update: %w", err)
 	}
+	h.UpdatedAt = staged.UpdatedAt
 	h.Name, h.Address, h.Port, h.KnownHostsPath, h.Labels, h.MachineIdentity, h.Platform = staged.Name, staged.Address, staged.Port, staged.KnownHostsPath, staged.Labels, staged.MachineIdentity, staged.Platform
 	delete(s.pendingMoves, h.ID)
 	s.signal()

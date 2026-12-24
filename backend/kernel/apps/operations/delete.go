@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -44,11 +43,8 @@ func (r SSHHostDeleteRunner) Delete(ctx context.Context, host Host, keys []strin
 	if host.Platform != "ubuntu/x86_64" || host.User == "" || host.IdentityPath == "" || host.KnownHostsPath == "" || host.Port < 1 || host.Port > 65535 {
 		return fmt.Errorf("host connection is not enrolled")
 	}
-	target := host.Address
-	if parsed, _, err := net.SplitHostPort(target); err == nil {
-		target = parsed
-	}
-	if target == "" || !safeTarget.MatchString(target) {
+	target := HostOf(host.Address)
+	if !validTarget(target) {
 		return fmt.Errorf("host connection is not enrolled")
 	}
 	// Refuse to clean an address that has been reassigned.  In particular, a
@@ -113,10 +109,7 @@ func (r SSHHostDeleteRunner) Delete(ctx context.Context, host Host, keys []strin
 }
 
 func verifyDeleteIdentity(ctx context.Context, host Host) *DeleteFailure {
-	target := host.Address
-	if parsed, _, err := net.SplitHostPort(target); err == nil {
-		target = parsed
-	}
+	target := HostOf(host.Address)
 	out, err := exec.CommandContext(ctx, "ssh", "-i", host.IdentityPath, "-o", "IdentitiesOnly=yes", "-o", "IdentityAgent=none", "-o", "PreferredAuthentications=publickey", "-o", "PasswordAuthentication=no", "-o", "KbdInteractiveAuthentication=no", "-o", "ControlMaster=no", "-o", "ControlPath=none", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "UserKnownHostsFile="+host.KnownHostsPath, "-p", fmt.Sprint(host.Port), host.User+"@"+target, "cat /etc/machine-id").CombinedOutput()
 	if err != nil {
 		message := string(out)

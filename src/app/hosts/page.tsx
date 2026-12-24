@@ -8,6 +8,7 @@ import {
   FormEvent,
   useEffect,
   useMemo,
+  useRef,
   useState,
   useSyncExternalStore,
 } from "react";
@@ -39,9 +40,10 @@ type Host = {
   readiness?: string;
   actual_state?: string;
   last_checked_at?: string;
+  created_at?: string;
+  updated_at?: string;
+  operation_running?: boolean;
   observation?: {
-    cpu?: { logical_cores?: number };
-    memory?: { total_bytes?: number };
     platform?: { os?: string; architecture?: string };
   };
   platform?: string;
@@ -110,6 +112,7 @@ function HostInventory() {
   const [deleted, setDeleted] = useState("");
   const [loadError, setLoadError] = useState("");
   const [busy, setBusy] = useState(false);
+  const refresh = useRef<() => void>(() => {});
 
   useEffect(() => {
     const confirmed = window.sessionStorage.getItem("clawrium.host-deleted");
@@ -121,7 +124,12 @@ function HostInventory() {
     }, 0);
     const controller = new AbortController();
     let timer: number;
+    let latest = 0;
+    let shown = "";
+    let running = false;
     const read = async () => {
+      window.clearTimeout(timer);
+      const current = ++latest;
       try {
         const options = {
           credentials: "same-origin",
@@ -143,20 +151,37 @@ function HostInventory() {
           for (const host of sandbox.hosts)
             counts.set(host.name, (counts.get(host.name) || 0) + 1);
         }
-        if (!controller.signal.aborted) {
-          setHosts(hostBody.hosts || []);
-          setSandboxCounts(counts);
+        if (!controller.signal.aborted && current === latest) {
+          const list = (hostBody.hosts || []) as Host[];
+          running = list.some((host) => host.operation_running);
+          // The table returns to its first page on new data, so hand it new
+          // data only when something it shows has changed.
+          const next = JSON.stringify([list, [...counts]], (key, value) =>
+            key === "observation_age_seconds" ? undefined : value,
+          );
+          if (next !== shown) {
+            shown = next;
+            setHosts(list);
+            setSandboxCounts(counts);
+          }
           setLoadError("");
         }
       } catch {
-        if (!controller.signal.aborted)
+        if (!controller.signal.aborted && current === latest)
           setLoadError("Unable to load the host inventory. Retrying…");
       } finally {
-        if (!controller.signal.aborted) timer = window.setTimeout(read, 1000);
+        if (!controller.signal.aborted && current === latest)
+          timer = window.setTimeout(read, running ? 1000 : 10000);
       }
     };
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void read();
+    };
+    refresh.current = () => void read();
+    document.addEventListener("visibilitychange", onVisible);
     void read();
     return () => {
+      document.removeEventListener("visibilitychange", onVisible);
       window.clearTimeout(noticeTimer);
       controller.abort();
       window.clearTimeout(timer);
@@ -189,6 +214,7 @@ function HostInventory() {
       }
       setSetup(await response.json());
       setEditing(false);
+      refresh.current();
     } catch {
       setNotice("Could not save the host.");
     } finally {
@@ -239,23 +265,6 @@ function HostInventory() {
         accessorFn: (host) => sandboxCounts.get(host.id || host.name) || 0,
       },
       {
-        id: "cpu",
-        header: "CPU",
-        accessorFn: (host) =>
-          host.enrollment_id
-            ? "—"
-            : (host.observation?.cpu?.logical_cores ?? "unknown"),
-      },
-      {
-        id: "memory",
-        header: "Memory",
-        accessorFn: (host) => {
-          if (host.enrollment_id) return "—";
-          const bytes = host.observation?.memory?.total_bytes;
-          return bytes ? `${(bytes / 1024 ** 3).toFixed(1)} GiB` : "unknown";
-        },
-      },
-      {
         id: "os",
         header: "OS",
         accessorFn: (host) =>
@@ -266,7 +275,20 @@ function HostInventory() {
       {
         accessorKey: "last_checked_at",
         header: "Last check",
-        cell: ({ row }) => formatTimestamp(row.original.last_checked_at),
+        cell: ({ row }) =>
+          row.original.enrollment_id
+            ? "—"
+            : formatTimestamp(row.original.last_checked_at),
+      },
+      {
+        accessorKey: "created_at",
+        header: "Created",
+        cell: ({ row }) => formatTimestamp(row.original.created_at),
+      },
+      {
+        accessorKey: "updated_at",
+        header: "Updated",
+        cell: ({ row }) => formatTimestamp(row.original.updated_at),
       },
     ],
     [sandboxCounts],
@@ -379,7 +401,7 @@ function HostInventory() {
                 trackingId="hosts.field.address"
                 label="Address"
                 htmlFor="host-address"
-                hint="IP address or DNS name reachable over SSH. Port 22 unless given as host:port."
+                hint="IP address or DNS name reachable over SSH. Add :port only if SSH uses a non-standard port."
               >
                 <Input
                   id="host-address"
@@ -439,7 +461,7 @@ function HostInventory() {
             <section aria-label="Host setup" className="grid min-w-0 gap-4">
               <HostScript
                 name={name}
-                address={address.includes(":") ? address : `${address}:22`}
+                address={address.trim()}
                 script={setup.setup}
                 account={user || "clawrium"}
               />

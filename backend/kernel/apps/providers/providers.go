@@ -653,7 +653,7 @@ func get(ctx context.Context, q queryer, name string) (*Provider, error) {
 }
 
 func (s *Service) List(ctx context.Context) ([]Provider, error) {
-	rows, err := s.DB.Query(ctx, projection+" ORDER BY name")
+	rows, err := s.DB.Query(ctx, projection+" ORDER BY created_at,name")
 	if err != nil {
 		return nil, err
 	}

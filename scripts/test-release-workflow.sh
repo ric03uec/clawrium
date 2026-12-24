@@ -64,8 +64,11 @@ grep -Fq "?? \"$release_version\"" "$root/src/lib/release.ts"
 grep -Fq "test \"\$version\" = \"$release_version\"" "$root/.github/workflows/release.yml"
 schema=$(sed -n 's/^var schemaVersion = "\([0-9]*\)".*/\1/p' "$root/backend/kernel/cmd/clawrium-server/main.go")
 test -n "$schema"
-grep -Fq "KERNEL_SCHEMA_VERSION: \${KERNEL_SCHEMA_VERSION:-$schema}" "$root/build/docker-compose.yml"
-grep -Fq "KERNEL_SCHEMA_VERSION=$schema" "$root/build/.env.example"
+grep -Fqx "ARG KERNEL_SCHEMA_VERSION=$schema" "$root/Dockerfile"
+# The schema belongs to the source. An operator's build/.env must not select it.
+if grep -q KERNEL_SCHEMA_VERSION "$root/build/docker-compose.yml" "$root/build/.env.example"; then
+  echo 'schema version must not be configurable through Compose' >&2; exit 1
+fi
 install_root="$tmp/source-free"
 mkdir -p "$install_root/build" "$install_root/deploy/https"
 cp "$root/build/docker-compose.install.yml" "$root/build/docker-compose.https.yml" "$root/build/docker-compose.https.internal.yml" "$root/build/docker-compose.https.supplied.yml" "$install_root/build/"

@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 	"unicode"
 )
 
@@ -69,9 +70,9 @@ func (s *Service) SaveHost(in SetupRequest) (string, string, error) {
 	named := s.pendingLocked(in.Name)
 	if in.EnrollmentID == "" {
 		if named == nil {
-			return s.createPendingLocked(in)
+			return s.createPendingLocked(in, timestamp())
 		}
-		if named.Address != in.Address || named.User != in.User || !maps.Equal(named.Labels, in.Labels) {
+		if !sameAddress(named.Address, in.Address) || named.User != in.User || !maps.Equal(named.Labels, in.Labels) {
 			return "", "", errNameTaken
 		}
 		return named.ID, setupBlock(named.User, named.PublicKey), nil
@@ -86,27 +87,32 @@ func (s *Service) SaveHost(in SetupRequest) (string, string, error) {
 	// The key is named for the host and the script for the account, so either
 	// change makes a new record with a new key.
 	if old.HostID != in.Name || old.User != in.User {
-		id, block, err := s.createPendingLocked(in)
+		id, block, err := s.createPendingLocked(in, old.CreatedAt)
 		if err != nil {
 			return "", "", err
 		}
 		return id, block, s.deletePendingLocked(old)
 	}
-	next := &enrollment{ID: old.ID, HostID: old.HostID, Address: in.Address, User: old.User, Labels: maps.Clone(in.Labels), IdentityPath: old.IdentityPath, PublicKey: old.PublicKey}
-	if old.Address == in.Address {
+	next := &enrollment{ID: old.ID, HostID: old.HostID, Address: in.Address, User: old.User, Labels: maps.Clone(in.Labels), IdentityPath: old.IdentityPath, PublicKey: old.PublicKey, CreatedAt: old.CreatedAt, UpdatedAt: old.UpdatedAt}
+	if old.Address != in.Address || !maps.Equal(old.Labels, in.Labels) {
+		next.UpdatedAt = timestamp()
+	}
+	if sameAddress(old.Address, in.Address) {
 		next.MachineIdentity, next.Platform = old.MachineIdentity, old.Platform
 	} else if err := os.Remove(old.IdentityPath + ".known_hosts"); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return "", "", err
 	}
 	labels, _ := json.Marshal(next.Labels)
-	if err := s.persist(`UPDATE host_enrollments SET address=$2,labels=$3,machine_identity=NULLIF($4,''),platform=NULLIF($5,''),verified_at=CASE WHEN $4='' THEN NULL ELSE verified_at END WHERE id=$1`, next.ID, next.Address, labels, next.MachineIdentity, next.Platform); err != nil {
+	if err := s.persist(`UPDATE host_enrollments SET address=$2,labels=$3,machine_identity=NULLIF($4,''),platform=NULLIF($5,''),verified_at=CASE WHEN $4='' THEN NULL ELSE verified_at END,updated_at=$6 WHERE id=$1`, next.ID, next.Address, labels, next.MachineIdentity, next.Platform, next.UpdatedAt); err != nil {
 		return "", "", err
 	}
 	s.enrollments[next.ID] = next
 	return next.ID, setupBlock(next.User, next.PublicKey), nil
 }
 
-func (s *Service) createPendingLocked(in SetupRequest) (string, string, error) {
+// createPendingLocked takes the time the person added the host, which outlives
+// a replaced record.
+func (s *Service) createPendingLocked(in SetupRequest, created time.Time) (string, string, error) {
 	b := make([]byte, 16)
 	if _, err := rand.Read(b); err != nil {
 		return "", "", err
@@ -126,9 +132,9 @@ func (s *Service) createPendingLocked(in SetupRequest) (string, string, error) {
 	if err != nil {
 		return "", "", err
 	}
-	e := &enrollment{ID: id, HostID: in.Name, Address: in.Address, User: in.User, Labels: maps.Clone(in.Labels), IdentityPath: path, PublicKey: strings.TrimSpace(string(pub))}
+	e := &enrollment{ID: id, HostID: in.Name, Address: in.Address, User: in.User, Labels: maps.Clone(in.Labels), IdentityPath: path, PublicKey: strings.TrimSpace(string(pub)), CreatedAt: created, UpdatedAt: timestamp()}
 	labels, _ := json.Marshal(e.Labels)
-	if err := s.persist(`INSERT INTO host_enrollments(id,host_id,address,ssh_user,labels,identity_path,public_key) VALUES($1,$2,$3,$4,$5,$6,$7)`, id, e.HostID, e.Address, e.User, labels, path, e.PublicKey); err != nil {
+	if err := s.persist(`INSERT INTO host_enrollments(id,host_id,address,ssh_user,labels,identity_path,public_key,created_at,updated_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`, id, e.HostID, e.Address, e.User, labels, path, e.PublicKey, e.CreatedAt, e.UpdatedAt); err != nil {
 		_ = os.Remove(path)
 		_ = os.Remove(path + ".pub")
 		return "", "", err
@@ -162,7 +168,7 @@ func (s *Service) deletePendingLocked(e *enrollment) error {
 }
 
 func pendingHost(e *enrollment) *Host {
-	h := &Host{ID: e.HostID, Name: e.HostID, Kind: "host", Address: e.Address, Labels: maps.Clone(e.Labels), DesiredState: "ready", Actual: "pending", Platform: e.Platform, User: e.User, EnrollmentID: e.ID}
+	h := &Host{ID: e.HostID, Name: e.HostID, Kind: "host", Address: e.Address, Labels: maps.Clone(e.Labels), DesiredState: "ready", Actual: "pending", CreatedAt: e.CreatedAt, UpdatedAt: e.UpdatedAt, Platform: e.Platform, User: e.User, EnrollmentID: e.ID}
 	if e.MachineIdentity != "" {
 		h.Actual = "verified"
 	}

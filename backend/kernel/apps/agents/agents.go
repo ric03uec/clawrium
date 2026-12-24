@@ -317,7 +317,7 @@ func (s *Service) Get(ctx context.Context, ref string) (*Agent, error) {
 // List returns every agent, or those of one sandbox given by name or identifier.
 func (s *Service) List(ctx context.Context, sandbox string) ([]Agent, error) {
 	if sandbox == "" {
-		return query(ctx, s.DB, "ORDER BY r.name")
+		return query(ctx, s.DB, "ORDER BY r.created_at,r.identifier")
 	}
 	var id string
 	err := s.DB.QueryRow(ctx, "SELECT identifier FROM sandboxes WHERE name=$1 OR identifier=$1", sandbox).Scan(&id)
@@ -327,7 +327,7 @@ func (s *Service) List(ctx context.Context, sandbox string) ([]Agent, error) {
 	if err != nil {
 		return nil, err
 	}
-	return query(ctx, s.DB, "WHERE r.sandbox_identifier=$1 ORDER BY r.name", id)
+	return query(ctx, s.DB, "WHERE r.sandbox_identifier=$1 ORDER BY r.created_at,r.identifier", id)
 }
 
 // lockSandbox holds the sandbox for the change, so it cannot be deleted under it.
