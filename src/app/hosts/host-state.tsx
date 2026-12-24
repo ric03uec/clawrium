@@ -1,6 +1,9 @@
 // A host, sandbox or operation state: the bundle's status light and its word.
 
-import { StatusLight, type StatusLightTone } from "@/design-system/status-light";
+import {
+  StatusLight,
+  type StatusLightTone,
+} from "@/design-system/status-light";
 
 const tones: Record<string, StatusLightTone> = {
   ready: "green",

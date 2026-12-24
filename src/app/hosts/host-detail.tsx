@@ -1,4 +1,7 @@
 "use client";
+import { DividedDialogFooter } from "@/app/_components/design-system-pending/dialog-footer";
+import { CodeText } from "@/app/_components/design-system-pending/code-text";
+import { BackLink } from "@/app/_components/design-system-pending/back-link";
 import { navigateHost, subscribeLocation } from "./host-location";
 
 import styles from "./hosts.module.css";
@@ -25,7 +28,6 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
-  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/design-system/ui/dialog";
@@ -103,6 +105,34 @@ function withDescription(
   return next;
 }
 
+// What the operation log records about a failed initialization, and what to do.
+function initializationFailure(lines: string[] = []) {
+  if (lines.includes("host identity changed; refusing to operate"))
+    return {
+      check: "the machine identity check failed",
+      next: "Confirm that the address reaches the intended machine. Then change the address in Settings, or delete the host and add it again.",
+    };
+  if (lines.includes("unable to start fixed remote workflow"))
+    return {
+      check: "the server could not start it",
+      next: "Check the Clawrium server's installation, then retry.",
+    };
+  if (lines.includes("remote platform or health check failed"))
+    return {
+      check: "the platform and health check on the machine failed",
+      next: "Confirm that the machine runs Ubuntu x86_64, has python3, and lets the Clawrium account write to its home folder. Then retry. The log does not record which of these failed.",
+    };
+  if (lines.includes("workflow interrupted by kernel restart"))
+    return {
+      check: "the server restarted while it was running",
+      next: "Retry initialization.",
+    };
+  return {
+    check: "see the operation log",
+    next: "Read the log, correct the cause, then retry.",
+  };
+}
+
 export function HostDetail({
   hostId,
   tab,
@@ -136,9 +166,7 @@ export function HostDetail({
     setSelectedOperationId(item?.id || null);
   const [editor, setEditor] = useState<
     "rename" | "address" | "labels" | "description" | null
-  >(
-    null,
-  );
+  >(null);
   const [value, setValue] = useState("");
   const [identity, setIdentity] = useState<Identity | null>(null);
   const [identityName, setIdentityName] = useState("");
@@ -454,30 +482,41 @@ export function HostDetail({
           title="Host not found"
           description="This host may have been deleted or its address is no longer valid."
         />
-        <a className="ds-link" href="/hosts/">
+        <BackLink trackingId="hosts.link.all" href="/hosts/">
           All hosts
-        </a>
+        </BackLink>
       </div>
     );
   if (!host) return <p role="status">{loadError || "Loading host…"}</p>;
   if (host.enrollment_id)
     return <PendingHostPage host={host as PendingHost} onChange={refresh} />;
+  const initialization = (host.operations || []).findLast(
+    (item) => item.type === "initialize" || item.type === "reinitialize",
+  );
+  const initializationFailed =
+    initialization?.status === "failed" ||
+    initialization?.status === "interrupted";
+  const failed =
+    followedOperation?.status === "failed" &&
+    followedOperation.type !== "initialize" &&
+    followedOperation.type !== "reinitialize"
+      ? followedOperation
+      : undefined;
+  const failure = initializationFailure(initialization?.lines);
   const title = hostName(host);
   const reference = host.id || hostId;
   return (
-    <div className="space-y-6">
-      <a className="ds-link" href="/hosts/">
+    <div className="flex flex-col gap-6">
+      <BackLink trackingId="hosts.link.all" href="/hosts/">
         All hosts
-      </a>
+      </BackLink>
       <PageHeader
         trackingId="hosts.page-header.detail"
         eyebrow="Hosts"
         title={title}
         description={
           <span className="flex flex-wrap items-center gap-2">
-            <code className="app-code">
-              {host.address || "Pending verification"}
-            </code>
+            <CodeText>{host.address || "Pending verification"}</CodeText>
             <HostState
               value={host.readiness || host.actual_state || "unknown"}
             />
@@ -543,56 +582,71 @@ export function HostDetail({
       )}
       {tab === "overview" &&
         requestedOperation &&
-        followedOperation?.status !== "failed" && (
-        <Callout
-          trackingId="hosts.initialization.following"
-          role="status"
-          tone={
-            followedOperation?.status === "succeeded" ? "success" : "info"
-          }
-          title={
-            followedOperation?.status === "succeeded"
-              ? "Host initialized."
-              : "Initialize operation started; following host readiness."
-          }
-          action={
-            <a
-              className="ds-link"
-              href={`${route(reference, "logs")}?operation=${encodeURIComponent(requestedOperation)}`}
-            >
-              View operation log
-            </a>
-          }
-        >
-          Operation: <code>{requestedOperation}</code>
-        </Callout>
-      )}
-      {tab === "overview" && followedOperation?.status === "failed" && (
+        followedOperation?.status !== "failed" &&
+        !initializationFailed && (
+          <Callout
+            trackingId="hosts.initialization.following"
+            role="status"
+            tone={
+              followedOperation?.status === "succeeded" ? "success" : "info"
+            }
+            title={
+              followedOperation?.status === "succeeded"
+                ? "Host initialized."
+                : "Initialize operation started; following host readiness."
+            }
+            action={
+              <a
+                className="ds-link"
+                href={`${route(reference, "logs")}?operation=${encodeURIComponent(requestedOperation)}`}
+              >
+                View operation log
+              </a>
+            }
+          >
+            Operation: <CodeText>{requestedOperation}</CodeText>
+          </Callout>
+        )}
+      {tab === "overview" && failed && (
         <Callout
           role="alert"
           tone="danger"
           trackingId="hosts.callout.operation-failure"
-          action={
-            followedOperation.type === "initialize" && (
-              <Button
-                trackingId="hosts.button.retry-failed"
-                type="button"
-                size="sm"
-                onClick={() => void start("operations")}
-                disabled={busy}
-              >
-                Retry initialization
-              </Button>
-            )
-          }
           title={
-            followedOperation.type +
+            failed.type +
             " failed: " +
-            (followedOperation.lines
+            (failed.lines
               ?.filter((line) => !line.startsWith("workflow "))
               .at(-1) || "See the operation log for details.")
           }
         />
+      )}
+      {tab === "overview" && initialization && initializationFailed && (
+        <Callout
+          role="alert"
+          tone="danger"
+          trackingId="hosts.callout.initialization-failure"
+          title={`Initialization failed: ${failure.check}.`}
+          action={
+            <Button
+              trackingId="hosts.button.retry-failed"
+              type="button"
+              size="sm"
+              onClick={() => void start("operations")}
+              disabled={busy}
+            >
+              Retry initialization
+            </Button>
+          }
+        >
+          <p>{failure.next}</p>
+          <a
+            className="ds-link"
+            href={`${route(reference, "logs")}?operation=${encodeURIComponent(initialization.id)}`}
+          >
+            View operation log
+          </a>
+        </Callout>
       )}
       {tab === "overview" && (
         <HostOverview
@@ -618,6 +672,7 @@ export function HostDetail({
       {tab === "settings" && (
         <Settings
           busy={busy}
+          retry={initializationFailed}
           openEditor={(kind) => {
             setEditor(kind);
             setValue(
@@ -684,8 +739,8 @@ export function HostDetail({
                   : editor === "address"
                     ? "Change address"
                     : editor === "description"
-                    ? "Edit description"
-                    : "Edit labels"}
+                      ? "Edit description"
+                      : "Edit labels"}
               </DialogTitle>
               <DialogDescription>
                 {editor === "rename"
@@ -732,7 +787,7 @@ export function HostDetail({
                   required={editor !== "description"}
                 />
               </Field>
-              <DialogFooter>
+              <DividedDialogFooter trackingId="hosts.dialog-footer.detail">
                 <Button
                   trackingId="hosts.button.cancel-edit"
                   type="button"
@@ -749,7 +804,7 @@ export function HostDetail({
                 >
                   Save
                 </Button>
-              </DialogFooter>
+              </DividedDialogFooter>
             </form>
           </DialogContent>
         </Dialog>
@@ -789,7 +844,7 @@ export function HostDetail({
                 onChange={(event) => setIdentityName(event.target.value)}
               />
             </Field>
-            <DialogFooter>
+            <DividedDialogFooter trackingId="hosts.dialog-footer.detail">
               <Button
                 trackingId="hosts.button.confirm-identity"
                 onClick={() => void confirmIdentity()}
@@ -797,7 +852,7 @@ export function HostDetail({
               >
                 Confirm intended machine
               </Button>
-            </DialogFooter>
+            </DividedDialogFooter>
           </DialogContent>
         </Dialog>
       )}
@@ -862,7 +917,7 @@ export function HostDetail({
                   onChange={(event) => setDeleteName(event.target.value)}
                 />
               </Field>
-              <DialogFooter>
+              <DividedDialogFooter trackingId="hosts.dialog-footer.detail">
                 <Button
                   trackingId="hosts.button.delete"
                   type="button"
@@ -872,7 +927,7 @@ export function HostDetail({
                 >
                   Delete host
                 </Button>
-              </DialogFooter>
+              </DividedDialogFooter>
             </>
           )}
           {deleteFailure?.forceEligible && !cleanup && (
@@ -994,7 +1049,9 @@ function Settings({
   check,
   action,
   remove,
+  retry,
 }: {
+  retry: boolean;
   busy: boolean;
   openEditor: (kind: "rename" | "address" | "labels") => void;
   check: () => void;
@@ -1094,21 +1151,23 @@ function Settings({
             </Button>
           }
         />
-        <ActionRow
-          title="Retry initialization"
-          description="Retry the host initialization operation."
-          action={
-            <Button
-              trackingId="hosts.button.retry"
-              size="sm"
-              variant="outline"
-              onClick={() => action("operations")}
-              disabled={busy}
-            >
-              Retry initialization
-            </Button>
-          }
-        />
+        {retry && (
+          <ActionRow
+            title="Retry initialization"
+            description="Retry the host initialization operation."
+            action={
+              <Button
+                trackingId="hosts.button.retry"
+                size="sm"
+                variant="outline"
+                onClick={() => action("operations")}
+                disabled={busy}
+              >
+                Retry initialization
+              </Button>
+            }
+          />
+        )}
       </ActionList>
       <ActionList
         trackingId="hosts.settings.danger"

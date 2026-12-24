@@ -1,5 +1,7 @@
 import { Button } from "@/design-system/button";
+import { CodeText } from "@/app/_components/design-system-pending/code-text";
 import { Card } from "@/design-system/card";
+import { CardTitle } from "@/design-system/ui/card";
 import { KeyValueItem, KeyValueList } from "@/design-system/key-value-list";
 
 type Observation = {
@@ -35,9 +37,7 @@ type HostOverviewData = {
 function labelText(labels?: Record<string, string>) {
   const entries = Object.entries(labels || {})
     .filter(([key]) => key !== "description")
-    .sort(([left], [right]) =>
-    left.localeCompare(right),
-  );
+    .sort(([left], [right]) => left.localeCompare(right));
   return entries.length
     ? entries.map(([key, value]) => `${key}=${value}`).join(", ")
     : "none";
@@ -110,7 +110,9 @@ export function HostOverview({
     <div className="space-y-4">
       <Card trackingId="hosts.card.description" className="p-4 space-y-2">
         <div className="flex items-center justify-between gap-2">
-          <h2>Description</h2>
+          <CardTitle>
+            <h2>Description</h2>
+          </CardTitle>
           <Button
             trackingId="hosts.button.edit-description"
             type="button"
@@ -124,90 +126,90 @@ export function HostOverview({
         <p>{host.labels?.description || "No description recorded."}</p>
       </Card>
       <Card trackingId="hosts.card.details" className="p-4 space-y-4">
-        <h2>Details</h2>
+        <CardTitle>
+          <h2>Details</h2>
+        </CardTitle>
         <section aria-label="Machine" className="space-y-3">
-        <h3>Machine</h3>
-        <KeyValueList trackingId="hosts.key-value.machine">
-          <KeyValueItem label="Platform">
-            {host.platform || "pending verification"}
-          </KeyValueItem>
-          <KeyValueItem label="Operating system">
-            {host.platform_details?.os ||
-              host.observation?.platform?.os ||
-              "unknown"}
-          </KeyValueItem>
-          <KeyValueItem label="CPU">
-            {host.observation?.cpu?.logical_cores ?? "unknown"} logical cores
-          </KeyValueItem>
-          <KeyValueItem label="Memory">
-            {formatBytes(host.observation?.memory?.total_bytes)}
-          </KeyValueItem>
-          <KeyValueItem label="Disk">{diskText(host.observation)}</KeyValueItem>
-        </KeyValueList>
+          <h3>Machine</h3>
+          <KeyValueList trackingId="hosts.key-value.machine">
+            <KeyValueItem label="Platform">
+              <CodeText>{host.platform || "pending verification"}</CodeText>
+            </KeyValueItem>
+            <KeyValueItem label="Operating system">
+              {host.platform_details?.os ||
+                host.observation?.platform?.os ||
+                "unknown"}
+            </KeyValueItem>
+            <KeyValueItem label="CPU">
+              {host.observation?.cpu?.logical_cores ?? "unknown"} logical cores
+            </KeyValueItem>
+            <KeyValueItem label="Memory">
+              {formatBytes(host.observation?.memory?.total_bytes)}
+            </KeyValueItem>
+            <KeyValueItem label="Disk">
+              {diskText(host.observation)}
+            </KeyValueItem>
+          </KeyValueList>
         </section>
         <section aria-label="Connectivity" className="space-y-3">
-        <h3>Connectivity</h3>
-        <KeyValueList trackingId="hosts.key-value.connectivity">
-          <KeyValueItem label="Address">
-            {host.address || "pending verification"}
-          </KeyValueItem>
-          <KeyValueItem label="Account">
-            {host.account || "pending verification"}
-          </KeyValueItem>
-          <KeyValueItem label="Labels">{labelText(host.labels)}</KeyValueItem>
-          <KeyValueItem label="Desired state">
-            {host.desired_state || "pending"}
-          </KeyValueItem>
-          <KeyValueItem label="Actual state">
-            {host.actual_state || "pending"}
-          </KeyValueItem>
-          <KeyValueItem label="Current managed state">
-            {host.observation?.managed_state || "unknown"}
-          </KeyValueItem>
-          <KeyValueItem label="Last status check">
-            {host.last_checked_at ? (
-              <time dateTime={host.last_checked_at}>
-                {formatTimestamp(host.last_checked_at)}
-              </time>
-            ) : (
-              "never"
-            )}
-          </KeyValueItem>
-          <KeyValueItem label="Last observation">
-            {host.last_observed_at ? (
-              <time dateTime={host.last_observed_at}>{observedText(host)}</time>
-            ) : (
-              "never"
-            )}
-          </KeyValueItem>
-          <KeyValueItem label="Status reason">
-            {observationReason(host.observation) || "No failure reported."}
-          </KeyValueItem>
-          {host.observation?.reachable === false &&
-            host.last_known_observation && (
-              <KeyValueItem label="Last known state">
-                {observationFacts(host.last_known_observation)}
-              </KeyValueItem>
-            )}
-        </KeyValueList>
+          <h3>Connectivity</h3>
+          <KeyValueList trackingId="hosts.key-value.connectivity">
+            <KeyValueItem label="Address">
+              <CodeText>{host.address || "pending verification"}</CodeText>
+            </KeyValueItem>
+            <KeyValueItem label="Account">
+              <CodeText>{host.account || "pending verification"}</CodeText>
+            </KeyValueItem>
+            <KeyValueItem label="Labels">{labelText(host.labels)}</KeyValueItem>
+            <KeyValueItem label="Desired state">
+              {host.desired_state || "pending"}
+            </KeyValueItem>
+            <KeyValueItem label="Actual state">
+              {host.actual_state || "pending"}
+            </KeyValueItem>
+            <KeyValueItem label="Current managed state">
+              {host.observation?.managed_state || "unknown"}
+            </KeyValueItem>
+            <KeyValueItem label="Last status check">
+              {host.last_checked_at ? (
+                <time dateTime={host.last_checked_at}>
+                  {formatTimestamp(host.last_checked_at)}
+                </time>
+              ) : (
+                "never"
+              )}
+            </KeyValueItem>
+            <KeyValueItem label="Last observation">
+              {host.last_observed_at ? (
+                <time dateTime={host.last_observed_at}>
+                  {observedText(host)}
+                </time>
+              ) : (
+                "never"
+              )}
+            </KeyValueItem>
+            <KeyValueItem label="Status reason">
+              {observationReason(host.observation) || "No failure reported."}
+            </KeyValueItem>
+            {host.observation?.reachable === false &&
+              host.last_known_observation && (
+                <KeyValueItem label="Last known state">
+                  {observationFacts(host.last_known_observation)}
+                </KeyValueItem>
+              )}
+          </KeyValueList>
         </section>
-      </Card>
-
-      <Card
-        trackingId="hosts.card.identity"
-        role="region"
-        aria-label="SSH identity"
-        className="p-4 space-y-3"
-      >
-        <h3>SSH identity</h3>
-        <KeyValueList trackingId="hosts.key-value.identity">
-          <KeyValueItem label="Machine identity">
-            {host.machine_identity || "not recorded"}
-          </KeyValueItem>
-          <KeyValueItem label="SSH key fingerprint">
-            {host.ssh_key_fingerprint || "not recorded"}
-          </KeyValueItem>
-        </KeyValueList>
+        <section aria-label="SSH identity" className="space-y-3">
+          <h3>SSH identity</h3>
+          <KeyValueList trackingId="hosts.key-value.identity">
+            <KeyValueItem label="Machine identity">
+              <CodeText>{host.machine_identity || "not recorded"}</CodeText>
+            </KeyValueItem>
+            <KeyValueItem label="SSH key fingerprint">
+              <CodeText>{host.ssh_key_fingerprint || "not recorded"}</CodeText>
+            </KeyValueItem>
+          </KeyValueList>
+        </section>
       </Card>
     </div>
   );

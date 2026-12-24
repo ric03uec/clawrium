@@ -157,49 +157,52 @@ sudo apt-get install -y openssh-server python3 sudo ca-certificates
 sudo systemctl enable --now ssh
 ```
 
-Then run the following commands from the checkout. Replace the examples with
-the host's reachable address as seen **from the server** and the intended SSH
-user. `--port` defaults to `22`; `--user` defaults to `clawrium`.
+Clawrium cannot sign in to a new machine until you run a setup script on it
+once. Run the following commands from the checkout. Replace the examples with
+the host's reachable address as seen **from the server**: an IP address or DNS
+name, with `:port` only if SSH is not on 22. `--user` names the Clawrium account,
+`clawrium` by default. The setup script creates this account on the host. It is
+not your own login and does not need to exist yet.
 
 ```bash
 export CLAWRIUM_CONFIG_DIR="$HOME/.config/clawrium-main"
 host_name=ubuntu-build-01
-host_address=192.0.2.10
-host_user=clawrium
-./bin/clawctl host create "$host_address" --port 22 --user "$host_user" --alias "$host_name" --label role=builder
+host_address=host.example.ts.net
+./bin/clawctl host create "$host_name" "$host_address" --description 'Build machine' --label role=builder
 ```
 
-`host create` prints the chosen host name, an enrollment ID, and a
-one-time setup block containing only the kernel-generated public key. In a
-private interactive terminal, copy that exact printed block to the intended
-host and execute it there as an administrator (the block uses `sudo` when
-necessary). Do not reconstruct it, save it in a ticket or shell history, or
-run it on an unverified machine. Keep the enrollment ID only in your active
-terminal, then validate and initialize using the name printed by the server:
+`host create` saves the host in the `pending` state and prints its setup script,
+which contains only a public key. A pending host is kept until you delete it,
+cannot take a sandbox, and can be finished later. Print the script again with
+`./bin/clawctl host setup "$host_name"`; it writes the script alone to standard
+output, so it can be redirected to a file.
+
+Sign in to the host yourself, with your own account that can use sudo, and run
+the script once, by pasting it or with `bash <file>.sh`. It creates the Clawrium
+account and lets Clawrium sign in to it with a key. It is safe to run again. Then
+come back and validate and initialize:
 
 ```bash
-read -rp 'Enrollment ID printed by host create: ' enrollment_id
-./bin/clawctl host validate "$host_name" "$enrollment_id"
-./bin/clawctl host initialize "$host_name" "$enrollment_id"
+./bin/clawctl host validate "$host_name"
+./bin/clawctl host initialize "$host_name"
 ./bin/clawctl host check "$host_name"
 ./bin/clawctl host describe "$host_name"
 ./bin/clawctl hosts
 ```
 
-`validate` verifies SSH, the pinned machine identity, and `ubuntu/x86_64`
-without registering the host. `initialize` registers it and follows the fixed
-initialization operation. A subsequent `host check` performs a fresh bounded
-observation; `describe` and `hosts` display the stored readiness and
-observation time without rechecking. If initialization fails after
-registration, correct the stated condition and retry with
+`validate` has Clawrium sign in and check the machine identity and
+`ubuntu/x86_64`. `initialize` finishes the setup and follows the initialization
+operation. A subsequent `host check` performs a fresh bounded observation;
+`describe` and `hosts` display the stored readiness and observation time without
+rechecking. If initialization fails, correct the stated condition and retry with
 `./bin/clawctl host initialize "$host_name"`.
 
-The browser offers the same workflow at `http://127.0.0.1:12000/hosts`: use
-**Add host**, select a host for its detail view, and use its actions and
-operation logs. **Check host** samples the host now. The detail view labels the
-current observation separately from **Last known state**, which is retained when
-a current check is unreachable. Its **Sandboxes** tab shows the sandboxes on the
-host and their agents.
+The browser offers the same workflow at `http://127.0.0.1:12000/hosts`: **Add
+host** saves the host and shows the script, and the host's page offers the script
+again, then **Validate host** and **Initialize host**. **Check host** samples the
+host now. The detail view labels the current observation separately from **Last
+known state**, which is retained when a current check is unreachable. Its
+**Sandboxes** tab shows the sandboxes on the host and their agents.
 
 ## Create a sandbox
 

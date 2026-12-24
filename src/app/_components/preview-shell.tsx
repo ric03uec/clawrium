@@ -1,6 +1,7 @@
 "use client";
 /* eslint-disable @next/next/no-img-element */
 
+import { PendingIcon } from "@/app/_components/design-system-pending/icon";
 import type { ReactNode } from "react";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
@@ -47,15 +48,36 @@ export function PreviewShell({
 }) {
   const [signingOut, setSigningOut] = useState(false);
   const [signOutError, setSignOutError] = useState("");
-  const narrow = useSyncExternalStore(subscribeToWidth, () => window.matchMedia?.(narrowScreen).matches ?? false, () => false);
-  const stored = useSyncExternalStore(subscribeToWidth, readCompactPreference, () => undefined);
+  const narrow = useSyncExternalStore(
+    subscribeToWidth,
+    () => window.matchMedia?.(narrowScreen).matches ?? false,
+    () => false,
+  );
+  const stored = useSyncExternalStore(
+    subscribeToWidth,
+    readCompactPreference,
+    () => undefined,
+  );
   const [preference, setPreference] = useState<boolean>();
-  const collapsed = preference ?? stored ?? (narrow && (active === "/agents" || active === "/hosts" || active === "/sandboxes" || active === "/providers" || active === "/settings"));
+  const collapsed =
+    preference ??
+    stored ??
+    (narrow &&
+      (active === "/agents" ||
+        active === "/hosts" ||
+        active === "/sandboxes" ||
+        active === "/providers" ||
+        active === "/settings"));
   const signingOutRef = useRef(false);
   useEffect(() => {
     const verifySession = () => {
-      fetch("/api/auth/session", { credentials: "same-origin", cache: "no-store" })
-        .then((response) => { if (!response.ok) window.location.replace("/sign-in"); })
+      fetch("/api/auth/session", {
+        credentials: "same-origin",
+        cache: "no-store",
+      })
+        .then((response) => {
+          if (!response.ok) window.location.replace("/sign-in");
+        })
         .catch(() => window.location.replace("/sign-in"));
     };
     verifySession();
@@ -73,13 +95,17 @@ export function PreviewShell({
     setSigningOut(true);
     setSignOutError("");
     try {
-      const response = await fetch("/api/auth/logout", { method: "POST", credentials: "same-origin" });
+      const response = await fetch("/api/auth/logout", {
+        method: "POST",
+        credentials: "same-origin",
+      });
       if (!response.ok) throw new Error("Sign out failed.");
       window.location.replace("/sign-in");
     } catch {
       setSignOutError("Unable to sign out. Please try again.");
     } finally {
-      setSigningOut(false); signingOutRef.current = false;
+      setSigningOut(false);
+      signingOutRef.current = false;
     }
   }
   return (
@@ -130,7 +156,9 @@ export function PreviewShell({
           />
           <AppNavItem
             href="/integrations"
-            icon={<Icon name="sparkles" trackingId="preview.icon.integrations" />}
+            icon={
+              <Icon name="sparkles" trackingId="preview.icon.integrations" />
+            }
             title="Integrations"
             active={active === "/integrations"}
             trackingId="preview.nav.integrations"
@@ -139,7 +167,9 @@ export function PreviewShell({
         <AppSidebarFooter>
           <AppSidebarAction
             asChild
-            icon={<Icon name="lock" trackingId="preview.icon.settings" />}
+            icon={
+              <PendingIcon name="settings" trackingId="preview.icon.settings" />
+            }
             label="Settings"
             trackingId="preview.sidebar.settings"
           >
@@ -151,10 +181,16 @@ export function PreviewShell({
             label="GitHub"
             trackingId="preview.sidebar.github"
           >
-            <a href="https://github.com/ric03uec/clawrium" target="_blank" rel="noreferrer" />
+            <a
+              href="https://github.com/ric03uec/clawrium"
+              target="_blank"
+              rel="noreferrer"
+            />
           </AppSidebarAction>
           <AppSidebarAction
-            icon={<Icon name="chevrons-right" trackingId="preview.icon.collapse" />}
+            icon={
+              <Icon name="chevrons-right" trackingId="preview.icon.collapse" />
+            }
             label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
             onClick={toggleSidebar}
             trackingId="preview.sidebar.collapse"

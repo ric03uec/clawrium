@@ -2,6 +2,7 @@
 // The provider list, the add page and one provider's page, with its changes and
 // its removal. A
 // credential is only ever sent; no response holds one, so none can be shown.
+import { BackLink } from "@/app/_components/design-system-pending/back-link";
 import { FormEvent, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
 import { PreviewShell } from "@/app/_components/preview-shell";
@@ -716,12 +717,12 @@ export default function ProvidersPage() {
       )}
       {route.create ? (
         <>
-          <a className="ds-link" href="/providers/">All providers</a>
+          <BackLink trackingId="providers.link.all" href="/providers/">All providers</BackLink>
           <AddProvider />
         </>
       ) : route.name ? (
         <>
-          <a className="ds-link" href="/providers/">All providers</a>
+          <BackLink trackingId="providers.link.all" href="/providers/">All providers</BackLink>
           {selected ? (
             <ProviderDetail key={selected.name} provider={selected} onChanged={setSelected} onRefused={() => setReload((count) => count + 1)} />
           ) : (

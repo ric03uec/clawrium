@@ -3,12 +3,18 @@
 // A saved host that is not set up: the script to run on the machine, and the
 // page where the operator validates and initializes it.
 
+import { CodeText } from "@/app/_components/design-system-pending/code-text";
+import { CodeBlock } from "@/app/_components/design-system-pending/code-block";
+import { BackLink } from "@/app/_components/design-system-pending/back-link";
 import { useState } from "react";
+import { Badge } from "@/design-system/badge";
 import { Button } from "@/design-system/button";
+import { Callout } from "@/design-system/callout";
 import { Card } from "@/design-system/card";
 import { ConfirmDialog } from "@/design-system/confirm-dialog";
 import { PageHeader } from "@/design-system/page-header";
 import { Terminal } from "@/design-system/terminal";
+import { CardTitle } from "@/design-system/ui/card";
 import { HostState } from "./host-state";
 import { navigateHost } from "./host-location";
 
@@ -27,25 +33,16 @@ export function HostScript({
   name,
   address,
   script,
+  account,
 }: {
   name: string;
   address: string;
   script: string;
+  account: string;
 }) {
-  const [copied, setCopied] = useState(false);
   const [error, setError] = useState("");
   const file = `clawrium-setup-${name}.sh`;
 
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(script + "\n");
-      setError("");
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 2000);
-    } catch {
-      setError("Could not copy the setup script.");
-    }
-  }
   function download() {
     const url = URL.createObjectURL(
       new Blob([script + "\n"], { type: "text/x-shellscript" }),
@@ -60,30 +57,18 @@ export function HostScript({
   return (
     <div className="grid min-w-0 gap-3">
       <p>
-        SSH into {sshTarget(address)} as any sudo-capable user, then paste this
-        block:
+        Sign in to {sshTarget(address)} yourself, with your own account that can
+        use sudo, and run this script once. It creates the {account} account and
+        lets Clawrium sign in to it with a key. Then come back and click
+        Validate host.
       </p>
-      <Button
-        trackingId="hosts.button.copy-setup"
-        type="button"
-        variant="outline"
-        size="sm"
-        className="justify-self-end"
-        onClick={() => void copy()}
-      >
-        {copied ? "Copied" : "Copy"}
-      </Button>
-      <div className="max-h-64 min-w-0 overflow-auto">
-        <Terminal
-          trackingId="hosts.terminal.setup"
-          chrome
-          title={file}
-          lines={script
-            .split("\n")
-            .map((line) => ({ text: line || " ", dim: line.startsWith("#") }))}
-          data-testid="host-setup-block"
-        />
-      </div>
+      <CodeBlock
+        trackingId="hosts.terminal.setup"
+        title={file}
+        code={script + "\n"}
+        onCopyError={() => setError("Could not copy the setup script.")}
+        data-testid="host-setup-block"
+      />
       <p>
         Or download it as a file, copy it to the machine and run this from the
         folder that holds it:
@@ -110,6 +95,7 @@ export function HostScript({
 export type PendingHost = {
   name: string;
   address: string;
+  account: string;
   actual_state: string;
   enrollment_id: string;
   setup: string;
@@ -127,6 +113,9 @@ export function PendingHostPage({
   const [busy, setBusy] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const verified = host.actual_state === "verified";
+  const [validating, setValidating] = useState(false);
+  // Clawrium cannot see the script run, so step 1 stays current until Validate.
+  const current = verified ? 2 : validating ? 1 : 0;
   const url = `/api/hosts/${encodeURIComponent(host.name)}`;
 
   const post = (action: "validate" | "initialize") =>
@@ -137,6 +126,7 @@ export function PendingHostPage({
       body: JSON.stringify({ enrollment_id: host.enrollment_id }),
     });
   async function validate() {
+    setValidating(true);
     setBusy(true);
     setNotice("");
     try {
@@ -146,10 +136,10 @@ export function PendingHostPage({
         return;
       }
       await onChange();
-      setNotice("Host verified. Initialize it to finish setup.");
     } catch {
       setNotice("Could not validate the host.");
     } finally {
+      setValidating(false);
       setBusy(false);
     }
   }
@@ -199,34 +189,59 @@ export function PendingHostPage({
   }
 
   return (
-    <div className="space-y-6">
-      <a className="ds-link" href="/hosts/">
+    <div className="flex flex-col gap-6">
+      <BackLink trackingId="hosts.link.all" href="/hosts/">
         All hosts
-      </a>
+      </BackLink>
       <PageHeader
         trackingId="hosts.page-header.pending"
         eyebrow="Hosts"
         title={host.name}
         description={
           <span className="flex flex-wrap items-center gap-2">
-            <code className="app-code">{host.address}</code>
+            <CodeText>{host.address}</CodeText>
             <HostState value={host.actual_state} />
           </span>
         }
       />
       {host.labels?.description && <p>{host.labels.description}</p>}
       <Card trackingId="hosts.card.setup" className="grid gap-4 p-4">
-        <h2>Set up this host</h2>
+        <CardTitle>
+          <h2>Set up this host</h2>
+        </CardTitle>
+        <ol className="grid list-decimal gap-1 pl-6">
+          {[
+            "Run the script on the host (you).",
+            "Validate: Clawrium signs in and checks the machine.",
+            "Initialize: Clawrium finishes the setup.",
+          ].map((step, index) => (
+            <li
+              key={step}
+              aria-current={index === current ? "step" : undefined}
+            >
+              {step}{" "}
+              {index === current && (
+                <Badge tone="signal" trackingId="hosts.badge.current-step">
+                  Current step
+                </Badge>
+              )}
+            </li>
+          ))}
+        </ol>
         <HostScript
           name={host.name}
           address={host.address}
           script={host.setup}
+          account={host.account}
         />
-        <p>
-          {verified
-            ? "The machine is verified."
-            : "When the script has finished, validate the host."}
-        </p>
+        {verified ? (
+          <Callout
+            trackingId="hosts.callout.verified"
+            tone="success"
+            role="status"
+            title="The machine is verified. Initialize it to finish setup."
+          />
+        ) : null}
         {notice && <p role="status">{notice}</p>}
         <div className="flex flex-wrap justify-end gap-2">
           <Button

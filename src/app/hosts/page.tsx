@@ -1,4 +1,7 @@
 "use client";
+import { PendingIcon } from "@/app/_components/design-system-pending/icon";
+import { DividedDialogFooter } from "@/app/_components/design-system-pending/dialog-footer";
+import { CodeText } from "@/app/_components/design-system-pending/code-text";
 import { navigateHost, subscribeLocation } from "./host-location";
 
 import {
@@ -25,7 +28,6 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
-  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/design-system/ui/dialog";
@@ -43,6 +45,7 @@ type Host = {
     platform?: { os?: string; architecture?: string };
   };
   platform?: string;
+  enrollment_id?: string;
 };
 type Setup = { enrollment_id: string; setup: string };
 type Sandbox = { hosts: { name: string }[] };
@@ -173,9 +176,7 @@ function HostInventory() {
           name,
           address,
           user,
-          labels: description.trim()
-            ? { description: description.trim() }
-            : {},
+          labels: description.trim() ? { description: description.trim() } : {},
           enrollment_id: setup?.enrollment_id,
         }),
       });
@@ -213,13 +214,17 @@ function HostInventory() {
       {
         accessorKey: "address",
         header: "Address",
-        cell: ({ row }) => row.original.address || "pending address",
+        cell: ({ row }) =>
+          row.original.address ? (
+            <CodeText>{row.original.address}</CodeText>
+          ) : (
+            "pending address"
+          ),
       },
       {
         id: "status",
         header: "Status",
-        accessorFn: (host) =>
-          host.readiness || host.actual_state || "unknown",
+        accessorFn: (host) => host.readiness || host.actual_state || "unknown",
         cell: ({ row }) => (
           <HostState
             value={
@@ -236,12 +241,16 @@ function HostInventory() {
       {
         id: "cpu",
         header: "CPU",
-        accessorFn: (host) => host.observation?.cpu?.logical_cores ?? "unknown",
+        accessorFn: (host) =>
+          host.enrollment_id
+            ? "—"
+            : (host.observation?.cpu?.logical_cores ?? "unknown"),
       },
       {
         id: "memory",
         header: "Memory",
         accessorFn: (host) => {
+          if (host.enrollment_id) return "—";
           const bytes = host.observation?.memory?.total_bytes;
           return bytes ? `${(bytes / 1024 ** 3).toFixed(1)} GiB` : "unknown";
         },
@@ -250,7 +259,9 @@ function HostInventory() {
         id: "os",
         header: "OS",
         accessorFn: (host) =>
-          host.observation?.platform?.os || host.platform || "unknown",
+          host.enrollment_id
+            ? "—"
+            : host.observation?.platform?.os || host.platform || "unknown",
       },
       {
         accessorKey: "last_checked_at",
@@ -279,9 +290,7 @@ function HostInventory() {
           <Button
             trackingId="hosts.button.add"
             type="button"
-            icon={
-              <Icon name="plus" size={16} trackingId="hosts.icon.add" />
-            }
+            icon={<Icon name="plus" size={16} trackingId="hosts.icon.add" />}
             onClick={() => {
               setName("");
               setAddress("");
@@ -329,6 +338,13 @@ function HostInventory() {
               variant="ghost"
               size="sm"
               className="justify-self-start"
+              icon={
+                <PendingIcon
+                  name="arrow-left"
+                  size={16}
+                  trackingId="hosts.icon.back"
+                />
+              }
               onClick={() => setEditing(true)}
             >
               Back
@@ -338,7 +354,7 @@ function HostInventory() {
             <DialogTitle>Add host</DialogTitle>
             <DialogDescription>
               {editing
-                ? "Save the host, then run its setup block on the machine."
+                ? "Clawrium cannot sign in to a new machine until you run a setup script on it once. Enter the details to get the script."
                 : `${name} is saved. You can finish now or later from its page.`}
             </DialogDescription>
           </DialogHeader>
@@ -375,9 +391,9 @@ function HostInventory() {
               </Field>
               <Field
                 trackingId="hosts.field.user"
-                label="User"
+                label="Clawrium account"
                 htmlFor="host-user"
-                hint="Account the setup block creates and Clawrium signs in with."
+                hint="The setup script creates this account on the host. It is not your own login and does not need to exist yet."
               >
                 <Input
                   id="host-user"
@@ -401,7 +417,7 @@ function HostInventory() {
                 />
               </Field>
               {addNotice && <p role="alert">{addNotice}</p>}
-              <DialogFooter>
+              <DividedDialogFooter trackingId="hosts.dialog-footer.add">
                 <Button
                   trackingId="hosts.button.cancel-add"
                   type="button"
@@ -417,7 +433,7 @@ function HostInventory() {
                 >
                   Generate setup block
                 </Button>
-              </DialogFooter>
+              </DividedDialogFooter>
             </form>
           ) : (
             <section aria-label="Host setup" className="grid min-w-0 gap-4">
@@ -425,8 +441,9 @@ function HostInventory() {
                 name={name}
                 address={address.includes(":") ? address : `${address}:22`}
                 script={setup.setup}
+                account={user || "clawrium"}
               />
-              <DialogFooter>
+              <DividedDialogFooter trackingId="hosts.dialog-footer.add">
                 <Button
                   trackingId="hosts.button.done"
                   type="button"
@@ -434,7 +451,7 @@ function HostInventory() {
                 >
                   Done
                 </Button>
-              </DialogFooter>
+              </DividedDialogFooter>
             </section>
           )}
         </DialogContent>

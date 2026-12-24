@@ -1,4 +1,5 @@
 "use client";
+import { BackLink } from "@/app/_components/design-system-pending/back-link";
 import {
   FormEvent,
   useCallback,
@@ -1128,9 +1129,7 @@ export default function SandboxesPage() {
         createPage
       ) : route.id && selected ? (
         <>
-          <a className="ds-link" href="/sandboxes/">
-            All sandboxes
-          </a>
+          <BackLink trackingId="sandboxes.link.all" href="/sandboxes/">All sandboxes</BackLink>
           {header}
           <TabNav trackingId="sandboxes.tab-nav.sections">
             <TabNavItem

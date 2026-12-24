@@ -2,6 +2,7 @@
 // The agent list, the create page and one agent's page with its Overview,
 // Providers and Settings tabs. The kernel decides what
 // an agent may be; these pages show its records and its refusals.
+import { BackLink } from "@/app/_components/design-system-pending/back-link";
 import { FormEvent, useEffect, useState, useSyncExternalStore } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
 import { PreviewShell } from "@/app/_components/preview-shell";
@@ -656,7 +657,7 @@ export default function AgentsPage() {
   return (
     <PreviewShell className={styles.shell} title="Agents" subtitle="Fleet" active="/agents">
       {(route.create || route.id) && (
-        <a className="ds-link" href="/agents/">All agents</a>
+        <BackLink trackingId="agents.link.all" href="/agents/">All agents</BackLink>
       )}
       {route.create ? <CreateAgent /> : route.id ? <AgentDetail id={route.id} tab={route.tab} /> : <AgentList />}
     </PreviewShell>

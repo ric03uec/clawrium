@@ -1,5 +1,6 @@
 "use client";
 
+import { CodeText } from "@/app/_components/design-system-pending/code-text";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
 import { Button } from "@/design-system/button";
@@ -17,7 +18,12 @@ type Install = {
   reason?: string;
   warning?: string;
   installed_at?: string;
-  agents?: { name: string; identifier: string; type: string; version: string }[];
+  agents?: {
+    name: string;
+    identifier: string;
+    type: string;
+    version: string;
+  }[];
 };
 type Sandbox = {
   name: string;
@@ -251,13 +257,18 @@ export function HostSandboxes({
     {
       id: "agents",
       header: "Agents",
-      accessorFn: (row) => (row.agents ?? []).map((agent) => agent.name).join(", "),
+      accessorFn: (row) =>
+        (row.agents ?? []).map((agent) => agent.name).join(", "),
       cell: ({ row }) =>
         row.original.agents?.length ? (
           <div className="flex flex-col gap-1">
             {row.original.agents.map((agent) => (
-              <a key={agent.identifier} className="ds-link" href={`/agents/${encodeURIComponent(agent.identifier)}/`}>
-                {agent.name} ({agent.type} {agent.version})
+              <a
+                key={agent.identifier}
+                className="ds-link"
+                href={`/agents/${encodeURIComponent(agent.identifier)}/`}
+              >
+                {agent.name} ({agent.type} <CodeText>{agent.version}</CodeText>)
               </a>
             ))}
           </div>
@@ -265,7 +276,11 @@ export function HostSandboxes({
           "None"
         ),
     },
-    { accessorKey: "user", header: "User on this host" },
+    {
+      accessorKey: "user",
+      header: "User on this host",
+      cell: ({ row }) => <CodeText>{row.original.user}</CodeText>,
+    },
     {
       accessorKey: "installed_at",
       header: "Last applied",
@@ -274,9 +289,7 @@ export function HostSandboxes({
     {
       accessorKey: "state",
       header: "Status",
-      cell: ({ row }) => (
-        <HostState value={row.original.state} />
-      ),
+      cell: ({ row }) => <HostState value={row.original.state} />,
     },
     {
       id: "actions",
@@ -443,7 +456,7 @@ export function HostSandboxes({
                 <div className="flex flex-wrap items-center gap-2">
                   <HostState value={operation.status} />
                   <strong>{operation.type}</strong>
-                  <code>{operation.id}</code>
+                  <CodeText>{operation.id}</CodeText>
                   {operation.reason && <span>Reason: {operation.reason}</span>}
                 </div>
                 <Terminal
@@ -575,7 +588,7 @@ export function HostSandboxLogs({ hostId }: { hostId: string }) {
                 ? `${operation.sandbox} ${operation.type}`
                 : operation.type}
             </strong>
-            <code>{operation.id}</code>
+            <CodeText>{operation.id}</CodeText>
             {operation.reason && <span>Reason: {operation.reason}</span>}
             <Button
               trackingId="hosts.logs.operation"

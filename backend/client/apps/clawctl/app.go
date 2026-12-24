@@ -223,6 +223,7 @@ type host struct {
 	LastKnownObservation  observation       `json:"last_known_observation"`
 	EnrollmentID          string            `json:"enrollment_id,omitempty"`
 	Setup                 string            `json:"setup,omitempty"`
+	Account               string            `json:"account,omitempty"`
 	Sandboxes             []struct {
 		Name        string `json:"name"`
 		Identifier  string `json:"identifier"`
@@ -537,6 +538,17 @@ func startHostOperation(c *client, name, action string) {
 	followOperation(c, name, body.ID)
 }
 
+// setupInstruction says who runs a host's setup script and what it does.
+func setupInstruction(address, account string) string {
+	if host, port, err := net.SplitHostPort(address); err == nil {
+		address = host
+		if port != "22" {
+			address += " (port " + port + ")"
+		}
+	}
+	return fmt.Sprintf("Sign in to %s yourself, with your own account that can use sudo, and run this script once. It creates the %s account and lets Clawrium sign in to it with a key. Then come back and validate the host.", address, valueOr(account, "clawrium"))
+}
+
 // parseHostCreate retains the previous one-hostname operator form while also
 // accepting a distinct record name and already-qualified address. The kernel
 // owns setup and SSH material; the client only forwards declared metadata.
@@ -604,7 +616,7 @@ func parseHostCreate(args []string) (name, address, user string, labels map[stri
 		}
 		return positional[0], positional[1], user, labels, nil
 	}
-	return "", "", "", nil, errors.New("usage: host create <host> [--port N] [--user USER] [--alias NAME] [--description TEXT] [--label KEY=VALUE]")
+	return "", "", "", nil, errors.New("usage: host create <host> [--port N] [--user ACCOUNT] [--alias NAME] [--description TEXT] [--label KEY=VALUE]")
 }
 
 func followOperation(c *client, name, operationID string) {
@@ -684,9 +696,10 @@ Commands:
   sign-out               revoke this local session
   status                 show server, versions, session, and database state
   password change [--password-stdin]  change the admin password
-  host create <host> [--port N] [--user USER] [--alias NAME] [--description TEXT] [--label KEY=VALUE]
-  host create <name> <HOST[:PORT]> [--user USER] [--description TEXT] [--label KEY=VALUE]
-                              save a host and print its setup script
+  host create <host> [--port N] [--user ACCOUNT] [--alias NAME] [--description TEXT] [--label KEY=VALUE]
+  host create <name> <HOST[:PORT]> [--user ACCOUNT] [--description TEXT] [--label KEY=VALUE]
+                              save a host and print the setup script you run on it once;
+                              ACCOUNT (default clawrium) is created for Clawrium
   host setup <name>           print that script again
   host validate <name> [enrollment-id] verify a prepared host without registering it
   host initialize <name> [enrollment-id]
@@ -1282,6 +1295,7 @@ func Run() {
 		if v.EnrollmentID == "" || v.Setup == "" {
 			fail("host setup returned a malformed response")
 		}
+		fmt.Println(setupInstruction(address, user))
 		fmt.Printf("Run this setup block on %s:\n%s\n\nEnrollment ID: %s\n", name, v.Setup, v.EnrollmentID)
 		fmt.Printf("The host is saved. Print the script again with: clawctl host setup %s\n", name)
 		if v.ExpiresAt != "" {
@@ -1295,6 +1309,8 @@ func Run() {
 		if h.Setup == "" {
 			fail("host setup: %s is already set up", args[2])
 		}
+		// Instructions go to stderr so that stdout is the script alone.
+		fmt.Fprintln(os.Stderr, setupInstruction(h.Address, h.Account))
 		fmt.Println(h.Setup)
 		return
 	}
@@ -1481,7 +1497,7 @@ func Run() {
 				if i >= len(args) || args[i] == "" {
 					fail("host edit: --address requires HOST[:PORT]")
 				}
-								patch.Address = &args[i]
+				patch.Address = &args[i]
 			case "--confirm-name":
 				i++
 				if i >= len(args) || args[i] == "" {
@@ -1522,7 +1538,7 @@ func Run() {
 		return
 	}
 	if len(args) == 4 && args[0] == "host" && args[1] == "address" {
-				patchHost(c, args[2], hostPatch{Address: &args[3]})
+		patchHost(c, args[2], hostPatch{Address: &args[3]})
 		return
 	}
 	if len(args) == 4 && args[0] == "host" && args[1] == "alias" {
