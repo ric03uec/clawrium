@@ -266,7 +266,7 @@ export default function SandboxesPage() {
   useEffect(() => {
     if (route.tab !== "agents") return;
     call<{ agent_types: AgentType[] }>("/api/agent-types")
-      .then((body) => setAgentTypes(body.agent_types))
+      .then((body) => setAgentTypes(body.agent_types.filter((kind) => kind.creatable)))
       .catch((cause) => setError(reason(cause)));
   }, [route.tab]);
   // The confirmation names the hosts, so it starts from the agent as it is now.

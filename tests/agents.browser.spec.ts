@@ -88,6 +88,14 @@ test("an operator creates Codex agents and gives them providers in the browser @
   harness("acquire");
   try {
     for (const name of ["agent gui one", "agent gui two", "agent gui three"]) await api(page, "POST", "/api/sandboxes", { name });
+    // A provider of a type Codex does not accept, stored as a later release
+    // would: it is not offered, and the page says what is accepted.
+    sql("INSERT INTO providers(name,type,default_model) VALUES('gui agent router','openrouter-api-key','m')");
+    await page.goto(`${base}/agents/new/`);
+    await expect(page.locator("main")).toContainText(
+      "No provider of a type Codex accepts exists. An agent needs one to use a model. Accepted provider types: Codex (API key), Codex (ChatGPT sign-in).");
+    await expect(page.getByLabel("Agent", { exact: true }).locator("option")).toHaveText(["Codex"]);
+    sql("DELETE FROM providers WHERE name='gui agent router'");
     await api(page, "POST", "/api/providers", { name: "gui agent sign-in", type: "codex-chatgpt", credential: harness("signin", "agent-gui") });
     for (const name of ["gui agent key", "gui agent spare"])
       await api(page, "POST", "/api/providers", { name, type: "codex-api-key", credential: `sk-fixture-${name.replaceAll(" ", "-")}` });
@@ -180,18 +188,17 @@ test("an operator creates Codex agents and gives them providers in the browser @
     await expect(defaultMark(page, "gui agent spare")).toBeVisible();
     expect(await hostState(page)).toEqual(["configured"]);
 
-    // Rejections show their reason: the accepted types are data, and another
-    // surface may have changed the agent since the page was read.
+    // Rejections show their reason: another surface may have changed a provider
+    // or the agent since the page was read.
+    await api(page, "POST", "/api/providers", { name: "gui agent moved", type: "codex-api-key", credential: "sk-fixture-gui-moved" });
     await named(page, "agents.providers.add").click();
-    await expect(pickerChoices(page.getByRole("dialog", { name: "Add provider" }))).toHaveText([/gui agent sign-in/]);
+    await expect(pickerChoices(page.getByRole("dialog", { name: "Add provider" }))).toHaveText([/gui agent sign-in/, /gui agent moved/]);
     await captureScreen(page, "agent-add-provider-dialog");
-    sql("DELETE FROM agent_type_providers WHERE provider_type='codex-chatgpt'");
-    try {
-      await pick(page, "Add provider", "gui agent sign-in", "Add");
-      await expect(alert(page)).toContainText("which a codex agent does not accept; accepted provider types: codex-api-key");
-    } finally {
-      sql("INSERT INTO agent_type_providers VALUES ('codex','codex-chatgpt') ON CONFLICT DO NOTHING");
-    }
+    sql("UPDATE providers SET type='openrouter-api-key' WHERE name='gui agent moved'");
+    await pick(page, "Add provider", "gui agent moved", "Add");
+    await expect(alert(page)).toContainText(
+      'provider "gui agent moved" is of type openrouter-api-key, which a codex agent does not accept; accepted provider types: codex-api-key, codex-chatgpt');
+    sql("DELETE FROM providers WHERE name='gui agent moved'");
     await apply(page, "sync");
     await expect(providerRow(page, "gui agent key")).toBeVisible();
     // Hold the page's reads so it still lists what another surface takes off.
@@ -225,6 +232,16 @@ test("an operator creates Codex agents and gives them providers in the browser @
       for (const value of ["Codex", agent.state, agent.default_provider || "None", agent.sandbox.name]) await expect(row).toContainText(value);
     }
     await expect(named(page, "agents.list.table")).toContainText("1 configured");
+    // What each agent type accepts reads the same as over HTTP and clawctl.
+    const kinds: Record<string, string> = { "codex-chatgpt": "Codex (ChatGPT sign-in)", "codex-api-key": "Codex (API key)",
+      "openrouter-api-key": "OpenRouter (API key)", "claude-api-key": "Claude (API key)" };
+    const accepted = named(page, "agents.key-value-list.accepted-providers").locator(":scope > div");
+    const types = (await api(page, "GET", "/api/agent-types")).agent_types as { type: string; label: string; creatable: boolean; provider_types: string[] }[];
+    await expect(accepted).toHaveText(types.map((kind) =>
+      new RegExp(`${kind.label}\\s*${kind.provider_types.map((type) => kinds[type]).join(", ").replace(/[()]/g, "\\$&")}${kind.creatable ? "$" : " · cannot be created yet$"}`)));
+    const printedTypes = cli("", "agent", "get", "--types");
+    for (const kind of types) expect(printedTypes).toContain(`provider-types=${kind.provider_types.join(",")}${kind.creatable ? "" : " (cannot be created yet)"}`);
+    await expect(page.getByRole("button", { name: /provider type/i })).toHaveCount(0);
     await captureScreen(page, "agents-list");
 
     // The sandbox lists its agent, and the provider the agents that use it.

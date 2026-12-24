@@ -198,7 +198,7 @@ func TestPostgresProviders(t *testing.T) {
 	}
 	defer pool.Close()
 	// A provider record lists the agents that use it, so reading one needs their tables.
-	for _, migration := range []string{"CREATE TABLE IF NOT EXISTS hosts (id text PRIMARY KEY, name text NOT NULL DEFAULT '')", sandboxes.Migration(), sandboxes.EditMigration(), sandboxes.InstallMigration(), sandboxes.SyncMigration(), sandboxes.UninstallMigration(), sandboxes.AgentMigration(), Migration(), CheckMigration(), agents.Migration(), agents.RemovalMigration(), sandboxes.TerminalMigration()} {
+	for _, migration := range []string{"CREATE TABLE IF NOT EXISTS hosts (id text PRIMARY KEY, name text NOT NULL DEFAULT '')", sandboxes.Migration(), sandboxes.EditMigration(), sandboxes.InstallMigration(), sandboxes.SyncMigration(), sandboxes.UninstallMigration(), sandboxes.AgentMigration(), Migration(), CheckMigration(), agents.Migration(), agents.RemovalMigration(), sandboxes.TerminalMigration(), agents.CompatibilityMigration()} {
 		if _, err := pool.Exec(ctx, migration); err != nil {
 			t.Fatal(err)
 		}
@@ -300,7 +300,7 @@ func editContracts(t *testing.T, ctx context.Context, s *Service, stub *modelstu
 	exec("UPDATE sandbox_hosts SET state='failed' WHERE host_name='h3'")
 	exec("UPDATE sandbox_hosts SET state='installing' WHERE host_name='h4'")
 	exec("INSERT INTO agents(identifier,name,type,sandbox_identifier,version,default_provider) VALUES('a','a','codex','default','1.0.0','key'),('b','b','codex','held','1.0.0','sign in'),('c','c','codex','other','1.0.0','sign in')")
-	exec("INSERT INTO agent_providers(agent_identifier,provider_name) VALUES('a','key'),('b','sign in'),('b','key'),('c','sign in')")
+	exec("INSERT INTO agent_providers(agent_identifier,provider_name,agent_type,provider_type) VALUES('a','key','codex','codex-api-key'),('b','sign in','codex','codex-chatgpt'),('b','key','codex','codex-api-key'),('c','sign in','codex','codex-chatgpt')")
 	states := func() map[string]string {
 		t.Helper()
 		rows, err := s.DB.Query(ctx, "SELECT sandbox_name, string_agg(state,',' ORDER BY host_name) FROM sandbox_hosts GROUP BY 1")

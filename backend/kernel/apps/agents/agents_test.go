@@ -4,6 +4,7 @@ package agents_test
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"slices"
 	"strings"
@@ -100,7 +101,7 @@ func TestPostgresAgents(t *testing.T) {
 		}
 	}
 	exec("CREATE TABLE IF NOT EXISTS hosts (id text PRIMARY KEY, name text NOT NULL DEFAULT '', address text NOT NULL DEFAULT '')")
-	for _, migration := range []string{sandboxes.Migration(), sandboxes.EditMigration(), sandboxes.InstallMigration(), sandboxes.SyncMigration(), sandboxes.UninstallMigration(), sandboxes.AgentMigration(), providers.Migration(), providers.CheckMigration(), agents.Migration(), agents.RemovalMigration(), sandboxes.LogMigration(), sandboxes.TerminalMigration()} {
+	for _, migration := range []string{sandboxes.Migration(), sandboxes.EditMigration(), sandboxes.InstallMigration(), sandboxes.SyncMigration(), sandboxes.UninstallMigration(), sandboxes.AgentMigration(), providers.Migration(), providers.CheckMigration(), agents.Migration(), agents.RemovalMigration(), sandboxes.LogMigration(), sandboxes.TerminalMigration(), agents.CompatibilityMigration()} {
 		exec(migration)
 	}
 	key := []byte("01234567890123456789012345678901")
@@ -139,8 +140,12 @@ func TestPostgresAgents(t *testing.T) {
 
 	s := &agents.Service{DB: pool}
 	types, err := s.Types(ctx)
-	if err != nil || len(types) != 1 || types[0].Type != "codex" || !slices.Equal(types[0].ProviderTypes, []string{"codex-api-key", "codex-chatgpt"}) || types[0].DefaultVersion == "" {
-		t.Fatalf("types = %+v %v", types, err)
+	var accepted []string
+	for _, kind := range types {
+		accepted = append(accepted, fmt.Sprintf("%s %v %s", kind.Type, kind.Creatable, strings.Join(kind.ProviderTypes, ",")))
+	}
+	if want := []string{"codex true codex-api-key,codex-chatgpt", "pi false claude-api-key,codex-api-key,openrouter-api-key", "claude-code false claude-api-key"}; err != nil || !slices.Equal(accepted, want) || types[0].DefaultVersion == "" {
+		t.Fatalf("types = %q %v, want %q", accepted, err, want)
 	}
 	create := func(req agents.CreateRequest) (*agents.Agent, error) {
 		if req.Type == "" {
@@ -179,6 +184,8 @@ func TestPostgresAgents(t *testing.T) {
 		{agents.CreateRequest{Name: "First Agent", Sandbox: "two"}, "already exists"},
 		{agents.CreateRequest{Name: "first-agent", Sandbox: "two"}, "already exists"},
 		{agents.CreateRequest{Name: "x", Type: "claude", Sandbox: "two"}, "supported types: codex"},
+		{agents.CreateRequest{Name: "x", Type: "pi", Sandbox: "two"}, "a Pi agent cannot be created yet; types that can be created: codex"},
+		{agents.CreateRequest{Name: "x", Type: "claude-code", Sandbox: "two"}, "a Claude Code agent cannot be created yet"},
 		{agents.CreateRequest{Name: "x", Sandbox: "absent"}, "sandbox not found"},
 		{agents.CreateRequest{Name: "x"}, "sandbox is required"},
 		{agents.CreateRequest{Name: "x", Sandbox: "two", Version: "latest"}, "version must look like"},
@@ -254,11 +261,10 @@ func TestPostgresAgents(t *testing.T) {
 		t.Fatalf("emptied = %+v", a)
 	}
 
-	// Which types are accepted is data.
-	exec("DELETE FROM agent_type_providers WHERE provider_type='codex-api-key'")
-	_, err = s.Edit(ctx, "first-agent", agents.EditRequest{AddProviders: []string{"key"}})
-	refused(err, `provider "key" is of type codex-api-key, which a codex agent does not accept; accepted provider types: codex-chatgpt`)
-	exec(agents.Migration())
+	// A provider of a type Codex does not accept, stored as a later release would.
+	exec("INSERT INTO providers(name,type,default_model) VALUES('router','openrouter-api-key','m')")
+	_, err = s.Edit(ctx, "first-agent", agents.EditRequest{AddProviders: []string{"router"}})
+	refused(err, `provider "router" is of type openrouter-api-key, which a codex agent does not accept; accepted provider types: codex-api-key, codex-chatgpt`)
 
 	list, err := s.List(ctx, "two")
 	if err != nil || len(list) != 1 || list[0].Name != "second" {

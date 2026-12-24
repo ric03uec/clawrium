@@ -173,7 +173,7 @@ func removalContracts(t *testing.T, ctx context.Context, s *Service) {
 		if name == "first" {
 			exec("INSERT INTO agents(identifier,name,type,sandbox_identifier,version,default_provider) VALUES('d','d','codex','empty','1.0.0','first')")
 		}
-		exec("INSERT INTO agent_providers(agent_identifier,provider_name) VALUES('d','" + name + "')")
+		exec("INSERT INTO agent_providers(agent_identifier,provider_name,agent_type,provider_type) SELECT 'd',name,'codex',type FROM providers WHERE name='" + name + "'")
 	}
 	remove("second", []string{"d"}, hosts)
 	remove("first", []string{"d"}, hosts)
