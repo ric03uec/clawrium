@@ -222,7 +222,7 @@ test("an operator updates a provider in the browser @provider-1176", async ({ pa
     const refresh = secret("edit-refresh");
     const refreshNext = secret("edit-refresh-next");
     await api(page, "POST", "/api/providers", { name: "edit gui key", type: "codex-api-key", credential: key });
-    await api(page, "POST", "/api/providers", { name: "edit gui file", type: "codex-chatgpt", credential: JSON.stringify({ refresh }) });
+    await api(page, "POST", "/api/providers", { name: "edit gui file", type: "codex-chatgpt", credential: harness("signin", refresh) });
     for (const id of sandboxNames) await api(page, "POST", "/api/sandboxes", { name: id.replaceAll("-", " ") });
     // The default of one agent, only held by another; the rest do not have it.
     for (const [name, sandbox, providers] of [
@@ -244,6 +244,8 @@ test("an operator updates a provider in the browser @provider-1176", async ({ pa
     await page.goto(`${base}/providers/edit%20gui%20key/`);
     await expect(agentsTable(page).getByRole("row").filter({ hasText: "edit gui second" })).toContainText("configured");
     const added = await stored(page, "edit gui key");
+    // The installs asked the model too, so requests are counted from here.
+    const used = (await model(page, key)).length;
 
     // A description and labels change nothing on any host.
     await page.getByRole("button", { name: "Edit details" }).click();
@@ -268,7 +270,7 @@ test("an operator updates a provider in the browser @provider-1176", async ({ pa
     expect((await stored(page, "edit gui key")).credential_changed_at).toBe(added.credential_changed_at);
 
     // A refused replacement shows why and leaves the previous credential.
-    expect(await model(page, key)).toHaveLength(1);
+    expect(await model(page, key)).toHaveLength(used);
     expect((await page.request.post(`${modelURL}/refuse`, { data: { credential: refused, reason: "fixture: this key is revoked" } })).ok()).toBe(true);
     await page.getByRole("button", { name: "Replace credential" }).click();
     const replace = editDialog(page, "Replace credential");
@@ -323,7 +325,7 @@ test("an operator updates a provider in the browser @provider-1176", async ({ pa
     await page.goto(`${base}/providers/edit%20gui%20file/`);
     await page.getByRole("button", { name: "Replace credential" }).click();
     writeFileSync(join(directory, "empty.json"), "");
-    writeFileSync(join(directory, "auth.json"), JSON.stringify({ refresh: refreshNext }));
+    writeFileSync(join(directory, "auth.json"), harness("signin", refreshNext));
     await replace.getByRole("button", { name: "Replace credential" }).click();
     await expect(replace.getByRole("alert")).toContainText("Choose the sign-in file.");
     await replace.getByLabel("Sign-in file").setInputFiles(join(directory, "empty.json"));
@@ -392,8 +394,8 @@ test("an operator removes a provider in the browser @provider-1177", async ({ pa
   try {
     for (const [name, type, credential] of [
       ["remove gui key", "codex-api-key", key],
-      ["remove gui other", "codex-chatgpt", "{}"],
-      ["remove gui spare", "codex-chatgpt", "{}"],
+      ["remove gui other", "codex-chatgpt", harness("signin", "remove-gui-other")],
+      ["remove gui spare", "codex-chatgpt", harness("signin", "remove-gui-spare")],
     ])
       await api(page, "POST", "/api/providers", { name, type, credential });
     for (const id of sandboxes) await api(page, "POST", "/api/sandboxes", { name: id.replaceAll("-", " ") });

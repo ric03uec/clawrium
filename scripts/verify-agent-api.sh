@@ -82,7 +82,7 @@ apply install
 
 for name in 'api sign-in' api-key spare; do
   type=codex-api-key; credential=sk-fixture-agent-api-$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')
-  if test "$name" = 'api sign-in'; then type=codex-chatgpt; fi
+  if test "$name" = 'api sign-in'; then type=codex-chatgpt; credential=$("$harness" signin agent-api); fi
   ok 201 POST /api/providers "$(jq -nc --arg n "agent $name" --arg t "$type" --arg c "$credential" '{name:$n,type:$t,credential:$c}')"
 done
 
@@ -185,8 +185,8 @@ patch "{\"version\":\"$version\"}"
 body '.needs_sync==[]'
 pair installed
 # A new version: Configured, and the reply names the host and the command.
-patch '{"version":"9.9.9"}'
-body ".needs_sync==$needs and .agent.version==\"9.9.9\""
+patch '{"version":"0.179.0"}'
+body ".needs_sync==$needs and .agent.version==\"0.179.0\""
 pair configured
 apply sync
 

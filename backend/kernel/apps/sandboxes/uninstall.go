@@ -84,7 +84,7 @@ func (s *Service) uninstall(ctx context.Context, ref, hostRef string, retiringHo
 	}
 	now := time.Now().UTC()
 	o := &Operation{ID: id, Sandbox: name, SandboxIdentifier: identifier, Host: h.ID, Type: "uninstall", Status: "running", StartedAt: now.Format(time.RFC3339Nano), Lines: []string{"sandbox uninstall started", "connecting with host key"}}
-	if _, err = tx.Exec(ctx, `UPDATE sandbox_hosts SET state='installing',reason='' WHERE sandbox_name=$1 AND host_name=$2`, name, h.ID); err != nil {
+	if _, err = tx.Exec(ctx, `UPDATE sandbox_hosts SET state='installing',reason='',warning='' WHERE sandbox_name=$1 AND host_name=$2`, name, h.ID); err != nil {
 		return nil, err
 	}
 	if _, err = tx.Exec(ctx, `INSERT INTO sandbox_operations(id,sandbox_name,host_name,operation_type,status,started_at,key_fingerprint,key_pending) VALUES($1,$2,$3,'uninstall','running',$4,'',false)`, id, name, h.ID, now); err != nil {
@@ -108,13 +108,20 @@ func (s *Service) uninstall(ctx context.Context, ref, hostRef string, retiringHo
 func (s *Service) runUninstall(id, identifier, user string, h operations.Host) {
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
+	if rows, err := s.DB.Query(ctx, `SELECT name FROM agents WHERE sandbox_identifier=$1 ORDER BY name`, identifier); err == nil {
+		if names, err := pgx.CollectRows(rows, pgx.RowTo[string]); err == nil {
+			for _, name := range names {
+				s.log(id, "agent "+name+": removing it and its credentials with the sandbox's user space")
+			}
+		}
+	}
 	s.log(id, "running shipped root-owned sandbox removal helper")
 	err := s.uninstallRemote(ctx, h, user, identifier)
 	if err != nil {
-		s.finish(id, "failed", err.Error())
+		s.finish(id, "failed", err.Error(), nil)
 		return
 	}
-	s.finish(id, "succeeded", "")
+	s.finish(id, "succeeded", "", nil)
 }
 func (s *Service) uninstallRemote(ctx context.Context, h operations.Host, user, identifier string) error {
 	if h.User == "" || h.IdentityPath == "" || h.KnownHostsPath == "" || h.Port < 1 {

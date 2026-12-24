@@ -29,6 +29,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/ric03uec/clawrium/backend/kernel/system/redact"
 )
 
 const (
@@ -241,6 +242,11 @@ func (s *Service) Credential(ctx context.Context, name string) ([]byte, error) {
 	if err := s.DB.QueryRow(ctx, "SELECT ciphertext FROM provider_credentials WHERE provider_name=$1", name).Scan(&sealed); err != nil {
 		return nil, err
 	}
+	return s.Open(name, sealed)
+}
+
+// Open reads a stored credential that the caller has already selected.
+func (s *Service) Open(name string, sealed []byte) ([]byte, error) {
 	gcm, err := s.gcm()
 	if err != nil {
 		return nil, err
@@ -327,27 +333,11 @@ func (s *Service) validateKey(ctx context.Context, key string) error {
 		} `json:"error"`
 	}
 	_ = json.NewDecoder(io.LimitReader(response.Body, 8192)).Decode(&body)
-	reason := redact(body.Error.Message, key)
+	reason := redact.Secret(body.Error.Message, key)
 	if reason == "" {
 		reason = "no reason was given"
 	}
 	return reject(http.StatusUnprocessableEntity, prefix+"the model service answered %d: %s", response.StatusCode, reason)
-}
-
-// redact removes from the service's message anything that repeats part of the
-// key, including the masked form the service uses.
-func redact(message, key string) string {
-	words := strings.Fields(message)
-	for i, word := range words {
-		repeats := strings.Contains(word, "*") || strings.Contains(word, key)
-		for start := 0; !repeats && start+6 <= len(key); start++ {
-			repeats = strings.Contains(word, key[start:start+6])
-		}
-		if repeats {
-			words[i] = "[redacted]"
-		}
-	}
-	return strings.Join(words, " ")
 }
 
 func (s *Service) Create(ctx context.Context, req createRequest) (*Provider, error) {

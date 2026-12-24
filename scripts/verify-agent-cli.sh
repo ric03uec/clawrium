@@ -45,7 +45,7 @@ apply() { run sync sandbox sync agent-cli-one --host test-host; pair installed; 
 pair() { run pair sandbox describe agent-cli-one; grep -Eq "^Host: test-host \($1( at [^)]*)?\)\$" "$tmp/pair" || { cat "$tmp/pair" >&2; return 1; }; }
 pair installed
 
-printf '{"tokens":{"refresh_token":"fixture-agent-cli"}}\n' >"$tmp/auth.json"
+"$harness" signin agent-cli >"$tmp/auth.json"
 run p1 provider create 'agent cli sign-in' --type codex-chatgpt --file "$tmp/auth.json"
 printf 'sk-fixture-agent-cli-1\n' | run p2 provider create 'agent cli-key' --type codex-api-key
 printf 'sk-fixture-agent-cli-2\n' | run p3 provider create 'agent cli spare' --type codex-api-key
@@ -145,8 +145,8 @@ pair installed
 rejected 'already exists' agent edit cli-reviewer --name 'cli second'
 rejected 'must not contain' agent edit cli-reviewer --name a/b
 rejected 'version must look like' agent edit cli-reviewer --version latest
-run edit agent edit cli-reviewer --version 9.9.9
-has edit 'Version: 9.9.9'; has edit "$sync_line"
+run edit agent edit cli-reviewer --version 0.179.0
+has edit 'Version: 0.179.0'; has edit "$sync_line"
 pair configured
 # The command it names applies the change.
 read -ra named <<<"${sync_line#*Run: clawctl }"

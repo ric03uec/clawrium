@@ -15,7 +15,9 @@ type Install = {
   identifier: string;
   state: string;
   reason?: string;
+  warning?: string;
   installed_at?: string;
+  agents?: { name: string; identifier: string; type: string; version: string }[];
 };
 type Sandbox = {
   name: string;
@@ -251,6 +253,23 @@ export function HostSandboxes({
         </a>
       ),
     },
+    {
+      id: "agents",
+      header: "Agents",
+      accessorFn: (row) => (row.agents ?? []).map((agent) => agent.name).join(", "),
+      cell: ({ row }) =>
+        row.original.agents?.length ? (
+          <div className="flex flex-col gap-1">
+            {row.original.agents.map((agent) => (
+              <a key={agent.identifier} href={`/agents/${encodeURIComponent(agent.identifier)}/`}>
+                {agent.name} ({agent.type} {agent.version})
+              </a>
+            ))}
+          </div>
+        ) : (
+          "None"
+        ),
+    },
     { accessorKey: "user", header: "User on this host" },
     {
       accessorKey: "installed_at",
@@ -314,6 +333,17 @@ export function HostSandboxes({
           role="alert"
         />
       )}
+      {rows
+        .filter((row) => row.warning)
+        .map((row) => (
+          <Callout
+            key={row.identifier}
+            trackingId="hosts.sandboxes.warning"
+            tone="warning"
+            title={`${row.name}: ${row.warning}`}
+            role="status"
+          />
+        ))}
       <DataTable
         trackingId="hosts.table.sandboxes"
         title="Sandboxes"

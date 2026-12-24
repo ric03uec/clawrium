@@ -20,6 +20,15 @@ No automated test calls the real service.
 It accepts any credential it was not told to refuse, and records each request
 unchanged, so use made-up credentials only.
 
+## Agent packages
+
+A sandbox install or sync downloads each Codex agent's published program. In a
+fixture the stand-in also answers `registry.npmjs.org`, from packages that
+`scripts/test-host.sh packages` (run by `acquire`) downloads from the real
+registry once per machine into `CLAWRIUM_TEST_PACKAGES`, by default
+`~/.cache/clawrium-test/packages`. Only versions 0.180.0 and 0.179.0 are there;
+any other version is reported as not found.
+
 ## Host ports
 
 `scripts/verify-host-operations.sh` reserves a fixed port pair for each fixture
@@ -38,6 +47,7 @@ Call it from a verifier script there, or with `execFileSync` from Playwright.
 | `acquire` | wait until no other test holds the host, then create a clean Ubuntu machine and enroll it as `test-host` |
 | `release` | uninstall every sandbox on it, remove the host record, destroy the machine |
 | `exec ARGS` | run a command on the machine as root |
+| `signin MARKER` | print a made-up ChatGPT sign-in file Codex accepts; use it for any `codex-chatgpt` provider that may reach a host |
 
 `acquire` can take longer than Playwright's default 30 seconds; raise the
 timeout of a test that calls it.

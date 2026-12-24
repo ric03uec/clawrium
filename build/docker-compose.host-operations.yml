@@ -34,6 +34,8 @@ services:
     volumes:
       - ${CLAWRIUM_TEST_MODEL_STUB:?set by the host-operation harness}:/usr/local/bin/clawrium-model-stub:ro
       - model-service-ca:/run/model-service-ca
+      # Agent packages fetched once per machine; see scripts/test-host.sh.
+      - ${CLAWRIUM_TEST_PACKAGES:?set by the host-operation harness}:/srv/packages:ro
     ports:
       - "127.0.0.1::9000"
     healthcheck:
@@ -42,7 +44,7 @@ services:
       retries: 30
     networks:
       edge:
-        aliases: [api.openai.com, chatgpt.com, auth.openai.com]
+        aliases: [api.openai.com, chatgpt.com, auth.openai.com, registry.npmjs.org]
 
   ssh-target: &trusts-model-service
     volumes:

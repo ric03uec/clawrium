@@ -572,21 +572,26 @@ test("a signed-in browser follows host history across navigation", async ({ brow
   test.skip(!password, "requires isolated host-operation fixture");
   test.skip(!clawctl || !config || !project, "requires built clawctl fixture");
   const operationBodies: string[] = [];
-  let tolerateInterruptionReadFailure = false;
+  let restarting = false;
+  let restarts = 0;
   // Capture authenticated host JSON before it reaches page lifecycle. Reading
   // a Response after a later navigation can lose the underlying resource.
   await page.route("**/api/hosts/**", async (route) => {
     if (route.request().method() !== "GET") return route.continue();
     // The selected-step interruption intentionally tears down the connection.
     // Let the browser retry that transient read; only completed responses are
-    // captured for the raw-fixture-leak assertion.
+    // captured for the raw-fixture-leak assertion. A failure is expected only
+    // when a kernel restart overlapped this request.
+    const startedDuringRestart = restarting;
+    const restartsBefore = restarts;
     try {
       const upstream = await route.fetch();
       const body = await upstream.body();
       operationBodies.push(body.toString("utf8"));
       await route.fulfill({ response: upstream, body });
-    } catch {
-      if (!tolerateInterruptionReadFailure) throw new Error("unexpected host-history route failure");
+    } catch (cause) {
+      if (!startedDuringRestart && restarts === restartsBefore)
+        throw new Error(`unexpected host-history route failure: ${route.request().url()}: ${cause}`);
       await route.continue();
     }
   });
@@ -631,7 +636,8 @@ test("a signed-in browser follows host history across navigation", async ({ brow
   // before and after the recovery instead of relying on operation order.
   const compose = composeArgs(project!);
   const restartKernel = () => {
-    tolerateInterruptionReadFailure = true;
+    restarting = true;
+    restarts += 1;
     execFileSync("docker", [...compose, "kill", "server"], { stdio: "ignore" });
     execFileSync("docker", [...compose, "up", "-d", "server"], { stdio: "ignore" });
   };
@@ -639,7 +645,7 @@ test("a signed-in browser follows host history across navigation", async ({ brow
     await expect.poll(async () => page.evaluate(async () => {
       try { return (await (await fetch("/healthz")).json()).status; } catch { return "unavailable"; }
     }), { timeout: 15_000 }).toBe("healthy");
-    tolerateInterruptionReadFailure = false;
+    restarting = false;
   };
   const retryFromBrowser = async () => {
     await openHostDetail(page, "ssh-target", "settings");

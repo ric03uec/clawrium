@@ -40,6 +40,7 @@ type Host = {
   address?: string;
   state: string;
   reason?: string;
+  warning?: string;
   installed_at?: string;
 };
 type Sandbox = {
@@ -825,6 +826,17 @@ export default function SandboxesPage() {
   );
   const hostsPage = selected ? (
     <>
+      {selected.hosts
+        .filter((host) => host.warning)
+        .map((host) => (
+          <Callout
+            key={host.name}
+            trackingId="sandboxes.host.warning"
+            tone="warning"
+            title={`${host.display_name || host.name}: ${host.warning}`}
+            role="status"
+          />
+        ))}
       <DataTable
         trackingId="sandboxes.hosts.table"
         title="Hosts"

@@ -60,6 +60,7 @@ type Host struct {
 	Name        string `json:"name"`
 	State       string `json:"state"`
 	Reason      string `json:"reason,omitempty"`
+	Warning     string `json:"warning,omitempty"`
 	InstalledAt string `json:"installed_at,omitempty"`
 }
 type Operation struct {
@@ -72,6 +73,7 @@ type Operation struct {
 	Reason            string   `json:"reason,omitempty"`
 	StartedAt         string   `json:"started_at,omitempty"`
 	FinishedAt        string   `json:"finished_at,omitempty"`
+	Warning           string   `json:"warning,omitempty"`
 	Lines             []string `json:"lines"`
 }
 type createRequest struct {
@@ -95,6 +97,8 @@ type Service struct {
 	DB    *pgxpool.Pool
 	key   []byte
 	hosts *operations.Service
+	// OpenCredential reads a stored provider credential for delivery to a host.
+	OpenCredential func(provider string, sealed []byte) ([]byte, error)
 }
 
 func New(db *pgxpool.Pool, installationKey []byte, hosts ...*operations.Service) (*Service, error) {
@@ -548,7 +552,7 @@ const sandboxProjection = `SELECT s.name, s.identifier, s.description, s.labels,
  COALESCE((
    SELECT jsonb_agg(jsonb_build_object(
      'name', h.host_name, 'display_name', coalesce(nullif(machine.name,''), h.host_name),
-     'address', machine.address, 'state', h.state, 'reason', h.reason,
+     'address', machine.address, 'state', h.state, 'reason', h.reason, 'warning', h.warning,
      'installed_at', h.installed_at
    ) ORDER BY h.host_name)
    FROM sandbox_hosts h JOIN hosts machine ON machine.id=h.host_name

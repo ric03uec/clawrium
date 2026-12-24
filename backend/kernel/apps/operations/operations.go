@@ -119,7 +119,17 @@ type SandboxInstall struct {
 	Identifier  string `json:"identifier"`
 	State       string `json:"state"`
 	Reason      string `json:"reason,omitempty"`
+	Warning     string `json:"warning,omitempty"`
 	InstalledAt string `json:"installed_at,omitempty"`
+	// Agents are those defined in the sandbox now.
+	Agents []SandboxAgent `json:"agents"`
+}
+
+type SandboxAgent struct {
+	Name       string `json:"name"`
+	Identifier string `json:"identifier"`
+	Type       string `json:"type"`
+	Version    string `json:"version"`
 }
 
 // setIdentityProjection records the only identity details the host HTTP
@@ -1599,6 +1609,39 @@ func clone(o *Operation) *Operation {
 	}
 	return &x
 }
+
+// SandboxOperation is a sandbox install, sync or uninstall that ran on a host,
+// with the log it also has under its sandbox.
+type SandboxOperation struct {
+	ID                string   `json:"id"`
+	Sandbox           string   `json:"sandbox"`
+	SandboxIdentifier string   `json:"sandbox_identifier"`
+	Type              string   `json:"type"`
+	Status            string   `json:"status"`
+	Reason            string   `json:"reason,omitempty"`
+	Warning           string   `json:"warning,omitempty"`
+	Lines             []string `json:"lines"`
+}
+
+func (s *Service) sandboxOperations(ctx context.Context, reference string) ([]SandboxOperation, error) {
+	s.mu.RLock()
+	var host string
+	if h := s.resolveLocked(reference); h != nil {
+		host = h.ID
+	}
+	s.mu.RUnlock()
+	if s.db == nil || host == "" {
+		return []SandboxOperation{}, nil
+	}
+	rows, err := s.db.Query(ctx, `SELECT o.id,o.sandbox_name,s.identifier,o.operation_type,o.status,o.reason,o.warning,
+	 ARRAY(SELECT l.line FROM sandbox_operation_logs l WHERE l.operation_id=o.id ORDER BY l.sequence)
+	 FROM sandbox_operations o JOIN sandboxes s ON s.name=o.sandbox_name WHERE o.host_name=$1 ORDER BY o.started_at DESC LIMIT 200`, host)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[SandboxOperation])
+}
+
 func (s *Service) Logs(host string) ([]*Operation, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -1642,13 +1685,15 @@ func (s *Service) Host(id string) (*Host, error) {
 	}
 	setObservationAge(&x)
 	if s.db != nil {
-		rows, err := s.db.Query(context.Background(), `SELECT sb.name,sb.identifier,sh.state,sh.reason,sh.installed_at FROM sandbox_hosts sh JOIN sandboxes sb ON sb.name=sh.sandbox_name WHERE sh.host_name=$1 ORDER BY sb.name`, x.ID)
+		rows, err := s.db.Query(context.Background(), `SELECT sb.name,sb.identifier,sh.state,sh.reason,sh.warning,sh.installed_at,
+		 coalesce((SELECT jsonb_agg(jsonb_build_object('name',a.name,'identifier',a.identifier,'type',a.type,'version',a.version) ORDER BY a.name) FROM agents a WHERE a.sandbox_identifier=sb.identifier),'[]'::jsonb) FROM sandbox_hosts sh JOIN sandboxes sb ON sb.name=sh.sandbox_name WHERE sh.host_name=$1 ORDER BY sb.name`, x.ID)
 		if err == nil {
 			defer rows.Close()
 			for rows.Next() {
 				var item SandboxInstall
 				var installed *time.Time
-				if rows.Scan(&item.Name, &item.Identifier, &item.State, &item.Reason, &installed) == nil {
+				var agents []byte
+				if rows.Scan(&item.Name, &item.Identifier, &item.State, &item.Reason, &item.Warning, &installed, &agents) == nil && json.Unmarshal(agents, &item.Agents) == nil {
 					if installed != nil {
 						item.InstalledAt = installed.UTC().Format(time.RFC3339Nano)
 					}
@@ -2335,7 +2380,12 @@ func (s *Service) Handler(w http.ResponseWriter, r *http.Request) {
 			write(w, 404, map[string]string{"error": e.Error()})
 			return
 		}
-		write(w, 200, map[string]any{"host": host, "operations": a})
+		sandboxed, e := s.sandboxOperations(r.Context(), host)
+		if e != nil {
+			write(w, 500, map[string]string{"error": "read sandbox logs"})
+			return
+		}
+		write(w, 200, map[string]any{"host": host, "operations": a, "sandbox_operations": sandboxed})
 		return
 	}
 	if len(p) == 4 && p[1] == "logs" && p[3] == "follow" && r.Method == "GET" {

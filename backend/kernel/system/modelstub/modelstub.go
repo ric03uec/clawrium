@@ -138,16 +138,25 @@ func (s *Stub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case refused:
 		writeJSON(w, http.StatusUnauthorized, map[string]any{"error": map[string]string{"message": reason, "type": "invalid_request_error", "code": "invalid_api_key"}})
+	case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/responses") && r.Header.Get("Upgrade") != "":
+		// Codex tries a websocket first; this answer makes it use HTTPS at once.
+		writeJSON(w, http.StatusUpgradeRequired, map[string]string{"error": "the model service stand-in has no websocket endpoint"})
+	case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/wham/accounts/check"):
+		// With a ChatGPT sign-in, Codex first asks where its account is served.
+		writeJSON(w, http.StatusOK, map[string]any{"accounts": []any{map[string]string{"id": r.Header.Get("Chatgpt-Account-Id"), "workspace_backend_origin": "https://chatgpt.com", "account_routing_override": "NO_CONSTRAINT"}}})
+	case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/codex/models"):
+		writeJSON(w, http.StatusOK, map[string]any{"models": []any{}})
 	case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/models"):
 		writeJSON(w, http.StatusOK, map[string]any{"object": "list", "data": []any{map[string]string{"id": "stub-model", "object": "model"}}})
 	case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/responses"):
-		respond(w, body)
+		// A compressed body cannot be read for "stream", so ask what is accepted.
+		respond(w, body, strings.Contains(r.Header.Get("Accept"), "text/event-stream"))
 	default:
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "the model service stand-in has no such endpoint"})
 	}
 }
 
-func respond(w http.ResponseWriter, body []byte) {
+func respond(w http.ResponseWriter, body []byte, stream bool) {
 	var in struct {
 		Stream bool `json:"stream"`
 	}
@@ -156,7 +165,7 @@ func respond(w http.ResponseWriter, body []byte) {
 	message := map[string]any{"id": "msg_stub", "type": "message", "role": "assistant", "status": "completed", "content": content}
 	done := map[string]any{"id": "resp_stub", "object": "response", "status": "completed", "model": "stub-model", "output": []any{message},
 		"usage": map[string]any{"input_tokens": 1, "output_tokens": 1, "total_tokens": 2}}
-	if !in.Stream {
+	if !in.Stream && !stream {
 		writeJSON(w, http.StatusOK, done)
 		return
 	}
@@ -219,9 +228,10 @@ func writeJSON(w http.ResponseWriter, status int, value any) {
 	_ = json.NewEncoder(w).Encode(value)
 }
 
-// Certificate issues a throwaway CA and a server certificate for Hosts. The CA
-// private key is discarded; the PEM returned is what a fixture must trust.
-func Certificate() (tls.Certificate, []byte, error) {
+// Certificate issues a throwaway CA and a server certificate for Hosts and any
+// other names a fixture answers for. The CA private key is discarded; the PEM
+// returned is what a fixture must trust.
+func Certificate(also ...string) (tls.Certificate, []byte, error) {
 	caKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		return tls.Certificate{}, nil, err
@@ -236,7 +246,7 @@ func Certificate() (tls.Certificate, []byte, error) {
 	if err != nil {
 		return tls.Certificate{}, nil, err
 	}
-	leaf := &x509.Certificate{SerialNumber: big.NewInt(2), Subject: pkix.Name{CommonName: Hosts[0]}, DNSNames: Hosts, NotBefore: from, NotAfter: until, KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
+	leaf := &x509.Certificate{SerialNumber: big.NewInt(2), Subject: pkix.Name{CommonName: Hosts[0]}, DNSNames: append(slices.Clone(Hosts), also...), NotBefore: from, NotAfter: until, KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
 	leafDER, err := x509.CreateCertificate(rand.Reader, leaf, ca, &leafKey.PublicKey, caKey)
 	if err != nil {
 		return tls.Certificate{}, nil, err

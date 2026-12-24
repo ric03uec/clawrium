@@ -5,7 +5,7 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 mode=${1:-}
 case "$mode" in
-  ''|api-enrollment-update|api-rotation|api-operations|api-delete|cli|cli-operations|cli-update|cli-enrollment|cli-delete|browser) ;;
+  ''|api-enrollment-update|api-rotation|api-operations|api-delete|api-agent-hosts|cli-agent-hosts|cli|cli-operations|cli-update|cli-enrollment|cli-delete|browser) ;;
   *) echo "unknown host operations verifier mode: $mode" >&2; exit 2 ;;
 esac
 id="ops1120-$(od -An -N6 -tx1 /dev/urandom | tr -d ' ')"
@@ -26,17 +26,20 @@ case "$fixture" in
   api-rotation) port=21020 ;;
   api-operations) port=21030 ;;
   api-delete) port=21040 ;;
+  api-agent-hosts) port=21050 ;;
   cli) port=21100 ;;
   cli-operations) port=21110 ;;
   cli-update) port=21120 ;;
   cli-enrollment) port=21130 ;;
   cli-delete) port=21140 ;;
+  cli-agent-hosts) port=21150 ;;
   browser) port=21200 ;;
   browser-initialize) port=21210 ;;
   browser-update) port=21220 ;;
   browser-sandbox) port=21230 ;;
   browser-delete) port=21240 ;;
   browser-other) port=21250 ;;
+  browser-agent-hosts) port=21260 ;;
   *) echo "no host ports are reserved for fixture: $fixture" >&2; exit 2 ;;
 esac
 ssh_port=$((port + 1))
@@ -46,6 +49,9 @@ export CLAWRIUM_TEST_SSH_AUTHORIZED_KEY CLAWRIUM_TEST_SSH_KEY_PATH CLAWRIUM_TEST
 CLAWRIUM_TEST_SSH_AUTHORIZED_KEY=$(<"$tmp/id_ed25519.pub"); CLAWRIUM_TEST_SSH_KEY_PATH="$tmp/id_ed25519"; CLAWRIUM_TEST_SSH_KNOWN_HOSTS="$tmp/known_hosts"; : >"$tmp/known_hosts"
 export CLAWRIUM_TEST_MODEL_STUB="$tmp/clawrium-model-stub"
 CGO_ENABLED=0 go build -trimpath -o "$CLAWRIUM_TEST_MODEL_STUB" ./backend/kernel/cmd/clawrium-model-stub
+# Outside the disposable directory: fetched once and reused by later runs.
+export CLAWRIUM_TEST_PACKAGES="${CLAWRIUM_TEST_PACKAGES:-${XDG_CACHE_HOME:-$HOME/.cache}/clawrium-test/packages}"
+mkdir -p "$CLAWRIUM_TEST_PACKAGES"
 export CLAWRIUM_PORT="$port" CLAWRIUM_TEST_SSH_PORT="$ssh_port" CLAWRIUM_ADMIN_PASSWORD='isolated-operations-password' CLAWRIUM_TEST_RAW_PROBE='fixture-raw-probe-1120-7f9a'
 assert_probe_absent() {
   local stage=$1 file=$2
@@ -72,7 +78,14 @@ elif test "$mode" = api-operations || test "$mode" = api-rotation; then
   # two projects exercise both primary SSH targets, including the delete flow.
   fixture_services=(server db "${ssh_targets[@]}")
 fi
+# Agents on hosts need only the test host, which the harness creates itself.
+if test "$mode" = api-agent-hosts || test "$mode" = cli-agent-hosts; then fixture_services=(server db); fi
 dc up -d "${build_flag[@]}" --wait "${fixture_services[@]}"
+if [[ "$mode" = *-agent-hosts ]]; then
+  verifier=$root/scripts/verify-sandbox-agents-${mode%-agent-hosts}.sh
+  CLAWRIUM_HOSTOPS_URL="http://127.0.0.1:$port" CLAWRIUM_HOSTOPS_PASSWORD='isolated-operations-password' CLAWRIUM_HOSTOPS_PROJECT="$project" "$verifier"
+  exit 0
+fi
 if test -z "$mode" || test "$mode" = api-operations; then
   # Reuse this binary in the independent sandbox core verifier below.
   sandbox_tests="$tmp/sandbox-kernel-tests"
@@ -98,7 +111,10 @@ if test "$mode" = api-delete; then
   (source "$root/scripts/verify-host-delete-api.sh")
   exit 0
 fi
-if test -z "$mode"; then run_sandbox_core; fi
+if test -z "$mode"; then
+  run_sandbox_core
+  CLAWRIUM_HOSTOPS_URL="$base" CLAWRIUM_HOSTOPS_PROJECT="$project" "$root/scripts/verify-sandbox-agents-api.sh"
+fi
 if test -z "$mode" || test "$mode" = api-enrollment-update; then
   CLAWRIUM_HOSTOPS_URL="$base" CLAWRIUM_HOSTOPS_PROJECT="$project" "$root/scripts/verify-host-enrollment-api.sh"
 	CLAWRIUM_HOSTOPS_URL="$base" CLAWRIUM_HOSTOPS_PROJECT="$project" "$root/scripts/verify-sandbox-api.sh"
@@ -113,7 +129,9 @@ if test -z "$mode" || test "$mode" = api-rotation; then
   CLAWRIUM_HOSTOPS_URL="$base" CLAWRIUM_HOSTOPS_PROJECT="$project" CLAWRIUM_PROVIDER_TEST_BINARY="$tmp/provider-kernel-tests" "$root/scripts/verify-provider-api.sh"
   CGO_ENABLED=0 go test -c -o "$tmp/agent-kernel-tests" ./backend/kernel/apps/agents
   CLAWRIUM_HOSTOPS_URL="$base" CLAWRIUM_HOSTOPS_PROJECT="$project" CLAWRIUM_AGENT_TEST_BINARY="$tmp/agent-kernel-tests" "$root/scripts/verify-agent-api.sh"
-  CLAWRIUM_HOSTOPS_URL="$base" CLAWRIUM_HOSTOPS_PROJECT="$project" CLAWRIUM_PROVIDER_TEST_BINARY="$tmp/provider-kernel-tests" "$root/scripts/verify-provider-update-api.sh"
+  # Run alone, rotation leaves provider update to the operations fixture,
+  # which has more room in its step budget.
+  test "$mode" = api-rotation || CLAWRIUM_HOSTOPS_URL="$base" CLAWRIUM_HOSTOPS_PROJECT="$project" CLAWRIUM_PROVIDER_TEST_BINARY="$tmp/provider-kernel-tests" "$root/scripts/verify-provider-update-api.sh"
 fi
 if test "$mode" = api-enrollment-update || test "$mode" = api-rotation; then exit 0; fi
 if [[ "$mode" = cli* ]]; then
@@ -150,7 +168,7 @@ if test "$mode" = browser; then
     done
     test -f "$CLAWRIUM_HOSTOPS_BROWSER_READY_FILE" || { echo 'STAGE=frontend-deps readiness timed out' >&2; exit 1; }
   fi
-  browser_args=(tests/live-http.browser.spec.ts tests/sandboxes.browser.spec.ts tests/host-routes.browser.spec.ts tests/providers.browser.spec.ts tests/agents.browser.spec.ts --grep "${CLAWRIUM_HOSTOPS_BROWSER_GREP:-follows host history|host queue|@host-initialize|@host-status|@host-update|@host-delete|@provider-1173|@provider-1176|@provider-1177|@agent-1174|@agent-1175}")
+  browser_args=(tests/live-http.browser.spec.ts tests/sandboxes.browser.spec.ts tests/host-routes.browser.spec.ts tests/providers.browser.spec.ts tests/agents.browser.spec.ts tests/agent-hosts.browser.spec.ts --grep "${CLAWRIUM_HOSTOPS_BROWSER_GREP:-follows host history|host queue|@host-initialize|@host-status|@host-update|@host-delete|@provider-1173|@provider-1176|@provider-1177|@agent-1174|@agent-1175|@agent-1178}")
   # The history case restarts the server every case here shares, so a selection
   # that includes it runs one worker; so does an unselected run.
   workers=${CLAWRIUM_HOSTOPS_BROWSER_WORKERS:-}
@@ -162,6 +180,8 @@ if test "$mode" = browser; then
 fi
 if test "$mode" = api-operations; then
   run_sandbox_core
+  CGO_ENABLED=0 go test -c -o "$tmp/provider-kernel-tests" ./backend/kernel/apps/providers
+  CLAWRIUM_HOSTOPS_URL="$base" CLAWRIUM_HOSTOPS_PROJECT="$project" CLAWRIUM_PROVIDER_TEST_BINARY="$tmp/provider-kernel-tests" "$root/scripts/verify-provider-update-api.sh"
 fi
 curl -fsS -b "$cookie" -X POST "$base/api/hosts/ssh-target/operations" >"$tmp/op1" & p1=$!
 curl -fsS -b "$cookie" -X POST "$base/api/hosts/ssh-target-2/operations" >"$tmp/op2" & p2=$!

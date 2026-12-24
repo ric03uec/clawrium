@@ -120,6 +120,10 @@ func (s *Service) Install(ctx context.Context, ref, hostRef string) (*Operation,
 	if err != nil {
 		return nil, err
 	}
+	agents, err := readPlan(ctx, tx, identifier)
+	if err != nil {
+		return nil, err
+	}
 	probeCtx, cancelProbe := context.WithTimeout(ctx, 10*time.Second)
 	_, err = operations.ObservedPlatform(probeCtx, *h)
 	cancelProbe()
@@ -132,7 +136,7 @@ func (s *Service) Install(ctx context.Context, ref, hostRef string) (*Operation,
 	}
 	now := time.Now().UTC()
 	o := &Operation{ID: id, Sandbox: name, SandboxIdentifier: identifier, Host: h.ID, Type: "install", Status: "running", StartedAt: now.Format(time.RFC3339Nano), Lines: []string{"sandbox install started", "connecting with host key"}}
-	_, err = tx.Exec(ctx, `INSERT INTO sandbox_hosts(sandbox_name,host_name,state,key_fingerprint,reason) SELECT name,$2,'installing',key_fingerprint,'' FROM sandboxes WHERE name=$1 ON CONFLICT(sandbox_name,host_name) DO UPDATE SET state='installing',reason=''`, name, h.ID)
+	_, err = tx.Exec(ctx, `INSERT INTO sandbox_hosts(sandbox_name,host_name,state,key_fingerprint,reason) SELECT name,$2,'installing',key_fingerprint,'' FROM sandboxes WHERE name=$1 ON CONFLICT(sandbox_name,host_name) DO UPDATE SET state='installing',reason='',warning=''`, name, h.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -152,12 +156,15 @@ func (s *Service) Install(ctx context.Context, ref, hostRef string) (*Operation,
 	if err = tx.Commit(ctx); err != nil {
 		return nil, err
 	}
-	go s.runInstall(id, identifier, user, public, encrypted, *h)
+	go s.runInstall(id, identifier, user, public, encrypted, *h, agents)
 	return o, nil
 }
 
-func (s *Service) runInstall(id, identifier, user, public string, encrypted []byte, host operations.Host) {
-	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+// A first install downloads each agent's program from the package registry.
+const applyTimeout = 10 * time.Minute
+
+func (s *Service) runInstall(id, identifier, user, public string, encrypted []byte, host operations.Host, agents plan) {
+	ctx, cancel := context.WithTimeout(context.Background(), applyTimeout)
 	defer cancel()
 	s.log(id, "running shipped ubuntu/x86_64 sandbox install playbook")
 	err := s.installPlaybook(ctx, host, user, public, identifier)
@@ -165,11 +172,19 @@ func (s *Service) runInstall(id, identifier, user, public string, encrypted []by
 		s.log(id, "verifying sandbox connection with sandbox key")
 		err = s.verifySandbox(ctx, host, user, encrypted)
 	}
+	if err == nil {
+		err = s.applyAgents(ctx, id, host, user, encrypted, agents)
+	}
+	s.conclude(id, err, agents)
+}
+
+// conclude records how an install or sync ended, against what it applied.
+func (s *Service) conclude(id string, err error, agents plan) {
 	if err != nil {
-		s.finish(id, "failed", err.Error())
+		s.finish(id, "failed", err.Error(), nil)
 		return
 	}
-	s.finish(id, "succeeded", "")
+	s.finish(id, "succeeded", "", agents)
 }
 
 func (s *Service) installPlaybook(ctx context.Context, h operations.Host, user, public, identifier string) error {
@@ -299,7 +314,7 @@ func (s *Service) log(id, line string) {
 // Commit the terminal log, the observed key and the pair state together.
 // Lock the sandbox first, like admission and rotation, so that a concurrent
 // rename or key replacement cannot change which generation we record.
-func (s *Service) finish(id, status, reason string) {
+func (s *Service) finish(id, status, reason string, applied plan) {
 	ctx := context.Background()
 	tx, err := s.DB.Begin(ctx)
 	if err != nil {
@@ -315,6 +330,15 @@ func (s *Service) finish(id, status, reason string) {
 		return
 	}
 	now := time.Now().UTC()
+	warning := ""
+	changed := false
+	if status == "succeeded" && kind != "uninstall" {
+		current, err := currentPlan(ctx, tx, identifier)
+		if err != nil {
+			return
+		}
+		warning, changed = applied.warning(), current.fingerprint() != applied.fingerprint()
+	}
 	line := "sandbox " + kind + " " + status
 	if _, err = tx.Exec(ctx, `INSERT INTO sandbox_operation_logs(operation_id,line) VALUES ($1,$2)`, id, line); err != nil {
 		return
@@ -322,7 +346,7 @@ func (s *Service) finish(id, status, reason string) {
 	if _, err = tx.Exec(ctx, `INSERT INTO sandbox_logs(sandbox_name,host_name,line) VALUES ($1,$2,$3)`, name, host, line); err != nil {
 		return
 	}
-	if _, err = tx.Exec(ctx, `UPDATE sandbox_operations SET status=$2,reason=$3,finished_at=$4 WHERE id=$1`, id, status, reason, now); err != nil {
+	if _, err = tx.Exec(ctx, `UPDATE sandbox_operations SET status=$2,reason=$3,finished_at=$4,warning=$5 WHERE id=$1`, id, status, reason, now, warning); err != nil {
 		return
 	}
 	if status == "succeeded" {
@@ -332,12 +356,16 @@ func (s *Service) finish(id, status, reason string) {
 			}
 		} else {
 			state := "installed"
+			if changed {
+				state = "configured"
+				reason = "the sandbox's agents or their providers changed during the operation"
+			}
 			if desiredFP != verifiedFP {
 				state = "configured"
 				reason = "sandbox key changed during operation"
 			}
-			if _, err = tx.Exec(ctx, `UPDATE sandbox_hosts SET state=$3,reason=$4,key_fingerprint=$5,installed_at=$6
-        WHERE sandbox_name=$1 AND host_name=$2`, name, host, state, reason, verifiedFP, now); err != nil {
+			if _, err = tx.Exec(ctx, `UPDATE sandbox_hosts SET state=$3,reason=$4,key_fingerprint=$5,installed_at=$6,warning=$7
+        WHERE sandbox_name=$1 AND host_name=$2`, name, host, state, reason, verifiedFP, now, warning); err != nil {
 				return
 			}
 			if _, err = tx.Exec(ctx, `UPDATE sandbox_operations SET key_pending=false WHERE sandbox_name=$1 AND host_name=$2 AND key_pending`, name, host); err != nil {
@@ -356,7 +384,7 @@ func (s *Service) finish(id, status, reason string) {
 }
 
 func (s *Service) InstallationLogs(ctx context.Context, ref, host string) ([]Operation, error) {
-	rows, e := s.DB.Query(ctx, `SELECT o.id,o.sandbox_name,s.identifier,o.host_name,o.operation_type,o.status,o.reason,o.started_at,o.finished_at,COALESCE(json_agg(l.line ORDER BY l.sequence) FILTER (WHERE l.sequence IS NOT NULL),'[]'::json) FROM sandbox_operations o JOIN sandboxes s ON s.name=o.sandbox_name LEFT JOIN sandbox_operation_logs l ON l.operation_id=o.id WHERE (s.name=$1 OR s.identifier=$1) AND ($2='' OR o.host_name=$2) GROUP BY o.id,s.identifier ORDER BY o.started_at DESC LIMIT 200`, ref, host)
+	rows, e := s.DB.Query(ctx, `SELECT o.id,o.sandbox_name,s.identifier,o.host_name,o.operation_type,o.status,o.reason,o.warning,o.started_at,o.finished_at,COALESCE(json_agg(l.line ORDER BY l.sequence) FILTER (WHERE l.sequence IS NOT NULL),'[]'::json) FROM sandbox_operations o JOIN sandboxes s ON s.name=o.sandbox_name LEFT JOIN sandbox_operation_logs l ON l.operation_id=o.id WHERE (s.name=$1 OR s.identifier=$1) AND ($2='' OR o.host_name=$2) GROUP BY o.id,s.identifier ORDER BY o.started_at DESC LIMIT 200`, ref, host)
 	if e != nil {
 		return nil, e
 	}
@@ -367,7 +395,7 @@ func (s *Service) InstallationLogs(ctx context.Context, ref, host string) ([]Ope
 		var started time.Time
 		var finished *time.Time
 		var lines []byte
-		if e = rows.Scan(&o.ID, &o.Sandbox, &o.SandboxIdentifier, &o.Host, &o.Type, &o.Status, &o.Reason, &started, &finished, &lines); e != nil {
+		if e = rows.Scan(&o.ID, &o.Sandbox, &o.SandboxIdentifier, &o.Host, &o.Type, &o.Status, &o.Reason, &o.Warning, &started, &finished, &lines); e != nil {
 			return nil, e
 		}
 		o.StartedAt = started.UTC().Format(time.RFC3339Nano)

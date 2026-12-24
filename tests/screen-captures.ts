@@ -1,5 +1,5 @@
 // The set of screen captures every GUI issue of v26.12.5 supplies for the
-// provider pages, the agent pages and the sandbox's Agents tab, so that each
+// provider pages, the agent pages, the sandbox's Agents tab and agents on hosts, so that each
 // produces the same set. Each name is captured at a desktop and a narrow width,
 // with the page populated and, for dialogs, the dialog open.
 import { existsSync, mkdirSync } from "node:fs";
@@ -30,6 +30,9 @@ export const screenCaptures = {
   "sandbox-agents": "Sandbox Agents tab with its agent and the disabled Add agent action",
   "sandbox-agents-sync-needed": "Sandbox Agents tab with the notice that hosts need a sync",
   "sandbox-agents-delete-dialog": "Delete agent confirmation from the Agents tab",
+  "sandbox-hosts-warning": "Sandbox Hosts tab installed with a warning about an agent with no provider",
+  "sandbox-hosts-failure": "Sandbox Hosts tab with a failed operation naming the agent and the step",
+  "host-sandbox-agents": "Host page listing its sandboxes with their agents",
 } as const;
 
 export type ScreenCapture = keyof typeof screenCaptures;

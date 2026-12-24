@@ -78,7 +78,7 @@ test("an operator creates Codex agents and gives them providers in the browser @
   harness("acquire");
   try {
     for (const name of ["agent gui one", "agent gui two", "agent gui three"]) await api(page, "POST", "/api/sandboxes", { name });
-    await api(page, "POST", "/api/providers", { name: "gui agent sign-in", type: "codex-chatgpt", credential: '{"tokens":"fixture-agent-gui"}' });
+    await api(page, "POST", "/api/providers", { name: "gui agent sign-in", type: "codex-chatgpt", credential: harness("signin", "agent-gui") });
     for (const name of ["gui agent key", "gui agent spare"])
       await api(page, "POST", "/api/providers", { name, type: "codex-api-key", credential: `sk-fixture-${name.replaceAll(" ", "-")}` });
     await apply(page, "install");
@@ -285,15 +285,15 @@ test("an operator changes and deletes agents in the browser @agent-1175", async 
     await edit(page, "Change version", "Change version", "Version", "latest");
     await expect(editor(page, "Change version").getByRole("alert")).toContainText("agent version must look like");
     await captureScreen(page, "agent-version-dialog");
-    await editor(page, "Change version").getByLabel("Version").fill("9.9.9");
+    await editor(page, "Change version").getByLabel("Version").fill("0.179.0");
     await editor(page, "Change version").getByRole("button", { name: "Save" }).click();
-    await expect(details(page)).toContainText("9.9.9");
+    await expect(details(page)).toContainText("0.179.0");
     await expect(needsSync(page)).toContainText(`test-host: ${command}`);
     expect(await state()).toEqual(["configured"]);
 
     // Same result: what the browser changed reads the same elsewhere, and back.
     const printed = cli("", "agent", "describe", "gui-change");
-    for (const line of ["Name: Gui Renamed", "Identifier: gui-change", "Version: 9.9.9", "Description: changed in the browser", "Host: test-host (configured)"])
+    for (const line of ["Name: Gui Renamed", "Identifier: gui-change", "Version: 0.179.0", "Description: changed in the browser", "Host: test-host (configured)"])
       expect(printed).toContain(line);
     cli("", "agent", "edit", "gui-change", "--name", "Gui From Cli");
     await expect(page.getByRole("heading", { name: "Gui From Cli" })).toBeVisible();

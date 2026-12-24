@@ -6,10 +6,10 @@ case "$ui_part" in all|frontend|hosts|hosts-initialize|hosts-update|hosts-delete
 frontend_part=0
 host_groups=()
 case "$ui_part" in
-  all) frontend_part=1; host_groups=(initialize update sandbox delete other) ;;
+  all) frontend_part=1; host_groups=(initialize agent-hosts update sandbox delete other) ;;
   frontend) frontend_part=1 ;;
-  hosts) host_groups=(initialize update sandbox delete other) ;;
-  hosts-initialize) host_groups=(initialize) ;;
+  hosts) host_groups=(initialize agent-hosts update sandbox delete other) ;;
+  hosts-initialize) host_groups=(initialize agent-hosts) ;;
   hosts-update) host_groups=(update sandbox) ;;
   hosts-delete) host_groups=(delete) ;;
   hosts-other) host_groups=(other) ;;
@@ -177,21 +177,24 @@ run_export_assertions() {
   if ! wait_stage 'exported Chromium assertion' "$browser"; then status=1; fi
   return "$status"
 }
-browser_selection='follows host history|host queue|@host-initialize|@host-status|@host-update|@host-delete|@catalogue-1144|@sandbox-1145|@sandbox-1148|@provider-1173|@provider-1176|@provider-1177|@agent-1174|@agent-1175|updates, repairs, and safely rotates'
+browser_selection='follows host history|host queue|@host-initialize|@host-status|@host-update|@host-delete|@catalogue-1144|@sandbox-1145|@sandbox-1148|@provider-1173|@provider-1176|@provider-1177|@agent-1174|@agent-1175|@agent-1178|updates, repairs, and safely rotates'
 browser_initialize_selection='@host-status|@host-initialize'
 # These two flows use different enrolled hosts. Run them concurrently in
 # separate Compose projects under the same job and share the built images.
 browser_update_selection='@host-update'
 browser_sandbox_selection='@sandbox-1148'
-# Provider removal runs here, one test at a time: this shard has the room in
-# its step budget.
-browser_delete_selection='@host-delete|@provider-1177'
-browser_other_exclusion="$browser_initialize_selection|$browser_update_selection|$browser_sandbox_selection|$browser_delete_selection"
+# Provider update and removal run here, one test at a time: this shard has the
+# room in its step budget.
+browser_delete_selection='@host-delete|@provider-1176|@provider-1177'
+# Agents on hosts take the test host of a fixture of their own, beside the
+# initialization fixture, which has the most room in its step budget.
+browser_agent_hosts_selection='@agent-1178'
+browser_other_exclusion="$browser_initialize_selection|$browser_update_selection|$browser_sandbox_selection|$browser_delete_selection|$browser_agent_hosts_selection"
 list_browser_selection() {
-  npx playwright test tests/live-http.browser.spec.ts tests/sandboxes.browser.spec.ts tests/host-routes.browser.spec.ts tests/providers.browser.spec.ts tests/agents.browser.spec.ts --list --grep "$1" "${@:2}" | sed -n 's/^  .*› /› /p' | LC_ALL=C sort
+  npx playwright test tests/live-http.browser.spec.ts tests/sandboxes.browser.spec.ts tests/host-routes.browser.spec.ts tests/providers.browser.spec.ts tests/agents.browser.spec.ts tests/agent-hosts.browser.spec.ts --list --grep "$1" "${@:2}" | sed -n 's/^  .*› /› /p' | LC_ALL=C sort
 }
 verify_browser_selection_union() {
-  local all initialize update sandbox delete other raw_union all_count union_count
+  local all initialize update sandbox delete agent_hosts other raw_union all_count union_count
   all=$(list_browser_selection "$browser_selection")
   # Partition the one canonical Playwright list locally.  The fixture groups
   # use these same title expressions, so this avoids two extra Playwright
@@ -200,10 +203,11 @@ verify_browser_selection_union() {
   update=$(printf '%s\n' "$all" | grep -E "$browser_update_selection" || true)
   sandbox=$(printf '%s\n' "$all" | grep -E "$browser_sandbox_selection" || true)
   delete=$(printf '%s\n' "$all" | grep -E "$browser_delete_selection" || true)
+  agent_hosts=$(printf '%s\n' "$all" | grep -E "$browser_agent_hosts_selection" || true)
   # Filter the canonical list, rather than asking Playwright for every test
   # outside these tags (which would add unrelated browser acceptance cases).
   other=$(printf '%s\n' "$all" | grep -Ev "$browser_other_exclusion" || true)
-  raw_union=$(printf '%s\n' "$initialize" "$update" "$sandbox" "$delete" "$other" | sed '/^$/d' | LC_ALL=C sort)
+  raw_union=$(printf '%s\n' "$initialize" "$update" "$sandbox" "$delete" "$agent_hosts" "$other" | sed '/^$/d' | LC_ALL=C sort)
   all_count=$(printf '%s\n' "$all" | sed '/^$/d' | wc -l | tr -d ' ')
   union_count=$(printf '%s\n' "$raw_union" | sed '/^$/d' | wc -l | tr -d ' ')
   test "$all_count" -gt 0
@@ -211,6 +215,7 @@ verify_browser_selection_union() {
   test -n "$update"
   test -n "$sandbox"
   test -n "$delete"
+  test -n "$agent_hosts"
   test -n "$other"
   test "$all" = "$raw_union"
   test "$all_count" = "$union_count"
@@ -230,6 +235,9 @@ run_fixture() {
     group_env=("CLAWRIUM_HOSTOPS_BROWSER_GREP=$browser_sandbox_selection" "CLAWRIUM_SANDBOX_BROWSER_ONLY=1" "CLAWRIUM_TEST_OPERATION_DELAY=0")
   elif test "$group" = delete; then
     group_env=("CLAWRIUM_HOSTOPS_BROWSER_GREP=$browser_delete_selection" "CLAWRIUM_TEST_OPERATION_DELAY=0" "CLAWRIUM_HOSTOPS_BROWSER_WORKERS=1")
+  elif test "$group" = agent-hosts; then
+    # One flow on one enrolled SSH target and the test host.
+    group_env=("CLAWRIUM_HOSTOPS_BROWSER_GREP=$browser_agent_hosts_selection" "CLAWRIUM_SANDBOX_BROWSER_ONLY=1" "CLAWRIUM_TEST_OPERATION_DELAY=0")
   else
     group_env=("CLAWRIUM_HOSTOPS_BROWSER_GREP=$browser_selection" "CLAWRIUM_HOSTOPS_BROWSER_GREP_INVERT=$browser_other_exclusion" "CLAWRIUM_HOSTOPS_BROWSER_WORKERS=1")
   fi

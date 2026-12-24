@@ -47,13 +47,49 @@ enroll() {
   api "$base/api/hosts/$host" | jq -e '.host.readiness=="ready"' >/dev/null
 }
 
+# The agent package the registry stand-in serves. These are the real published
+# packages: the default agent version and one other to change to. Each machine
+# downloads them once; parallel fixtures wait for the first.
+packages() {
+  local dir=${CLAWRIUM_TEST_PACKAGES:?} version file
+  for version in 0.180.0 0.179.0; do
+    file=$dir/codex-$version-linux-x64.tgz
+    (
+      # The stand-in reads these from its container, whatever the caller's umask.
+      umask 022
+      flock 9
+      test -s "$file" || {
+        curl -fsSL --retry 3 --continue-at - -o "$file.partial" "https://registry.npmjs.org/@openai/codex/-/codex-$version-linux-x64.tgz"
+        mv "$file.partial" "$file"
+      }
+    ) 9>"$file.lock"
+  done
+}
+
+# A made-up ChatGPT sign-in file Codex accepts. Its access token, which is what
+# reaches the model service, is printed by `token`.
+signin() {
+  python3 - "${1:?marker is required}" <<'PY'
+import base64, json, sys, time
+marker = sys.argv[1]
+part = lambda value: base64.urlsafe_b64encode(json.dumps(value).encode()).rstrip(b"=").decode()
+claims = {"chatgpt_plan_type": "plus", "chatgpt_account_id": "acct-fixture", "chatgpt_user_id": "user-fixture"}
+expiry = int(time.time()) + 864000
+token = lambda extra: ".".join([part({"alg": "none"}), part({"exp": expiry, "https://api.openai.com/auth": claims, **extra}), "c2ln"])
+print(json.dumps({"auth_mode": "chatgpt", "OPENAI_API_KEY": None, "tokens": {
+    "id_token": token({"email": "fixture@example.invalid"}), "access_token": token({"fixture": marker}),
+    "refresh_token": "fixture-refresh-" + marker, "account_id": "acct-fixture"},
+    "last_refresh": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}))
+PY
+}
+
 acquire() {
   local waited=0
   until mkdir "$lock" 2>/dev/null; do
     test "$waited" -lt 600 || { echo "test host is still in use ($lock)" >&2; return 1; }
     sleep 1; waited=$((waited + 1))
   done
-  if ! fresh_host; then release || true; return 1; fi
+  if ! { packages && fresh_host; }; then release || true; return 1; fi
 }
 fresh_host() {
   dc rm -sf "$host" >/dev/null 2>&1
@@ -205,6 +241,8 @@ case "$command" in
   interrupt) interrupt "$@" ;;
   exec) on_host "$@" ;;
   leftovers) leftovers ;;
+  packages) packages ;;
+  signin) signin "$@" ;;
   model-url) model_url ;;
   *) echo "unknown command: $command; see docs/testing.md" >&2; exit 2 ;;
 esac

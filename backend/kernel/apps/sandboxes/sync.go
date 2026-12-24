@@ -82,13 +82,17 @@ func (s *Service) Sync(ctx context.Context, ref, hostRef string) (*Operation, er
 	if err != nil {
 		return nil, err
 	}
+	agents, err := readPlan(ctx, tx, identifier)
+	if err != nil {
+		return nil, err
+	}
 	id, err := installationID()
 	if err != nil {
 		return nil, err
 	}
 	now := time.Now().UTC()
 	o := &Operation{ID: id, Sandbox: name, SandboxIdentifier: identifier, Host: h.ID, Type: "sync", Status: "running", StartedAt: now.Format(time.RFC3339Nano), Lines: []string{"sandbox sync started", "connecting with sandbox key"}}
-	if _, err = tx.Exec(ctx, `UPDATE sandbox_hosts SET state='installing',reason='' WHERE sandbox_name=$1 AND host_name=$2`, name, h.ID); err != nil {
+	if _, err = tx.Exec(ctx, `UPDATE sandbox_hosts SET state='installing',reason='',warning='' WHERE sandbox_name=$1 AND host_name=$2`, name, h.ID); err != nil {
 		return nil, err
 	}
 	if _, err = tx.Exec(ctx, `INSERT INTO sandbox_operations(id,sandbox_name,host_name,operation_type,status,started_at,key_fingerprint,key_pending) VALUES($1,$2,$3,'sync','running',$4,$5,true)`, id, name, h.ID, now, currentFP); err != nil {
@@ -105,12 +109,12 @@ func (s *Service) Sync(ctx context.Context, ref, hostRef string) (*Operation, er
 	if err = tx.Commit(ctx); err != nil {
 		return nil, err
 	}
-	go s.runSync(id, user, syncCredential{public, currentCipher}, retained, *h)
+	go s.runSync(id, user, syncCredential{public, currentCipher}, retained, *h, agents)
 	return o, nil
 }
 
-func (s *Service) runSync(id, user string, current syncCredential, retained []syncCredential, host operations.Host) {
-	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+func (s *Service) runSync(id, user string, current syncCredential, retained []syncCredential, host operations.Host, agents plan) {
+	ctx, cancel := context.WithTimeout(context.Background(), applyTimeout)
 	defer cancel()
 	s.log(id, "re-applying sandbox key with sandbox identity")
 	err := s.applySync(ctx, host, user, current, retained)
@@ -118,14 +122,13 @@ func (s *Service) runSync(id, user string, current syncCredential, retained []sy
 		s.log(id, "verifying sandbox connection with current key")
 		err = s.verifySandbox(ctx, host, user, current.encrypted)
 	}
+	if err == nil {
+		err = s.applyAgents(ctx, id, host, user, current.encrypted, agents)
+	}
 	if errors.Is(err, errSandboxConnection) {
 		err = errors.New("sandbox can no longer be reached on this host with its own key; install it again to recover")
 	}
-	if err != nil {
-		s.finish(id, "failed", err.Error())
-		return
-	}
-	s.finish(id, "succeeded", "")
+	s.conclude(id, err, agents)
 }
 
 func (s *Service) applySync(ctx context.Context, host operations.Host, user string, current syncCredential, retained []syncCredential) error {
