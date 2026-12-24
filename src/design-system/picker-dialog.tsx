@@ -114,24 +114,24 @@ export function PickerDialog({
           }}
           trackingId={`${trackingId}.search`}
         />
-        <div className="ds-picker-dialog__items" role="list" aria-label="Items">
-          {items.length === 0 && <p className="ds-picker-dialog__empty">{emptyMessage}</p>}
-          {items.length > 0 && filteredItems.length === 0 && <p className="ds-picker-dialog__empty">No items match your search.</p>}
+        <ul className="ds-picker-dialog__items" aria-label="Items">
+          {items.length === 0 && <li className="ds-picker-dialog__empty">{emptyMessage}</li>}
+          {items.length > 0 && filteredItems.length === 0 && <li className="ds-picker-dialog__empty">No items match your search.</li>}
           {filteredItems.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              className="ds-picker-dialog__item"
-              role="listitem"
-              aria-pressed={item.id === selectedId}
-              disabled={pending}
-              onClick={() => setSelectedId(item.id)}
-            >
-              <span>{item.label}</span>
-              {item.detail && <small>{item.detail}</small>}
-            </button>
+            <li key={item.id}>
+              <button
+                type="button"
+                className="ds-picker-dialog__item"
+                aria-pressed={item.id === selectedId}
+                disabled={pending}
+                onClick={() => setSelectedId(item.id)}
+              >
+                <span>{item.label}</span>
+                {item.detail && <small>{item.detail}</small>}
+              </button>
+            </li>
           ))}
-        </div>
+        </ul>
         {error && <Callout tone="danger" title={error} role="alert" trackingId={`${trackingId}.error`} />}
         <DialogFooter>
           <Button variant="outline" disabled={pending} onClick={close} trackingId={`${trackingId}.cancel`}>{cancelLabel}</Button>

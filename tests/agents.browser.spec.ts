@@ -3,7 +3,7 @@
 // host; every credential is made up.
 import { expect, test, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
-import { composeArgs } from "./browser-fixture";
+import { composeArgs, pickerChoices } from "./browser-fixture";
 import { captureScreen } from "./screen-captures";
 
 const base = process.env.CLAWRIUM_LIVE_BASE_URL;
@@ -50,7 +50,7 @@ const details = (page: Page) => named(page, "agents.key-value-list.details");
 const providerRow = (page: Page, name: string) => named(page, "agents.providers.table").getByRole("row").filter({ hasText: name });
 async function pick(page: Page, dialog: string, item: string, confirm: string) {
   const picker = page.getByRole("dialog", { name: dialog });
-  await picker.getByRole("listitem").filter({ hasText: item }).click();
+  await pickerChoices(picker).filter({ hasText: item }).click();
   await picker.getByRole("button", { name: confirm }).click();
 }
 const openTab = (page: Page, tab: "Overview" | "Providers" | "Settings") =>
@@ -183,7 +183,7 @@ test("an operator creates Codex agents and gives them providers in the browser @
     // Rejections show their reason: the accepted types are data, and another
     // surface may have changed the agent since the page was read.
     await named(page, "agents.providers.add").click();
-    await expect(page.getByRole("dialog", { name: "Add provider" }).getByRole("listitem")).toHaveText([/gui agent sign-in/]);
+    await expect(pickerChoices(page.getByRole("dialog", { name: "Add provider" }))).toHaveText([/gui agent sign-in/]);
     await captureScreen(page, "agent-add-provider-dialog");
     sql("DELETE FROM agent_type_providers WHERE provider_type='codex-chatgpt'");
     try {

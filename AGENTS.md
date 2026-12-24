@@ -28,9 +28,10 @@ use repetition loops or stress runs to prove the fix.
 ## Binary files
 
 Never commit screenshots, images, videos or any other binary file. Keep review
-captures as test output or workflow artifacts. The only exception is the logos
-the application displays: `public/clawrium-logo.png` and the files in
-`public/agents`.
+captures as test output or workflow artifacts. There are two exceptions: the
+logos the application displays (`public/clawrium-logo.png` and the files in
+`public/agents`), and the design-system bundle's own font files in
+`src/design-system/fonts`, which keep the licence texts the bundle supplies.
 
 ## Evidence-aware delivery
 

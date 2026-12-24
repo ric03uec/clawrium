@@ -51,7 +51,7 @@
   --shadow-glow: 0 0 40px rgb(59 130 246 / 25%);
 }
 
-:root:has(.iteration-design-system[data-theme="dark"]) {
+:root[data-theme="dark"], :root:has(.iteration-design-system[data-theme="dark"]) {
   --background: #0a0a0a;
   --foreground: #fafafa;
   --primary: #5593f7;

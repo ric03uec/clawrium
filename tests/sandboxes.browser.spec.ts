@@ -2,7 +2,7 @@ import { expect, test, type Page, type Locator } from "@playwright/test";
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { composeArgs } from "./browser-fixture";
+import { composeArgs, pickerChoices } from "./browser-fixture";
 
 const base = process.env.CLAWRIUM_LIVE_BASE_URL;
 const password = process.env.CLAWRIUM_HOSTOPS_PASSWORD;
@@ -151,14 +151,13 @@ async function installWithPicker(page: Page, id: string) {
   const dialog = await picker(page);
   const search = dialog.getByRole("searchbox");
   await expect(
-    dialog
-      .getByRole("listitem")
+    pickerChoices(dialog)
       .filter({ has: dialog.page().getByText("ssh-target", { exact: true }) }),
   ).toHaveCount(0);
   await search.fill("not-a-fixture-host");
-  await expect(dialog.getByRole("listitem")).toHaveCount(0);
+  await expect(pickerChoices(dialog)).toHaveCount(0);
   await search.fill(host);
-  const option = dialog.getByRole("listitem").filter({ hasText: host });
+  const option = pickerChoices(dialog).filter({ hasText: host });
   await expect(option).toHaveCount(1);
   await option.click();
   await capture(page, "picker", dialog);
@@ -413,20 +412,20 @@ test(`Install with the searchable picker and follow all three client origins ${t
   await detail(page, httpID, "hosts");
   const candidates = await picker(page);
   await expect(
-    candidates.getByRole("listitem").filter({ hasText: host }),
+    pickerChoices(candidates).filter({ hasText: host }),
   ).toHaveCount(0);
   await candidates.getByRole("button", { name: "Cancel" }).click();
   cli("sandbox", "edit", httpID, "--max-install-count", "1");
   const atLimit = await picker(page);
   await expect(atLimit).toContainText(/max install count|limit/i);
-  await expect(atLimit.getByRole("listitem")).toHaveCount(0);
+  await expect(pickerChoices(atLimit)).toHaveCount(0);
   await atLimit.getByRole("button", { name: "Cancel" }).click();
   cli("sandbox", "edit", httpID, "--max-install-count", "2");
 
   await detail(page, guiID, "hosts");
   const stalePicker = await picker(page);
   await stalePicker.getByRole("searchbox").fill(host);
-  await stalePicker.getByRole("listitem").filter({ hasText: host }).click();
+  await pickerChoices(stalePicker).filter({ hasText: host }).click();
   const installUrl = `${base}/api/sandboxes/${guiID}/install`;
   // Hold the browser submission until a competing real HTTP client has booked the pair.
   let httpOp = "";
@@ -530,8 +529,8 @@ test(`Manage sandbox associations from the host page ${tags} @host-1151-sandboxe
     await page.goto(`${base}/hosts/ssh-target/sandboxes/`);
     await page.getByRole("button",{name:"Install sandbox",exact:true}).click();
     const choices = page.getByRole("dialog");
-    await expect(choices.getByRole("listitem").filter({hasText:guiID})).toBeVisible();
-    await expect(choices.getByRole("listitem").filter({hasText:httpID})).toHaveCount(0);
+    await expect(pickerChoices(choices).filter({hasText:guiID})).toBeVisible();
+    await expect(pickerChoices(choices).filter({hasText:httpID})).toHaveCount(0);
     await choices.getByRole("button",{name:"Cancel"}).click();
   } finally {
     cli("sandbox","edit",httpID,"--max-install-count","2");
@@ -544,10 +543,10 @@ test(`Manage sandbox associations from the host page ${tags} @host-1151-sandboxe
   await captureHost(page, "sandboxes", page.getByLabel("Host sandboxes"));
   await page.getByRole("button", { name: "Install sandbox", exact: true }).click();
   const hostPicker = page.getByRole("dialog");
-  await expect(hostPicker.getByRole("listitem").filter({ hasText: "new" })).toHaveCount(1);
-  await expect(hostPicker.getByRole("listitem").filter({hasText:httpID})).toHaveCount(0);
+  await expect(pickerChoices(hostPicker).filter({ hasText: "new" })).toHaveCount(1);
+  await expect(pickerChoices(hostPicker).filter({hasText:httpID})).toHaveCount(0);
   await captureHost(page, "picker", hostPicker);
-  await hostPicker.getByRole("listitem").filter({ hasText: "new" }).click();
+  await pickerChoices(hostPicker).filter({ hasText: "new" }).click();
   const hostInstall = page.waitForResponse((response) =>
     response.request().method() === "POST" && response.url().endsWith("/api/sandboxes/new/install"),
   );

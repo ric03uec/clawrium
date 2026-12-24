@@ -7,7 +7,7 @@ import { randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { composeArgs } from "./browser-fixture";
+import { composeArgs, pickerChoices } from "./browser-fixture";
 import { captureScreen } from "./screen-captures";
 
 const base = process.env.CLAWRIUM_LIVE_BASE_URL;
@@ -317,9 +317,9 @@ test("an operator updates a provider in the browser @provider-1176", async ({ pa
     await page.goto(`${base}/providers/edit%20gui%20key/`);
     await page.getByRole("button", { name: "Edit default model", exact: true }).click();
     const picker = editDialog(page, "Edit default model");
-    await expect(picker.getByRole("listitem").filter({ hasText: added.default_model })).toHaveCount(0);
-    await expect(picker.getByRole("listitem")).toHaveCount(added.models.length - 1);
-    await picker.getByRole("listitem").filter({ hasText: "gpt-6-sol" }).click();
+    await expect(pickerChoices(picker).filter({ hasText: added.default_model })).toHaveCount(0);
+    await expect(pickerChoices(picker)).toHaveCount(added.models.length - 1);
+    await pickerChoices(picker).filter({ hasText: "gpt-6-sol" }).click();
     await captureScreen(page, "provider-default-model-dialog");
     await picker.getByRole("button", { name: "Save", exact: true }).click();
     await expect(picker).toHaveCount(0);

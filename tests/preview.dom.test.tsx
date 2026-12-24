@@ -49,7 +49,7 @@ describe("GUI preview DOM composition", () => {
     await user.click(within(picker).getByText("Nova"));
     await user.click(within(picker).getByRole("button", { name: "Select" }));
     expect(screen.getByText("Selected: Nova")).toBeVisible();
-    expect(PRIMITIVE_IDS).toHaveLength(43);
+    expect(PRIMITIVE_IDS).toHaveLength(51);
     for (const id of PRIMITIVE_IDS) expect(renderedIds).toContain(id);
   });
 

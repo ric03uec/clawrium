@@ -10,6 +10,10 @@ export const composeArgs = (project: string) => [
   "--env-file", "/dev/null",
 ];
 
+// What can be picked in a picker dialog: the button in each row of its list.
+export const pickerChoices = (dialog: import("@playwright/test").Locator) =>
+  dialog.getByRole("list", { name: "Items" }).getByRole("button");
+
 export type HostTab = "overview" | "sandboxes" | "logs" | "settings";
 
 // Host detail is now a routable operator surface. Always enter it through the
