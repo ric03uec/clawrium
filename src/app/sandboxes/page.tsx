@@ -5,7 +5,9 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
+  type MouseEvent as ReactMouseEvent,
   useSyncExternalStore,
 } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
@@ -34,6 +36,7 @@ import { PickerDialog } from "@/design-system/picker-dialog";
 import { StatusChip } from "@/design-system/status-chip";
 import { TabNav, TabNavItem } from "@/design-system/tab-nav";
 import { StepLog, type LogEntry } from "@/app/_components/step-log";
+import { SshSession } from "./ssh-session";
 import { Textarea } from "@/design-system/textarea";
 import {
   Dialog,
@@ -174,6 +177,15 @@ function parseRoute(path: string) {
   };
 }
 const stamp = (x?: string) => formatTime(x, "Not recorded");
+// A terminal needs the sandbox on the host; a warning or a waiting sync does not stop one.
+const noTerminal = (host: Host) =>
+  host.state === "installed" || (host.state === "configured" && host.installed_at)
+    ? ""
+    : host.state === "installing"
+      ? "An operation is running."
+      : host.state === "failed"
+        ? "The last operation failed."
+        : "Not installed yet.";
 const href = (id: string, tab = "overview") =>
   "/sandboxes/" + encodeURIComponent(id) + "/" + tab + "/";
 const summary = (hs: Host[]) =>
@@ -198,6 +210,23 @@ export default function SandboxesPage() {
     () => "/sandboxes/",
   );
   const route = parseRoute(path);
+  // The host whose card is open on the Hosts tab, and which of its tabs.
+  const search = useSyncExternalStore(
+    subscribeLocation,
+    () => window.location.search,
+    () => "",
+  );
+  const query = new URLSearchParams(search);
+  const openHost = query.get("host") ?? "";
+  const view = query.get("view") === "ssh" ? "ssh" : "details";
+  const [closed, setClosed] = useState(false);
+  // The host whose SSH button was last pressed, which is a request to connect.
+  const [asked, setAsked] = useState({ host: "", times: 0 });
+  // The host whose SSH tab has been opened, so their terminal stays.
+  const [terminalHost, setTerminalHost] = useState("");
+  const [live, setLive] = useState(false);
+  const [leaving, setLeaving] = useState<{ go: () => void } | null>(null);
+  const left = useRef(false);
   const [loadError, setLoadError] = useState("");
   const [reload, setReload] = useState(0);
   const [items, setItems] = useState<Sandbox[]>([]),
@@ -214,7 +243,6 @@ export default function SandboxesPage() {
     >([]),
     [picker, setPicker] = useState(false),
     [operations, setOperations] = useState<Operation[]>([]),
-    [expanded, setExpanded] = useState<string | null>(null),
     [announced, setAnnounced] = useState<{ id: string; text: string } | null>(null),
     [notice, setNotice] = useState(""),
     [error, setError] = useState(""),
@@ -380,6 +408,37 @@ export default function SandboxesPage() {
       setBusy(false);
     }
   };
+  // Replaced, not pushed: Back then leaves the page, which asks first.
+  const show = useCallback((host: string, tab: "details" | "ssh") => {
+    const next = host ? `?host=${encodeURIComponent(host)}&view=${tab}` : "";
+    window.history.replaceState(null, "", window.location.pathname + next);
+    window.dispatchEvent(new PopStateEvent("popstate"));
+  }, []);
+  useEffect(() => {
+    if (!live) return;
+    left.current = false;
+    const unload = (event: BeforeUnloadEvent) => {
+      if (!left.current) event.preventDefault();
+    };
+    const click = (event: MouseEvent) => {
+      const link = (event.target as Element).closest?.("a[href]") as HTMLAnchorElement | null;
+      if (!link || link.target === "_blank" || link.dataset.stays !== undefined || event.button || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setLeaving({
+        go: () => {
+          left.current = true;
+          location.assign(link.href);
+        },
+      });
+    };
+    window.addEventListener("beforeunload", unload);
+    document.addEventListener("click", click, true);
+    return () => {
+      window.removeEventListener("beforeunload", unload);
+      document.removeEventListener("click", click, true);
+    };
+  }, [live]);
   const run = useCallback(
     async (kind: "install" | "sync" | "uninstall", host: string) => {
       if (!selected) return false;
@@ -404,7 +463,11 @@ export default function SandboxesPage() {
           op,
           ...current.filter((item) => item.id !== op.id),
         ]);
-        setExpanded(op.id);
+        // An open terminal on another host keeps its card.
+        if (!live || terminalHost === host) {
+          setClosed(false);
+          show(host, "details");
+        }
         setAnnounced({ id: op.id, text: kind[0].toUpperCase() + kind.slice(1) + " started." });
         if (kind === "uninstall") setRemove(null);
         return true;
@@ -418,8 +481,33 @@ export default function SandboxesPage() {
         setBusy(false);
       }
     },
-    [selected],
+    [selected, live, terminalHost, show],
   );
+  const openCard = useCallback(
+    (host: string, tab: "details" | "ssh") => {
+      const open = () => {
+        setClosed(false);
+        if (host !== terminalHost) setAsked((a) => ({ host: "", times: a.times }));
+        // Pressing SSH again on a connected host only shows it.
+        if (tab === "ssh" && !(live && terminalHost === host)) setAsked((a) => ({ host, times: a.times + 1 }));
+        setTerminalHost(tab === "ssh" ? host : (current) => (current === host ? current : ""));
+        show(host, tab);
+      };
+      if (live && terminalHost !== host) setLeaving({ go: open });
+      else open();
+    },
+    [live, terminalHost, show],
+  );
+  const closeCard = () => {
+    const close = () => {
+      setClosed(true);
+      setTerminalHost("");
+      setAsked((a) => ({ host: "", times: a.times }));
+      show("", "details");
+    };
+    if (live) setLeaving({ go: close });
+    else close();
+  };
   const openPicker = async () => {
     setError("");
     try {
@@ -655,6 +743,7 @@ export default function SandboxesPage() {
         id: "actions",
         header: "Actions",
         cell: ({ row }) => (
+          <div className="grid gap-1">
           <div className="flex flex-wrap gap-2">
             <Button
               trackingId="sandboxes.host.sync"
@@ -666,6 +755,16 @@ export default function SandboxesPage() {
             >
               Sync
             </Button>
+              <Button
+                trackingId="sandboxes.host.ssh"
+                size="sm"
+                variant="outline"
+                disabled={Boolean(noTerminal(row.original))}
+                aria-label={`SSH to ${row.original.display_name || row.original.name}`}
+                onClick={() => openCard(row.original.name, "ssh")}
+              >
+                SSH
+              </Button>
             {row.original.state === "failed" && (
               <Button
                 trackingId="sandboxes.host.reinstall"
@@ -696,15 +795,17 @@ export default function SandboxesPage() {
               size="sm"
               variant="ghost"
               aria-label={`View details of ${row.original.display_name || row.original.name}`}
-              onClick={() => setExpanded("host:" + row.original.name)}
+              onClick={() => openCard(row.original.name, "details")}
             >
               View details
             </Button>
           </div>
+          {noTerminal(row.original) && <span className="text-xs text-muted-foreground">No SSH: {noTerminal(row.original).toLowerCase()}</span>}
+          </div>
         ),
       },
     ],
-    [busy, run],
+    [busy, run, openCard],
   );
   const announcing = announced && (operations.find((item) => item.id === announced.id)?.status ?? "running") === "running";
   const messages = (
@@ -935,11 +1036,18 @@ export default function SandboxesPage() {
     </>
   );
   // Until someone picks a host or closes the card, the latest operation is open.
-  const detail =
-    expanded === ""
-      ? undefined
-      : operations.find((operation) => expanded === null || expanded === operation.id || expanded === "host:" + operation.host);
-  const detailHost = selected?.hosts.find((host) => (detail ? host.name === detail.host : expanded === "host:" + host.name));
+  const changes = operations.filter((operation) => operation.type !== "terminal");
+  const cardHost = openHost || (closed ? "" : (changes[0]?.host ?? ""));
+  const detailHost = selected?.hosts.find((host) => host.name === cardHost);
+  const detail = changes.find((operation) => operation.host === detailHost?.name);
+  // A reload or a link to the SSH tab shows it without connecting.
+  const terminalShown = Boolean(detailHost) && (view === "ssh" || terminalHost === detailHost?.name);
+  const cardTab = (tab: "details" | "ssh") => (event: ReactMouseEvent) => {
+    event.preventDefault();
+    // Once opened, the terminal stays while Details is shown.
+    if (detailHost && (tab === "ssh" || view === "ssh")) setTerminalHost(detailHost.name);
+    show(detailHost?.name ?? "", tab);
+  };
   const hostsPage = selected ? (
     <>
       <DataTable
@@ -964,12 +1072,49 @@ export default function SandboxesPage() {
         <Card trackingId="sandboxes.card.host-details" className="grid gap-4 p-4" data-operation-id={detail?.id} aria-label={(detailHost.display_name || detailHost.name) + " details"}>
           <div className="flex items-center justify-between gap-3">
             <h2 className="min-w-0 break-words font-bold">
-              Details: {selected.name} on {detailHost.display_name || detailHost.name}
+              {selected.name} on {detailHost.display_name || detailHost.name}
             </h2>
-            <Button trackingId="sandboxes.host.close" size="sm" variant="ghost" onClick={() => setExpanded("")}>
+            <Button trackingId="sandboxes.host.close" size="sm" variant="ghost" onClick={closeCard}>
               Close
             </Button>
           </div>
+          <TabNav trackingId="sandboxes.tab-nav.host">
+            <TabNavItem
+              data-stays=""
+              href={`?host=${encodeURIComponent(detailHost.name)}&view=details`}
+              active={view === "details"}
+              trackingId="sandboxes.tab.host-details"
+              onClick={cardTab("details")}
+            >
+              Details
+            </TabNavItem>
+            <TabNavItem
+              data-stays=""
+              href={`?host=${encodeURIComponent(detailHost.name)}&view=ssh`}
+              active={view === "ssh"}
+              trackingId="sandboxes.tab.host-ssh"
+              onClick={cardTab("ssh")}
+            >
+              SSH
+            </TabNavItem>
+          </TabNav>
+          {terminalShown && (
+            <div hidden={view !== "ssh"}>
+              {noTerminal(detailHost) && !live ? (
+                <p className="text-muted-foreground">No terminal: {noTerminal(detailHost).toLowerCase()}</p>
+              ) : (
+                <SshSession
+                  key={`${detailHost.name}:${asked.host === detailHost.name ? asked.times : 0}`}
+                  sandbox={selected.identifier}
+                  host={detailHost.name}
+                  title={`${selected.user} on ${detailHost.display_name || detailHost.name}`}
+                  connect={asked.host === detailHost.name}
+                  onLive={setLive}
+                />
+              )}
+            </div>
+          )}
+          <div hidden={view !== "details"} className="grid gap-4">
           <KeyValueList trackingId="sandboxes.key-value-list.host">
             <KeyValueItem label="Host">
               <a className="ds-link" href={`/hosts/${encodeURIComponent(detailHost.name)}/overview/`}>{detailHost.display_name || detailHost.name}</a>
@@ -1009,6 +1154,7 @@ export default function SandboxesPage() {
             </KeyValueItem>
           </KeyValueList>
           {detail && <StepLog title={detail.type + " operation log"} entries={detail.entries} />}
+          </div>
         </Card>
       )}
     </>
@@ -1214,6 +1360,18 @@ export default function SandboxesPage() {
         loading && <p>Loading sandbox…</p>
       ) : (
         listPage
+      )}
+      {leaving && (
+        <ConfirmDialog
+          title="Close the terminal?"
+          description="The SSH session is open. Leaving it ends the session and what is running in it."
+          confirmLabel="Close terminal"
+          onCancel={() => setLeaving(null)}
+          onConfirm={() => {
+            setLeaving(null);
+            leaving.go();
+          }}
+        />
       )}
       {remove && (selected || remove.kind === "delete") && (
         <ConfirmDialog

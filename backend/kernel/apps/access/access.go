@@ -502,7 +502,14 @@ func (s *Service) Handler(next http.Handler) http.Handler {
 			s.changePassword(w, r, tokenCookie.Value)
 			return
 		}
-		next.ServeHTTP(w, r)
+		token := tokenCookie.Value
+		next.ServeHTTP(w, r.WithContext(WithSession(r.Context(), Session{
+			ID: fmt.Sprintf("%x", tokenHash(token)),
+			Alive: func(ctx context.Context) bool {
+				ok, err := s.session(ctx, token)
+				return err == nil && ok
+			},
+		})))
 	})
 }
 

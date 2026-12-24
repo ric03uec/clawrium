@@ -107,6 +107,7 @@ type Service struct {
 	hosts *operations.Service
 	// OpenCredential reads a stored provider credential for delivery to a host.
 	OpenCredential func(provider string, sealed []byte) ([]byte, error)
+	terminals      terminals
 }
 
 func New(db *pgxpool.Pool, installationKey []byte, hosts ...*operations.Service) (*Service, error) {
@@ -667,6 +668,10 @@ func (s *Service) Handler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		write(w, http.StatusAccepted, map[string]any{"operation": o})
+		return
+	}
+	if len(parts) == 2 && parts[0] != "" && parts[1] == "terminal" && r.Method == http.MethodGet {
+		s.Terminal(w, r, parts[0])
 		return
 	}
 	if len(parts) == 2 && parts[0] != "" && parts[1] == "logs" && r.Method == http.MethodGet {

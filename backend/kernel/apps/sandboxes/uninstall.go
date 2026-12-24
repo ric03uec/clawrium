@@ -103,6 +103,8 @@ func (s *Service) uninstall(ctx context.Context, ref, hostRef string, retiringHo
 	if err = tx.Commit(ctx); err != nil {
 		return nil, err
 	}
+	// An open shell would keep the account busy.
+	s.terminals.end(identifier, h.ID)
 	go s.runUninstall(id, identifier, user, *h)
 	return o, nil
 }

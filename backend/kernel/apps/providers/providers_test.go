@@ -198,7 +198,7 @@ func TestPostgresProviders(t *testing.T) {
 	}
 	defer pool.Close()
 	// A provider record lists the agents that use it, so reading one needs their tables.
-	for _, migration := range []string{"CREATE TABLE IF NOT EXISTS hosts (id text PRIMARY KEY, name text NOT NULL DEFAULT '')", sandboxes.Migration(), sandboxes.EditMigration(), sandboxes.InstallMigration(), sandboxes.SyncMigration(), sandboxes.UninstallMigration(), sandboxes.AgentMigration(), Migration(), CheckMigration(), agents.Migration(), agents.RemovalMigration()} {
+	for _, migration := range []string{"CREATE TABLE IF NOT EXISTS hosts (id text PRIMARY KEY, name text NOT NULL DEFAULT '')", sandboxes.Migration(), sandboxes.EditMigration(), sandboxes.InstallMigration(), sandboxes.SyncMigration(), sandboxes.UninstallMigration(), sandboxes.AgentMigration(), Migration(), CheckMigration(), agents.Migration(), agents.RemovalMigration(), sandboxes.TerminalMigration()} {
 		if _, err := pool.Exec(ctx, migration); err != nil {
 			t.Fatal(err)
 		}

@@ -47,6 +47,7 @@ const sandboxNames: Record<string, string> = {
   install: "Install sandbox",
   sync: "Sync sandbox",
   uninstall: "Uninstall sandbox",
+  terminal: "Terminal session",
 };
 // The bundle chip colours a fixed set of words; the label stays ours.
 const chips: Record<string, string> = {

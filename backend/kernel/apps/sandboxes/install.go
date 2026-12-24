@@ -260,33 +260,43 @@ func (s *Service) verifySandbox(ctx context.Context, h operations.Host, user str
 // sandboxClient pins the private material in memory only. Sync must never
 // materialize a sandbox key into a reusable file or command argument.
 func (s *Service) sandboxClient(ctx context.Context, h operations.Host, user string, encrypted []byte) (*ssh.Client, error) {
-	plain, e := decrypt(s.key, encrypted)
-	if e != nil {
-		return nil, errors.New("sandbox key could not be read")
-	}
-	defer clear(plain)
-	raw, e := base64.StdEncoding.DecodeString(string(plain))
-	if e != nil || len(raw) != ed25519.PrivateKeySize {
-		return nil, errors.New("sandbox key is invalid")
-	}
-	defer clear(raw)
-	signer, e := ssh.NewSignerFromKey(ed25519.PrivateKey(raw))
-	if e != nil {
-		return nil, errors.New("sandbox key is invalid")
-	}
-	callback, e := knownhosts.New(h.KnownHostsPath)
-	if e != nil {
-		return nil, errors.New("host identity verification is unavailable")
-	}
+	client, _, err := s.sandboxConn(ctx, h, user, encrypted)
+	return client, err
+}
+
+func sandboxAddress(h operations.Host) string {
 	target := operations.HostOf(h.Address)
 	if target == "" {
 		target = h.ID
 	}
-	target = net.JoinHostPort(target, fmt.Sprint(h.Port))
+	return net.JoinHostPort(target, fmt.Sprint(h.Port))
+}
+
+// sandboxConn also returns the network connection, which carries the deadline.
+func (s *Service) sandboxConn(ctx context.Context, h operations.Host, user string, encrypted []byte) (*ssh.Client, net.Conn, error) {
+	plain, e := decrypt(s.key, encrypted)
+	if e != nil {
+		return nil, nil, errors.New("sandbox key could not be read")
+	}
+	defer clear(plain)
+	raw, e := base64.StdEncoding.DecodeString(string(plain))
+	if e != nil || len(raw) != ed25519.PrivateKeySize {
+		return nil, nil, errors.New("sandbox key is invalid")
+	}
+	defer clear(raw)
+	signer, e := ssh.NewSignerFromKey(ed25519.PrivateKey(raw))
+	if e != nil {
+		return nil, nil, errors.New("sandbox key is invalid")
+	}
+	callback, e := knownhosts.New(h.KnownHostsPath)
+	if e != nil {
+		return nil, nil, errors.New("host identity verification is unavailable")
+	}
+	target := sandboxAddress(h)
 	dialer := net.Dialer{}
 	conn, e := dialer.DialContext(ctx, "tcp", target)
 	if e != nil {
-		return nil, errSandboxConnection
+		return nil, nil, errSandboxConnection
 	}
 	if deadline, ok := ctx.Deadline(); ok {
 		_ = conn.SetDeadline(deadline)
@@ -297,11 +307,11 @@ func (s *Service) sandboxClient(ctx context.Context, h operations.Host, user str
 		var mismatch *knownhosts.KeyError
 		var revoked *knownhosts.RevokedError
 		if errors.As(e, &mismatch) || errors.As(e, &revoked) {
-			return nil, errors.New("SSH host identity verification failed")
+			return nil, nil, errors.New("SSH host identity verification failed")
 		}
-		return nil, errSandboxConnection
+		return nil, nil, errSandboxConnection
 	}
-	return ssh.NewClient(c, chans, reqs), nil
+	return ssh.NewClient(c, chans, reqs), conn, nil
 }
 
 func (s *Service) log(id, line string) { s.record(id, line, "") }

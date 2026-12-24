@@ -654,8 +654,8 @@ const projection = `SELECT name,type,description,labels,default_model,created_at
    FROM sandbox_hosts h JOIN hosts m ON m.id=h.host_name
    WHERE providers.credential_changed_at > providers.created_at
      AND h.sandbox_name IN (SELECT r.sandbox_name FROM agent_providers x JOIN agent_records r ON r.identifier=x.agent_identifier WHERE x.provider_name=providers.name AND x.removed_type IS NULL)
-     AND EXISTS (SELECT 1 FROM sandbox_operations o WHERE o.sandbox_name=h.sandbox_name AND o.host_name=h.host_name AND o.operation_type<>'uninstall' AND o.started_at < providers.credential_changed_at)
-     AND NOT EXISTS (SELECT 1 FROM sandbox_operations o WHERE o.sandbox_name=h.sandbox_name AND o.host_name=h.host_name AND o.operation_type<>'uninstall' AND o.status='succeeded' AND o.started_at >= providers.credential_changed_at)
+     AND EXISTS (SELECT 1 FROM sandbox_operations o WHERE o.sandbox_name=h.sandbox_name AND o.host_name=h.host_name AND o.operation_type IN ('install','sync') AND o.started_at < providers.credential_changed_at)
+     AND NOT EXISTS (SELECT 1 FROM sandbox_operations o WHERE o.sandbox_name=h.sandbox_name AND o.host_name=h.host_name AND o.operation_type IN ('install','sync') AND o.status='succeeded' AND o.started_at >= providers.credential_changed_at)
  ), '[]'::jsonb)
  FROM providers`
 
