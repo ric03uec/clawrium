@@ -735,6 +735,8 @@ test("a signed-in browser follows host history across navigation", async ({ brow
   await expect.poll(async () => page.evaluate(async () =>
     (await (await fetch("/api/hosts/ssh-target", { credentials: "same-origin" })).json()).host.actual_state,
   ), { timeout: 15_000 }).toBe("ready");
+  // Let running route handlers finish before the page closes under them.
+  await page.unrouteAll({ behavior: "wait" });
   } finally {
     // Covers acquisition, every intermediate assertion, and later client
     // checks so the shared host is handed back without a fixture hold.
