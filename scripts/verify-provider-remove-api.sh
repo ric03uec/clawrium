@@ -72,7 +72,6 @@ agent_is() { # NAME STATE REASON DEFAULT
   body --arg s "$2" --arg r "$3" --arg d "$4" '.agent|.state==$s and .state_reason==$r and .default_provider==$d'
 }
 # Exactly what is on the machine, and a search of it for a credential.
-machine() { "$harness" exec sh -c 'getent passwd; ls -AlR /home; ls /etc/sudoers.d' | sha256sum; }
 on_machine() {
   "$harness" exec sh -c 'grep -rFqs -- "$1" /home /etc /tmp /var/tmp /var/lib /var/log /usr/local /root' sh "$1"
 }
@@ -117,7 +116,7 @@ ok 200 PATCH /api/agents/remove-api-third '{"remove_providers":["remove key"]}'
 ok 200 GET "$key_path"
 apply sync remove-api-three
 states installed installed installed installed
-before=$(machine)
+"$harness" listing >"$tmp/machine"
 
 # A provider no agent uses affects nothing else.
 ok 200 DELETE /api/providers/remove%20spare '{"confirm_name":"remove spare","agents":[],"hosts":[]}'
@@ -151,7 +150,8 @@ ok 200 GET /api/sandboxes/remove-api-one
 body --arg r "$reason" '[.sandbox.agents[]|[.state,.state_reason]]==[["failed",$r]]'
 states configured configured installed installed
 # Nothing changed on the machine; a sync leaves no removed credential on it.
-test "$(machine)" = "$before"
+"$harness" listing >"$tmp/machine-after"
+diff -u "$tmp/machine" "$tmp/machine-after" >&2 || { echo 'the test host changed across a provider removal' >&2; false; }
 on_machine "$key"
 apply sync remove-api-one; apply sync remove-api-two
 states installed installed installed installed

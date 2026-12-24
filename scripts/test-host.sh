@@ -142,6 +142,13 @@ release() {
   return "$failed"
 }
 
+# Accounts, the files under /home and the sudoers entries, to compare two
+# moments. The block totals `ls` prints are left out: they grow when the kernel
+# writes a new large file back to disk, with nothing on the machine changed.
+listing() {
+  on_host sh -c 'getent passwd; ls -AlR /home; ls /etc/sudoers.d' | sed '/^total [0-9]*$/d'
+}
+
 # hold [--before] TARGET [PATTERN]: pause the next runs of a host command whose
 # arguments match PATTERN, after it has done its work unless --before. TARGET is
 # an absolute path, or a command name that SSH sessions find on PATH.
@@ -241,6 +248,7 @@ case "$command" in
   interrupt) interrupt "$@" ;;
   exec) on_host "$@" ;;
   leftovers) leftovers ;;
+  listing) listing ;;
   packages) packages ;;
   signin) signin "$@" ;;
   model-url) model_url ;;

@@ -39,6 +39,8 @@ cleanup() {
   local task_exit_code=$? cleanup_code=0 final_code
   trap - EXIT
   if (( compose_attempted )); then
+    # Show what led to a failure before the teardown output follows it.
+    (( task_exit_code == 0 )) || tail -n 40 -- "$log" >&2 || true
     docker compose --env-file /dev/null -p "$project" "${compose_files[@]}" down -v --remove-orphans >>"$log" 2>&1 || cleanup_code=1
     local volumes; volumes=$(docker volume ls -q --filter "label=com.docker.compose.project=$project") || cleanup_code=1
     [[ -z ${volumes:-} ]] || docker volume rm $volumes >>"$log" 2>&1 || cleanup_code=1
@@ -81,7 +83,8 @@ assert_verifier_server_image() {
   [[ $actual == "$expected" ]] || { note "verifier server image mismatch expected=$expected actual=$actual"; return 1; }
   note 'immutable verifier server image confirmed'
 }
-proxy_diagnostics() { note "proxy diagnostics: $1"; docker compose --env-file /dev/null -p "$project" "${compose_files[@]}" logs --no-color proxy >>"$log" 2>&1 || true; }
+# The log stays on the runner, so a failure also goes to the job output.
+proxy_diagnostics() { note "proxy diagnostics: $1"; printf 'HTTPS_VERIFY_PROXY %s\n' "$1" >&2; docker compose --env-file /dev/null -p "$project" "${compose_files[@]}" logs --no-color --tail 40 proxy 2>&1 | tee -a "$log" >&2 || true; }
 rendered_proxy_mounts() {
   local rendered="$tmp/rendered-compose.json"
   docker compose --env-file /dev/null -p "$project" "${compose_files[@]}" config --format json >"$rendered" || return 1
@@ -123,10 +126,16 @@ http_has_no_auth_fallback() {
   code=$(curl --noproxy '*' --silent --show-error --connect-timeout 2 --max-time 3 --resolve "$tls_host:$http_port:127.0.0.1" -D "$tmp/http-negative.headers" -o "$tmp/http-negative.body" -w '%{http_code}' -H 'Content-Type: application/json' --data-binary "@$tmp/signin.json" "http://$tls_host:$http_port/api/auth/sign-in")
   out=$?
   set -e
-  # A connection refusal is expected if invalid PEM prevents proxy creation;
-  # other curl failures are environmental and must not prove fail-closed.
-  if [[ $out -ne 0 ]]; then [[ $out -eq 7 ]]; return; fi
-  [[ $code =~ ^30[178]$ ]] && ! grep -qi '^Set-Cookie: clawrium_session=' "$tmp/http-negative.headers"
+  # Without a proxy the connection is refused (7). While a proxy with a bad key
+  # is being restarted, Docker can accept on its published port before anything
+  # listens behind it, then close (52) or reset (56) with no response. Other
+  # curl failures are environmental and must not prove fail-closed.
+  case "$out:$code" in
+    7:000|52:000|56:000) return 0;;
+    0:30[178]) ! grep -qi '^Set-Cookie: clawrium_session=' "$tmp/http-negative.headers" && return 0;;
+  esac
+  printf 'HTTPS_VERIFY_HTTP_FALLBACK curl_status=%s http_code=%s\n' "$out" "$code" >&2
+  return 1
 }
 exercise_runtime() {
   tls_host=localhost; tls_resolve=(); ca_root="$tmp/caddy-root.pem"; local i
@@ -222,7 +231,8 @@ exercise_supplied() {
   phase=supplied-mismatched
   export CLAWRIUM_TLS_CERT_FILE="$cert" CLAWRIUM_TLS_KEY_FILE="$bad_key"
   docker compose --env-file /dev/null -p "$project" "${compose_files[@]}" up -d >>"$log" 2>&1 || true
-  proxy_failed; docker compose --env-file /dev/null -p "$project" "${compose_files[@]}" logs --no-color proxy >"$tmp/mismatch-proxy.log" 2>&1 || true
+  proxy_failed || { proxy_diagnostics 'mismatched PEM proxy did not exit'; return 1; }
+  docker compose --env-file /dev/null -p "$project" "${compose_files[@]}" logs --no-color proxy >"$tmp/mismatch-proxy.log" 2>&1 || true
   grep -Eqi 'private key.*does not match|certificate.*private key|key.*does not match' "$tmp/mismatch-proxy.log" && http_has_no_auth_fallback || { proxy_diagnostics 'mismatched PEM did not fail closed'; return 1; }
   # The negative proxy deliberately restarts on a bad key. Quiesce that owned
   # container only after asserting fail-closed behavior, before exit cleanup.

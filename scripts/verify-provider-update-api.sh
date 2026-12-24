@@ -100,7 +100,7 @@ states() {
 }
 for name in one two three four; do apply install "update-api-$name"; done
 states installed installed installed installed
-machine=$("$harness" exec sh -c 'getent passwd; ls -AlR /home; ls /etc/sudoers.d' | sha256sum)
+"$harness" listing >"$tmp/machine"
 reapply() { apply sync update-api-one; apply sync update-api-two; test "$#" = 0 || apply sync "$1"; states installed installed installed installed; }
 needs='[{host:"test-host",command:"clawctl sandbox sync update-api-one --host test-host"},{host:"test-host",command:"clawctl sandbox sync update-api-two --host test-host"}]'
 
@@ -146,7 +146,8 @@ stored 'update key' "$tmp/next"
 test "$(sql "select count(*) from provider_credentials where provider_name='update key'")" = 1
 states configured configured installed installed
 # Nothing has changed on the machine.
-test "$("$harness" exec sh -c 'getent passwd; ls -AlR /home; ls /etc/sudoers.d' | sha256sum)" = "$machine"
+"$harness" listing >"$tmp/machine-after"
+diff -u "$tmp/machine" "$tmp/machine-after" >&2 || { echo 'the test host changed across a credential replacement' >&2; false; }
 reapply
 
 # A sign-in file is replaced as uploaded, without a request.
