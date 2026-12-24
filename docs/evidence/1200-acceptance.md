@@ -93,4 +93,4 @@ product and were not searched.
 | The four named learnings applied to this milestone's work | "Guidance for #1203, #1204, #1205 and #1213". |
 | Nothing carried over that #1181 did not record | Each row above is in the #1181 record; no undecided earlier learning was added. |
 | Maintainer review and approval | On 2026-12-24 the owner directed to use the decisions in the milestone and move forward; the coordinator merges on green checks. The owner has not reviewed this diff. |
-| No product behaviour changes (definition of done) | The #1200 work changes only `AGENTS.md` and this file. The same pull request carries a separate owner request in its own commit, a release tag guard fix in `scripts/`; it is not a learning and changes no product code. |
+| No product behaviour changes (definition of done) | The #1200 work changes only `AGENTS.md` and this file. The same pull request carries a separate owner request in its own commit, a release tag guard fix in `scripts/`; it is not a learning and changes no product code. A test-only teardown fix in `tests/live-http.browser.spec.ts`, also not a learning, was added after the first hosted run failed. |
