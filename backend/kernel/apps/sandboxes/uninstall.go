@@ -117,7 +117,7 @@ func (s *Service) runUninstall(id, identifier, user string, h operations.Host) {
 			}
 		}
 	}
-	s.log(id, "running shipped root-owned sandbox removal helper")
+	s.step(id, "running shipped root-owned sandbox removal helper")
 	err := s.uninstallRemote(ctx, h, user, identifier)
 	if err != nil {
 		s.finish(id, "failed", err.Error(), nil)

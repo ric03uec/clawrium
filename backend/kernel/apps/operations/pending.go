@@ -91,6 +91,11 @@ func (s *Service) SaveHost(in SetupRequest) (string, string, error) {
 		if err != nil {
 			return "", "", err
 		}
+		if old.HostID != in.Name && len(s.validations[old.HostID]) > 0 {
+			s.validations[in.Name] = s.validations[old.HostID]
+			delete(s.validations, old.HostID)
+			s.persist(`UPDATE host_validations SET host_id=$2 WHERE host_id=$1`, old.HostID, in.Name)
+		}
 		return id, block, s.deletePendingLocked(old)
 	}
 	next := &enrollment{ID: old.ID, HostID: old.HostID, Address: in.Address, User: old.User, Labels: maps.Clone(in.Labels), IdentityPath: old.IdentityPath, PublicKey: old.PublicKey, CreatedAt: old.CreatedAt, UpdatedAt: old.UpdatedAt}
@@ -159,6 +164,9 @@ func (s *Service) deletePendingLocked(e *enrollment) error {
 		return fmt.Errorf("delete host: %w", err)
 	}
 	delete(s.enrollments, e.ID)
+	if s.pendingLocked(e.HostID) == nil {
+		s.forgetValidationsLocked(e.HostID)
+	}
 	for _, suffix := range []string{"", ".pub", ".known_hosts"} {
 		if err := os.Remove(e.IdentityPath + suffix); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("delete host key: %w", err)

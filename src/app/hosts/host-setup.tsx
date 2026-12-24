@@ -6,17 +6,18 @@
 import { CodeText } from "@/app/_components/design-system-pending/code-text";
 import { CodeBlock } from "@/app/_components/design-system-pending/code-block";
 import { BackLink } from "@/app/_components/design-system-pending/back-link";
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Badge } from "@/design-system/badge";
 import { Button } from "@/design-system/button";
 import { Callout } from "@/design-system/callout";
 import { Card } from "@/design-system/card";
-import { ConfirmDialog } from "@/design-system/confirm-dialog";
+import { ConfirmDialog } from "@/app/_components/design-system-pending/confirm-dialog";
 import { PageHeader } from "@/design-system/page-header";
 import { Terminal } from "@/design-system/terminal";
 import { CardTitle } from "@/design-system/ui/card";
 import { HostState } from "./host-state";
 import { navigateHost } from "./host-location";
+import { HostLogs, type HostOperation } from "./host-logs";
 
 async function responseMessage(response: Response) {
   const body = await response.json().catch(() => ({}));
@@ -117,6 +118,18 @@ export function PendingHostPage({
   // Clawrium cannot see the script run, so step 1 stays current until Validate.
   const current = verified ? 2 : validating ? 1 : 0;
   const url = `/api/hosts/${encodeURIComponent(host.name)}`;
+  const [attempts, setAttempts] = useState<HostOperation[]>([]);
+  const readAttempts = useCallback(async () => {
+    const response = await fetch(`${url}/logs`, { credentials: "same-origin", cache: "no-store" });
+    if (response.ok) setAttempts((await response.json()).operations || []);
+  }, [url]);
+  // Attempts also come from other clients, and one in progress adds lines.
+  useEffect(() => {
+    const load = () => void readAttempts().catch(() => {});
+    load();
+    const timer = window.setInterval(load, validating ? 1000 : 5000);
+    return () => window.clearInterval(timer);
+  }, [readAttempts, validating]);
 
   const post = (action: "validate" | "initialize") =>
     fetch(`${url}/${action}`, {
@@ -132,9 +145,12 @@ export function PendingHostPage({
     try {
       const response = await post("validate");
       if (!response.ok) {
-        setNotice(await responseMessage(response));
+        // The log says why; it is not repeated here.
+        await readAttempts();
+        setNotice(response.status >= 500 ? await responseMessage(response) : "Validation failed. The log below says why.");
         return;
       }
+      await readAttempts();
       await onChange();
     } catch {
       setNotice("Could not validate the host.");
@@ -199,7 +215,7 @@ export function PendingHostPage({
         title={host.name}
         description={
           <span className="flex flex-wrap items-center gap-2">
-            <CodeText>{host.address}</CodeText>
+            <span className="min-w-0 break-all"><CodeText>{host.address}</CodeText></span>
             <HostState value={host.actual_state} />
           </span>
         }
@@ -276,16 +292,15 @@ export function PendingHostPage({
           )}
         </div>
       </Card>
+      {attempts.length > 0 && <HostLogs operations={attempts} sandboxOperations={[]} opened={null} />}
       {confirming && (
         <ConfirmDialog
-          open
-          onOpenChange={setConfirming}
-          trackingId="hosts.confirm-dialog.delete-pending"
           title={`Delete ${host.name}?`}
           description="This removes the saved host and its key. A setup script that already ran leaves its account and public key on the machine."
           confirmLabel="Delete host"
-          tone="destructive"
+          destructive
           pending={busy}
+          onCancel={() => setConfirming(false)}
           onConfirm={() => void remove()}
         />
       )}

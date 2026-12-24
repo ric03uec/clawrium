@@ -2,6 +2,7 @@
 // The agent list, the create page and one agent's page with its Overview,
 // Providers and Settings tabs. The kernel decides what
 // an agent may be; these pages show its records and its refusals.
+import { StatusChip } from "@/design-system/status-chip";
 import { BackLink } from "@/app/_components/design-system-pending/back-link";
 import { FormEvent, useEffect, useState, useSyncExternalStore } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
@@ -69,7 +70,20 @@ const listColumns: ColumnDef<Agent>[] = [
     cell: ({ row }) => <a href={href(row.original.identifier)}>{row.original.name}</a>,
   },
   { accessorKey: "type", header: "Type" },
-  { id: "state", header: "State", accessorFn: stateText },
+  {
+    id: "state",
+    header: "State",
+    accessorFn: stateText,
+    cell: ({ row, getValue }) =>
+      row.original.warning ? (
+        <span className="grid gap-1">
+          <StatusChip trackingId="agents.status.warning" status="degraded" label="warning" />
+          <span className="max-w-sm whitespace-normal break-words text-sm">{row.original.warning}</span>
+        </span>
+      ) : (
+        String(getValue())
+      ),
+  },
   { id: "default", header: "Default provider", accessorFn: (agent) => agent.default_provider || "None" },
   { id: "sandbox", header: "Sandbox", accessorFn: (agent) => agent.sandbox.name },
   { id: "hosts", header: "Sandbox on hosts", accessorFn: (agent) => hostSummary(agent.hosts) },
@@ -510,7 +524,16 @@ function AgentDetail({ id, tab }: { id: string; tab: Tab }) {
               <KeyValueItem className={stacked} label="Identifier">{agent.identifier}</KeyValueItem>
               <KeyValueItem className={stacked} label="Type">{agent.type}</KeyValueItem>
               <KeyValueItem className={stacked} label="Version">{agent.version}</KeyValueItem>
-              <KeyValueItem className={stacked} label="State">{stateText(agent)}</KeyValueItem>
+              <KeyValueItem className={stacked} label="State">
+                {agent.warning ? (
+                  <span className="grid gap-1">
+                    <StatusChip trackingId="agents.status.warning" status="degraded" label="warning" />
+                    <span>{agent.warning}</span>
+                  </span>
+                ) : (
+                  stateText(agent)
+                )}
+              </KeyValueItem>
               <KeyValueItem className={stacked} label="Sandbox">
                 <a href={"/sandboxes/" + encodeURIComponent(agent.sandbox.identifier) + "/overview/"}>{agent.sandbox.name}</a>
               </KeyValueItem>

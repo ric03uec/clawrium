@@ -84,7 +84,7 @@ func TestPostgresEditMigrationAndRetirement(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A sandbox record lists its agents, so reading one needs their tables.
-	for _, migration := range []string{AgentMigration(), providers.Migration(), providers.CheckMigration(), agents.Migration(), agents.RemovalMigration()} {
+	for _, migration := range []string{AgentMigration(), providers.Migration(), providers.CheckMigration(), agents.Migration(), agents.RemovalMigration(), LogMigration()} {
 		if _, err = pool.Exec(ctx, migration); err != nil {
 			t.Fatal(err)
 		}
@@ -144,7 +144,7 @@ func TestPostgresUninstallReservationRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pool.Close()
-	for _, migration := range []string{Migration(), EditMigration(), InstallMigration(), SyncMigration(), UninstallMigration(), AgentMigration(), providers.Migration(), providers.CheckMigration(), agents.Migration(), agents.RemovalMigration()} {
+	for _, migration := range []string{Migration(), EditMigration(), InstallMigration(), SyncMigration(), UninstallMigration(), AgentMigration(), providers.Migration(), providers.CheckMigration(), agents.Migration(), agents.RemovalMigration(), LogMigration()} {
 		if _, err = pool.Exec(ctx, migration); err != nil {
 			t.Fatal(err)
 		}
@@ -180,7 +180,7 @@ func TestPostgresInstallReservations(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pool.Close()
-	for _, migration := range []string{"CREATE TABLE IF NOT EXISTS hosts (id text PRIMARY KEY)", Migration(), EditMigration(), InstallMigration(), SyncMigration(), UninstallMigration(), AgentMigration(), providers.Migration(), providers.CheckMigration(), agents.Migration(), agents.RemovalMigration()} {
+	for _, migration := range []string{"CREATE TABLE IF NOT EXISTS hosts (id text PRIMARY KEY)", Migration(), EditMigration(), InstallMigration(), SyncMigration(), UninstallMigration(), AgentMigration(), providers.Migration(), providers.CheckMigration(), agents.Migration(), agents.RemovalMigration(), LogMigration()} {
 		if _, err = pool.Exec(ctx, migration); err != nil {
 			t.Fatal(err)
 		}
@@ -263,7 +263,7 @@ func TestPostgresSyncGenerationRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pool.Close()
-	for _, migration := range []string{"CREATE TABLE IF NOT EXISTS hosts (id text PRIMARY KEY)", Migration(), EditMigration(), InstallMigration(), SyncMigration(), UninstallMigration(), AgentMigration(), providers.Migration(), providers.CheckMigration(), agents.Migration(), agents.RemovalMigration()} {
+	for _, migration := range []string{"CREATE TABLE IF NOT EXISTS hosts (id text PRIMARY KEY)", Migration(), EditMigration(), InstallMigration(), SyncMigration(), UninstallMigration(), AgentMigration(), providers.Migration(), providers.CheckMigration(), agents.Migration(), agents.RemovalMigration(), LogMigration()} {
 		if _, err = pool.Exec(ctx, migration); err != nil {
 			t.Fatal(err)
 		}

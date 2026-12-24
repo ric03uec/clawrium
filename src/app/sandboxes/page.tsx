@@ -26,7 +26,7 @@ import { PageHeader } from "@/design-system/page-header";
 import { PickerDialog } from "@/design-system/picker-dialog";
 import { StatusChip } from "@/design-system/status-chip";
 import { TabNav, TabNavItem } from "@/design-system/tab-nav";
-import { Terminal } from "@/design-system/terminal";
+import { StepLog, type LogEntry } from "@/app/_components/step-log";
 import { Textarea } from "@/design-system/textarea";
 import {
   Dialog,
@@ -65,6 +65,7 @@ type SandboxAgent = {
   state: string;
   state_reason: string;
   default_provider: string;
+  warning?: string;
 };
 const agentColumns: ColumnDef<SandboxAgent>[] = [
   {
@@ -82,6 +83,15 @@ const agentColumns: ColumnDef<SandboxAgent>[] = [
     header: "State",
     accessorFn: (a) =>
       a.state_reason ? `${a.state} (${a.state_reason})` : a.state,
+    cell: ({ row, getValue }) =>
+      row.original.warning ? (
+        <span className="grid gap-1">
+          <StatusChip trackingId="sandboxes.status.agent-warning" status="degraded" label="warning" />
+          <span className="max-w-sm whitespace-normal break-words text-sm">{row.original.warning}</span>
+        </span>
+      ) : (
+        String(getValue())
+      ),
   },
   {
     id: "default",
@@ -102,6 +112,8 @@ type Operation = {
   status: string;
   reason?: string;
   lines?: string[];
+  entries?: LogEntry[];
+  warning?: string;
 };
 type Removal =
   | { kind: "uninstall"; host: Host }
@@ -169,6 +181,7 @@ export default function SandboxesPage() {
     [picker, setPicker] = useState(false),
     [operations, setOperations] = useState<Operation[]>([]),
     [expanded, setExpanded] = useState<string | null>(null),
+    [announced, setAnnounced] = useState<{ id: string; text: string } | null>(null),
     [notice, setNotice] = useState(""),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
@@ -344,13 +357,7 @@ export default function SandboxesPage() {
           ...current.filter((item) => item.id !== op.id),
         ]);
         setExpanded(op.id);
-        setNotice(
-          kind[0].toUpperCase() +
-            kind.slice(1) +
-            " operation " +
-            op.id +
-            " started.",
-        );
+        setAnnounced({ id: op.id, text: kind[0].toUpperCase() + kind.slice(1) + " started." });
         if (kind === "uninstall") setRemove(null);
         return true;
       } catch (x) {
@@ -589,13 +596,15 @@ export default function SandboxesPage() {
           <StatusChip
             trackingId="sandboxes.status.host"
             status={
-              row.original.state === "installed"
+              row.original.state === "installed" && row.original.warning
+                ? "degraded"
+                : row.original.state === "installed"
                 ? "online"
                 : row.original.state === "failed"
                   ? "error"
                   : "checking"
             }
-            label={row.original.state}
+            label={row.original.warning ? row.original.state + " · warning" : row.original.state}
           />
         ),
       },
@@ -705,8 +714,12 @@ export default function SandboxesPage() {
       </Field>
     </>
   );
+  const announcing = announced && (operations.find((item) => item.id === announced.id)?.status ?? "running") === "running";
   const messages = (
     <>
+      {announcing && (
+        <Callout trackingId="sandboxes.callout.started" tone="info" title={announced.text} role="status" />
+      )}
       {notice && (
         <Callout
           trackingId="sandboxes.callout.notice"
@@ -886,20 +899,15 @@ export default function SandboxesPage() {
   const selectedHost = selected?.hosts.find(
     (host) => "host:" + host.name === expanded,
   );
+  // Until someone picks a host, the latest operation is open.
+  const shown =
+    expanded === null
+      ? operations.slice(0, 1)
+      : operations.filter((operation) => expanded === operation.id || expanded === "host:" + operation.host).slice(0, 1);
   const hostsPage = selected ? (
     <>
       {selected.hosts
-        .filter((host) => host.state === "failed" && host.reason)
-        .map((host) => (
-          <Callout
-            key={host.name}
-            trackingId="sandboxes.host.failure"
-            tone="danger"
-            title={`${host.display_name || host.name}: ${host.reason}`}
-          />
-        ))}
-      {selected.hosts
-        .filter((host) => host.warning)
+        .filter((host) => host.warning && !shown.some((operation) => operation.host === host.name))
         .map((host) => (
           <Callout
             key={host.name}
@@ -925,51 +933,16 @@ export default function SandboxesPage() {
           </Button>
         }
       />
-      {operations
-        .filter(
-          (operation) =>
-            expanded === operation.id || expanded === "host:" + operation.host,
-        )
-        .map((operation) => (
-          <section
-            key={operation.id}
-            data-operation-id={operation.id}
-            aria-label={operation.host + " operation details"}
-          >
-            <PageHeader
-              trackingId="sandboxes.host.detail"
-              title={operation.host}
-              description={operation.reason || operation.status}
-            />
-            <Button
-              trackingId="sandboxes.operation.log"
-              variant="ghost"
-              onClick={() => setExpanded(operation.id)}
-            >
-              {operation.id + " · " + operation.type + " · " + operation.status}
-            </Button>
-            <Terminal
-              trackingId="sandboxes.terminal.operation-log"
-              chrome
-              title={operation.type + " operation log"}
-              lines={(operation.lines || ["Waiting for log output."]).map(
-                (text) => ({
-                  text,
-                  ok: operation.status === "succeeded",
-                  err: operation.status === "failed",
-                }),
-              )}
-            />
-            {operation.reason && (
-              <Callout
-                trackingId="sandboxes.operation.error"
-                tone="danger"
-                title={operation.reason}
-                role="alert"
-              />
-            )}
-          </section>
-        ))}
+      {shown.map((operation) => (
+        <section key={operation.id} data-operation-id={operation.id} aria-label={operation.host + " operation details"}>
+          <PageHeader
+            trackingId="sandboxes.host.detail"
+            title={selected.hosts.find((host) => host.name === operation.host)?.display_name || operation.host}
+            description={operation.status === "succeeded" && operation.warning ? "finished with a warning" : operation.status}
+          />
+          <StepLog title={operation.type + " operation log"} entries={operation.entries} />
+        </section>
+      ))}
       {selectedHost &&
         !operations.some(
           (operation) => operation.host === selectedHost.name,

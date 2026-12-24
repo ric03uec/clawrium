@@ -16,7 +16,10 @@ import {
 import { ActionList, ActionRow } from "@/design-system/action-list";
 import { Button } from "@/design-system/button";
 import { Callout } from "@/design-system/callout";
-import { ConfirmDialog } from "@/design-system/confirm-dialog";
+import { ConfirmDialog } from "@/app/_components/design-system-pending/confirm-dialog";
+import { fromRows, type LabelRow, LabelRows, toRows } from "@/app/_components/design-system-pending/label-rows";
+import type { LogEntry } from "@/app/_components/step-log";
+import { HostLogs, type HostOperation, type SandboxOperation } from "./host-logs";
 import { Field } from "@/design-system/field";
 import { Input } from "@/design-system/input";
 import { PageHeader } from "@/design-system/page-header";
@@ -33,17 +36,9 @@ import {
 } from "@/design-system/ui/dialog";
 import { PendingHostPage, type PendingHost } from "./host-setup";
 import { HostSandboxes } from "./host-sandboxes";
-import { HostSandboxLogs } from "./host-sandboxes";
-import { HostOverview, observationReason } from "./host-overview";
+import { HostOverview, labelText, observationReason } from "./host-overview";
 
-type Operation = {
-  id: string;
-  type: string;
-  status: string;
-  started_at?: string;
-  duration_ms?: number;
-  lines?: string[];
-};
+type Operation = HostOperation;
 type Host = {
   id?: string;
   name?: string;
@@ -64,6 +59,8 @@ type Host = {
   machine_identity?: string;
   operations?: Operation[];
   sandboxes?: { name: string; identifier: string }[];
+  created_at?: string;
+  updated_at?: string;
   observation?: {
     reachable?: boolean;
     reason?: string;
@@ -86,8 +83,6 @@ type Identity = {
 type DeleteFailure = { reason: string; forceEligible: boolean };
 
 const hostName = (host?: Host | null) => host?.name || host?.id || "";
-const format = (value?: string) =>
-  value ? new Date(value).toLocaleString() : "never";
 const route = (id: string, tab = "overview") =>
   `/hosts/${encodeURIComponent(id)}/${tab}/`;
 async function errorMessage(response: Response) {
@@ -106,31 +101,16 @@ function withDescription(
 }
 
 // What the operation log records about a failed initialization, and what to do.
-function initializationFailure(lines: string[] = []) {
-  if (lines.includes("host identity changed; refusing to operate"))
+function initializationFailure(entries: LogEntry[] = []) {
+  const failed = entries.find((entry) => entry.result === "failed");
+  const check = failed?.detail || failed?.text || "see the operation log";
+  if (check.includes("identity"))
     return {
-      check: "the machine identity check failed",
+      check,
       next: "Confirm that the address reaches the intended machine. Then change the address in Settings, or delete the host and add it again.",
     };
-  if (lines.includes("unable to start fixed remote workflow"))
-    return {
-      check: "the server could not start it",
-      next: "Check the Clawrium server's installation, then retry.",
-    };
-  if (lines.includes("remote platform or health check failed"))
-    return {
-      check: "the platform and health check on the machine failed",
-      next: "Confirm that the machine runs Ubuntu x86_64, has python3, and lets the Clawrium account write to its home folder. Then retry. The log does not record which of these failed.",
-    };
-  if (lines.includes("workflow interrupted by kernel restart"))
-    return {
-      check: "the server restarted while it was running",
-      next: "Retry initialization.",
-    };
-  return {
-    check: "see the operation log",
-    next: "Read the log, correct the cause, then retry.",
-  };
+  if (check.includes("kernel restart")) return { check: "the server restarted while it was running", next: "Retry initialization." };
+  return { check, next: "Read the log, correct the cause, then retry." };
 }
 
 export function HostDetail({
@@ -157,13 +137,8 @@ export function HostDetail({
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [logs, setLogs] = useState<Operation[]>([]);
-  const [selectedOperationId, setSelectedOperationId] = useState<string | null>(
-    requestedOperation,
-  );
-  const operation =
-    logs.find((item) => item.id === selectedOperationId) || null;
-  const setOperation = (item: Operation | null) =>
-    setSelectedOperationId(item?.id || null);
+  const [sandboxLogs, setSandboxLogs] = useState<SandboxOperation[]>([]);
+  const [labelRows, setLabelRows] = useState<LabelRow[]>([]);
   const [editor, setEditor] = useState<
     "rename" | "address" | "labels" | "description" | null
   >(null);
@@ -213,8 +188,9 @@ export function HostDetail({
         { credentials: "same-origin", cache: "no-store", signal },
       );
       if (response.ok && !signal?.aborted) {
-        const operations = (await response.json()).operations || [];
-        setLogs(operations);
+        const body = await response.json();
+        setLogs(body.operations || []);
+        setSandboxLogs(body.sandbox_operations || []);
       }
     },
     [hostId],
@@ -278,7 +254,6 @@ export function HostDetail({
           : `${action === "reinitialize" ? "Reinitialize" : action === "rotate-key" ? "SSH key rotation" : "Retry initialization"} operation started; following host logs.`,
       );
       if (action !== "check" && item.id) {
-        setSelectedOperationId(item.id);
         navigateHost(
           route(hostId, "logs") + "?operation=" + encodeURIComponent(item.id),
         );
@@ -305,9 +280,15 @@ export function HostDetail({
             ? { address: value }
             : editor === "description"
               ? { labels: withDescription(host?.labels, value.trim()) }
-              : { labels: JSON.parse(value) };
-    } catch {
-      setError("Labels must be a JSON object of string keys and values.");
+              : {
+                  // The description is a label edited on its own.
+                  labels: withDescription(
+                    fromRows(labelRows),
+                    host?.labels?.description || "",
+                  ),
+                };
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Check the labels.");
       return;
     }
     setBusy(true);
@@ -502,7 +483,7 @@ export function HostDetail({
     followedOperation.type !== "reinitialize"
       ? followedOperation
       : undefined;
-  const failure = initializationFailure(initialization?.lines);
+  const failure = initializationFailure(initialization?.entries);
   const title = hostName(host);
   const reference = host.id || hostId;
   return (
@@ -516,7 +497,7 @@ export function HostDetail({
         title={title}
         description={
           <span className="flex flex-wrap items-center gap-2">
-            <CodeText>{host.address || "Pending verification"}</CodeText>
+            <span className="min-w-0 break-all"><CodeText>{host.address || "Pending verification"}</CodeText></span>
             <HostState
               value={host.readiness || host.actual_state || "unknown"}
             />
@@ -603,9 +584,7 @@ export function HostDetail({
                 View operation log
               </a>
             }
-          >
-            Operation: <CodeText>{requestedOperation}</CodeText>
-          </Callout>
+          />
         )}
       {tab === "overview" && failed && (
         <Callout
@@ -615,9 +594,7 @@ export function HostDetail({
           title={
             failed.type +
             " failed: " +
-            (failed.lines
-              ?.filter((line) => !line.startsWith("workflow "))
-              .at(-1) || "See the operation log for details.")
+            (failed.entries?.find((entry) => entry.result === "failed")?.detail || failed.entries?.find((entry) => entry.result === "failed")?.text || "See the operation log for details.")
           }
         />
       )}
@@ -629,6 +606,7 @@ export function HostDetail({
           title={`Initialization failed: ${failure.check}.`}
           action={
             <Button
+              variant="primary"
               trackingId="hosts.button.retry-failed"
               type="button"
               size="sm"
@@ -662,26 +640,24 @@ export function HostDetail({
         <HostSandboxes hostId={reference} hostName={title} />
       )}
       {tab === "logs" && (
-        <Logs
-          rows={logRows}
-          operation={operation}
-          setOperation={setOperation}
+        <HostLogs
+          key={requestedOperation || ""}
+          operations={logRows}
+          sandboxOperations={sandboxLogs}
+          opened={requestedOperation}
         />
       )}
-      {tab === "logs" && <HostSandboxLogs hostId={reference} />}
       {tab === "settings" && (
         <Settings
+          host={host}
           busy={busy}
           retry={initializationFailed}
           openEditor={(kind) => {
             setEditor(kind);
-            setValue(
-              kind === "rename"
-                ? title
-                : kind === "address"
-                  ? host.address || ""
-                  : JSON.stringify(host.labels || {}),
-            );
+            setValue(kind === "rename" ? title : host.address || "");
+            const others = { ...host.labels };
+            delete others.description;
+            setLabelRows(toRows(others));
             setError("");
           }}
           check={() => void start("check")}
@@ -702,11 +678,6 @@ export function HostDetail({
       )}
       {confirmAction && (
         <ConfirmDialog
-          open
-          onOpenChange={(open) => {
-            if (!open) setConfirmAction(null);
-          }}
-          trackingId="hosts.confirm-dialog.operation"
           title={
             confirmAction === "rotate-key"
               ? "Replace SSH key?"
@@ -723,6 +694,7 @@ export function HostDetail({
               : "Reinitialize host"
           }
           pending={busy}
+          onCancel={() => setConfirmAction(null)}
           onConfirm={() => {
             setConfirmAction(null);
             void start(confirmAction);
@@ -749,7 +721,7 @@ export function HostDetail({
                     ? "Changing the address verifies the intended machine identity."
                     : editor === "description"
                       ? "A short note shown on this page."
-                      : "Replace labels with a JSON object."}
+                      : "Labels are key and value pairs recorded with the host."}
               </DialogDescription>
             </DialogHeader>
             {error && (
@@ -761,32 +733,34 @@ export function HostDetail({
               />
             )}
             <form onSubmit={save} className="grid gap-4">
-              <Field
-                trackingId="hosts.field.editor"
-                label={
-                  editor === "rename"
-                    ? "Host name"
-                    : editor === "address"
-                      ? "Address"
-                      : editor === "description"
-                        ? "Description"
-                        : "Labels (JSON object)"
-                }
-                htmlFor="host-editor-value"
-                hint={
-                  editor === "address"
-                    ? "Hostname or IP address. Add :port only if SSH is not on 22."
-                    : undefined
-                }
-              >
-                <Input
-                  id="host-editor-value"
-                  trackingId="hosts.input.editor"
-                  value={value}
-                  onChange={(event) => setValue(event.target.value)}
-                  required={editor !== "description"}
-                />
-              </Field>
+              {editor === "labels" ? (
+                <LabelRows initial={labelRows} onChange={setLabelRows} />
+              ) : (
+                <Field
+                  trackingId="hosts.field.editor"
+                  label={
+                    editor === "rename"
+                      ? "Host name"
+                      : editor === "address"
+                        ? "Address"
+                        : "Description"
+                  }
+                  htmlFor="host-editor-value"
+                  hint={
+                    editor === "address"
+                      ? "Hostname or IP address. Add :port only if SSH is not on 22."
+                      : undefined
+                  }
+                >
+                  <Input
+                    id="host-editor-value"
+                    trackingId="hosts.input.editor"
+                    value={value}
+                    onChange={(event) => setValue(event.target.value)}
+                    required={editor !== "description"}
+                  />
+                </Field>
+              )}
               <DividedDialogFooter trackingId="hosts.dialog-footer.detail">
                 <Button
                   trackingId="hosts.button.cancel-edit"
@@ -798,6 +772,7 @@ export function HostDetail({
                   Cancel
                 </Button>
                 <Button
+                  variant="primary"
                   trackingId="hosts.button.save"
                   type="submit"
                   disabled={busy}
@@ -846,6 +821,16 @@ export function HostDetail({
             </Field>
             <DividedDialogFooter trackingId="hosts.dialog-footer.detail">
               <Button
+                trackingId="hosts.button.cancel-identity"
+                type="button"
+                variant="ghost"
+                onClick={() => setIdentity(null)}
+                disabled={busy}
+              >
+                Cancel
+              </Button>
+              <Button
+                variant="primary"
                 trackingId="hosts.button.confirm-identity"
                 onClick={() => void confirmIdentity()}
                 disabled={busy}
@@ -895,9 +880,13 @@ export function HostDetail({
                   ? "Forced deletion removes these sandbox associations from Clawrium. The accounts and files remain on the machine."
                   : "Delete will uninstall these sandboxes from this host first, including their accounts and files. The sandboxes stay in Clawrium."}
               </p>
-              <ul>
+              <ul className="list-disc pl-5">
                 {deleteSandboxes.map((identifier) => (
-                  <li key={identifier}>{identifier}</li>
+                  <li key={identifier}>
+                    <a className="ds-link" href={`/sandboxes/${encodeURIComponent(identifier)}/`}>
+                      {host.sandboxes?.find((item) => item.identifier === identifier)?.name || identifier}
+                    </a>
+                  </li>
                 ))}
               </ul>
             </section>
@@ -918,6 +907,15 @@ export function HostDetail({
                 />
               </Field>
               <DividedDialogFooter trackingId="hosts.dialog-footer.detail">
+                <Button
+                  trackingId="hosts.button.cancel-delete"
+                  type="button"
+                  variant="ghost"
+                  onClick={() => setDeleting(false)}
+                  disabled={busy}
+                >
+                  Cancel
+                </Button>
                 <Button
                   trackingId="hosts.button.delete"
                   type="button"
@@ -981,69 +979,8 @@ export function HostDetail({
   );
 }
 
-function Logs({
-  rows,
-  operation,
-  setOperation,
-}: {
-  rows: Operation[];
-  operation: Operation | null;
-  setOperation: (item: Operation | null) => void;
-}) {
-  return (
-    <section className="space-y-3">
-      <h2 className="text-lg font-semibold">Host operations</h2>
-      {rows.length ? (
-        <ul aria-live="polite" className="space-y-2">
-          {rows.map((row) => (
-            <li
-              key={row.id}
-              data-operation-id={row.id}
-              className="flex flex-wrap items-center gap-2"
-            >
-              <Button
-                trackingId="hosts.button.operation-log"
-                variant="ghost"
-                onClick={() => setOperation(row)}
-              >
-                {row.type} · {format(row.started_at)} · {row.duration_ms ?? 0}ms
-              </Button>
-              <HostState value={row.status} />
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <p>No operations recorded.</p>
-      )}
-      <Dialog
-        open={!!operation}
-        onOpenChange={(open) => !open && setOperation(null)}
-      >
-        <DialogContent trackingId="hosts.dialog.operation-log">
-          <DialogHeader>
-            <DialogTitle>{operation?.type} operation log</DialogTitle>
-            <DialogDescription>{operation?.id}</DialogDescription>
-          </DialogHeader>
-          <Terminal
-            trackingId="hosts.terminal.operation-log"
-            chrome
-            title="Operation output"
-            lines={(
-              operation?.lines || [
-                "No log lines were recorded for this operation.",
-              ]
-            ).map((text) => ({
-              text,
-              ok: operation?.status === "succeeded",
-              err: operation?.status === "failed",
-            }))}
-          />
-        </DialogContent>
-      </Dialog>
-    </section>
-  );
-}
 function Settings({
+  host,
   busy,
   openEditor,
   check,
@@ -1051,6 +988,7 @@ function Settings({
   remove,
   retry,
 }: {
+  host: Host;
   retry: boolean;
   busy: boolean;
   openEditor: (kind: "rename" | "address" | "labels") => void;
@@ -1078,7 +1016,13 @@ function Settings({
         />
         <ActionRow
           title="Change address"
-          description="Update the SSH address and confirm a changed machine identity."
+          description={
+            <>
+              Update the SSH address and confirm a changed machine identity.
+              <span className="block">Address: <CodeText>{host.address || "unknown"}</CodeText></span>
+              <span className="block">Machine identity: <CodeText>{host.machine_identity || "not recorded"}</CodeText></span>
+            </>
+          }
           action={
             <Button
               trackingId="hosts.button.change-address"
@@ -1093,7 +1037,12 @@ function Settings({
         />
         <ActionRow
           title="Rename"
-          description="Change this host's name while preserving its history."
+          description={
+            <>
+              Change this host&apos;s name while preserving its history.
+              <span className="block">Name: <CodeText>{host.name || host.id}</CodeText></span>
+            </>
+          }
           action={
             <Button
               trackingId="hosts.button.rename"
@@ -1108,7 +1057,12 @@ function Settings({
         />
         <ActionRow
           title="Edit labels"
-          description="Replace the labels recorded for this host."
+          description={
+            <>
+              Replace the labels recorded for this host.
+              <span className="block">Labels: {labelText(host.labels)}</span>
+            </>
+          }
           action={
             <Button
               trackingId="hosts.button.edit-labels"
@@ -1138,7 +1092,12 @@ function Settings({
         />
         <ActionRow
           title="Replace key"
-          description="Rotate the managed SSH key and follow it in Logs."
+          description={
+            <>
+              Rotate the managed SSH key and follow it in Logs.
+              <span className="block">Key fingerprint: <CodeText>{host.ssh_key_fingerprint || "not recorded"}</CodeText></span>
+            </>
+          }
           action={
             <Button
               trackingId="hosts.button.rotate-key"
@@ -1182,6 +1141,7 @@ function Settings({
               trackingId="hosts.button.delete-open"
               size="sm"
               variant="outline"
+              className="text-destructive!"
               onClick={remove}
               disabled={busy}
             >

@@ -5,7 +5,7 @@ import { useState } from "react";
 import { ConfirmDialog } from "@/design-system/confirm-dialog";
 
 export type AgentType = { type: string; label: string; default_version: string; provider_types: string[] };
-export type Host = { name: string; display_name: string; state: string };
+export type Host = { name: string; display_name: string; state: string; warning?: string };
 export type Held = { name: string; type: string; default: boolean; removed?: boolean };
 export type Agent = {
   name: string;
@@ -19,6 +19,7 @@ export type Agent = {
   sandbox: { name: string; identifier: string };
   providers: Held[];
   hosts: Host[];
+  warning?: string;
 };
 export type Provider = { name: string; type: string };
 export type Sandbox = { name: string; identifier: string; agents: { name: string; type: string }[] };

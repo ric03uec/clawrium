@@ -274,6 +274,7 @@ func cleanupRetiredArtifacts(root string, operationExists func(string) (bool, er
 // deletes the durable host row in one transaction. Foreign connection files
 // are deliberately outside keyDir and are never touched.
 func (s *Service) purgeHostLocked(h *Host, operationID string, force bool) error {
+	delete(s.validations, h.ID)
 	root := s.keyDir
 	if root == "" {
 		root = "/var/lib/clawrium/hosts"
@@ -397,6 +398,9 @@ func (s *Service) purgeHostLocked(h *Host, operationID string, force bool) error
 			}
 		}
 		if _, err = tx.Exec(context.Background(), `DELETE FROM host_enrollments WHERE host_id=$1`, h.ID); err != nil {
+			return rollback(err)
+		}
+		if _, err = tx.Exec(context.Background(), `DELETE FROM host_validations WHERE host_id=$1`, h.ID); err != nil {
 			return rollback(err)
 		}
 		if _, err = tx.Exec(context.Background(), `DELETE FROM hosts WHERE id=$1`, h.ID); err != nil {

@@ -2,7 +2,8 @@
 # over its own SSH connection: `python3 - STEP AGENT`. The kernel prepends
 # PAYLOAD (base64 JSON, which carries the credentials) and sends the whole
 # program on stdin, so no secret is ever an argument. Output is one line per
-# fact: "LOG text" for the operation log, "FAIL text" for why the step failed.
+# fact: "LOG text" for the operation log, "FAIL text" for why the step failed,
+# "MODEL text" when the model was asked and did not answer.
 import base64
 import fcntl
 import hashlib
@@ -34,6 +35,10 @@ child = None
 
 
 class Failed(Exception):
+    pass
+
+
+class Unanswered(Exception):
     pass
 
 
@@ -218,11 +223,11 @@ def check(agent, payload):
     except subprocess.TimeoutExpired:
         os.killpg(child.pid, signal.SIGKILL)
         child.communicate()
-        raise Failed("the model did not answer within %d seconds" % MODEL_TIMEOUT)
+        raise Unanswered("the model did not answer within %d seconds" % MODEL_TIMEOUT)
     if child.returncode != 0:
         lines = errors.decode(errors="replace").splitlines()
         reasons = [line[len("ERROR:"):].strip() for line in lines if line.startswith("ERROR:")]
-        raise Failed(reasons[-1][:600] if reasons else "codex exited with status %d" % child.returncode)
+        raise Unanswered(reasons[-1][:600] if reasons else "codex exited with status %d" % child.returncode)
 
 
 def main():
@@ -234,6 +239,9 @@ def main():
     fcntl.flock(lock, fcntl.LOCK_EX)
     try:
         {"prune": prune, "install": install, "credentials": credentials, "check": check}[step](payload["agent"], payload)
+    except Unanswered as failure:
+        say("MODEL", failure)
+        sys.exit(1)
     except Failed as failure:
         say("FAIL", failure)
         sys.exit(1)

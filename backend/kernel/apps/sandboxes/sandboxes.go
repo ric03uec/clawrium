@@ -53,6 +53,7 @@ type Agent struct {
 	State           string `json:"state"`
 	StateReason     string `json:"state_reason"`
 	DefaultProvider string `json:"default_provider"`
+	Warning         string `json:"warning,omitempty"`
 }
 type Host struct {
 	DisplayName string `json:"display_name"`
@@ -64,17 +65,18 @@ type Host struct {
 	InstalledAt string `json:"installed_at,omitempty"`
 }
 type Operation struct {
-	SandboxIdentifier string   `json:"sandbox_identifier"`
-	ID                string   `json:"id"`
-	Sandbox           string   `json:"sandbox"`
-	Host              string   `json:"host"`
-	Type              string   `json:"type"`
-	Status            string   `json:"status"`
-	Reason            string   `json:"reason,omitempty"`
-	StartedAt         string   `json:"started_at,omitempty"`
-	FinishedAt        string   `json:"finished_at,omitempty"`
-	Warning           string   `json:"warning,omitempty"`
-	Lines             []string `json:"lines"`
+	SandboxIdentifier string         `json:"sandbox_identifier"`
+	ID                string         `json:"id"`
+	Sandbox           string         `json:"sandbox"`
+	Host              string         `json:"host"`
+	Type              string         `json:"type"`
+	Status            string         `json:"status"`
+	Reason            string         `json:"reason,omitempty"`
+	StartedAt         string         `json:"started_at,omitempty"`
+	FinishedAt        string         `json:"finished_at,omitempty"`
+	Warning           string         `json:"warning,omitempty"`
+	Lines             []string       `json:"lines"`
+	Entries           operations.Log `json:"entries"`
 }
 type createRequest struct {
 	Name            string            `json:"name"`
@@ -583,6 +585,14 @@ func scanSandbox(row pgx.CollectableRow) (Sandbox, error) {
 	}
 	if err := json.Unmarshal(agents, &x.Agents); err != nil {
 		return x, err
+	}
+	for i := range x.Agents {
+		for _, host := range x.Hosts {
+			if warning := operations.AgentWarning(host.Warning, x.Agents[i].Name); warning != "" {
+				x.Agents[i].Warning = warning
+				break
+			}
+		}
 	}
 	x.CreatedAt = createdAt.UTC().Format(time.RFC3339Nano)
 	x.KeyGeneratedAt = x.CreatedAt

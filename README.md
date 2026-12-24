@@ -302,14 +302,17 @@ In the browser, use **Create agent** at `http://127.0.0.1:12000/agents`, or
 
 The install creates the sandbox's account, downloads Codex as that account,
 places the credentials there (readable by that account only), and sends **one
-real request** to the model through the default provider. Success means the
-model answered, and `sandbox describe` lists the host as `installed`. The first
+real request** to the model through the default provider. `sandbox describe`
+then lists the host as `installed`. The first
 install downloads well over 100 MB and can take several minutes.
 
 If a step fails, the output, the log and `sandbox describe` name the agent, the
 step and the reason, and the host is `failed`. Fix the cause and run the same
-`sandbox install` again. An agent with no provider is installed with a warning
-and no request.
+`sandbox install` again. If everything installs and only the model request is
+not answered (a usage limit, a refused credential, a timeout), the host is
+`installed` with a warning naming the agent and the reason; a later `sandbox
+sync` that gets an answer clears it. An agent with no provider is installed with
+a warning and no request.
 
 In the browser, open the sandbox at `http://127.0.0.1:12000/sandboxes`; its
 **Hosts** tab offers install, sync, uninstall and the log of each operation.

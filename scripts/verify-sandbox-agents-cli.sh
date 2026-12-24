@@ -78,10 +78,10 @@ for text in 'Sandbox: agents cli one (installed' '  Agent: Cli Both (codex 0.180
 run logs sandbox logs agents-cli-one --host test-host; has logs 'agent Cli Both: the model answered'
 run hostlogs host logs test-host; has hostlogs 'sandbox agents cli one install succeeded'; has hostlogs 'agent Cli Both: the model answered'
 
-# A failure exits non-zero with the agent and the step; the retry succeeds.
+# An unanswered model request exits zero and warns, naming the agent and step.
 jq -nc --arg c "$token" '{credential:$c,reason:"revoked for this test"}' | curl -fsS --data @- "$model/refuse" >/dev/null
-rejected 'sandbox sync failed: agent Cli Both: request to the model: ' sandbox sync agents-cli-one --host test-host
-state one failed; state two installed
+apply sync one; has sync 'Warning: agent Cli Both: request to the model: '
+state one installed; state two installed
 jq -nc --arg c "$token" '{credential:$c}' | curl -fsS --data @- "$model/accept" >/dev/null
 apply sync one; state one installed
 # An unchanged sync asks the model again. Sandboxes with no provider and with

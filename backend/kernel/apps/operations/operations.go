@@ -93,6 +93,7 @@ type Operation struct {
 	DurationMS  int64             `json:"duration_ms"`
 	ActualState map[string]string `json:"actual_state,omitempty"`
 	Lines       []string          `json:"lines"`
+	Entries     Log               `json:"entries"`
 }
 type Host struct {
 	ID             string            `json:"id"`
@@ -125,7 +126,7 @@ type Host struct {
 	IdentityPath      string           `json:"-"`
 	KnownHostsPath    string           `json:"-"`
 	Port              int              `json:"-"`
-	MachineIdentity   string           `json:"-"`
+	MachineIdentity   string           `json:"machine_identity,omitempty"`
 	Operations        []*Operation     `json:"operations"`
 	Sandboxes         []SandboxInstall `json:"sandboxes,omitempty"`
 	statusMu          *statusGate
@@ -220,6 +221,7 @@ type Observation struct {
 	Missing      []string             `json:"missing,omitempty"`
 }
 type enrollment struct {
+	progress                                                                      func(string)
 	mu                                                                            sync.Mutex
 	ID, HostID, Address, User, IdentityPath, PublicKey, MachineIdentity, Platform string
 	Labels                                                                        map[string]string
@@ -318,46 +320,19 @@ func (r PlaybookRunner) Run(ctx context.Context, host Host, output func(string))
 	}
 	sshTarget := HostOf(target)
 	if host.MachineIdentity != "" {
+		output(stepPrefix + stepIdentity)
 		identity, err := exec.CommandContext(ctx, "ssh", "-i", host.IdentityPath, "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "UserKnownHostsFile="+host.KnownHostsPath, "-p", fmt.Sprint(port), host.User+"@"+sshTarget, "cat /etc/machine-id").Output()
 		if err != nil || strings.TrimSpace(string(identity)) != host.MachineIdentity {
-			output("host identity changed; refusing to operate")
+			output(failedPrefix + reasonIdentity)
 			return nil, fmt.Errorf("host identity changed or could not be verified")
 		}
 	}
 	args := []string{"-i", sshTarget + ",", "-u", host.User, "--private-key", host.IdentityPath, "--extra-vars", fmt.Sprintf("ansible_port=%d", port), "--ssh-common-args=-o UserKnownHostsFile=" + host.KnownHostsPath + " -o StrictHostKeyChecking=yes"}
 	args = append(args, playbook)
-	cmd := exec.CommandContext(ctx, binary, args...)
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		return nil, err
-	}
-	stderr, err := cmd.StderrPipe()
-	if err != nil {
-		return nil, err
-	}
-	if err := cmd.Start(); err != nil {
-		output("unable to start fixed remote workflow")
-		return nil, fmt.Errorf("initialize playbook could not start")
-	}
-	// Ansible's human diagnostics can contain inventory and authentication
-	// context. Drain both pipes so the child cannot block, but never turn raw
-	// subprocess bytes into an operator-facing event or durable history.
-	var wg sync.WaitGroup
-	pump := func(r io.Reader) {
-		defer wg.Done()
-		_, _ = io.Copy(io.Discard, r)
-	}
-	wg.Add(2)
-	go pump(stdout)
-	go pump(stderr)
-	output("remote workflow started")
-	err = cmd.Wait()
-	wg.Wait()
-	if err != nil {
+	if err := RunPlaybook(exec.CommandContext(ctx, binary, args...), output); err != nil {
 		output("remote platform or health check failed")
 		return nil, fmt.Errorf("initialize playbook failed")
 	}
-	output("remote platform observed: ubuntu/x86_64")
 	output("remote health observation succeeded")
 	return map[string]string{"initialized": "true", "platform": host.Platform, "health": "observed", "configuration": "initialized"}, nil
 }
@@ -365,20 +340,26 @@ func (r PlaybookRunner) Run(ctx context.Context, host Host, output func(string))
 // Check runs a second, status-only shipped playbook. It writes only a typed
 // result into a controller-owned temporary directory; diagnostics stay private.
 func (r StatusPlaybookRunner) Check(ctx context.Context, host Host) (*Observation, error) {
+	report := progressFrom(ctx)
 	if host.Platform != "ubuntu/x86_64" || host.User == "" || host.IdentityPath == "" || host.KnownHostsPath == "" || host.Port < 1 || host.Port > 65535 {
+		report(stepPrefix + stepDetails)
+		report(failedPrefix + reasonNotEnrolled)
 		return &Observation{Reachable: false, Reason: "host connection is not enrolled"}, nil
 	}
 	target := HostOf(host.Address)
 	if host.MachineIdentity != "" {
+		report(stepPrefix + stepIdentity)
 		identity, err := exec.CommandContext(ctx, "ssh", "-i", host.IdentityPath, "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "UserKnownHostsFile="+host.KnownHostsPath, "-p", fmt.Sprint(host.Port), host.User+"@"+target, "cat /etc/machine-id").Output()
 		// A stopped or otherwise unreachable target must remain distinguishable
 		// from a reachable machine whose pinned identity no longer matches.
 		// Treating both as an identity change prevented the status surface from
 		// retaining the correct last-known observation during a restart.
 		if err != nil {
+			report(failedPrefix + reasonUnreachable)
 			return &Observation{Reachable: false, Reason: "host unreachable or status playbook failed"}, nil
 		}
 		if strings.TrimSpace(string(identity)) != host.MachineIdentity {
+			report(failedPrefix + reasonIdentity)
 			return &Observation{Reachable: false, Reason: "host identity changed or could not be verified"}, nil
 		}
 	}
@@ -400,27 +381,17 @@ func (r StatusPlaybookRunner) Check(ctx context.Context, host Host) (*Observatio
 		binary = "ansible-playbook"
 	}
 	args := []string{"-i", target + ",", "-u", host.User, "--private-key", host.IdentityPath, "--extra-vars", fmt.Sprintf("ansible_port=%d status_result_path=%s", host.Port, result), "--ssh-common-args=-o UserKnownHostsFile=" + host.KnownHostsPath + " -o StrictHostKeyChecking=yes", playbook}
-	cmd := exec.CommandContext(ctx, binary, args...)
-	stdout, _ := cmd.StdoutPipe()
-	stderr, _ := cmd.StderrPipe()
-	if err := cmd.Start(); err != nil {
-		return &Observation{Reachable: false, Reason: "host unreachable or status playbook failed"}, nil
-	}
-	var wg sync.WaitGroup
-	wg.Add(2)
-	go func() { defer wg.Done(); _, _ = io.Copy(io.Discard, stdout) }()
-	go func() { defer wg.Done(); _, _ = io.Copy(io.Discard, stderr) }()
-	err = cmd.Wait()
-	wg.Wait()
-	if err != nil {
+	if err := RunPlaybook(exec.CommandContext(ctx, binary, args...), report); err != nil {
 		return &Observation{Reachable: false, Reason: "host unreachable or status playbook failed"}, nil
 	}
 	raw, err := os.ReadFile(result)
 	if err != nil {
+		report(failedPrefix + reasonNoObservation)
 		return &Observation{Reachable: false, Reason: "status playbook returned no observation"}, nil
 	}
 	o := &Observation{}
 	if err := json.Unmarshal(raw, o); err != nil || !o.Reachable || o.Platform == nil || o.CPU == nil || o.Memory == nil || o.Disk == nil || o.Platform.OS != "ubuntu" || o.Platform.Architecture != "x86_64" || o.CPU.LogicalCores < 1 || o.Memory.TotalBytes < 1 || o.Disk.TotalBytes < 1 {
+		report(failedPrefix + reasonNoObservation)
 		return &Observation{Reachable: false, Reason: "status playbook returned an invalid observation"}, nil
 	}
 	if o.ManagedState == "missing" {
@@ -484,6 +455,7 @@ type Service struct {
 	db                   *pgxpool.Pool
 	keyDir               string
 	pendingMoves         map[string]moveCandidate
+	validations          map[string][]*Operation
 	waiters              map[string]chan struct{}
 }
 
@@ -597,6 +569,12 @@ func NewPersistent(limit int, runner Runner, db *pgxpool.Pool) (*Service, error)
 		s.enrollments[e.ID] = e
 	}
 	pending.Close()
+	if err := s.loadValidations(context.Background()); err != nil {
+		return nil, err
+	}
+	if _, err = db.Exec(context.Background(), `UPDATE host_operation_logs l SET result='failed',detail='interrupted by kernel restart' FROM host_operations o WHERE o.id=l.operation_id AND o.status='running' AND l.result='running'`); err != nil {
+		return nil, err
+	}
 	_, err = db.Exec(context.Background(), `WITH recovered AS (
 		UPDATE host_operations
 		SET status='interrupted', finished_at=now(), duration_ms=EXTRACT(EPOCH FROM(now()-started_at))*1000
@@ -624,19 +602,19 @@ func NewPersistent(limit int, runner Runner, db *pgxpool.Pool) (*Service, error)
 				return nil, fmt.Errorf("decode persisted operation state")
 			}
 			h.Operations = append(h.Operations, o)
-			logs, le := db.Query(context.Background(), `SELECT line FROM host_operation_logs WHERE operation_id=$1 ORDER BY sequence`, o.ID)
+			logs, le := db.Query(context.Background(), `SELECT line,result,detail,created_at FROM host_operation_logs WHERE operation_id=$1 ORDER BY sequence`, o.ID)
 			if le != nil {
 				r.Close()
 				return nil, le
 			}
 			for logs.Next() {
-				var line string
-				if le = logs.Scan(&line); le != nil {
+				var entry LogEntry
+				if le = logs.Scan(&entry.Text, &entry.Result, &entry.Detail, &entry.At); le != nil {
 					logs.Close()
 					r.Close()
 					return nil, le
 				}
-				o.Lines = append(o.Lines, line)
+				o.add(entry)
 			}
 			logs.Close()
 		}
@@ -710,7 +688,8 @@ func (s *Service) beginSynchronousActionLocked(h *Host, action string) (*Operati
 		return nil, err
 	}
 	now := time.Now().UTC().Truncate(time.Microsecond)
-	o := &Operation{ID: fmt.Sprintf("op-%s", hex.EncodeToString(b)), Type: action, Status: "running", StartedAt: now, Lines: []string{"host " + action + " started"}}
+	o := &Operation{ID: fmt.Sprintf("op-%s", hex.EncodeToString(b)), Type: action, Status: "running", StartedAt: now}
+	o.say("host " + action + " started")
 	if s.db != nil {
 		tx, err := s.db.Begin(context.Background())
 		if err != nil {
@@ -758,6 +737,9 @@ func (s *Service) persistSynchronousTerminal(o *Operation, h *Host, includeHost 
 	if _, err = tx.Exec(context.Background(), `UPDATE host_operations SET status=$2,finished_at=$3,duration_ms=$4 WHERE id=$1`, o.ID, o.Status, o.FinishedAt, o.DurationMS); err != nil {
 		return err
 	}
+	if _, err = tx.Exec(context.Background(), settleLog, o.ID, settled(o.Status), ""); err != nil {
+		return err
+	}
 	for _, line := range synchronousTerminalLines(o.Type, o.Status) {
 		if _, err = tx.Exec(context.Background(), `INSERT INTO host_operation_logs(operation_id,line) VALUES($1,$2)`, o.ID, line); err != nil {
 			return err
@@ -766,18 +748,30 @@ func (s *Service) persistSynchronousTerminal(o *Operation, h *Host, includeHost 
 	return tx.Commit(context.Background())
 }
 
+// settled is how a step still running ends when its operation does.
+func settled(status string) string {
+	if status == "succeeded" {
+		return StepSucceeded
+	}
+	return StepFailed
+}
+
 func stagedSynchronousTerminal(o *Operation, status string) *Operation {
 	staged := clone(o)
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	staged.Status, staged.FinishedAt = status, &now
 	staged.DurationMS = now.Sub(staged.StartedAt).Milliseconds()
-	staged.Lines = append(staged.Lines, synchronousTerminalLines(staged.Type, status)...)
+	staged.Entries.Settle(settled(status), "")
+	for _, line := range synchronousTerminalLines(staged.Type, status) {
+		staged.say(line)
+	}
 	return staged
 }
 
 func publishSynchronousTerminal(o, staged *Operation) {
 	o.Status, o.FinishedAt, o.DurationMS = staged.Status, staged.FinishedAt, staged.DurationMS
 	o.Lines = append([]string{}, staged.Lines...)
+	o.Entries = slices.Clone(staged.Entries)
 }
 
 // commitSynchronousTerminal makes the in-memory pointer follow the durable
@@ -821,7 +815,7 @@ func (s *Service) persistTerminal(o *Operation, now time.Time, state []byte, lin
 	}
 	observation, _ := json.Marshal(h.Observation)
 	lastKnown, _ := json.Marshal(h.LastKnown)
-	if _, err = tx.Exec(context.Background(), `UPDATE hosts SET actual_state=$2,readiness=$3,observation=$4,last_known_observation=$5,last_observed_at=$6,updated_at=$7 WHERE id=$1`, h.ID, h.Actual, h.Readiness, observation, lastKnown, h.LastObservedAt, h.UpdatedAt); err != nil {
+	if _, err = tx.Exec(context.Background(), `UPDATE hosts SET actual_state=$2,readiness=$3,observation=$4,last_known_observation=$5,last_observed_at=$6,updated_at=$7,last_checked_at=$8 WHERE id=$1`, h.ID, h.Actual, h.Readiness, observation, lastKnown, h.LastObservedAt, h.UpdatedAt, h.LastCheckedAt); err != nil {
 		return err
 	}
 	for _, line := range lines {
@@ -858,20 +852,40 @@ func (s *Service) Validate(id string) (*Host, error) {
 		return nil, err
 	}
 	known := e.IdentityPath + ".known_hosts"
-	platform, machine, err := s.verify(e, host, port, known)
+	s.mu.Lock()
+	attempt, err := s.validationLocked(e.HostID)
+	s.mu.Unlock()
 	if err != nil {
 		return nil, err
 	}
+	name, outcome := e.HostID, error(nil)
+	// Deferred before the lock below, so that it runs after that is released.
+	defer func() { s.finishValidation(name, attempt, outcome) }()
+	e.progress = func(step string) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		attempt.Entries = slices.Clone(attempt.Entries)
+		attempt.Entries.Settle(StepSucceeded, "")
+		attempt.add(NewEntry(step, StepRunning, ""))
+	}
+	platform, machine, err := s.verify(e, host, port, known)
+	if err != nil {
+		outcome = err
+		return nil, err
+	}
 	if e.MachineIdentity != "" && e.MachineIdentity != machine {
-		return nil, fmt.Errorf("machine identity changed at this address; refusing to operate")
+		outcome = fmt.Errorf("machine identity changed at this address; refusing to operate")
+		return nil, outcome
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.enrollments[id] != e {
-		return nil, fmt.Errorf("host changed during validation; retry")
+		outcome = fmt.Errorf("host changed during validation; retry")
+		return nil, outcome
 	}
 	now := timestamp()
 	if err := s.persist(`UPDATE host_enrollments SET machine_identity=$2,platform=$3,verified_at=now(),updated_at=$4 WHERE id=$1`, e.ID, machine, platform, now); err != nil {
+		outcome = fmt.Errorf("the verified record could not be saved")
 		return nil, fmt.Errorf("persist verified enrollment: %w", err)
 	}
 	e.Platform, e.MachineIdentity, e.UpdatedAt = platform, machine, now
@@ -880,9 +894,16 @@ func (s *Service) Validate(id string) (*Host, error) {
 	return h, nil
 }
 
+func (e *enrollment) step(name string) {
+	if e.progress != nil {
+		e.progress(name)
+	}
+}
+
 // verifyEnrollment is deliberately the only SSH observation path. Its errors
 // are fixed operator-facing summaries; raw subprocess output is never exposed.
 func verifyEnrollment(e *enrollment, host, port, known string) (string, string, error) {
+	e.step("Read the SSH host key")
 	scan := exec.Command("ssh-keyscan", "-p", port, host)
 	key, err := scan.Output()
 	if err != nil || len(key) == 0 {
@@ -895,6 +916,7 @@ func verifyEnrollment(e *enrollment, host, port, known string) (string, string, 
 	if err := os.WriteFile(known, key, 0600); err != nil {
 		return "", "", err
 	}
+	e.step("Sign in and verify the platform and machine identity")
 	cmd := exec.Command("ssh", "-i", e.IdentityPath, "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "UserKnownHostsFile="+known, "-p", port, e.User+"@"+host, `. /etc/os-release; printf '%s/%s/%s/' "$ID" "$(uname -s)" "$(uname -m)"; cat /etc/machine-id`)
 	out, err := cmd.Output()
 	if err != nil {
@@ -1286,7 +1308,10 @@ func (s *Service) scheduler() {
 		}
 		pick.Status = "running"
 		pick.StartedAt = time.Now().UTC()
-		pick.Lines = []string{"workflow " + pick.Type + " started", "connecting to enrolled host", "running shipped ubuntu/x86_64 " + pick.Type + " playbook"}
+		pick.Lines, pick.Entries = nil, nil
+		for _, line := range []string{"workflow " + pick.Type + " started", "connecting to enrolled host", "running shipped ubuntu/x86_64 " + pick.Type + " playbook"} {
+			pick.say(line)
+		}
 		s.persist(`UPDATE host_operations SET status='running',started_at=$2 WHERE id=$1`, pick.ID, pick.StartedAt)
 		for _, line := range pick.Lines {
 			s.persist(`INSERT INTO host_operation_logs(operation_id,line) VALUES($1,$2)`, pick.ID, line)
@@ -1307,6 +1332,29 @@ func (s *Service) scheduler() {
 		go s.run(*owner, pick)
 	}
 }
+
+// readDetails runs the status check as the last step of initialization. The
+// host is initialized whether or not the details can be read.
+func (s *Service) readDetails(host Host, output func(string)) *Observation {
+	ctx, cancel := context.WithTimeout(context.Background(), statusCheckTimeout)
+	defer cancel()
+	s.mu.RLock()
+	checker := s.checker
+	s.mu.RUnlock()
+	observation, err := checker.Check(WithProgress(ctx, func(line string) {
+		if reason, failed := strings.CutPrefix(line, failedPrefix); failed {
+			line = warningPrefix + reason
+		}
+		output(line)
+	}), host)
+	if err == nil && observation != nil && observation.Reachable {
+		return observation
+	}
+	output(stepPrefix + stepDetails)
+	output(warningPrefix + reasonDetails)
+	return nil
+}
+
 func (s *Service) run(host Host, o *Operation) {
 	if host.statusMu != nil {
 		host.statusMu.Lock()
@@ -1317,13 +1365,7 @@ func (s *Service) run(host Host, o *Operation) {
 		host = *cloneHost(live)
 	}
 	s.mu.RUnlock()
-	output := func(line string) {
-		line = safeProgress(line)
-		s.mu.Lock()
-		o.Lines = append(o.Lines, line)
-		s.mu.Unlock()
-		s.persist(`INSERT INTO host_operation_logs(operation_id,line) VALUES($1,$2)`, o.ID, line)
-	}
+	output := s.recorder(o)
 	s.mu.RLock()
 	runner, keyRotator, deleter, sandboxCleanup := s.runners[o.Type], s.keyRotator, s.deleter, s.sandboxCleanup
 	forceDelete := o.ActualState["force"] == "true"
@@ -1393,6 +1435,10 @@ func (s *Service) run(host Host, o *Operation) {
 		}
 		result, err = runner.Run(context.Background(), host, output)
 	}
+	var details *Observation
+	if err == nil && (o.Type == Initialize || o.Type == Reinitialize) {
+		details = s.readDetails(host, output)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if o.Status != "running" {
@@ -1445,17 +1491,26 @@ func (s *Service) run(host Host, o *Operation) {
 			// A failed workflow is not an observation proving the old readiness.
 			staged.Actual, staged.Readiness, staged.Observation = "failed", "unknown", nil
 		}
-		o.Lines = append(o.Lines, "workflow "+o.Type+" failed")
+		o.Entries = slices.Clone(o.Entries)
+		o.Entries.Settle(StepFailed, "")
+		o.say("workflow " + o.Type + " failed")
 	} else {
 		o.Status = "succeeded"
 		if o.Type != RotateKey && o.Type != Delete {
 			// Initialization's fixed playbook observed the supported platform and
 			// successfully wrote the managed state, but it did not measure capacity.
 			observed := &Observation{Reachable: true, Platform: &PlatformObservation{OS: "ubuntu", Architecture: "x86_64"}, ManagedState: "present"}
+			if details != nil {
+				observed = details
+				staged.LastCheckedAt = &now
+			}
 			staged.Actual, staged.Readiness = "ready", "ready"
 			staged.Observation, staged.LastKnown, staged.LastObservedAt = observed, cloneObservation(observed), &now
 		}
-		o.Lines = append(o.Lines, "host "+o.Type+" succeeded", "workflow "+o.Type+" succeeded")
+		o.Entries = slices.Clone(o.Entries)
+		o.Entries.Settle(StepSucceeded, "")
+		o.say("host " + o.Type + " succeeded")
+		o.say("workflow " + o.Type + " succeeded")
 	}
 	if o.Type != Delete {
 		staged.UpdatedAt = now
@@ -1463,6 +1518,7 @@ func (s *Service) run(host Host, o *Operation) {
 	o.FinishedAt = &now
 	o.DurationMS = now.Sub(o.StartedAt).Milliseconds()
 	state, _ := json.Marshal(o.ActualState)
+	s.persist(settleLog, o.ID, settled(o.Status), "")
 	terminal := []string{"workflow " + o.Type + " failed"}
 	if o.Status == "succeeded" {
 		terminal = []string{"host " + o.Type + " succeeded", "workflow " + o.Type + " succeeded"}
@@ -1475,7 +1531,7 @@ func (s *Service) run(host Host, o *Operation) {
 				delete(s.hosts, owner.ID)
 			} else {
 				o.Status = "failed"
-				o.Lines = append(o.Lines, "controller cleanup failed; host was retained")
+				o.say("controller cleanup failed; host was retained")
 				_ = s.persistTerminal(o, now, state, []string{"controller cleanup failed; host was retained"}, staged)
 			}
 		} else {
@@ -1483,10 +1539,11 @@ func (s *Service) run(host Host, o *Operation) {
 		}
 	} else if e := s.persistTerminal(o, now, state, terminal, staged); e != nil {
 		o.Status = "failed"
-		o.Lines = append(o.Lines, "terminal persistence failed")
+		o.say("terminal persistence failed")
 	} else {
 		owner.Actual, owner.Readiness, owner.UpdatedAt = staged.Actual, staged.Readiness, staged.UpdatedAt
 		owner.Observation, owner.LastKnown, owner.LastObservedAt = staged.Observation, staged.LastKnown, staged.LastObservedAt
+		owner.LastCheckedAt = staged.LastCheckedAt
 	}
 	s.running--
 	if done := s.waiters[o.ID]; done != nil {
@@ -1499,6 +1556,7 @@ func (s *Service) run(host Host, o *Operation) {
 func clone(o *Operation) *Operation {
 	x := *o
 	x.Lines = append([]string{}, o.Lines...)
+	x.Entries = slices.Clone(o.Entries)
 	if o.ActualState != nil {
 		x.ActualState = maps.Clone(o.ActualState)
 	}
@@ -1516,6 +1574,10 @@ type SandboxOperation struct {
 	Reason            string   `json:"reason,omitempty"`
 	Warning           string   `json:"warning,omitempty"`
 	Lines             []string `json:"lines"`
+	Entries           Log      `json:"entries"`
+	// Absent while the operation has not started or finished.
+	StartedAt  *time.Time `json:"started_at,omitempty"`
+	FinishedAt *time.Time `json:"finished_at,omitempty"`
 }
 
 func (s *Service) sandboxOperations(ctx context.Context, reference string) ([]SandboxOperation, error) {
@@ -1529,27 +1591,35 @@ func (s *Service) sandboxOperations(ctx context.Context, reference string) ([]Sa
 		return []SandboxOperation{}, nil
 	}
 	rows, err := s.db.Query(ctx, `SELECT o.id,o.sandbox_name,s.identifier,o.operation_type,o.status,o.reason,o.warning,
-	 ARRAY(SELECT l.line FROM sandbox_operation_logs l WHERE l.operation_id=o.id ORDER BY l.sequence)
+	 ARRAY(SELECT l.line FROM sandbox_operation_logs l WHERE l.operation_id=o.id ORDER BY l.sequence),`+SandboxEntries+`,o.started_at,o.finished_at
 	 FROM sandbox_operations o JOIN sandboxes s ON s.name=o.sandbox_name WHERE o.host_name=$1 ORDER BY o.started_at DESC,o.id LIMIT 200`, host)
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, pgx.RowToStructByPos[SandboxOperation])
+	out, err := pgx.CollectRows(rows, pgx.RowToStructByPos[SandboxOperation])
+	for i := range out {
+		out[i].Entries = out[i].Entries.Shown(out[i].Status, out[i].Reason)
+	}
+	return out, err
 }
 
 func (s *Service) Logs(host string) ([]*Operation, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	h := s.resolveLocked(host)
-	if h == nil {
-		if s.pendingLocked(host) != nil {
-			return []*Operation{}, nil
-		}
+	var name string
+	var operations []*Operation
+	if h := s.resolveLocked(host); h != nil {
+		name, operations = h.ID, h.Operations
+	} else if e := s.pendingLocked(host); e != nil {
+		name = e.HostID
+	} else {
 		return nil, fmt.Errorf("host not found")
 	}
-	a := make([]*Operation, len(h.Operations))
-	for i, o := range h.Operations {
-		a[i] = clone(o)
+	a := []*Operation{}
+	for _, o := range append(slices.Clone(s.validations[name]), operations...) {
+		x := clone(o)
+		x.Entries = x.Entries.Shown(x.Status, "")
+		a = append(a, x)
 	}
 	return a, nil
 }
@@ -1923,7 +1993,7 @@ func (s *Service) Check(ctx context.Context, id string) (*Host, error) {
 	if beginErr != nil {
 		return nil, fmt.Errorf("persist status action: %w", beginErr)
 	}
-	o, err := s.checker.Check(ctx, *input)
+	o, err := s.checker.Check(WithProgress(ctx, s.recorder(action)), *input)
 	if err != nil {
 		status := "failed"
 		if ctx.Err() != nil {
@@ -2037,7 +2107,10 @@ func (s *Service) InterruptRunning() {
 				o.Status = "interrupted"
 				o.FinishedAt = &now
 				o.DurationMS = now.Sub(o.StartedAt).Milliseconds()
-				o.Lines = append(o.Lines, "workflow interrupted by kernel restart")
+				o.Entries = slices.Clone(o.Entries)
+				o.Entries.Settle(StepFailed, "interrupted by kernel restart")
+				o.say("workflow interrupted by kernel restart")
+				s.persist(settleLog, o.ID, StepFailed, "interrupted by kernel restart")
 				s.persist(`UPDATE host_operations SET status='interrupted',finished_at=$2,duration_ms=$3 WHERE id=$1`, o.ID, now, o.DurationMS)
 				s.persist(`INSERT INTO host_operation_logs(operation_id,line) VALUES($1,$2)`, o.ID, "workflow interrupted by kernel restart")
 				if !isSynchronousAction(o.Type) && s.running > 0 {

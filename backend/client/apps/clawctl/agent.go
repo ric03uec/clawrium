@@ -19,9 +19,10 @@ type agentType struct {
 	ProviderTypes  []string `json:"provider_types"`
 }
 type agentHost struct {
-	Name   string `json:"name"`
-	State  string `json:"state"`
-	Reason string `json:"reason"`
+	Name    string `json:"name"`
+	State   string `json:"state"`
+	Reason  string `json:"reason"`
+	Warning string `json:"warning"`
 }
 type agent struct {
 	Name            string `json:"name"`
@@ -211,6 +212,9 @@ func printAgent(a agent) {
 			suffix = ": " + h.Reason
 		}
 		fmt.Printf("Host: %s (%s%s)\n", h.Name, h.State, suffix)
+		if h.Warning != "" {
+			fmt.Printf("Warning on %s: %s\n", h.Name, h.Warning)
+		}
 	}
 }
 

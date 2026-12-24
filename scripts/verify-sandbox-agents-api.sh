@@ -172,17 +172,19 @@ ok 200 DELETE /api/agents/late '{"confirm_name":"Late","hosts":["test-host"]}'
 apply sync agents-four
 only_in "$spare" "$one/.codex/providers/host spare.json"
 
-# A failed request to the model: the sandbox is Failed here, the reason names
-# the agent and the step, other sandboxes are untouched, and a retry succeeds.
+# A request the model does not answer: the sandbox is Installed with a warning
+# that names the agent and the step, and a later answered sync clears it.
 jq -nc --arg c "$key" '{credential:$c,reason:"the model service turned this request away"}' | curl -fsS --data @- "$model/refuse" >/dev/null
-start sync agents-two; finished failed
-record '.reason|startswith("agent Keyed: request to the model: ") and contains("turned this request away")'
-line 'sandbox sync failed'
-state agents-two failed
-pair agents-two | jq -e '.reason|startswith("agent Keyed: request to the model: ")' >/dev/null
+apply sync agents-two
+record '.warning|startswith("agent Keyed: request to the model: ") and contains("turned this request away")'
+record '.entries|any(.result=="warning" and (.detail|contains("turned this request away")))'
+line 'sandbox sync finished with a warning'
+state agents-two installed
+pair agents-two | jq -e '.warning|startswith("agent Keyed: request to the model: ")' >/dev/null
 state agents-one installed; state agents-three installed
 jq -nc --arg c "$key" '{credential:$c}' | curl -fsS --data @- "$model/accept" >/dev/null
 apply sync agents-two
+pair agents-two | jq -e '(.warning//"")==""' >/dev/null
 state agents-two installed
 
 # A credential that cannot be placed fails at that step.

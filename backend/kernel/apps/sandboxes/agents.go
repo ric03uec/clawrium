@@ -242,7 +242,7 @@ func agentStep(ctx context.Context, client *ssh.Client, step string, payload ste
 	if err = session.Start("python3 - " + step + " " + shellQuote(name)); err != nil {
 		return errConnectionLost
 	}
-	var reason string
+	var reason, refused string
 	lines := bufio.NewScanner(output)
 	for lines.Scan() {
 		kind, text, _ := strings.Cut(lines.Text(), " ")
@@ -251,12 +251,16 @@ func agentStep(ctx context.Context, client *ssh.Client, step string, payload ste
 			progress(text)
 		case "FAIL":
 			reason = text
+		case "MODEL":
+			refused = text
 		}
 	}
 	err = session.Wait()
 	switch {
 	case ctx.Err() != nil:
 		return errors.New("the step did not finish in time")
+	case refused != "":
+		return &modelError{refused}
 	case reason != "":
 		return errors.New(reason)
 	case err == nil:
@@ -271,6 +275,12 @@ func agentStep(ctx context.Context, client *ssh.Client, step string, payload ste
 
 var errConnectionLost = errors.New("the connection to the host was lost")
 
+// modelError is a model request that was made and not answered: the program and
+// its credentials are in place, so the run carries on and warns.
+type modelError struct{ reason string }
+
+func (e *modelError) Error() string { return e.reason }
+
 func redactAll(message string, hidden []string) string {
 	for _, secret := range hidden {
 		message = redact.Secret(message, secret)
@@ -281,10 +291,10 @@ func redactAll(message string, hidden []string) string {
 // applyAgents brings the sandbox's user space in line with the plan: what is no
 // longer in it is removed, every agent gets its program and credentials, and
 // each agent that has a provider then asks its model once.
-func (s *Service) applyAgents(ctx context.Context, id string, host operations.Host, user string, encrypted []byte, agents plan) error {
+func (s *Service) applyAgents(ctx context.Context, id string, host operations.Host, user string, encrypted []byte, agents plan) ([]string, error) {
 	client, err := s.sandboxClient(ctx, host, user, encrypted)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer client.Close()
 	// A sandbox holds at most one agent of each type, and Codex is the only one.
@@ -292,8 +302,9 @@ func (s *Service) applyAgents(ctx context.Context, id string, host operations.Ho
 	if len(agents) > 0 {
 		kept.Agent = &stepAgent{agents[0].ID, agents[0].Version}
 	}
+	s.step(id, "removing what is no longer in the sandbox")
 	if err := agentStep(ctx, client, "prune", kept, func(line string) { s.log(id, line) }); err != nil {
-		return fmt.Errorf("removing what is no longer in the sandbox: %w", err)
+		return nil, fmt.Errorf("removing what is no longer in the sandbox: %w", err)
 	}
 	type prepared struct {
 		agent   plannedAgent
@@ -305,52 +316,71 @@ func (s *Service) applyAgents(ctx context.Context, id string, host operations.Ho
 		prefix := "agent " + p.agent.Name + ": "
 		err := agentStep(ctx, client, step, p.payload, func(line string) { s.log(id, prefix+redactAll(line, p.hidden)) })
 		if err != nil {
-			return errors.New(prefix + label + ": " + redactAll(err.Error(), p.hidden))
+			message := prefix + label + ": " + redactAll(err.Error(), p.hidden)
+			var refused *modelError
+			if errors.As(err, &refused) {
+				return &modelError{message}
+			}
+			return errors.New(message)
 		}
 		return nil
 	}
 	for _, agent := range agents {
 		payload, hidden, err := s.payload(agent)
 		if err != nil {
-			return fmt.Errorf("agent %s: placing credentials: %w", agent.Name, err)
+			return nil, fmt.Errorf("agent %s: placing credentials: %w", agent.Name, err)
 		}
 		p := prepared{agent, payload, hidden}
-		s.log(id, fmt.Sprintf("agent %s: installing codex %s", agent.Name, agent.Version))
+		s.step(id, fmt.Sprintf("agent %s: installing codex %s", agent.Name, agent.Version))
 		if err := run(p, "install", "installing"); err != nil {
-			return err
+			return nil, err
 		}
 		if len(agent.Providers) == 0 {
-			s.log(id, "agent "+agent.Name+": it has no provider; removing any credential")
+			s.step(id, "agent "+agent.Name+": it has no provider; removing any credential")
 		} else {
 			names := make([]string, len(agent.Providers))
 			for i, provider := range agent.Providers {
 				names[i] = provider.Name
 			}
 			slices.Sort(names)
-			s.log(id, fmt.Sprintf("agent %s: placing the credentials of %s; default provider %s", agent.Name, strings.Join(names, ", "), agent.Providers[agent.Default].Name))
+			s.step(id, fmt.Sprintf("agent %s: placing the credentials of %s; default provider %s", agent.Name, strings.Join(names, ", "), agent.Providers[agent.Default].Name))
 		}
 		if err := run(p, "credentials", "placing credentials"); err != nil {
-			return err
+			return nil, err
 		}
 		ready = append(ready, p)
 	}
+	s.settle(id, operations.StepSucceeded, "")
+	var unanswered []string
 	for _, p := range ready {
 		if len(p.agent.Providers) == 0 {
 			s.log(id, "warning: agent "+p.agent.Name+" has no provider and cannot reach a model; no request is made")
 			continue
 		}
 		provider := p.agent.Providers[p.agent.Default]
-		s.log(id, fmt.Sprintf("agent %s: requesting model %s through provider %s", p.agent.Name, provider.Model, provider.Name))
+		s.step(id, fmt.Sprintf("agent %s: requesting model %s through provider %s", p.agent.Name, provider.Model, provider.Name))
 		if err := run(p, "check", "request to the model"); err != nil {
-			return err
+			var refused *modelError
+			if !errors.As(err, &refused) {
+				return nil, err
+			}
+			s.settle(id, operations.StepWarning, refused.reason)
+			unanswered = append(unanswered, refused.reason)
+			continue
 		}
+		s.settle(id, operations.StepSucceeded, "")
 		s.log(id, "agent "+p.agent.Name+": the model answered")
 	}
-	return nil
+	return unanswered, nil
 }
 
 // AgentMigration keeps the warning a successful run can end with.
 func AgentMigration() string {
 	return `ALTER TABLE sandbox_hosts ADD COLUMN IF NOT EXISTS warning text NOT NULL DEFAULT '';
 ALTER TABLE sandbox_operations ADD COLUMN IF NOT EXISTS warning text NOT NULL DEFAULT '';`
+}
+
+// LogMigration adds step results to stored sandbox logs.
+func LogMigration() string {
+	return `ALTER TABLE sandbox_operation_logs ADD COLUMN IF NOT EXISTS result text NOT NULL DEFAULT '', ADD COLUMN IF NOT EXISTS detail text NOT NULL DEFAULT '';`
 }

@@ -65,13 +65,41 @@ type sandbox struct {
 	Agents []agent `json:"agents"`
 }
 type sandboxOperation struct {
-	SandboxIdentifier string   `json:"sandbox_identifier"`
-	Host              string   `json:"host"`
-	ID                string   `json:"id"`
-	Status            string   `json:"status"`
-	Reason            string   `json:"reason"`
-	Warning           string   `json:"warning"`
-	Lines             []string `json:"lines"`
+	SandboxIdentifier string     `json:"sandbox_identifier"`
+	Host              string     `json:"host"`
+	ID                string     `json:"id"`
+	Status            string     `json:"status"`
+	Reason            string     `json:"reason"`
+	Warning           string     `json:"warning"`
+	Lines             []string   `json:"lines"`
+	Entries           []logEntry `json:"entries"`
+}
+
+type logEntry struct {
+	Text   string    `json:"text"`
+	Result string    `json:"result"`
+	Detail string    `json:"detail"`
+	At     time.Time `json:"at"`
+}
+
+// printEntries writes one line per step, with its time and how it ended.
+func printEntries(entries []logEntry, lines []string) {
+	if len(entries) == 0 {
+		for _, line := range lines {
+			fmt.Println(line)
+		}
+		return
+	}
+	for _, e := range entries {
+		line := e.Text
+		if e.Result != "" {
+			line += " [" + e.Result + "]"
+		}
+		if e.Detail != "" {
+			line += ": " + e.Detail
+		}
+		fmt.Printf("%s %s\n", e.At.UTC().Format(time.TimeOnly), line)
+	}
 }
 
 func printSandbox(s sandbox) {
@@ -1232,9 +1260,7 @@ func Run() {
 		r.Body.Close()
 		for _, o := range v.Operations {
 			fmt.Printf("%s %s %s\n", o.ID, o.Status, o.Reason)
-			for _, line := range o.Lines {
-				fmt.Println(line)
-			}
+			printEntries(o.Entries, o.Lines)
 		}
 		return
 	}
@@ -1348,17 +1374,20 @@ func Run() {
 		var v struct {
 			ID         string `json:"id"`
 			Operations []struct {
-				ID         string    `json:"id"`
-				Type       string    `json:"type"`
-				Status     string    `json:"status"`
-				StartedAt  time.Time `json:"started_at"`
-				DurationMS int64     `json:"duration_ms"`
-				Lines      []string  `json:"lines"`
+				ID         string     `json:"id"`
+				Type       string     `json:"type"`
+				Status     string     `json:"status"`
+				StartedAt  time.Time  `json:"started_at"`
+				DurationMS int64      `json:"duration_ms"`
+				Lines      []string   `json:"lines"`
+				Entries    []logEntry `json:"entries"`
 			} `json:"operations"`
 			SandboxOperations []struct {
 				sandboxOperation
-				Sandbox string `json:"sandbox"`
-				Type    string `json:"type"`
+				Sandbox    string     `json:"sandbox"`
+				Type       string     `json:"type"`
+				StartedAt  *time.Time `json:"started_at"`
+				FinishedAt *time.Time `json:"finished_at"`
 			} `json:"sandbox_operations"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&v); err != nil {
@@ -1368,15 +1397,18 @@ func Run() {
 		r.Body.Close()
 		for _, o := range v.Operations {
 			fmt.Printf("%s %s %s %s %dms\n", o.ID, o.Type, o.Status, o.StartedAt.Format(time.RFC3339), o.DurationMS)
-			for _, line := range o.Lines {
-				fmt.Println(line)
-			}
+			printEntries(o.Entries, o.Lines)
 		}
 		for _, o := range v.SandboxOperations {
-			fmt.Printf("%s sandbox %s %s %s %s\n", o.ID, o.Sandbox, o.Type, o.Status, o.Reason)
-			for _, line := range o.Lines {
-				fmt.Println(line)
+			started, took := "-", "-"
+			if o.StartedAt != nil {
+				started = o.StartedAt.Format(time.RFC3339)
+				if o.FinishedAt != nil {
+					took = fmt.Sprintf("%dms", o.FinishedAt.Sub(*o.StartedAt).Milliseconds())
+				}
 			}
+			fmt.Printf("%s sandbox %s %s %s %s %s %s\n", o.ID, o.Sandbox, o.Type, o.Status, started, took, o.Reason)
+			printEntries(o.Entries, o.Lines)
 		}
 		return
 	}

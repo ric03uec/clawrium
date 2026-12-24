@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/ric03uec/clawrium/backend/kernel/apps/operations"
 	"net/http"
 	"regexp"
 	"slices"
@@ -59,6 +60,8 @@ type Host struct {
 	DisplayName string `json:"display_name"`
 	State       string `json:"state"`
 	Reason      string `json:"reason,omitempty"`
+	// Warning is why this agent's model did not answer on this host.
+	Warning string `json:"warning,omitempty"`
 }
 
 type Agent struct {
@@ -74,6 +77,7 @@ type Agent struct {
 	Sandbox         Sandbox    `json:"sandbox"`
 	Providers       []Provider `json:"providers"`
 	Hosts           []Host     `json:"hosts"`
+	Warning         string     `json:"warning,omitempty"`
 }
 
 type createRequest struct {
@@ -275,7 +279,7 @@ const projection = `SELECT r.name, r.identifier, r.type, r.version, r.descriptio
  r.default_provider, r.created_at, r.sandbox_name, r.sandbox_identifier,
  COALESCE((SELECT jsonb_agg(jsonb_build_object('name', x.provider_name, 'type', coalesce(x.removed_type, p.type), 'default', x.provider_name=r.default_provider, 'removed', x.removed_type IS NOT NULL) ORDER BY x.position)
    FROM agent_providers x LEFT JOIN providers p ON p.name=x.provider_name AND x.removed_type IS NULL WHERE x.agent_identifier=r.identifier), '[]'::jsonb),
- COALESCE((SELECT jsonb_agg(jsonb_build_object('name', h.host_name, 'display_name', coalesce(nullif(m.name,''), h.host_name), 'state', h.state, 'reason', h.reason) ORDER BY h.host_name)
+ COALESCE((SELECT jsonb_agg(jsonb_build_object('name', h.host_name, 'display_name', coalesce(nullif(m.name,''), h.host_name), 'state', h.state, 'reason', h.reason, 'warning', h.warning) ORDER BY h.host_name)
    FROM sandbox_hosts h JOIN hosts m ON m.id=h.host_name WHERE h.sandbox_name=r.sandbox_name), '[]'::jsonb)
  FROM agent_records r`
 
@@ -291,7 +295,16 @@ func scan(row pgx.CollectableRow) (Agent, error) {
 	if err := json.Unmarshal(providers, &a.Providers); err != nil {
 		return a, err
 	}
-	return a, json.Unmarshal(hosts, &a.Hosts)
+	if err := json.Unmarshal(hosts, &a.Hosts); err != nil {
+		return a, err
+	}
+	for i := range a.Hosts {
+		a.Hosts[i].Warning = operations.AgentWarning(a.Hosts[i].Warning, a.Name)
+		if a.Warning == "" {
+			a.Warning = a.Hosts[i].Warning
+		}
+	}
+	return a, nil
 }
 
 func query(ctx context.Context, q queryer, suffix string, args ...any) ([]Agent, error) {
