@@ -1,6 +1,7 @@
 # #1181 acceptance record — v26.12.5 learnings
 
-Last issue of v26.12.5. This changes `AGENTS.md` and adds this record.
+Last issue of v26.12.5. This changes `AGENTS.md` and adds this record. The same pull request carries a
+separately prepared fix for two intermittent `test-api` checks.
 
 ## Start gate
 
@@ -26,7 +27,8 @@ GitHub, so what rests on it alone cannot be checked from here.
 | 7: remove only your own Docker resources | A worker removed 11 Compose projects without confirming they were its own, during #1172. | Task brief, note 8, only; not independently verified |
 | 7: what to do when the address pool is exhausted | Local tiers failed for lack of networks; network prefixes and shards run alone got them through. | PRs 1182, 1185–1192 ("Testing" sections) |
 | 10: no shared restarted server under a second worker | A second Playwright worker shared the server that the history test restarts. | PR 1185, run 51441487027 |
-| 12: failures print the underlying error | Three hosted or local failures have no known cause because the check discarded it. | PR 1187 ("Testing") and PR 1189 run 51466262137 (`verify-https.sh`), PR 1190 run 51479038397 (history route), PR 1191 ("Testing": `verify-provider-update-api.sh:149`) |
+| 12: failures print the underlying error | Three checks failed with no known cause at the time because they discarded it. | PR 1187 ("Testing") and PR 1189 run 51466262137 (`verify-https.sh`), PR 1190 run 51479038397 (history route), PR 1191 ("Testing": `verify-provider-update-api.sh:149`) |
+| 16: assert only what the behaviour controls | The mismatched-key check accepted only a refused connection, not a reset from a restarting proxy. The host comparison hashed listings with disk block totals that change on writeback. | Failures as for rule 12 (PRs 1187, 1189, 1191); causes in the message of the `test-api` fix commit in this pull request, "Fix two intermittent test-api failures and show their diagnostics" |
 | 13: capture, then match, under `pipefail` | Main went red after a green PR 1182. | PR 1183, run 51428797081 |
 | 14: carry deferred acceptance | "Gone after sync" (#1177) and removal of a deleted agent (#1175) could only be shown in #1178. | PR 1189 ("Assumptions"), PR 1190 ("Carried in") |
 | 15: neutralize format characters | A bidi control in an agent name reaches terminal output. | PR 1190, "ATX Review" |
@@ -58,6 +60,8 @@ GitHub, so what rests on it alone cannot be checked from here.
   `fonts.googleapis.com` (PR 1191, "Left as is"; PR 1185 also records a clipped
   search box).
 - `clawctl` cannot clear a provider's last label (PR 1188).
+- One unexplained local failure at `scripts/verify-sandbox-agents-api.sh` line 291,
+  seen while the `test-api` fix was prepared (task brief).
 
 ## Acceptance criteria
 
@@ -65,7 +69,7 @@ GitHub, so what rests on it alone cannot be checked from here.
 | --- | --- |
 | Last issue, started after the others closed | Start gate above. |
 | Drawn from this milestone, each with its source | Learnings table; the rules in `AGENTS.md` link their sources. |
-| Each a rule with what and when | `AGENTS.md`, "Hosted CI" and rules 3, 5, 7, 10, 12–15. |
+| Each a rule with what and when | `AGENTS.md`, "Hosted CI" and rules 3, 5, 7, 10, 12–16. |
 | Guidance updated, wrong or obsolete rules removed or corrected | "Removed or corrected". |
 | Short; nothing code, tests or tooling enforce | "Considered and not added". |
 | Maintainer review and approval | **Pending** until merge. By the task brief, the owner's instruction to merge when the checks pass covers it; the coordinator verifies and merges. |

@@ -137,3 +137,10 @@ use repetition loops or stress runs to prove the fix.
     printing a name, rejecting control characters (Unicode `Cc`) is not enough:
     bidi controls such as U+202E also reach terminal output.
     [#1178 review finding](https://github.com/ric03uec/clawrium/pull/1190).
+
+16. **Assert only what the behaviour controls.** A check for "nothing answers"
+    or "nothing changed" must accept every way that outcome appears, such as a
+    reset as well as a refusal, and leave out values the system changes on its
+    own, such as disk block totals.
+    [TLS key check](https://github.com/ric03uec/clawrium/pull/1189),
+    [host comparison](https://github.com/ric03uec/clawrium/pull/1191).
