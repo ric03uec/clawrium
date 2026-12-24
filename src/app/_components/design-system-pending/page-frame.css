@@ -6,3 +6,6 @@
 @media (min-width: 1440px) { .iteration-design-system th { white-space: nowrap; } }
 /* A host card fills its column of the topology grid. */
 .iteration-design-system .ds-host-card { width: 100%; min-width: 0; }
+
+/* A file input's text sits at the top of the bundle input's fixed height. */
+.iteration-design-system .ds-input[type="file"] { height: auto; padding-block: 12px; }

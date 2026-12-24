@@ -132,6 +132,15 @@ func (s *Service) recall(kind Type, model, credential string) (Check, bool) {
 	return check, ok && s.fresh(check)
 }
 
+// The result as the add form words it; a saved provider keeps the original.
+var unsavedWords = strings.NewReplacer(
+	"Run codex login again, then replace the credential.", "Upload a new sign-in file.",
+	"Replace the credential.", "Enter a different key.",
+	"then replace the credential with", "then upload",
+	"the stored file", "the file",
+	"the stored credential", "this credential",
+)
+
 type testRequest struct {
 	Type       string `json:"type"`
 	Credential string `json:"credential"`
@@ -167,6 +176,8 @@ func (s *Service) Test(ctx context.Context, session string, req testRequest) (*C
 	}
 	check.CheckedAt = s.now().UTC().Format(time.RFC3339Nano)
 	s.remember(s.digest(kind, model, credential), check)
+	// Nothing is saved yet, so there is nothing to replace.
+	check.Detail = unsavedWords.Replace(check.Detail)
 	return &check, nil
 }
 
