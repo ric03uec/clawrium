@@ -122,7 +122,7 @@ export function SshSession({
       </div>
       <TerminalEmulator title={title} onReady={setTerminal} />
       <p className="text-xs text-muted-foreground">
-        Copy with Ctrl+Shift+C, or Ctrl+C while text is selected. Paste with Ctrl+Shift+V. Closes after 30 minutes without input.
+        Copy with Ctrl+Insert or the right-click menu (Cmd+C on a Mac). Paste with Ctrl+Shift+V or Shift+Insert. Closes after 30 minutes without input.
       </p>
     </div>
   );

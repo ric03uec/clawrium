@@ -213,7 +213,7 @@ func TestCLIHostEnrollmentWorkflow(t *testing.T) {
 		t.Fatal(err)
 		return "", -1
 	}
-	if out, code := run("host", "create", "fixture.test", "--port", "2222", "--user", "ubuntu", "--alias", "host-a", "--label", "zone=lab"); code != 0 || !strings.Contains(out, "Run this setup block") || !strings.Contains(out, enrollment) {
+	if out, code := run("host", "create", "fixture.test", "--port", "2222", "--user", "ubuntu", "--alias", "host-a", "--label", "zone=lab"); code != 0 || !strings.Contains(out, "Run this setup script") || !strings.Contains(out, enrollment) {
 		t.Fatalf("create: %d %s", code, out)
 	}
 	if setupRequest.Name != "host-a" || setupRequest.Address != "fixture.test:2222" || setupRequest.User != "ubuntu" || setupRequest.Labels["zone"] != "lab" {

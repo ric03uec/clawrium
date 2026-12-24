@@ -32,19 +32,6 @@ export function TerminalEmulator({
       const fit = new addon.FitAddon();
       terminal.loadAddon(fit);
       terminal.open(element);
-      // Ctrl+C stays an interrupt unless text is selected. Ctrl+Shift+V is left
-      // to the browser, which pastes.
-      terminal.attachCustomKeyEventHandler((event) => {
-        if (!event.ctrlKey || event.altKey || event.metaKey) return true;
-        if (event.code === "KeyV" && event.shiftKey) return false;
-        if (event.code !== "KeyC" || !(event.shiftKey || terminal.hasSelection())) return true;
-        event.preventDefault();
-        if (event.type === "keydown") {
-          document.execCommand("copy");
-          terminal.clearSelection();
-        }
-        return false;
-      });
       // A hidden terminal has no size to fit to.
       const resize = () => element.offsetWidth && fit.fit();
       const observer = new ResizeObserver(resize);

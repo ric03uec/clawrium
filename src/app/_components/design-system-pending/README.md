@@ -19,4 +19,4 @@ components and tokens only. `src/design-system` is not edited.
 | `choice-list.tsx` | Radio buttons or checkboxes with a detail line, a disabled row saying why | `Badge`, `Button` |
 | `narrow-pages.css` | Stacks page titles and key-value lists on narrow screens | `PageHeader`, `KeyValueList` |
 | `label-rows.tsx` | Labels edited as key and value rows | `Input`, `Button` |
-| `terminal-emulator.tsx` | Interactive terminal (xterm.js) with copy and paste keys | `Terminal` styles |
+| `terminal-emulator.tsx` | Interactive terminal (xterm.js) | `Terminal` styles |
