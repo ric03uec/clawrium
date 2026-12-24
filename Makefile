@@ -1,4 +1,4 @@
-.PHONY: build test vet lint compose-verify https-verify client-build gui-build frontend-deps kernel-build test-unit test-api test-cli test-ui test-release full-test release-artifacts
+.PHONY: build test vet lint compose-verify https-verify client-build build-server build-cli gui-build frontend-deps kernel-build test-unit test-api test-cli test-ui test-release full-test release-artifacts
 
 # CI installs browser dependencies before Playwright; callers that already did
 # the immutable install may set NPM_CI=: without weakening the local target.
@@ -20,6 +20,20 @@ build: kernel-build
 
 client-build:
 	CGO_ENABLED=0 go build ./backend/client/cmd/clawctl
+
+# Source builds for operators: these need only Docker, not Go or Node.
+SERVER_PROJECT ?= clawrium-main
+
+build-server:
+	$(if $(wildcard build/.env),,$(error build/.env is missing: create it from build/.env.example))
+	docker compose -p $(SERVER_PROJECT) -f build/docker-compose.yml --env-file build/.env build
+
+build-cli:
+	install -d -m 0700 bin
+	docker run --rm --user "$$(id -u):$$(id -g)" --env HOME=/tmp --env GOPATH=/tmp/go --env GOCACHE=/tmp/go-build \
+	  --volume "$(CURDIR):/src" --workdir /src golang:1.26-bookworm \
+	  sh -ceu 'CGO_ENABLED=0 go build -trimpath -o bin/clawctl ./backend/client/cmd/clawctl'
+	test -x bin/clawctl
 
 test: gui-build
 	go test ./...

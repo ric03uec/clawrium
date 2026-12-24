@@ -744,7 +744,7 @@ func normalizeServerURL(raw string) (string, error) {
 }
 func newClient(s config.State) (*client, error) {
 	if s.Server == "" {
-		return nil, errors.New("no server selected; run 'clawctl server set http://127.0.0.1:8080'")
+		return nil, errors.New("no server selected; run 'clawctl server set http://127.0.0.1:12000'")
 	}
 	base, err := normalizeServerURL(s.Server)
 	if err != nil {

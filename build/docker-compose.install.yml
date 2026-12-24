@@ -25,7 +25,7 @@ services:
       - clawrium-key:/var/lib/clawrium/key
       - clawrium-hosts:/var/lib/clawrium/hosts
     ports:
-      - "127.0.0.1:${CLAWRIUM_PORT:-8080}:8080"
+      - "127.0.0.1:${CLAWRIUM_PORT:-12000}:8080"
     depends_on:
       db:
         condition: service_healthy
