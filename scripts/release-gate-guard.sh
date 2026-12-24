@@ -20,6 +20,8 @@ case "${GITHUB_EVENT_NAME:?}" in
 esac
 test "$tag" = v26.12.5
 [[ "$expected" =~ ^[[:xdigit:]]{40}$ ]]
+# actions/checkout writes a pushed tag as its commit, so read the tag object again.
+git fetch --quiet --force origin "refs/tags/$tag:refs/tags/$tag"
 git show-ref --verify --quiet "refs/tags/$tag"
 test "$(git cat-file -t "refs/tags/$tag")" = tag
 source_sha=$(git rev-parse --verify "refs/tags/$tag^{commit}")
