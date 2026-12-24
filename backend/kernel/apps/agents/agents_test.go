@@ -265,6 +265,7 @@ func TestPostgresAgents(t *testing.T) {
 	exec("INSERT INTO providers(name,type,default_model) VALUES('router','openrouter-api-key','m')")
 	_, err = s.Edit(ctx, "first-agent", agents.EditRequest{AddProviders: []string{"router"}})
 	refused(err, `provider "router" is of type openrouter-api-key, which a codex agent does not accept; accepted provider types: codex-api-key, codex-chatgpt`)
+	exec("DELETE FROM providers WHERE name='router'")
 
 	list, err := s.List(ctx, "two")
 	if err != nil || len(list) != 1 || list[0].Name != "second" {
