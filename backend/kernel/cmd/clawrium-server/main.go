@@ -28,7 +28,7 @@ import (
 	"github.com/ric03uec/clawrium/backend/system/version"
 )
 
-var schemaVersion = "25" // Set at image build time; a server never accepts a newer database schema.
+var schemaVersion = "26" // Set at image build time; a server never accepts a newer database schema.
 
 var errNewerSchema = errors.New("database schema is newer than this server")
 
