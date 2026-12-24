@@ -1,0 +1,303 @@
+#!/usr/bin/env bash
+# #1178 HTTP acceptance, run inside an owned host-operations Compose project:
+# installing and syncing a sandbox puts its Codex agents on the test host with
+# their credentials and proves each reaches its model. The agents are the real
+# published program; the model service is the shared stand-in. Every
+# credential is made up.
+set -Eeuo pipefail
+trap 'printf "VERIFY_SANDBOX_AGENTS_API_ERROR line=%s\n" "$LINENO" >&2' ERR
+root=$(cd "$(dirname "$0")/.." && pwd)
+: "${CLAWRIUM_HOSTOPS_URL:?}" "${CLAWRIUM_HOSTOPS_PROJECT:?}"
+tmp=$(mktemp -d); held=
+finish() {
+  local status=$?
+  test -z "$held" || "$harness" release || status=1
+  rm -rf "$tmp"
+  exit "$status"
+}
+trap finish EXIT
+harness=$root/scripts/test-host.sh
+base=$CLAWRIUM_HOSTOPS_URL; cookie=$tmp/cookie
+compose=(docker compose -p "$CLAWRIUM_HOSTOPS_PROJECT" -f "$root/build/docker-compose.yml" -f "$root/build/docker-compose.test.yml" -f "$root/build/docker-compose.host-operations.yml")
+test -z "${CLAWRIUM_VERIFIER_IMAGE:-}" || compose+=(-f "$root/build/docker-compose.verifier.yml")
+test -z "${CLAWRIUM_HOSTOPS_COMPOSE_OVERRIDE:-}" || compose+=(-f "$CLAWRIUM_HOSTOPS_COMPOSE_OVERRIDE")
+compose+=(--env-file /dev/null --profile test-host)
+dc() { "${compose[@]}" "$@"; }
+on_host() { dc exec -T test-host "$@"; }
+sql() { dc exec -T db psql -v ON_ERROR_STOP=1 -U clawrium -d clawrium -Atqc "$1"; }
+sign_in() { curl -fsS -c "$cookie" -H 'Content-Type: application/json' --data '{"username":"admin","password":"isolated-operations-password"}' "$base/api/auth/sign-in" >/dev/null; }
+call() { # METHOD PATH [JSON]; prints the status, leaves the body in $tmp/body
+  local data=()
+  test -z "${3:-}" || data=(-H 'Content-Type: application/json' --data "$3")
+  curl -sS -o "$tmp/body" -w '%{http_code}' -b "$cookie" -X "$1" "${data[@]}" "$base$2"
+  cat "$tmp/body" >>"$tmp/responses"
+}
+ok() { local status; status=$(call "$2" "$3" "${4:-}"); test "$status" = "$1" || { echo "$2 $3: $status $(cat "$tmp/body")" >&2; return 1; }; }
+body() { jq -e "$@" "$tmp/body" >/dev/null || { echo "unexpected body: $(cat "$tmp/body")" >&2; return 1; }; }
+
+# Operations. `start` leaves the operation's ID in $op; `finished` waits for it
+# and leaves its record in $tmp/record.
+start() { ok 202 POST "/api/sandboxes/$2/$1" '{"host":"test-host"}'; op=$(jq -er .operation.id "$tmp/body"); sandbox=$2; }
+finished() {
+  local status=
+  for _ in $(seq 1 600); do
+    ok 200 GET "/api/sandboxes/$sandbox/logs?host=test-host" >/dev/null
+    jq -c --arg op "$op" '.operations[]|select(.id==$op)' "$tmp/body" >"$tmp/record"
+    status=$(jq -r .status "$tmp/record")
+    test "$status" = running || break
+    sleep 0.2
+  done
+  test "$status" = "$1" || { echo "operation $op: expected $1: $(cat "$tmp/record")" >&2; return 1; }
+}
+apply() { start "$1" "$2"; finished succeeded; }
+record() { jq -e "$@" "$tmp/record" >/dev/null || { echo "unexpected operation: $(cat "$tmp/record")" >&2; return 1; }; }
+line() { record --arg l "$1" '.lines|any(contains($l))'; }
+pair() { ok 200 GET "/api/sandboxes/$1"; jq -c '.sandbox.hosts[]|select(.name=="test-host")' "$tmp/body"; }
+state() { local got; got=$(pair "$1" | jq -r .state); test "$got" = "$2" || { echo "$1 is $got, not $2" >&2; return 1; }; }
+
+# The model service stand-in.
+asked() { curl -fsS "$model/requests" | jq -r --arg c "$1" '[.requests[]|select(.method=="POST" and (.path|endswith("/responses")) and .credential==$c)]|length'; }
+forget_requests() { curl -fsS -X POST "$model/reset" >/dev/null; }
+
+# The machine. Every file holding the value, wherever it is.
+holding() { on_host sh -c 'grep -rlaF -e "$1" / --exclude-dir=proc --exclude-dir=sys --exclude-dir=dev 2>/dev/null | sort | tr "\n" " "' sh "$1"; }
+only_in() { local value=$1 got; shift; got=$(holding "$value"); test "$got" = "${*:+$* }" || { echo "expected a credential only in [$*], found [$got]" >&2; return 1; }; }
+home() { printf '/home/claw-%s' "$1"; }
+version_on_host() { on_host "$(home "$1")/.local/bin/codex" --version | awk '{print $2}'; }
+
+sign_in
+"$harness" acquire
+held=1
+model=$("$harness" model-url)
+random() { od -An -N8 -tx1 /dev/urandom | tr -d ' \n'; }
+key=sk-host-api-$(random); spare=sk-host-spare-$(random); next_key=sk-host-next-$(random)
+"$harness" signin "first-$(random)" >"$tmp/signin"; "$harness" signin "second-$(random)" >"$tmp/signin-next"
+token=$(jq -r .tokens.access_token "$tmp/signin"); next_token=$(jq -r .tokens.access_token "$tmp/signin-next")
+add() { jq -nc --arg n "$1" --arg t "$2" --rawfile c "$3" --arg m "${4:-}" '{name:$n,type:$t,credential:$c,model:$m}'; }
+ok 201 POST /api/providers "$(add 'host sign-in' codex-chatgpt "$tmp/signin")"
+ok 201 POST /api/providers "$(add 'host key' codex-api-key <(printf '%s' "$key") gpt-6-sol)"
+ok 201 POST /api/providers "$(add 'host spare' codex-api-key <(printf '%s' "$spare"))"
+for name in one two three four; do ok 201 POST /api/sandboxes "{\"name\":\"agents $name\"}"; done
+version=0.180.0; earlier=0.179.0
+ok 201 POST /api/agents "{\"name\":\"Both\",\"type\":\"codex\",\"sandbox\":\"agents-one\",\"providers\":[\"host sign-in\",\"host key\",\"host spare\"]}"
+ok 201 POST /api/agents '{"name":"Keyed","type":"codex","sandbox":"agents-two","providers":["host key"]}'
+ok 201 POST /api/agents '{"name":"Bare","type":"codex","sandbox":"agents-three"}'
+
+# Without a session an install or sync is refused and nothing starts.
+for kind in install sync uninstall; do
+  for cookie_header in 'x: none' 'Cookie: clawrium_session=invalid'; do
+    test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "$cookie_header" -H 'Content-Type: application/json' --data '{"host":"test-host"}' "$base/api/sandboxes/agents-one/$kind")" = 401
+  done
+done
+test "$(sql 'select count(*) from sandbox_operations')" = 0
+
+# An install puts the agent on the host at its version, with every credential,
+# the default in use, and proves it by one request to the model.
+forget_requests
+apply install agents-one
+for text in 'agent Both: installing codex 0.180.0' 'agent Both: installed codex 0.180.0' 'default provider host sign-in' \
+  'agent Both: requesting model gpt-6.3-astra through provider host sign-in' 'agent Both: the model answered' 'sandbox install succeeded'; do line "$text"; done
+record '.warning==null or .warning==""'
+state agents-one installed
+pair agents-one | jq -e '.installed_at and (.warning//"")==""' >/dev/null
+test "$(asked "$token")" = 1; test "$(asked "$key")" = 0
+one=$(home agents-one)
+test "$(version_on_host agents-one)" = "$version"
+on_host cmp - "$one/.codex/auth.json" <"$tmp/signin"
+test "$(on_host cat "$one/.codex/config.toml")" = 'model = "gpt-6.3-astra"'
+test "$(on_host cat "$one/.codex/providers/host key.json" | jq -r .OPENAI_API_KEY)" = "$key"
+test "$(on_host cat "$one/.codex/providers/host spare.json" | jq -r .OPENAI_API_KEY)" = "$spare"
+# The sandbox user's alone: its own files, and no rights beyond them.
+test -z "$(on_host find "$one/.codex" "$one/.local" ! -user claw-agents-one -print)"
+test "$(on_host stat -c %a "$one/.codex" "$one/.codex/auth.json" "$one/.codex/providers" "$one/.codex/providers/host key.json" | tr '\n' ' ')" = '700 600 700 600 '
+test "$(on_host id -nG claw-agents-one)" = claw-agents-one
+on_host sh -c '! grep -rqs claw-agents-one /etc/sudoers /etc/sudoers.d'
+only_in "$token" "$one/.codex/auth.json"
+only_in "$key" "$one/.codex/providers/host key.json"
+only_in "$spare" "$one/.codex/providers/host spare.json"
+
+# An API key alone, with the provider's own default model in the request.
+apply install agents-two
+test "$(asked "$key")" = 1
+curl -fsS "$model/requests" | jq -e --arg c "$key" '[.requests[]|select(.method=="POST" and .credential==$c)][0].body|fromjson.model=="gpt-6-sol"' >/dev/null
+two=$(home agents-two)
+on_host cat "$two/.codex/auth.json" | jq -e --arg k "$key" '.=={auth_mode:"apikey",OPENAI_API_KEY:$k}' >/dev/null
+
+# No provider: installed with a warning and no request. No agents: as before.
+requests=$(curl -fsS "$model/requests" | jq '.requests|length')
+apply install agents-three
+warning='agent Bare has no provider and cannot reach a model'
+record --arg w "$warning" '.warning==$w'
+line "warning: $warning"
+state agents-three installed; pair agents-three | jq -e --arg w "$warning" '.warning==$w' >/dev/null
+test "$(version_on_host agents-three)" = "$version"
+on_host sh -c "test ! -e $(home agents-three)/.codex/auth.json"
+apply install agents-four
+record '[.lines[]|select(test("agent"))]==[]'
+state agents-four installed
+on_host sh -c "test ! -e $(home agents-four)/.codex && test ! -e $(home agents-four)/.local/bin/codex"
+test "$(curl -fsS "$model/requests" | jq '.requests|length')" = "$requests"
+
+# What the host and the sandbox list, and the log under both.
+ok 200 GET /api/hosts/test-host
+body '[.host.sandboxes[]|{(.identifier):[.agents[].name]}]|add=={"agents-four":[],"agents-one":["Both"],"agents-three":["Bare"],"agents-two":["Keyed"]}'
+ok 200 GET /api/sandboxes/agents-one
+body '[.sandbox.agents[]|.name]==["Both"] and [.sandbox.hosts[]|[.name,.state]]==[["test-host","installed"]]'
+ok 200 GET /api/hosts/test-host/logs
+body '[.sandbox_operations[]|select(.sandbox_identifier=="agents-one")][0].lines|any(.=="agent Both: the model answered")'
+
+# Syncing where nothing changed asks the model again and rewrites nothing.
+files() { on_host sh -c "find $one/.codex/auth.json $one/.codex/config.toml $one/.codex/providers $one/.local/share/clawrium/codex/$version/bin/codex -exec stat -c '%n %i %Y' {} + | sort"; }
+files >"$tmp/before"
+forget_requests
+apply sync agents-one
+line 'codex 0.180.0 is already installed'
+test "$(asked "$token")" = 1
+files >"$tmp/after"; cmp "$tmp/before" "$tmp/after"
+
+# So do sandboxes with no provider and with no agents. An agent added to an
+# installed sandbox is installed by the next sync.
+requests=$(curl -fsS "$model/requests" | jq '.requests|length')
+apply sync agents-three; record --arg w "$warning" '.warning==$w'; state agents-three installed
+apply sync agents-four; record '[.lines[]|select(test("agent"))]==[]'; state agents-four installed
+test "$(curl -fsS "$model/requests" | jq '.requests|length')" = "$requests"
+ok 201 POST /api/agents '{"name":"Late","type":"codex","sandbox":"agents-four","providers":["host spare"]}'
+state agents-four configured
+apply sync agents-four
+line 'agent Late: installed codex 0.180.0'; line 'agent Late: the model answered'
+state agents-four installed
+test "$(version_on_host agents-four)" = "$version"
+on_host cat "$(home agents-four)/.codex/auth.json" | jq -e --arg k "$spare" '.OPENAI_API_KEY==$k' >/dev/null
+ok 200 DELETE /api/agents/late '{"confirm_name":"Late","hosts":["test-host"]}'
+apply sync agents-four
+only_in "$spare" "$one/.codex/providers/host spare.json"
+
+# A failed request to the model: the sandbox is Failed here, the reason names
+# the agent and the step, other sandboxes are untouched, and a retry succeeds.
+jq -nc --arg c "$key" '{credential:$c,reason:"the model service turned this request away"}' | curl -fsS --data @- "$model/refuse" >/dev/null
+start sync agents-two; finished failed
+record '.reason|startswith("agent Keyed: request to the model: ") and contains("turned this request away")'
+line 'sandbox sync failed'
+state agents-two failed
+pair agents-two | jq -e '.reason|startswith("agent Keyed: request to the model: ")' >/dev/null
+state agents-one installed; state agents-three installed
+jq -nc --arg c "$key" '{credential:$c}' | curl -fsS --data @- "$model/accept" >/dev/null
+apply sync agents-two
+state agents-two installed
+
+# A version that cannot be installed fails at that step; the retry applies the
+# version the agent has by then and removes the previous one.
+ok 200 PATCH /api/agents/keyed '{"version":"9.9.9"}'
+state agents-two configured
+start sync agents-two; finished failed
+record '.reason=="agent Keyed: installing: codex 9.9.9 was not found in the package registry"'
+ok 200 PATCH /api/agents/keyed "{\"version\":\"$earlier\"}"
+apply sync agents-two
+test "$(version_on_host agents-two)" = "$earlier"
+test "$(on_host ls "$two/.local/share/clawrium/codex")" = "$earlier"
+
+# A replaced credential replaces the previous one; a provider taken off and one
+# removed from Clawrium leave the machine at the next sync.
+ok 200 PATCH '/api/providers/host%20sign-in' "$(jq -nc --rawfile c "$tmp/signin-next" '{credential:$c}')"
+state agents-one configured; state agents-two installed
+apply sync agents-one
+state agents-one installed
+on_host cmp - "$one/.codex/auth.json" <"$tmp/signin-next"
+only_in "$token"
+only_in "$next_token" "$one/.codex/auth.json"
+ok 200 PATCH /api/agents/both '{"remove_providers":["host spare"]}'
+apply sync agents-one
+only_in "$spare"
+ok 200 PATCH '/api/providers/host%20key' "$(jq -nc --arg c "$next_key" '{credential:$c}')"
+apply sync agents-one; apply sync agents-two
+only_in "$key"
+only_in "$next_key" "$one/.codex/providers/host key.json" "$two/.codex/auth.json"
+# The default is removed: it is skipped, and the one that is left is used. An
+# agent left with none is installed with the warning.
+remove() { ok 200 DELETE "/api/providers/$1" "$(curl -fsS -b "$cookie" "$base/api/providers/$1" | jq -c '.provider|{confirm_name:.name,agents:[.agents[].identifier],hosts:([.agents[].hosts[].name]|unique)}')"; }
+remove 'host%20sign-in'
+forget_requests
+apply sync agents-one
+test "$(asked "$next_key")" = 1
+only_in "$next_token"
+remove 'host%20key'
+ok 200 GET /api/agents/keyed; body '.agent.state=="failed"'
+forget_requests
+apply sync agents-two; record '.warning=="agent Keyed has no provider and cannot reach a model"'
+apply sync agents-one; record '.warning=="agent Both has no provider and cannot reach a model"'
+test "$(curl -fsS "$model/requests" | jq '.requests|length')" = 0
+only_in "$next_key"
+
+# A change made while a sync runs: it finishes with what it started with, the
+# host is then Configured, and the next sync applies the change.
+"$harness" signin "during-$(random)" >"$tmp/signin-during"; during=$(jq -r .tokens.access_token "$tmp/signin-during")
+"$harness" signin "after-$(random)" >"$tmp/signin-after"; after=$(jq -r .tokens.access_token "$tmp/signin-after")
+ok 201 POST /api/providers "$(add 'host again' codex-chatgpt "$tmp/signin-during")"
+ok 200 PATCH /api/agents/both '{"add_providers":["host again"],"default_provider":"host again"}'
+apply sync agents-one
+"$harness" hold-model /responses
+start sync agents-one; "$harness" model-reached
+ok 200 PATCH '/api/providers/host%20again' "$(jq -nc --rawfile c "$tmp/signin-after" '{credential:$c}')"
+"$harness" release-model
+finished succeeded
+state agents-one configured
+only_in "$during" "$one/.codex/auth.json"; only_in "$after"
+apply sync agents-one; state agents-one installed
+only_in "$after" "$one/.codex/auth.json"
+# The same for a removed provider and a deleted agent.
+"$harness" hold-model /responses
+start sync agents-one; "$harness" model-reached
+remove 'host%20again'
+ok 200 DELETE /api/agents/both '{"confirm_name":"Both","hosts":["test-host"]}'
+"$harness" release-model
+finished succeeded
+state agents-one configured
+only_in "$after" "$one/.codex/auth.json"
+apply sync agents-one; state agents-one installed
+line 'removed agent both and its credentials'
+only_in "$after"
+on_host sh -c "test ! -e $one/.codex && test ! -e $one/.local/share/clawrium && test ! -e $one/.local/bin/codex"
+
+# Interrupted: a restarted server and a dropped connection leave the sandbox
+# Failed with a reason, and a retry completes it.
+ok 201 POST /api/providers "$(add 'host last' codex-api-key <(printf '%s' "$spare"))"
+ok 200 PATCH /api/agents/keyed '{"remove_providers":["host key"],"add_providers":["host last"]}'
+for how in restart disconnect; do
+  "$harness" hold-model /responses
+  start sync agents-two; "$harness" model-reached
+  "$harness" interrupt "$how"; sign_in
+  finished failed
+  case "$how" in
+    restart) record '.reason=="workflow interrupted by kernel restart"' ;;
+    disconnect) record '.reason=="agent Keyed: request to the model: the connection to the host was lost"' ;;
+  esac
+  state agents-two failed
+  "$harness" release-model
+  apply sync agents-two; state agents-two installed
+done
+# An interrupted first install is completed by installing again.
+start uninstall agents-two; finished succeeded
+"$harness" hold-model /responses
+start install agents-two; "$harness" model-reached
+"$harness" interrupt restart; sign_in
+finished failed; state agents-two failed
+"$harness" release-model
+apply install agents-two; state agents-two installed
+
+# Uninstalling removes the agents and their credentials with the user space.
+start uninstall agents-two; finished succeeded
+line 'agent Keyed: removing it and its credentials'
+on_host sh -c "! getent passwd claw-agents-two && test ! -e $two"
+only_in "$spare"
+
+# No credential is in a response, a log or the database.
+dc logs --no-color >"$tmp/logs" 2>&1
+dc exec -T db pg_dump -U clawrium clawrium >"$tmp/database"
+for value in "$key" "$spare" "$next_key" "$token" "$next_token" "$during" "$after"; do
+  for surface in "$tmp/responses" "$tmp/logs" "$tmp/database"; do
+    if grep -Fq -- "$value" "$surface"; then echo "a credential reached ${surface##*/}" >&2; exit 1; fi
+  done
+done
+held=
+"$harness" release
+echo 'sandbox agents API acceptance passed'

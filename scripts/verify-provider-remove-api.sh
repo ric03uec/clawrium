@@ -73,6 +73,9 @@ agent_is() { # NAME STATE REASON DEFAULT
 }
 # Exactly what is on the machine, and a search of it for a credential.
 machine() { "$harness" exec sh -c 'getent passwd; ls -AlR /home; ls /etc/sudoers.d' | sha256sum; }
+on_machine() {
+  "$harness" exec sh -c 'grep -rFqs -- "$1" /home /etc /tmp /var/tmp /var/lib /var/log /usr/local /root' sh "$1"
+}
 absent_from_machine() {
   "$harness" exec sh -c '! grep -rFqs -- "$1" /home /etc /tmp /var/tmp /var/lib /var/log /usr/local /root' sh "$1"
 }
@@ -84,7 +87,7 @@ done
 
 "$harness" acquire
 held=1
-key=sk-$(secret key); file='{"tokens":{"refresh_token":"'$(secret file)'"}}'
+key=sk-$(secret key); file=$("$harness" signin "$(secret file)")
 ok 201 POST /api/providers "$(jq -nc --arg c "$key" '{name:"remove key",type:"codex-api-key",credential:$c}')"
 ok 201 POST /api/providers "$(jq -nc --arg c "$file" '{name:"remove sign-in",type:"codex-chatgpt",credential:$c}')"
 ok 201 POST /api/providers "$(jq -nc --arg c "$file" '{name:"remove spare",type:"codex-chatgpt",credential:$c}')"
@@ -96,12 +99,12 @@ ok 201 POST /api/agents '{"name":"remove-api-second","type":"codex","sandbox":"r
 ok 201 POST /api/agents '{"name":"remove-api-third","type":"codex","sandbox":"remove-api-three","providers":["remove sign-in"]}'
 for name in one two three four; do apply install "remove-api-$name"; done
 states installed installed installed installed
+on_machine "$key"
 
 # The operator is told the agents, their sandboxes and their hosts.
 ok 200 GET "$key_path"
 body '[.provider.agents[]|[.identifier,.sandbox,[.hosts[].name]]]==[["remove-api-first","remove api one",["test-host"]],["remove-api-second","remove api two",["test-host"]]]'
 confirmed='{"confirm_name":"remove key","agents":["remove-api-first","remove-api-second"],"hosts":["test-host"]}'
-before=$(machine)
 
 # Rejections remove nothing. The last: another change while confirming.
 refused 404 'provider not found' DELETE /api/providers/absent '{"confirm_name":"absent","agents":[],"hosts":[]}'
@@ -114,6 +117,7 @@ ok 200 PATCH /api/agents/remove-api-third '{"remove_providers":["remove key"]}'
 ok 200 GET "$key_path"
 apply sync remove-api-three
 states installed installed installed installed
+before=$(machine)
 
 # A provider no agent uses affects nothing else.
 ok 200 DELETE /api/providers/remove%20spare '{"confirm_name":"remove spare","agents":[],"hosts":[]}'
@@ -148,6 +152,7 @@ body --arg r "$reason" '[.sandbox.agents[]|[.state,.state_reason]]==[["failed",$
 states configured configured installed installed
 # Nothing changed on the machine; a sync leaves no removed credential on it.
 test "$(machine)" = "$before"
+on_machine "$key"
 apply sync remove-api-one; apply sync remove-api-two
 states installed installed installed installed
 absent_from_machine "$key"

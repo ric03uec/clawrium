@@ -40,7 +40,7 @@ printf '%s\n' "$CLAWRIUM_HOSTOPS_PASSWORD" | cli sign-in --password-stdin >/dev/
 "$harness" acquire
 held=1
 key=sk-$(secret key); refresh=$(secret file)
-printf '{"tokens":{"refresh_token":"%s"}}\n' "$refresh" >"$tmp/auth.json"
+"$harness" signin "$refresh" >"$tmp/auth.json"
 printf '%s\n' "$key" | run p1 provider create 'remove cli-key' --type codex-api-key
 run p2 provider create 'remove cli sign-in' --type codex-chatgpt --file "$tmp/auth.json"
 run p3 provider create 'remove cli spare' --type codex-chatgpt --file "$tmp/auth.json"
@@ -49,6 +49,8 @@ run a1 agent create remove-cli-first --type codex --sandbox remove-cli-one --pro
 run a2 agent create remove-cli-second --type codex --sandbox remove-cli-two --provider 'remove cli-key' --provider 'remove cli sign-in'
 run a3 agent create remove-cli-third --type codex --sandbox remove-cli-three --provider 'remove cli sign-in'
 for name in one two three; do run install sandbox install "remove-cli-$name" --host test-host; done
+on_machine() { "$harness" exec sh -c 'grep -rFqs -- "$1" /home /etc /tmp /var/tmp /var/lib /var/log /usr/local /root' sh "$1"; }
+on_machine "$key"
 states() { # ONE TWO THREE: each sandbox's state on the test host.
   local name
   for name in one two three; do
@@ -105,6 +107,7 @@ run first agent describe remove-cli-first
 has first "State: $reason"; has first 'Provider: remove cli-key (codex-api-key) (default) (removed)'
 run sandbox sandbox describe remove-cli-one; has sandbox "Agent: remove-cli-first (codex, $reason, default provider remove cli-key)"
 run third agent describe remove-cli-third; has third 'State: configured'
+on_machine "$key"
 for name in one two; do run sync sandbox sync "remove-cli-$name" --host test-host; done
 "$harness" exec sh -c '! grep -rFqs -- "$1" /home /etc /tmp /var/tmp /var/lib /var/log /usr/local /root' sh "$key"
 

@@ -65,8 +65,8 @@ done
 "$harness" acquire
 held=1
 key=sk-$(secret key); next=sk-$(secret next); bad=sk-$(secret bad)
-file_first='{"tokens":{"refresh_token":"'$(secret file)'"}}'
-file_next='{"tokens":{"refresh_token":"'$(secret file-next)'"}}'
+file_first=$("$harness" signin "$(secret file)")
+file_next=$("$harness" signin "$(secret file-next)")
 ok 201 POST /api/providers "$(jq -nc --arg c "$key" '{name:"update key",type:"codex-api-key",credential:$c}')"
 ok 201 POST /api/providers "$(jq -nc --arg c "$file_first" '{name:"update sign-in",type:"codex-chatgpt",credential:$c}')"
 # "update key" is the default of the agent in the first sandbox and only held by
@@ -170,9 +170,10 @@ states installed installed installed installed
 
 # A credential is not checked again: not by reading or changing other things.
 jq -nc --arg c "$next" '{credential:$c,reason:"revoked later"}' | curl -fsS -H 'Content-Type: application/json' --data @- "$model/refuse"
+requests=$(model_requests "$next")
 ok 200 PATCH "$key_path" '{"description":"still usable","model":"gpt-6.3-astra"}'
 ok 200 GET "$key_path"
-test "$(model_requests "$next")" = 1
+test "$(model_requests "$next")" = "$requests"
 refused 405 'method not allowed' POST "$key_path" '{}'
 
 # No credential is in a response, the database dump or a log.

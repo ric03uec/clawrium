@@ -40,13 +40,14 @@ if test -z "${CLAWRIUM_API_TEST_RUNNER:-}"; then
     hostops_build_fixture_images "$root" "$tmp" "$image" "$ssh_image"
   fi
   if test -n "$network_prefix"; then
-    hostops_validate_network_prefix "$network_prefix" "$tmp/network-inventory" CLAWRIUM_API_NETWORK_PREFIX 10 11 20 21 30 31
+    hostops_validate_network_prefix "$network_prefix" "$tmp/network-inventory" CLAWRIUM_API_NETWORK_PREFIX 10 11 20 21 30 31 40 41
   fi
   enrollment_update_override=$(hostops_write_image_override "$tmp" "$ssh_image" enrollment-update "$network_prefix" 10 11)
   rotation_override=$(hostops_write_image_override "$tmp" "$ssh_image" rotation "$network_prefix" 20 21)
   operations_override=$(hostops_write_image_override "$tmp" "$ssh_image" operations "$network_prefix" 30 31)
+  agent_hosts_override=$(hostops_write_image_override "$tmp" "$ssh_image" agent-hosts "$network_prefix" 40 41)
 else
-  enrollment_update_override= rotation_override= operations_override=
+  enrollment_update_override= rotation_override= operations_override= agent_hosts_override=
 fi
 run_fixture() {
   local mode=$1 override=$2
@@ -58,7 +59,9 @@ status=0
 run_fixture api-enrollment-update "$enrollment_update_override" & enrollment_update=$!
 run_fixture api-rotation "$rotation_override" & rotation=$!
 run_fixture api-operations "$operations_override" & operations=$!
+run_fixture api-agent-hosts "$agent_hosts_override" & agent_hosts=$!
 if ! wait_stage 'API enrollment and update fixture' "$enrollment_update"; then status=1; fi
 if ! wait_stage 'API rotation fixture' "$rotation"; then status=1; fi
 if ! wait_stage 'API operations fixture' "$operations"; then status=1; fi
+if ! wait_stage 'API agents on hosts fixture' "$agent_hosts"; then status=1; fi
 exit "$status"

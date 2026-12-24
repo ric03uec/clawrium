@@ -59,6 +59,7 @@ type sandbox struct {
 		Name        string `json:"name"`
 		State       string `json:"state"`
 		Reason      string `json:"reason"`
+		Warning     string `json:"warning"`
 		InstalledAt string `json:"installed_at"`
 	} `json:"hosts"`
 	Agents []agent `json:"agents"`
@@ -69,6 +70,7 @@ type sandboxOperation struct {
 	ID                string   `json:"id"`
 	Status            string   `json:"status"`
 	Reason            string   `json:"reason"`
+	Warning           string   `json:"warning"`
 	Lines             []string `json:"lines"`
 }
 
@@ -97,6 +99,9 @@ func printSandbox(s sandbox) {
 				suffix += " at " + h.InstalledAt
 			}
 			fmt.Printf("Host: %s (%s%s)\n", h.Name, h.State, suffix)
+			if h.Warning != "" {
+				fmt.Printf("Warning on %s: %s\n", h.Name, h.Warning)
+			}
 		}
 	}
 	if len(s.Agents) == 0 {
@@ -221,7 +226,13 @@ type host struct {
 		Identifier  string `json:"identifier"`
 		State       string `json:"state"`
 		Reason      string `json:"reason"`
+		Warning     string `json:"warning"`
 		InstalledAt string `json:"installed_at"`
+		Agents      []struct {
+			Name    string `json:"name"`
+			Type    string `json:"type"`
+			Version string `json:"version"`
+		} `json:"agents"`
 	} `json:"sandboxes"`
 }
 
@@ -280,6 +291,15 @@ func printHost(h host) {
 			suffix += " at " + sandbox.InstalledAt
 		}
 		fmt.Printf("Sandbox: %s (%s%s)\n", sandbox.Name, sandbox.State, suffix)
+		if sandbox.Warning != "" {
+			fmt.Printf("  Warning: %s\n", sandbox.Warning)
+		}
+		if len(sandbox.Agents) == 0 {
+			fmt.Println("  Agents: none")
+		}
+		for _, a := range sandbox.Agents {
+			fmt.Printf("  Agent: %s (%s %s)\n", a.Name, a.Type, a.Version)
+		}
 	}
 }
 
@@ -834,6 +854,9 @@ func followSandbox(c *client, sandbox, host, id, kind string) {
 					fmt.Println(o.Lines[seen])
 				}
 				if o.Status == "succeeded" {
+					if o.Warning != "" {
+						fmt.Printf("Warning: %s\n", o.Warning)
+					}
 					return
 				}
 				if o.Status == "failed" {
@@ -1289,6 +1312,11 @@ func Run() {
 				DurationMS int64     `json:"duration_ms"`
 				Lines      []string  `json:"lines"`
 			} `json:"operations"`
+			SandboxOperations []struct {
+				sandboxOperation
+				Sandbox string `json:"sandbox"`
+				Type    string `json:"type"`
+			} `json:"sandbox_operations"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&v); err != nil {
 			r.Body.Close()
@@ -1297,6 +1325,12 @@ func Run() {
 		r.Body.Close()
 		for _, o := range v.Operations {
 			fmt.Printf("%s %s %s %s %dms\n", o.ID, o.Type, o.Status, o.StartedAt.Format(time.RFC3339), o.DurationMS)
+			for _, line := range o.Lines {
+				fmt.Println(line)
+			}
+		}
+		for _, o := range v.SandboxOperations {
+			fmt.Printf("%s sandbox %s %s %s %s\n", o.ID, o.Sandbox, o.Type, o.Status, o.Reason)
 			for _, line := range o.Lines {
 				fmt.Println(line)
 			}

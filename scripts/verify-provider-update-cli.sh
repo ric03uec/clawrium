@@ -42,7 +42,7 @@ printf '%s\n' "$CLAWRIUM_HOSTOPS_PASSWORD" | cli sign-in --password-stdin >/dev/
 held=1
 key=sk-$(secret key); next=sk-$(secret next); prompted=sk-$(secret prompted); bad=sk-$(secret bad)
 file_refresh=$(secret file); file_next=$(secret file-next)
-printf '{"tokens":{"refresh_token":"%s"}}\n' "$file_refresh" >"$tmp/auth.json"
+"$harness" signin "$file_refresh" >"$tmp/auth.json"
 printf '%s\n' "$key" | run p1 provider create 'update cli-key' --type codex-api-key
 run p2 provider create 'update cli sign-in' --type codex-chatgpt --file "$tmp/auth.json"
 for name in one two three four; do run sandbox sandbox create "update cli $name"; done
@@ -133,7 +133,7 @@ test "$(model_requests "$prompted")" = 1
 sync_of one two
 
 # A new sign-in file, named the way the first one was.
-printf '{"tokens":{"refresh_token":"%s"}}\n' "$file_next" >"$tmp/auth.json"
+"$harness" signin "$file_next" >"$tmp/auth.json"
 run edit provider edit 'update cli sign-in' --credential --file "$tmp/auth.json"
 grep -Fq "Sending sign-in file: $tmp/auth.json (" "$tmp/edit"
 needs edit two; needs edit three

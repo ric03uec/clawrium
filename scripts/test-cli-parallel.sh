@@ -51,7 +51,7 @@ if len(parts) != 2 or not all(0 <= part <= 255 for part in (first, second)) or n
     first == 10 or (first == 172 and 16 <= second <= 31) or (first == 192 and second == 168)
 ):
     raise SystemExit("CLAWRIUM_CLI_NETWORK_PREFIX must be a private two-octet prefix such as 10.250 or 172.30")
-candidates = [ipaddress.ip_network(f"{prefix}.{third}.0/24") for third in (10, 11, 20, 21, 30, 31)]
+candidates = [ipaddress.ip_network(f"{prefix}.{third}.0/24") for third in (10, 11, 20, 21, 30, 31, 40, 41, 50, 51)]
 for raw in open(inventory, encoding="utf-8"):
     try:
         existing = ipaddress.ip_network(raw.strip(), strict=False)
@@ -97,14 +97,17 @@ if HOSTOPS_VERIFIER_OWNER=cli-verifier HOSTOPS_SSH_OWNER=cli-fixture HOSTOPS_RUN
   update_override=$(write_group_override update 20 21)
   enrollment_override=$(write_group_override enrollment 30 31)
   delete_override=$(write_group_override delete 40 41)
+  agent_hosts_override=$(write_group_override agent-hosts 50 51)
   run_fixture cli-operations "$operations_override" & operations=$!
   run_fixture cli-update "$update_override" & update=$!
   run_fixture cli-enrollment "$enrollment_override" & enrollment=$!
   run_fixture cli-delete "$delete_override" & delete=$!
+  run_fixture cli-agent-hosts "$agent_hosts_override" & agent_hosts=$!
   if ! wait_stage 'CLI operations fixture' "$operations"; then status=1; fi
   if ! wait_stage 'CLI update fixture' "$update"; then status=1; fi
   if ! wait_stage 'CLI enrollment fixture' "$enrollment"; then status=1; fi
   if ! wait_stage 'CLI delete fixture' "$delete"; then status=1; fi
+  if ! wait_stage 'CLI agents on hosts fixture' "$agent_hosts"; then status=1; fi
 else
   printf 'FAIL: immutable verifier image\n' >&2
   status=1
