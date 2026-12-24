@@ -201,7 +201,8 @@ function AddProvider() {
       if (byFile) testOnArrival(body.provider.name);
       go(href(body.provider.name));
     } catch (cause) {
-      setError(`Nothing was saved. ${reason(cause)}`);
+      const why = reason(cause);
+      setError(why.includes("nothing was saved") ? `The ${why.replace(/^the /, "")}` : `Nothing was saved: ${why}`);
       setBusy(false);
     }
   };
