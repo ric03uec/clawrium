@@ -884,7 +884,6 @@ export default function ProvidersPage() {
     <PreviewShell
       className={styles.shell}
       title="Providers"
-      subtitle={route.create ? "Add provider" : route.name || "All providers"}
       active="/providers"
     >
       {error && !route.create && (

@@ -86,7 +86,7 @@ export default function Settings() {
   const loading = loadError ? "Unavailable" : "Loading…";
 
   return (
-    <PreviewShell className={styles.shell} title="Settings" subtitle="Controller" active="/settings">
+    <PreviewShell className={styles.shell} title="Settings" active="/settings">
       <PageHeader
         trackingId="settings.page-header.root"
         eyebrow="Controller"

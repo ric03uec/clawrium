@@ -63,7 +63,7 @@ describe.skipIf(!base || !current || !next)("live exported GUI handlers", () => 
 
     const staleCookie = bridge.cookie();
 
-    render(<PreviewShell title="Hosts" subtitle="Administration">content</PreviewShell>);
+    render(<PreviewShell title="Hosts">content</PreviewShell>);
     await user.click(screen.getByRole("button", { name: "Sign out" }));
     await waitFor(() => expect(bridge.cookie()).toBe(""));
     const session = await bridge.networkFetch(new URL("/api/auth/session", base), { headers: { Cookie: staleCookie } });

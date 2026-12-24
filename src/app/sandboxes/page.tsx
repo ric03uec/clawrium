@@ -1289,7 +1289,6 @@ export default function SandboxesPage() {
     <PreviewShell
       className={styles.shell}
       title="Sandboxes"
-      subtitle={route.create ? "Create sandbox" : route.id ? (selected?.name ?? "Sandbox") : "All sandboxes"}
       active="/sandboxes"
     >
       {loadError && (

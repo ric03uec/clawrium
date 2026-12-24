@@ -823,7 +823,7 @@ export default function AgentsPage() {
     () => "list" as const,
   );
   return (
-    <PreviewShell className={styles.shell} title="Agents" subtitle={route.create ? "Create agent" : route.id ? decodeURIComponent(route.id) : "All agents"} active="/agents">
+    <PreviewShell className={styles.shell} title="Agents" active="/agents">
       {(route.create || route.id) && (
         <BackLink trackingId="agents.link.all" href="/agents/">All agents</BackLink>
       )}

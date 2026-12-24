@@ -8,7 +8,8 @@ components and tokens only. `src/design-system` is not edited.
 | `code-block.tsx` | Highlighted bash with a Copy button and a scrolling height limit | `Terminal`, `Button` |
 | `bash-tokens.ts` | The tokenizer behind `code-block.tsx` | none |
 | `dialog-footer.tsx` | Dialog footer with a dividing line | `ui/dialog` `DialogFooter` |
-| `icon.tsx` | The `arrow-left` and `settings` glyphs | `Icon` |
+| `icon.tsx` | Glyphs `Icon` lacks, including the filled GitHub and Discord marks | `Icon` |
+| `frame.tsx` | "Home / Section" and the project links for the top bar and footer | `AppTopbar`, `AppFooter` |
 | `back-link.tsx` | "All ..." link with an arrow | `.ds-link` |
 | `code-text.tsx` | Code style for values in tables and details | none |
 | `data-table-narrow.css` | Keeps a table's search box and actions inside it on narrow screens | `DataTable` |

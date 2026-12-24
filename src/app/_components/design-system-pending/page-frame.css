@@ -9,3 +9,26 @@
 
 /* A file input's text sits at the top of the bundle input's fixed height. */
 .iteration-design-system .ds-input[type="file"] { height: auto; padding-block: 12px; }
+
+/* Top bar: on the page background, its line only as wide as the content. */
+.iteration-design-system .ds-app-shell .ds-app-topbar, .iteration-design-system.ds-app-shell .ds-app-topbar, .ds-app-shell[data-nav-style="plain"] .ds-app-main > .ds-app-topbar { height: 72px; margin: 0; padding: 0; background: var(--background); backdrop-filter: none; }
+.ds-app-topbar .ds-app-topbar-title h1 { font: 500 15px var(--font-mono); letter-spacing: 0; }
+.frame-crumbs { display: inline-flex; align-items: baseline; gap: 8px; }
+.frame-crumbs a { color: var(--foreground); font-weight: 600; text-decoration: none; }
+.frame-slash { color: var(--border); }
+.frame-section { color: var(--muted-foreground); }
+.frame-links { display: inline-flex; align-items: center; gap: 18px; font: 500 13px var(--font-sans); color: var(--muted-foreground); }
+.frame-links a { display: inline-flex; align-items: center; gap: 6px; color: inherit; text-decoration: none; }
+.frame-links a:hover { color: var(--foreground); }
+.ds-app-footer .frame-version, .frame-links .frame-version { font: 500 11px var(--font-mono); text-transform: uppercase; color: var(--muted-foreground); }
+.ds-app-footer strong { font-family: var(--font-mono); }
+
+/* A section that is not built yet: greyed, marked, and nothing happens on it. */
+.ds-app-shell .ds-app-nav .ds-app-nav-item.nav-later.nav-later { cursor: default; opacity: 0.4; background: transparent; color: var(--muted-foreground); }
+.ds-app-nav-item .nav-later-mark { order: 1; margin-left: auto; font: 600 10px var(--font-mono); text-transform: uppercase; letter-spacing: 0.06em; }
+.ds-app-shell[data-nav="collapsed"] .nav-later-mark { display: none; }
+
+@media (max-width: 640px) {
+  .ds-app-topbar .frame-links { gap: 14px; }
+  .ds-app-footer .ds-app-footer-links { flex-wrap: wrap; }
+}

@@ -84,7 +84,6 @@ export default function HostsPage() {
   return (
     <PreviewShell
       title="Hosts"
-      subtitle={route ? route.id : "All hosts"}
       active="/hosts"
       className={shellStyles.shell}
     >
@@ -301,15 +300,7 @@ function HostInventory() {
         eyebrow="Fleet"
         title="Hosts"
         description="Manage host connectivity, initialization and operations."
-      />
-      <DataTable
-        trackingId="hosts.table.list"
-        title="Hosts"
-        columns={hostColumns}
-        data={hosts}
-        searchPlaceholder="Search hosts…"
-        density="compact"
-        headerActions={
+        actions={
           <Button
             trackingId="hosts.button.add"
             type="button"
@@ -329,6 +320,13 @@ function HostInventory() {
             Add host
           </Button>
         }
+      />
+      <DataTable
+        trackingId="hosts.table.list"
+        columns={hostColumns}
+        data={hosts}
+        searchPlaceholder="Search hosts…"
+        density="compact"
         itemLabel={{ one: "host", other: "hosts" }}
         emptyMessage="No hosts yet. Add a host to install sandboxes on it."
         onRowClick={(host) => navigateHost(overview(host))}

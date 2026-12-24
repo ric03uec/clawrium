@@ -79,7 +79,7 @@ describe("browser authentication interactions", () => {
     const fetch = vi.fn((url: string) => url === "/api/auth/logout" ? new Promise<Response>((_, reject) => { rejectLogout = reject; }) : Promise.resolve(response(200, { status: "signed in" })));
     vi.stubGlobal("fetch", fetch);
     const user = userEvent.setup();
-    render(<PreviewShell title="Hosts" subtitle="Admin">content</PreviewShell>);
+    render(<PreviewShell title="Hosts">content</PreviewShell>);
     const logout = screen.getByRole("button", { name: "Sign out" });
     fireEvent.click(logout); fireEvent.click(logout); rejectLogout(new Error("offline"));
     await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Unable to sign out. Please try again."));
@@ -90,7 +90,7 @@ describe("browser authentication interactions", () => {
   it("revalidates the protected session on pageshow without a cached response", async () => {
     const fetch = vi.fn().mockResolvedValue(response(401));
     vi.stubGlobal("fetch", fetch);
-    render(<PreviewShell title="Hosts" subtitle="Admin">content</PreviewShell>);
+    render(<PreviewShell title="Hosts">content</PreviewShell>);
     await waitFor(() => expect(fetch).toHaveBeenCalled());
     fireEvent(window, new Event("pageshow"));
     await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
