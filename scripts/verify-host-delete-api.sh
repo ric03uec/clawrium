@@ -50,7 +50,7 @@ enroll() {
   local key_copy=$1 payload
   payload=$(jq -nc --arg host "$host" --arg user "$account" '{name:$host,address:"ssh-target:2222",user:$user}')
   api -H 'Content-Type: application/json' -d "$payload" "$base/api/hosts/setup" >"$work/setup"
-  jq -er '.setup' "$work/setup" | dc exec -T ssh-target sh -s
+  jq -er '.setup' "$work/setup" | dc exec -T ssh-target bash -s
   enrollment=$(jq -er '.enrollment_id' "$work/setup")
   [[ $enrollment =~ ^enr-[0-9a-f]+$ ]]
   payload=$(jq -nc --arg id "$enrollment" '{enrollment_id:$id}')

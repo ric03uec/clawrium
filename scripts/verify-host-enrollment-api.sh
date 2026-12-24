@@ -35,7 +35,7 @@ setup(){
   api -H 'Content-Type: application/json' --data "{\"name\":\"$name\",\"address\":\"$address\",\"user\":\"clawrium\",\"labels\":{\"surface\":\"http\"}}" "$base/api/hosts/setup" >"$tmp/$name"
   reject_private_markers "setup-$name" "$tmp/$name"
   jq -e '.enrollment_id and .setup' "$tmp/$name" >/dev/null
-  jq -r .setup "$tmp/$name" | "${compose[@]}" exec -T "$service" sh -s
+  jq -r .setup "$tmp/$name" | "${compose[@]}" exec -T "$service" bash -s
 }
 id(){ jq -r .enrollment_id "$tmp/$1"; }
 validate(){ api -X POST -H 'Content-Type: application/json' --data "{\"enrollment_id\":\"$(id "$1")\"}" "$base/api/hosts/$1/validate"; }
@@ -79,7 +79,7 @@ stage=happy-setup
 setup http-ready ssh-target:2222 ssh-target
 # #1123 reassignment acceptance moves this generated credential to the second
 # disposable machine after explicit identity confirmation.
-jq -r .setup "$tmp/http-ready" | "${compose[@]}" exec -T ssh-target-2 sh -s
+jq -r .setup "$tmp/http-ready" | "${compose[@]}" exec -T ssh-target-2 bash -s
 stage=happy-validation
 validate http-ready >"$tmp/valid"
 reject_private_markers validate "$tmp/valid"

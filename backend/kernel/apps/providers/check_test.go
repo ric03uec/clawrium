@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/ric03uec/clawrium/backend/kernel/system/modelstub"
 )
 
 func signInFile(expiry time.Time) string {
@@ -50,7 +52,7 @@ func TestCheckSignIn(t *testing.T) {
 		t.Fatalf("valid: %s %s", status, detail)
 	}
 	sent := stub.Requests()[0]
-	if sent.Method != "GET" || sent.Host != "chatgpt.com" || sent.Path != "/backend-api/codex/models" || sent.Header.Get("Chatgpt-Account-Id") != "acct-fixture" {
+	if sent.Method != "GET" || sent.Host != modelstub.Hosts[1] || sent.Path != "/backend-api/codex/models" || sent.Header.Get("Chatgpt-Account-Id") != "acct-fixture" {
 		t.Fatalf("request: %+v", sent)
 	}
 	stub.Refuse(sent.Credential, "revoked")

@@ -171,7 +171,7 @@ test("a signed-in browser @host-status explicitly checks a host and shares its o
   execFileSync(clawctl!, ["server", "set", base!], { env, encoding: "utf8" });
   execFileSync(clawctl!, ["sign-in", "--password-stdin"], { env, input: password!, encoding: "utf8" });
   const setup = await page.evaluate(async (host) => await (await fetch("/api/hosts/setup", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: host, address: "ssh-target:2222", user: "clawrium", labels: { origin: "browser-status" } }) })).json(), name);
-  execFileSync("docker", [...compose, "exec", "-T", "ssh-target", "sh", "-s"], { input: setup.setup, encoding: "utf8" });
+  execFileSync("docker", [...compose, "exec", "-T", "ssh-target", "bash", "-s"], { input: setup.setup, encoding: "utf8" });
   const enrollment = await page.evaluate(async ({ host, id }) => {
     const validate = await fetch(`/api/hosts/${encodeURIComponent(host)}/validate`, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enrollment_id: id }) });
     const initialize = await fetch(`/api/hosts/${encodeURIComponent(host)}/initialize`, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enrollment_id: id }) });
@@ -264,7 +264,7 @@ test("a signed-in browser removes sandboxes and deletes reachable and unreachabl
     await page.getByRole("button", { name: "Request setup block" }).click();
     const setupBody = await (await setupResponse).json() as { enrollment_id: string };
     const setup = await setupBlock(page);
-    execFileSync("docker", [...compose, "exec", "-T", service, "sh", "-s"], { input: setup!, encoding: "utf8" });
+    execFileSync("docker", [...compose, "exec", "-T", service, "bash", "-s"], { input: setup!, encoding: "utf8" });
     await page.getByRole("button", { name: "Validate host", exact: true }).click();
     const initialized = page.waitForResponse((response) => response.request().method() === "POST" && response.url().endsWith(`/api/hosts/${host}/initialize`) && response.status() === 202);
     await page.getByRole("button", { name: "Initialize host", exact: true }).click();
@@ -497,7 +497,7 @@ test("a signed-in browser removes sandboxes and deletes reachable and unreachabl
     execFileSync("docker", [...compose, "up", "-d", "--wait", "ssh-target-2"], { stdio: "ignore" });
     expect(managedKeySSH("browser-1124-forced-key", "ssh-target-2").status).toBe(0);
     expect(accountExists("ssh-target-2", peerUser)).toBe(true);
-    execFileSync("docker", [...compose, "exec", "-T", "ssh-target-2", "sh", "-s"], { input: copied, encoding: "utf8" });
+    execFileSync("docker", [...compose, "exec", "-T", "ssh-target-2", "bash", "-s"], { input: copied, encoding: "utf8" });
     execFileSync("docker", [...compose, "exec", "-T", "ssh-target-2", "test", "!", "-e", "/home/clawrium/.config/clawrium/host-state.json"]);
     expect(accountExists("ssh-target-2", peerUser)).toBe(false);
     const forcedRevoked = managedKeySSH("browser-1124-forced-key", "ssh-target-2");
@@ -808,7 +808,7 @@ test("a signed-in browser @host-initialize adds, verifies, initializes, and obse
   await expect(page.getByRole("status")).toHaveText("Setup block copied.");
   const copiedSetup = await page.evaluate(() => navigator.clipboard.readText());
   expect(copiedSetup.trimEnd() === setup.trimEnd()).toBe(true);
-  execFileSync("docker", [...compose, "exec", "-T", "ssh-target", "sh", "-s"], { input: copiedSetup, encoding: "utf8" });
+  execFileSync("docker", [...compose, "exec", "-T", "ssh-target", "bash", "-s"], { input: copiedSetup, encoding: "utf8" });
   await page.getByRole("button", { name: "Validate host" }).click();
   await expect(page.getByRole("status")).toHaveText("Host verified. Initialize when you are ready to register it.");
   const initialized = page.waitForResponse((response) => response.request().method() === "POST" && response.url().endsWith("/initialize") && response.status() === 202);
@@ -908,7 +908,7 @@ test("a signed-in browser @host-initialize rejects an unsupported platform with 
   await page.getByLabel("SSH user").fill("clawrium");
   await page.getByRole("button", { name: "Request setup block" }).click();
   const setup = await setupBlock(page);
-  execFileSync("docker", [...compose, "exec", "-T", "ssh-unsupported", "sh", "-s"], { input: setup!, encoding: "utf8" });
+  execFileSync("docker", [...compose, "exec", "-T", "ssh-unsupported", "bash", "-s"], { input: setup!, encoding: "utf8" });
   await page.getByRole("button", { name: "Validate host" }).click();
   await expect(page.getByRole("status")).toHaveText("unsupported platform found ubuntu/aarch64; supported platforms: ubuntu/x86_64");
   await expect(page.getByLabel("Hosts")).not.toContainText("browser-1121-unsupported");
@@ -955,7 +955,7 @@ test("a signed-in browser @host-initialize refuses a changed machine identity", 
   await page.getByRole("button", { name: "Request setup block" }).click();
   const setup = await setupBlock(page);
   const compose = composeArgs(project!);
-  execFileSync("docker", [...compose, "exec", "-T", "ssh-identity", "sh", "-s"], { input: setup!, encoding: "utf8" });
+  execFileSync("docker", [...compose, "exec", "-T", "ssh-identity", "bash", "-s"], { input: setup!, encoding: "utf8" });
   await page.getByRole("button", { name: "Validate host" }).click(); await expect(page.getByRole("status")).toHaveText("Host verified. Initialize when you are ready to register it.");
   fixture(["set-machine-id", "ssh-identity", "fixture-machine-two"]);
   await page.getByRole("button", { name: "Initialize host", exact: true }).click();
@@ -973,7 +973,7 @@ test("a signed-in browser @host-initialize recovers a real preparation failure",
   await page.getByLabel("Host name").fill("browser-1121-failing"); await page.getByLabel("Address", { exact: true }).fill("ssh-failing:2222"); await page.getByLabel("SSH user").fill("clawrium");
   await page.getByRole("button", { name: "Request setup block" }).click();
   const setup = await setupBlock(page);
-  execFileSync("docker", [...compose, "exec", "-T", "ssh-failing", "sh", "-s"], { input: setup!, encoding: "utf8" });
+  execFileSync("docker", [...compose, "exec", "-T", "ssh-failing", "bash", "-s"], { input: setup!, encoding: "utf8" });
   await page.getByRole("button", { name: "Validate host" }).click(); fixture(["block-prepare", "ssh-failing", "clawrium"]);
   const submitted = page.waitForResponse(response => response.request().method() === "POST" && response.url().endsWith("/initialize"));
   await page.getByRole("button", { name: "Initialize host", exact: true }).click();
@@ -1018,7 +1018,7 @@ test("a signed-in browser @host-initialize renders an HTTP-created host", async 
   await expect(page).toHaveURL(/\/hosts$/);
   const setup = await page.evaluate(async () => await (await fetch("/api/hosts/setup", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "http-1121-host", address: "ssh-target:2222", user: "clawrium", labels: { origin: "http" } }) })).json());
   const compose = composeArgs(project!);
-  execFileSync("docker", [...compose, "exec", "-T", "ssh-target", "sh", "-s"], { input: setup.setup, encoding: "utf8" });
+  execFileSync("docker", [...compose, "exec", "-T", "ssh-target", "bash", "-s"], { input: setup.setup, encoding: "utf8" });
   const statuses = await page.evaluate(async (s) => {
     const validate = await fetch("/api/hosts/http-1121-host/validate", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enrollment_id: s.enrollment_id }) });
     const initialize = await fetch("/api/hosts/http-1121-host/initialize", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enrollment_id: s.enrollment_id }) });
@@ -1040,10 +1040,10 @@ test("a signed-in browser @host-initialize renders a clawctl-created host", asyn
   const env = { ...process.env, CLAWRIUM_CONFIG_DIR: config! };
   execFileSync(clawctl!, ["server", "set", base!], { env, encoding: "utf8" }); execFileSync(clawctl!, ["sign-in", "--password-stdin"], { env, input: password!, encoding: "utf8" });
   const created = execFileSync(clawctl!, ["host", "create", "cli-1121-host", "ssh-target-2:2222", "--user", "clawrium", "--label", "origin=cli"], { env, encoding: "utf8" });
-  const enrollment = created.match(/^Enrollment ID: (.+)$/m)?.[1]; const setup = created.split(/^Run this setup block on .+$/m)[1]?.split(/^Enrollment ID: /m)[0]?.trim();
+  const enrollment = created.match(/^Enrollment ID: (.+)$/m)?.[1]; const setup = created.split(/^Run this setup script on .+$/m)[1]?.split(/^Enrollment ID: /m)[0]?.trim();
   expect(enrollment).toBeTruthy(); expect(setup).toBeTruthy();
   const compose = composeArgs(project!);
-  execFileSync("docker", [...compose, "exec", "-T", "ssh-target-2", "sh", "-s"], { input: setup!, encoding: "utf8" });
+  execFileSync("docker", [...compose, "exec", "-T", "ssh-target-2", "bash", "-s"], { input: setup!, encoding: "utf8" });
   execFileSync(clawctl!, ["host", "validate", "cli-1121-host", enrollment!], { env, encoding: "utf8" }); execFileSync(clawctl!, ["host", "initialize", "cli-1121-host", enrollment!], { env, encoding: "utf8" });
   const described = execFileSync(clawctl!, ["host", "describe", "cli-1121-host"], { env, encoding: "utf8" });
   expect(described).toContain("Address: ssh-target-2:2222"); expect(described).toContain("Platform: ubuntu/x86_64"); expect(described).toContain("Actual state: ready");
@@ -1086,8 +1086,8 @@ test("@host-update a signed-in browser updates, repairs, and safely rotates a ho
   await page.getByLabel("Labels (JSON object)").fill('{"origin":"setup"}');
   await page.getByRole("button", { name: "Request setup block" }).click();
   const setup = await setupBlock(page);
-  execFileSync("docker", [...composeArgs(project!), "exec", "-T", "ssh-target", "sh", "-s"], { input: setup!, encoding: "utf8" });
-  execFileSync("docker", [...composeArgs(project!), "exec", "-T", "ssh-target-2", "sh", "-s"], { input: setup!, encoding: "utf8" });
+  execFileSync("docker", [...composeArgs(project!), "exec", "-T", "ssh-target", "bash", "-s"], { input: setup!, encoding: "utf8" });
+  execFileSync("docker", [...composeArgs(project!), "exec", "-T", "ssh-target-2", "bash", "-s"], { input: setup!, encoding: "utf8" });
   fixture(["set-machine-id", "ssh-target", "browser-1123-target-one"]);
   fixture(["set-machine-id", "ssh-target-2", "browser-1123-target-two"]);
   await page.getByRole("button", { name: "Validate host", exact: true }).click();

@@ -323,7 +323,7 @@ test(`Install with the searchable picker and follow all three client origins ${t
   const enrollment = await setup.json();
   execFileSync(
     "docker",
-    [...composeArgs(project!), "exec", "-T", "ssh-target", "sh", "-s"],
+    [...composeArgs(project!), "exec", "-T", "ssh-target", "bash", "-s"],
     { input: enrollment.setup, encoding: "utf8" },
   );
   const hostURL = `${base}/api/hosts/${host}`;

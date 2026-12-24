@@ -60,7 +60,7 @@ create_setup() {
   local out
   out=$(cli host create "$name" "$address" --user "$user" --label fixture=owned)
   if grep -Eq -- '-----BEGIN [A-Z ]*PRIVATE KEY-----' <<<"$out"; then fail create "kernel private key appeared in client output"; fi
-  setup_block=$(awk '/^Run this setup block on / { in_block=1; next } in_block && /^Enrollment ID: / { exit } in_block { print }' <<<"$out")
+  setup_block=$(awk '/^Run this setup script on / { in_block=1; next } in_block && /^Enrollment ID: / { exit } in_block { print }' <<<"$out")
   enrollment_id=$(sed -n 's/^Enrollment ID: //p' <<<"$out")
   test -n "$setup_block" || fail create "missing setup block"
   test -n "$enrollment_id" || fail create "missing enrollment id"
@@ -69,7 +69,7 @@ run_setup_on() {
   local stage=$1 target=$2
   # The fixture container is the operator-owned Ubuntu target. Feed exactly
   # the block emitted by clawctl to its shell; do not interpolate it locally.
-  printf '%s\n' "$setup_block" | "${compose[@]}" exec -T "$target" sh -s || fail "$stage" "setup block failed on owned target"
+  printf '%s\n' "$setup_block" | "${compose[@]}" exec -T "$target" bash -s || fail "$stage" "setup block failed on owned target"
 }
 
 # A supported Ubuntu host completes the normal create → setup → validate →

@@ -38,7 +38,7 @@ enroll() {
   local setup enrollment operation body
   sign_in
   setup=$(json --data "$(jq -nc --arg h "$host" '{name:$h,address:($h+":2222"),user:"clawrium"}')" "$base/api/hosts/setup")
-  jq -er .setup <<<"$setup" | on_host sh -s >/dev/null
+  jq -er .setup <<<"$setup" | on_host bash -s >/dev/null
   enrollment=$(jq -er .enrollment_id <<<"$setup")
   body=$(jq -nc --arg id "$enrollment" '{enrollment_id:$id}')
   json --data "$body" "$base/api/hosts/$host/validate" >/dev/null

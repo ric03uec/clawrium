@@ -54,10 +54,10 @@ setup_block='' enrollment_id=''
 create_ready() {
   local name=$1 service=$2 out
   out=$(cli host create "$name" "$service:2222" --user clawrium --label fixture=owned)
-  setup_block=$(awk '/^Run this setup block on / { block=1; next } block && /^Enrollment ID: / { exit } block { print }' <<<"$out")
+  setup_block=$(awk '/^Run this setup script on / { block=1; next } block && /^Enrollment ID: / { exit } block { print }' <<<"$out")
   enrollment_id=$(sed -n 's/^Enrollment ID: //p' <<<"$out")
   test -n "$setup_block" && test -n "$enrollment_id" || fail create 'missing setup material'
-  printf '%s\n' "$setup_block" | "${compose[@]}" exec -T "$service" sh -s || fail setup 'literal setup block failed on owned fixture'
+  printf '%s\n' "$setup_block" | "${compose[@]}" exec -T "$service" bash -s || fail setup 'literal setup block failed on owned fixture'
   cli host validate "$name" "$enrollment_id" >/dev/null
   cli host initialize "$name" "$enrollment_id" >/dev/null
 }
