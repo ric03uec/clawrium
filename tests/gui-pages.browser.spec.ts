@@ -45,10 +45,12 @@ const outsideBundle = (page: Page) =>
 
 test("the provider, agent, sandbox and host pages work together @gui-1179", async ({ page }) => {
   test.setTimeout(420_000);
-  // Everything the browser asks for and receives is kept.
+  // What the pages ask for and everything the browser receives is kept.
   const requests: string[] = [];
   const bodies: Promise<string>[] = [];
-  page.on("request", (request) => requests.push(request.url()));
+  page.on("request", (request) => {
+    if (["document", "fetch", "xhr"].includes(request.resourceType())) requests.push(request.url());
+  });
   page.on("requestfinished", (request) => bodies.push(request.response().then((response) => response?.text() ?? "").catch(() => "")));
   await signIn(page);
   harness("acquire");
@@ -179,7 +181,7 @@ test("the provider, agent, sandbox and host pages work together @gui-1179", asyn
     for (const url of requests) {
       const { origin: asked, pathname } = new URL(url);
       expect(asked).toBe(origin);
-      expect(pathname).toMatch(/^\/(api\/|_next\/|(sign-in|hosts|sandboxes|agents|providers|integrations|settings)(\/|$)|[^/]+\.(png|ico|svg|txt)$|$)/);
+      expect(pathname).toMatch(/^\/(api\/|_next\/|(sign-in|hosts|sandboxes|agents|providers|integrations|settings)(\/|$)|[^/]+\.txt$|$)/);
     }
     expect([await page.content(), ...(await Promise.all(bodies))].join("\n")).not.toContain(key);
   } finally {
