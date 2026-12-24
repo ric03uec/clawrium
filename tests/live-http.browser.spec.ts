@@ -586,10 +586,10 @@ test("the real browser renders the approved shell across routes and persists its
     );
   }
   await page.goto(`${base}/hosts`);
-  await page.screenshot({ path: "docs/evidence/1119-shell-expanded.png", fullPage: true });
+  await page.screenshot({ path: test.info().outputPath("1119-shell-expanded.png"), fullPage: true });
   await page.getByRole("button", { name: "Collapse sidebar" }).click();
   await expect(page.locator('[data-nav="collapsed"]')).toBeVisible();
-  await page.screenshot({ path: "docs/evidence/1119-shell-collapsed.png", fullPage: true });
+  await page.screenshot({ path: test.info().outputPath("1119-shell-collapsed.png"), fullPage: true });
   await page.getByRole("link", { name: "Agents" }).click();
   await expect(page).toHaveURL(/\/agents$/);
   await expect(page.locator('[data-nav="collapsed"]')).toBeVisible();

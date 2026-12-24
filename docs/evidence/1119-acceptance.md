@@ -22,12 +22,12 @@ endpoint, then renders `/hosts`, `/agents`, `/providers`, `/integrations`,
 Configuration section, GitHub footer link, collapse action, and persistence
 after navigation to `/agents`.
 
-- Expanded shell: [`1119-shell-expanded.png`](1119-shell-expanded.png)
-- Collapsed shell: [`1119-shell-collapsed.png`](1119-shell-collapsed.png)
+Captures of the expanded and collapsed shell were taken. The image files have
+since been removed from the repository.
 
-The expanded capture shows Agents first, Configuration above Hosts, Providers,
+The expanded capture showed Agents first, Configuration above Hosts, Providers,
 and Integrations, and the requested Settings/GitHub/collapse/version footer.
-The collapsed capture shows the section’s divider form and icon-only shell.
+The collapsed capture showed the section’s divider form and icon-only shell.
 
 ## Chronological validation record
 
