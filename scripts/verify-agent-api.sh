@@ -58,6 +58,7 @@ done
 ok 200 GET /api/agent-types
 body '[.agent_types[]|[.type,.label,.creatable,.provider_types]]==[["codex","Codex",true,["codex-api-key","codex-chatgpt"]],
   ["pi","Pi",false,["claude-api-key","codex-api-key","openrouter-api-key"]],["claude-code","Claude Code",false,["claude-api-key"]]] and (.agent_types[0].default_version|test("^[0-9.]+$"))'
+version=$(jq -r '.agent_types[0].default_version' "$tmp/body")
 # No route changes what is accepted, and the later types cannot be created yet.
 for method in POST PUT PATCH DELETE; do
   refused 405 'method not allowed' "$method" /api/agent-types '{}'
@@ -66,7 +67,6 @@ refused 400 'a Pi agent cannot be created yet' POST /api/agents '{"name":"x","ty
 refused 400 'a Claude Code agent cannot be created yet' POST /api/agents '{"name":"x","type":"claude-code","sandbox":"x"}'
 refused 400 'cannot be created yet' POST /api/providers '{"name":"x","type":"openrouter-api-key","credential":"sk-fixture"}'
 refused 400 'cannot be created yet' POST /api/providers '{"name":"x","type":"claude-api-key","credential":"sk-fixture"}'
-version=$(jq -r '.agent_types[0].default_version' "$tmp/body")
 
 "$harness" acquire
 held=1
