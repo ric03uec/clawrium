@@ -73,5 +73,6 @@ timeout of a test that calls it.
 ## Screen captures
 
 `tests/screen-captures.ts` names the set. Call `captureScreen(page, name)` from
-the Playwright test, run it with `CLAWRIUM_CAPTURE_DIR` set, and attach the
-images to the pull request beside the design reference.
+the Playwright test and run it with `CLAWRIUM_CAPTURE_DIR` set. Keep the images
+as test output or workflow artifacts, never committed, and compare them beside
+the design reference.
