@@ -177,7 +177,7 @@ run_export_assertions() {
   if ! wait_stage 'exported Chromium assertion' "$browser"; then status=1; fi
   return "$status"
 }
-browser_selection='follows host history|host queue|@host-initialize|@host-status|@host-update|@host-delete|@catalogue-1144|@sandbox-1145|@sandbox-1148|@provider-1173|@provider-1176|@provider-1177|@agent-1174|@agent-1175|@agent-1178|updates, repairs, and safely rotates'
+browser_selection='follows host history|host queue|@host-initialize|@host-status|@host-update|@host-delete|@catalogue-1144|@sandbox-1145|@sandbox-1148|@provider-1173|@provider-1176|@provider-1177|@agent-1174|@agent-1175|@agent-1178|@gui-1179|updates, repairs, and safely rotates'
 browser_initialize_selection='@host-status|@host-initialize'
 # These two flows use different enrolled hosts. Run them concurrently in
 # separate Compose projects under the same job and share the built images.
@@ -188,10 +188,10 @@ browser_sandbox_selection='@sandbox-1148'
 browser_delete_selection='@host-delete|@provider-1176|@provider-1177'
 # Agents on hosts take the test host of a fixture of their own, beside the
 # initialization fixture, which has the most room in its step budget.
-browser_agent_hosts_selection='@agent-1178'
+browser_agent_hosts_selection='@agent-1178|@gui-1179'
 browser_other_exclusion="$browser_initialize_selection|$browser_update_selection|$browser_sandbox_selection|$browser_delete_selection|$browser_agent_hosts_selection"
 list_browser_selection() {
-  npx playwright test tests/live-http.browser.spec.ts tests/sandboxes.browser.spec.ts tests/host-routes.browser.spec.ts tests/providers.browser.spec.ts tests/agents.browser.spec.ts tests/agent-hosts.browser.spec.ts --list --grep "$1" "${@:2}" | sed -n 's/^  .*› /› /p' | LC_ALL=C sort
+  npx playwright test tests/live-http.browser.spec.ts tests/sandboxes.browser.spec.ts tests/host-routes.browser.spec.ts tests/providers.browser.spec.ts tests/agents.browser.spec.ts tests/agent-hosts.browser.spec.ts tests/gui-pages.browser.spec.ts --list --grep "$1" "${@:2}" | sed -n 's/^  .*› /› /p' | LC_ALL=C sort
 }
 verify_browser_selection_union() {
   local all initialize update sandbox delete agent_hosts other raw_union all_count union_count
@@ -236,8 +236,8 @@ run_fixture() {
   elif test "$group" = delete; then
     group_env=("CLAWRIUM_HOSTOPS_BROWSER_GREP=$browser_delete_selection" "CLAWRIUM_TEST_OPERATION_DELAY=0" "CLAWRIUM_HOSTOPS_BROWSER_WORKERS=1")
   elif test "$group" = agent-hosts; then
-    # One flow on one enrolled SSH target and the test host.
-    group_env=("CLAWRIUM_HOSTOPS_BROWSER_GREP=$browser_agent_hosts_selection" "CLAWRIUM_SANDBOX_BROWSER_ONLY=1" "CLAWRIUM_TEST_OPERATION_DELAY=0")
+    # Flows on one enrolled SSH target and the test host, one at a time.
+    group_env=("CLAWRIUM_HOSTOPS_BROWSER_GREP=$browser_agent_hosts_selection" "CLAWRIUM_SANDBOX_BROWSER_ONLY=1" "CLAWRIUM_TEST_OPERATION_DELAY=0" "CLAWRIUM_HOSTOPS_BROWSER_WORKERS=1")
   else
     group_env=("CLAWRIUM_HOSTOPS_BROWSER_GREP=$browser_selection" "CLAWRIUM_HOSTOPS_BROWSER_GREP_INVERT=$browser_other_exclusion" "CLAWRIUM_HOSTOPS_BROWSER_WORKERS=1")
   fi

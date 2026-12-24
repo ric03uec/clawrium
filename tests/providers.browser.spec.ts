@@ -462,9 +462,9 @@ test("an operator removes a provider in the browser @provider-1177", async ({ pa
     await page.goto(`${base}/agents/`);
     for (const name of ["remove-gui-first", "remove-gui-second"])
       await expect(page.getByRole("row").filter({ hasText: name })).toContainText(`failed (${reason})`);
-    await page.goto(`${base}/sandboxes/remove-gui-one/overview/`);
+    await page.goto(`${base}/sandboxes/remove-gui-one/agents/`);
     await expect(page.locator("main")).toContainText(reason);
-    await page.goto(`${base}/agents/remove-gui-second/`);
+    await page.goto(`${base}/agents/remove-gui-second/providers/`);
     await expect(failed).toContainText(reason);
     const gone = table.getByRole("row").filter({ hasText: "remove gui key" });
     await expect(gone).toContainText("Removed");
@@ -477,8 +477,9 @@ test("an operator removes a provider in the browser @provider-1177", async ({ pa
     await gone.getByRole("button", { name: "Take off" }).click();
     await expect(failed).toHaveCount(0);
     await expect(table.getByRole("row").filter({ hasText: "remove gui other" })).toContainText("Default");
+    await page.goto(`${base}/agents/remove-gui-second/`);
     await expect(page.locator('[data-i7n-name="agents.key-value-list.details"]')).toContainText("configured");
-    await page.goto(`${base}/agents/remove-gui-first/`);
+    await page.goto(`${base}/agents/remove-gui-first/providers/`);
     await table.getByRole("button", { name: "Take off" }).click();
     await expect(page.getByText("This agent has no provider")).toBeVisible();
     await expect(failed).toHaveCount(0);
@@ -489,7 +490,7 @@ test("an operator removes a provider in the browser @provider-1177", async ({ pa
     cli(password + "\n", "sign-in", "--password-stdin");
     expect(cli("", "provider", "get")).not.toContain("remove gui key ");
     cli("", "provider", "delete", "remove gui other", "--yes");
-    await page.goto(`${base}/agents/remove-gui-third/`);
+    await page.goto(`${base}/agents/remove-gui-third/providers/`);
     await expect(failed).toContainText("provider remove gui other was removed");
     await expect(table.getByRole("row").filter({ hasText: "remove gui other" })).toContainText("Removed");
     expect((await api(page, "GET", "/api/agents/remove-gui-third")).agent.state).toBe("failed");

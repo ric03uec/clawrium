@@ -334,6 +334,16 @@ export function HostSandboxes({
         />
       )}
       {rows
+        .filter((row) => row.state === "failed" && row.reason)
+        .map((row) => (
+          <Callout
+            key={row.identifier}
+            trackingId="hosts.sandboxes.failed"
+            tone="danger"
+            title={`${row.name}: ${row.reason}`}
+          />
+        ))}
+      {rows
         .filter((row) => row.warning)
         .map((row) => (
           <Callout

@@ -9,6 +9,7 @@ import {
 } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
 import { PreviewShell } from "@/app/_components/preview-shell";
+import { call, DeleteAgent, reason, type Agent, type AgentType } from "@/app/agents/shared";
 import styles from "@/app/_components/narrow-shell.module.css";
 import { ActionList, ActionRow } from "@/design-system/action-list";
 import { Button } from "@/design-system/button";
@@ -114,7 +115,7 @@ function parseRoute(path: string) {
   const index = parts.indexOf("sandboxes");
   const identifier =
     index < 0 ? "" : decodeURIComponent(parts[index + 1] || "");
-  const tab = ["overview", "hosts", "settings"].includes(parts[index + 2])
+  const tab = ["overview", "agents", "hosts", "settings"].includes(parts[index + 2])
     ? parts[index + 2]
     : "overview";
   const create = identifier === "new" && !parts[index + 2];
@@ -180,6 +181,39 @@ export default function SandboxesPage() {
   const [metadata, setMetadata] = useState({ description: "", labels: "" });
   const [editorError, setEditorError] = useState("");
   const [confirmKeys, setConfirmKeys] = useState(false);
+  const [agentTypes, setAgentTypes] = useState<AgentType[]>([]);
+  const [agentRemoval, setAgentRemoval] = useState<Agent | null>(null);
+  useEffect(() => {
+    if (route.tab !== "agents") return;
+    call<{ agent_types: AgentType[] }>("/api/agent-types")
+      .then((body) => setAgentTypes(body.agent_types))
+      .catch((cause) => setError(reason(cause)));
+  }, [route.tab]);
+  // The confirmation names the hosts, so it starts from the agent as it is now.
+  const openAgentRemoval = useCallback(async (identifier: string) => {
+    setError("");
+    setNotice("");
+    try {
+      setAgentRemoval((await call<{ agent: Agent }>("/api/agents/" + encodeURIComponent(identifier))).agent);
+    } catch (cause) {
+      setError(reason(cause));
+    }
+  }, []);
+  const agentRowColumns = useMemo<ColumnDef<SandboxAgent>[]>(
+    () => [
+      ...agentColumns,
+      {
+        id: "actions",
+        header: "Actions",
+        cell: ({ row }) => (
+          <Button trackingId="sandboxes.agents.delete" size="sm" variant="destructive" onClick={() => void openAgentRemoval(row.original.identifier)}>
+            Delete
+          </Button>
+        ),
+      },
+    ],
+    [openAgentRemoval],
+  );
   useEffect(() => {
     const controller = new AbortController();
     const options = {
@@ -805,27 +839,64 @@ export default function SandboxesPage() {
               {`${selected.hosts.length} ${selected.hosts.length === 1 ? "host" : "hosts"} of ${selected.max_install_count} allowed`}
             </a>
           </KeyValueItem>
+          <KeyValueItem label="Agents">
+            <a href={href(selected.identifier, "agents")}>
+              {`${selected.agents?.length ?? 0} ${selected.agents?.length === 1 ? "agent" : "agents"}`}
+            </a>
+          </KeyValueItem>
           <KeyValueItem label="Created">
             {stamp(selected.created_at)}
           </KeyValueItem>
         </KeyValueList>
       </Card>
+    </>
+  );
+  // A sandbox holds at most one agent of each type.
+  const full = agentTypes.length > 0 && agentTypes.every((kind) => selected?.agents?.some((agent) => agent.type === kind.type));
+  const agentsPage = selected && (
+    <>
+      {full && (
+        <Callout
+          trackingId="sandboxes.agents.full"
+          title={`Add agent is unavailable: this sandbox already has an agent of every available type (${agentTypes.map((kind) => kind.label).join(", ")}).`}
+        />
+      )}
       <DataTable
         trackingId="sandboxes.agents.table"
         title="Agents"
         data={selected.agents ?? []}
-        columns={agentColumns}
+        columns={agentRowColumns}
         searchable={false}
         emptyMessage="No agents in this sandbox."
         itemLabel={{ one: "agent", other: "agents" }}
+        headerActions={
+          <Button
+            trackingId="sandboxes.agents.add"
+            disabled={full || !agentTypes.length}
+            onClick={() => go("/agents/new/?sandbox=" + encodeURIComponent(selected.identifier))}
+          >
+            Add agent
+          </Button>
+        }
       />
     </>
   );
+  const waiting = selected?.hosts.filter((host) => host.state === "configured") ?? [];
   const selectedHost = selected?.hosts.find(
     (host) => "host:" + host.name === expanded,
   );
   const hostsPage = selected ? (
     <>
+      {selected.hosts
+        .filter((host) => host.state === "failed" && host.reason)
+        .map((host) => (
+          <Callout
+            key={host.name}
+            trackingId="sandboxes.host.failure"
+            tone="danger"
+            title={`${host.display_name || host.name}: ${host.reason}`}
+          />
+        ))}
       {selected.hosts
         .filter((host) => host.warning)
         .map((host) => (
@@ -1070,6 +1141,13 @@ export default function SandboxesPage() {
               Overview
             </TabNavItem>
             <TabNavItem
+              href={href(selected.identifier, "agents")}
+              active={route.tab === "agents"}
+              trackingId="sandboxes.tab.agents"
+            >
+              Agents ({selected.agents?.length ?? 0})
+            </TabNavItem>
+            <TabNavItem
               href={href(selected.identifier, "hosts")}
               active={route.tab === "hosts"}
               trackingId="sandboxes.tab.hosts"
@@ -1085,8 +1163,25 @@ export default function SandboxesPage() {
             </TabNavItem>
           </TabNav>
           {messages}
+          {waiting.length > 0 && route.tab !== "hosts" && (
+            <Callout
+              trackingId="sandboxes.callout.needs-sync"
+              tone="warning"
+              title="Hosts need a sync"
+              role="status"
+              action={<a className="ds-link" href={href(selected.identifier, "hosts")}>Open the Hosts tab</a>}
+            >
+              {waiting.map((host) => (
+                <div key={host.name} className="break-words">
+                  {host.display_name || host.name}: <code>{`clawctl sandbox sync ${selected.identifier} --host ${host.name}`}</code>
+                </div>
+              ))}
+            </Callout>
+          )}
           {route.tab === "overview"
             ? overview
+            : route.tab === "agents"
+              ? agentsPage
             : route.tab === "hosts"
               ? hostsPage
               : settingsPage}
@@ -1134,6 +1229,18 @@ export default function SandboxesPage() {
             remove.kind === "delete" ? "Delete sandbox" : "Uninstall"
           }
           onConfirm={() => void confirm()}
+        />
+      )}
+      {agentRemoval && (
+        <DeleteAgent
+          url={"/api/agents/" + encodeURIComponent(agentRemoval.identifier)}
+          shown={agentRemoval}
+          onClose={() => setAgentRemoval(null)}
+          onDeleted={(name) => {
+            setAgentRemoval(null);
+            setNotice(`Deleted agent ${name}.`);
+            setReload((count) => count + 1);
+          }}
         />
       )}
       {editor && selected && (

@@ -2,7 +2,7 @@
 // The provider list, the add page and one provider's page, with its changes and
 // its removal. A
 // credential is only ever sent; no response holds one, so none can be shown.
-import { FormEvent, useEffect, useState, useSyncExternalStore } from "react";
+import { FormEvent, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
 import { PreviewShell } from "@/app/_components/preview-shell";
 import styles from "@/app/_components/narrow-shell.module.css";
@@ -552,7 +552,18 @@ function SyncNotice({ needed }: { needed: SyncNeeded[] }) {
   );
 }
 
-function ProviderDetail({ provider, onChanged }: { provider: Provider; onChanged: (provider: Provider) => void }) {
+function ProviderDetail({
+  provider,
+  onChanged,
+  onRefused,
+}: {
+  provider: Provider;
+  onChanged: (provider: Provider) => void;
+  onRefused: () => void;
+}) {
+  // A refusal may mean another client changed the provider, so it is read again
+  // once the dialog that shows the reason closes.
+  const refused = useRef(false);
   const [editing, setEditing] = useState<"credential" | "model" | "details" | null>(null);
   const [needed, setNeeded] = useState<SyncNeeded[]>([]);
   const [removal, setRemoval] = useState<Provider | null>(null);
@@ -560,9 +571,17 @@ function ProviderDetail({ provider, onChanged }: { provider: Provider; onChanged
   const labels = Object.entries(provider.labels).map(([k, v]) => k + "=" + v);
   const dialog = {
     provider,
-    onClose: () => setEditing(null),
+    onClose: () => {
+      setEditing(null);
+      if (refused.current) onRefused();
+      refused.current = false;
+    },
     onSave: async (changes: Changes) => {
-      const body = await save(provider.name, changes);
+      const body = await save(provider.name, changes).catch((cause) => {
+        refused.current = true;
+        throw cause;
+      });
+      refused.current = false;
       onChanged(body.provider);
       // A change that needs no sync leaves an earlier notice standing.
       if (body.needs_sync.length) setNeeded(body.needs_sync);
@@ -577,6 +596,7 @@ function ProviderDetail({ provider, onChanged }: { provider: Provider; onChanged
       setRemoval((await read<{ provider: Provider }>(url, new AbortController().signal)).provider);
     } catch (cause) {
       setError(reason(cause));
+      onRefused();
     }
   };
   if (removed)
@@ -598,9 +618,6 @@ function ProviderDetail({ provider, onChanged }: { provider: Provider; onChanged
             <Button trackingId="providers.detail.replace" onClick={() => setEditing("credential")}>
               Replace credential
             </Button>
-            <Button trackingId="providers.detail.model" variant="outline" onClick={() => setEditing("model")}>
-              Change default model
-            </Button>
             <Button trackingId="providers.detail.edit" variant="outline" onClick={() => setEditing("details")}>
               Edit details
             </Button>
@@ -617,7 +634,11 @@ function ProviderDetail({ provider, onChanged }: { provider: Provider; onChanged
           <KeyValueItem className={stacked} label="Labels">{labels.length ? labels.join(", ") : "None"}</KeyValueItem>
         </KeyValueList>
       </Card>
-      <DataTable trackingId="providers.models.table" title="Models" data={provider.models} columns={modelColumns} searchable={false} itemLabel={{ one: "model", other: "models" }} />
+      <DataTable trackingId="providers.models.table" title="Models" data={provider.models} columns={modelColumns} searchable={false} itemLabel={{ one: "model", other: "models" }} headerActions={
+        <Button trackingId="providers.detail.model" variant="outline" onClick={() => setEditing("model")}>
+          Change default model
+        </Button>
+      } />
       <DataTable trackingId="providers.agents.table" title="Agents" data={provider.agents} columns={agentColumns} searchable={false} emptyMessage="No agents use this provider." itemLabel={{ one: "agent", other: "agents" }} />
       <ActionList trackingId="providers.detail.danger" title="Danger zone" tone="danger">
         <ActionRow
@@ -633,7 +654,10 @@ function ProviderDetail({ provider, onChanged }: { provider: Provider; onChanged
       {removal && (
         <RemoveProvider
           shown={removal}
-          onClose={() => setRemoval(null)}
+          onClose={() => {
+            setRemoval(null);
+            onRefused();
+          }}
           onRemoved={(hosts) => {
             setNeeded(hosts);
             setRemoval(null);
@@ -699,7 +723,7 @@ export default function ProvidersPage() {
         <>
           <a className="ds-link" href="/providers/">All providers</a>
           {selected ? (
-            <ProviderDetail key={selected.name} provider={selected} onChanged={setSelected} />
+            <ProviderDetail key={selected.name} provider={selected} onChanged={setSelected} onRefused={() => setReload((count) => count + 1)} />
           ) : (
             !error && <p>Loading provider…</p>
           )}

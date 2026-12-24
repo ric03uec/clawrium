@@ -1,6 +1,6 @@
 "use client";
-// The agent list, the create page and one agent's page, with its changes and
-// its delete. The kernel decides what
+// The agent list, the create page and one agent's page with its Overview,
+// Providers and Settings tabs. The kernel decides what
 // an agent may be; these pages show its records and its refusals.
 import { FormEvent, useEffect, useState, useSyncExternalStore } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
@@ -11,14 +11,16 @@ import { Button } from "@/design-system/button";
 import { Badge } from "@/design-system/badge";
 import { Callout } from "@/design-system/callout";
 import { Card } from "@/design-system/card";
-import { ConfirmDialog } from "@/design-system/confirm-dialog";
 import { DataTable } from "@/design-system/data-table";
+import { Eyebrow } from "@/design-system/eyebrow";
 import { Field, FieldGroup } from "@/design-system/field";
 import { Input } from "@/design-system/input";
 import { KeyValueItem, KeyValueList } from "@/design-system/key-value-list";
 import { PageHeader } from "@/design-system/page-header";
 import { PickerDialog } from "@/design-system/picker-dialog";
+import { TabNav, TabNavItem } from "@/design-system/tab-nav";
 import { Textarea } from "@/design-system/textarea";
+import { call, DeleteAgent, reason, Refused, send, type Agent, type AgentType, type Held, type Host, type Provider, type Sandbox, type SyncNeeded } from "./shared";
 import {
   Dialog,
   DialogContent,
@@ -28,27 +30,9 @@ import {
   DialogTitle,
 } from "@/design-system/ui/dialog";
 
-type AgentType = { type: string; label: string; default_version: string; provider_types: string[] };
-type Host = { name: string; display_name: string; state: string };
-type Held = { name: string; type: string; default: boolean; removed?: boolean };
-type Agent = {
-  name: string;
-  identifier: string;
-  type: string;
-  version: string;
-  description: string;
-  state: string;
-  state_reason: string;
-  default_provider: string;
-  sandbox: { name: string; identifier: string };
-  providers: Held[];
-  hosts: Host[];
-};
-type Provider = { name: string; type: string };
-type Sandbox = { name: string; identifier: string; agents: { name: string; type: string }[] };
-type Change = { add_providers?: string[]; remove_providers?: string[]; default_provider?: string };
-type SyncNeeded = { host: string; command: string };
 type Editable = "name" | "version" | "description";
+type Change = { add_providers?: string[]; remove_providers?: string[]; default_provider?: string };
+type Tab = "overview" | "providers" | "settings";
 
 const href = (identifier: string) => "/agents/" + encodeURIComponent(identifier) + "/";
 const go = (to: string) => location.assign(to);
@@ -71,23 +55,9 @@ function parseRoute(path: string) {
   const parts = path.split("/").filter(Boolean);
   const index = parts.indexOf("agents");
   const segment = index < 0 ? "" : parts[index + 1] || "";
-  return segment === "new" ? { create: true, id: "" } : { create: false, id: segment };
+  const tab: Tab = parts[index + 2] === "providers" || parts[index + 2] === "settings" ? (parts[index + 2] as Tab) : "overview";
+  return segment === "new" ? { create: true, id: "", tab } : { create: false, id: segment, tab };
 }
-class Refused extends Error {
-  constructor(message: string, readonly status: number) {
-    super(message);
-  }
-}
-async function call<T>(url: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(url, { credentials: "same-origin", cache: "no-store", ...init });
-  const body = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Refused(body.error || "Request failed (" + response.status + ").", response.status);
-  return body as T;
-}
-const send = <T,>(url: string, method: string, body: unknown) =>
-  call<T>(url, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-const reason = (cause: unknown) => (cause instanceof Error ? cause.message : "The request failed.");
-
 const Problem = ({ message }: { message: string }) =>
   message ? <Callout trackingId="agents.callout.error" tone="danger" title={message} role="alert" /> : null;
 
@@ -223,6 +193,18 @@ function CreateAgent() {
       .catch((cause) => setError(reason(cause)));
   }, []);
   const kind = types[0];
+  // "Add agent" on a sandbox's page opens this page with that sandbox chosen.
+  useEffect(() => {
+    const wanted = new URLSearchParams(location.search).get("sandbox");
+    if (!wanted || !kind) return;
+    call<{ sandbox: Sandbox }>("/api/sandboxes/" + encodeURIComponent(wanted))
+      .then(({ sandbox: found }) => {
+        const held = found.agents.find((agent) => agent.type === kind.type);
+        if (held) setError(`${found.name} already has a ${kind.label} agent: ${held.name}.`);
+        else setSandbox(found);
+      })
+      .catch((cause) => setError(reason(cause)));
+  }, [kind]);
   const occupant = (candidate: Sandbox) => candidate.agents.find((agent) => agent.type === kind?.type);
   const taken = (candidate: Sandbox) => `${candidate.name} already has a ${kind?.label} agent: ${occupant(candidate)?.name}.`;
   const defaultName = held.some((provider) => provider.name === chosen) ? chosen : (held[0]?.name ?? "");
@@ -431,64 +413,7 @@ function Editor({
   );
 }
 
-// The confirmation keeps what it showed when it opened. If the kernel says that
-// has changed, it shows the new scope and waits for a fresh decision.
-function DeleteAgent({
-  url,
-  shown,
-  onClose,
-  onDeleted,
-}: {
-  url: string;
-  shown: Agent;
-  onClose: () => void;
-  onDeleted: (name: string, needed: SyncNeeded[]) => void;
-}) {
-  const [agent, setAgent] = useState(shown);
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-  const hosts = agent.hosts.map((host) => host.display_name).join(", ");
-  const confirm = async () => {
-    setError("");
-    setBusy(true);
-    try {
-      const body = await send<{ needs_sync: SyncNeeded[] }>(url, "DELETE", {
-        confirm_name: agent.name,
-        hosts: agent.hosts.map((host) => host.name),
-      });
-      onDeleted(agent.name, body.needs_sync);
-    } catch (cause) {
-      if (cause instanceof Refused && cause.status === 409) {
-        const latest = await call<{ agent: Agent }>(url).catch(() => null);
-        if (latest) setAgent(latest.agent);
-      }
-      setError(reason(cause));
-      setBusy(false);
-    }
-  };
-  return (
-    <ConfirmDialog
-      open
-      onOpenChange={(open) => {
-        if (!open) onClose();
-      }}
-      trackingId="agents.confirm-dialog.delete"
-      tone="destructive"
-      pending={busy}
-      error={error}
-      title={`Delete ${agent.name}?`}
-      description={
-        (hosts
-          ? `Its sandbox ${agent.sandbox.name} is installed on: ${hosts}. Nothing changes on a machine now; the agent and its credentials are removed from a host by the next sync there, or when the sandbox is uninstalled.`
-          : `Its sandbox ${agent.sandbox.name} is on no host.`) + " Its providers and its sandbox are not affected."
-      }
-      confirmLabel="Delete agent"
-      onConfirm={() => void confirm()}
-    />
-  );
-}
-
-function AgentDetail({ id }: { id: string }) {
+function AgentDetail({ id, tab }: { id: string; tab: Tab }) {
   const [agent, setAgent] = useState<Agent | null>(null);
   const [offered, setOffered] = useState<Provider[] | null>(null);
   const [error, setError] = useState("");
@@ -549,84 +474,112 @@ function AgentDetail({ id }: { id: string }) {
       </>
     );
   if (!agent) return error ? <Problem message={error} /> : <p>Loading agent…</p>;
+  const tabHref = (to: Tab) => href(agent.identifier) + to + "/";
   return (
     <>
-      <PageHeader trackingId="agents.detail.header" eyebrow="Agent" title={agent.name} description={agent.description || "No description."} />
-      {agent.providers.length === 0 && (
-        <Callout trackingId="agents.callout.no-provider" tone="warning" title="This agent has no provider" role="status">
-          It cannot reach a model until you add one.
-        </Callout>
-      )}
-      {agent.state === "failed" && (
-        <Callout trackingId="agents.callout.failed" tone="danger" title={`Failed: ${agent.state_reason}`} role="status">
-          Take each removed provider off the agent to recover it.
-        </Callout>
-      )}
-      <Problem message={error} />
+      <PageHeader trackingId="agents.detail.header" eyebrow="Agent" title={agent.name} description={`${agent.identifier} · ${stateText(agent)}`} />
+      <TabNav trackingId="agents.tab-nav.sections">
+        <TabNavItem href={tabHref("overview")} active={tab === "overview"} trackingId="agents.tab.overview">
+          Overview
+        </TabNavItem>
+        <TabNavItem href={tabHref("providers")} active={tab === "providers"} trackingId="agents.tab.providers">
+          Providers ({agent.providers.length})
+        </TabNavItem>
+        <TabNavItem href={tabHref("settings")} active={tab === "settings"} trackingId="agents.tab.settings">
+          Settings
+        </TabNavItem>
+      </TabNav>
       <SyncNotice needed={waiting(agent)} />
-      <Card trackingId="agents.card.details" className="p-4">
-        <KeyValueList trackingId="agents.key-value-list.details">
-          <KeyValueItem className={stacked} label="Identifier">{agent.identifier}</KeyValueItem>
-          <KeyValueItem className={stacked} label="Type">{agent.type}</KeyValueItem>
-          <KeyValueItem className={stacked} label="Version">{agent.version}</KeyValueItem>
-          <KeyValueItem className={stacked} label="State">{stateText(agent)}</KeyValueItem>
-          <KeyValueItem className={stacked} label="Sandbox">
-            <a href={"/sandboxes/" + encodeURIComponent(agent.sandbox.identifier) + "/overview/"}>{agent.sandbox.name}</a>
-          </KeyValueItem>
-          <KeyValueItem className={stacked} label="Default provider">{agent.default_provider || "None"}</KeyValueItem>
-          <KeyValueItem className={stacked} label="Sandbox on hosts">{hostSummary(agent.hosts)}</KeyValueItem>
-        </KeyValueList>
-      </Card>
-      <ProviderTable
-        held={agent.providers}
-        busy={busy}
-        onAdd={() => void openProviders()}
-        onDefault={(name) => void change({ default_provider: name })}
-        onRemove={(name) => void change({ remove_providers: [name] })}
-      />
-      {offered && (
-        <ProviderPicker offered={offered} pending={busy} onClose={() => setOffered(null)} onPick={(name) => void change({ add_providers: [name] })} />
+      {tab === "overview" && (
+        <>
+          <Problem message={error} />
+          <Card trackingId="agents.card.description" className="p-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <Eyebrow trackingId="agents.eyebrow.description" tone="muted">
+                Description
+              </Eyebrow>
+              <Button trackingId="agents.overview.edit-description" size="sm" variant="ghost" onClick={() => setEditor("description")}>
+                Edit description
+              </Button>
+            </div>
+            <p className="break-words">{agent.description || "No description."}</p>
+          </Card>
+          <Card trackingId="agents.card.details" className="p-4">
+            <KeyValueList trackingId="agents.key-value-list.details">
+              <KeyValueItem className={stacked} label="Identifier">{agent.identifier}</KeyValueItem>
+              <KeyValueItem className={stacked} label="Type">{agent.type}</KeyValueItem>
+              <KeyValueItem className={stacked} label="Version">{agent.version}</KeyValueItem>
+              <KeyValueItem className={stacked} label="State">{stateText(agent)}</KeyValueItem>
+              <KeyValueItem className={stacked} label="Sandbox">
+                <a href={"/sandboxes/" + encodeURIComponent(agent.sandbox.identifier) + "/overview/"}>{agent.sandbox.name}</a>
+              </KeyValueItem>
+              <KeyValueItem className={stacked} label="Default provider">{agent.default_provider || "None"}</KeyValueItem>
+              <KeyValueItem className={stacked} label="Sandbox on hosts">{hostSummary(agent.hosts)}</KeyValueItem>
+            </KeyValueList>
+          </Card>
+        </>
       )}
-      <ActionList trackingId="agents.settings.actions" title="Actions">
-        <ActionRow
-          title="Name"
-          description={`Currently ${agent.name}. Renaming changes nothing on any host; the identifier stays.`}
-          action={
-            <Button trackingId="agents.settings.rename" onClick={() => setEditor("name")}>
-              Rename
-            </Button>
-          }
-        />
-        <ActionRow
-          title="Version"
-          description={`Currently ${agent.version}. A new version reaches a host at its next sync.`}
-          action={
-            <Button trackingId="agents.settings.version" onClick={() => setEditor("version")}>
-              Change version
-            </Button>
-          }
-        />
-        <ActionRow
-          title="Description"
-          description={agent.description || "No description."}
-          action={
-            <Button trackingId="agents.settings.description" onClick={() => setEditor("description")}>
-              Edit description
-            </Button>
-          }
-        />
-      </ActionList>
-      <ActionList trackingId="agents.settings.danger" title="Danger zone" tone="danger">
-        <ActionRow
-          title="Delete agent"
-          description="Removes the agent from Clawrium. Its providers and its sandbox stay."
-          action={
-            <Button trackingId="agents.settings.delete" variant="destructive" onClick={() => setRemoval(agent)}>
-              Delete agent
-            </Button>
-          }
-        />
-      </ActionList>
+      {tab === "providers" && (
+        <>
+          {agent.providers.length === 0 && (
+            <Callout trackingId="agents.callout.no-provider" tone="warning" title="This agent has no provider" role="status">
+              It cannot reach a model until you add one.
+            </Callout>
+          )}
+          {agent.state === "failed" && (
+            <Callout trackingId="agents.callout.failed" tone="danger" title={`Failed: ${agent.state_reason}`} role="status">
+              Take each removed provider off the agent to recover it.
+            </Callout>
+          )}
+          <Problem message={error} />
+          <ProviderTable
+            held={agent.providers}
+            busy={busy}
+            onAdd={() => void openProviders()}
+            onDefault={(name) => void change({ default_provider: name })}
+            onRemove={(name) => void change({ remove_providers: [name] })}
+          />
+          {offered && (
+            <ProviderPicker offered={offered} pending={busy} onClose={() => setOffered(null)} onPick={(name) => void change({ add_providers: [name] })} />
+          )}
+        </>
+      )}
+      {tab === "settings" && (
+        <>
+          <Problem message={error} />
+          <ActionList trackingId="agents.settings.actions" title="Actions">
+            <ActionRow
+              title="Name"
+              description={`Currently ${agent.name}. Renaming changes nothing on any host; the identifier stays.`}
+              action={
+                <Button trackingId="agents.settings.rename" onClick={() => setEditor("name")}>
+                  Rename
+                </Button>
+              }
+            />
+            <ActionRow
+              title="Version"
+              description={`Currently ${agent.version}. A new version reaches a host at its next sync.`}
+              action={
+                <Button trackingId="agents.settings.version" onClick={() => setEditor("version")}>
+                  Change version
+                </Button>
+              }
+            />
+          </ActionList>
+          <ActionList trackingId="agents.settings.danger" title="Danger zone" tone="danger">
+            <ActionRow
+              title="Delete agent"
+              description="Removes the agent from Clawrium. Its providers and its sandbox stay."
+              action={
+                <Button trackingId="agents.settings.delete" variant="destructive" onClick={() => setRemoval(agent)}>
+                  Delete agent
+                </Button>
+              }
+            />
+          </ActionList>
+        </>
+      )}
       {editor && (
         <Editor
           field={editor}
@@ -705,7 +658,7 @@ export default function AgentsPage() {
       {(route.create || route.id) && (
         <a className="ds-link" href="/agents/">All agents</a>
       )}
-      {route.create ? <CreateAgent /> : route.id ? <AgentDetail id={route.id} /> : <AgentList />}
+      {route.create ? <CreateAgent /> : route.id ? <AgentDetail id={route.id} tab={route.tab} /> : <AgentList />}
     </PreviewShell>
   );
 }
