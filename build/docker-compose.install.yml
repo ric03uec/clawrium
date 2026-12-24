@@ -17,7 +17,7 @@ services:
     networks: [database]
 
   server:
-    image: ${CLAWRIUM_IMAGE:-ghcr.io/ric03uec/clawrium}:${CLAWRIUM_VERSION:-26.12.4}
+    image: ${CLAWRIUM_IMAGE:-ghcr.io/ric03uec/clawrium}:${CLAWRIUM_VERSION:-26.12.5}
     environment:
       DATABASE_URL: postgres://clawrium:${CLAWRIUM_DB_PASSWORD:?set CLAWRIUM_DB_PASSWORD in .env}@db:5432/clawrium?sslmode=disable
       # Shown under Settings; the server itself listens on 8080.

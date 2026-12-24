@@ -38,7 +38,7 @@ describe.skipIf(!base || !current || !next)("live exported GUI handlers", () => 
     signIn.unmount();
 
     render(<Settings />);
-    expect(await screen.findByText("26.12.4")).toBeVisible();
+    expect(await screen.findByText("26.12.5")).toBeVisible();
     expect(screen.getByText("connected")).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Edit password" }));
     await user.type(screen.getByLabelText("Current password"), current!);

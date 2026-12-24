@@ -1,0 +1,216 @@
+project=clawrium1100-c1ab67dd9ed9cdb18cfa
+ Volume clawrium1100-c1ab67dd9ed9cdb18cfa_clawrium-caddy-config Creating 
+ Volume clawrium1100-c1ab67dd9ed9cdb18cfa_clawrium-db Creating 
+ Network clawrium1100-c1ab67dd9ed9cdb18cfa_database Creating 
+ Network clawrium1100-c1ab67dd9ed9cdb18cfa_edge Creating 
+ Volume clawrium1100-c1ab67dd9ed9cdb18cfa_clawrium-key Creating 
+ Volume clawrium1100-c1ab67dd9ed9cdb18cfa_clawrium-caddy-data Creating 
+ Volume clawrium1100-c1ab67dd9ed9cdb18cfa_clawrium-caddy-config Created 
+ Volume clawrium1100-c1ab67dd9ed9cdb18cfa_clawrium-key Created 
+ Volume clawrium1100-c1ab67dd9ed9cdb18cfa_clawrium-caddy-data Created 
+ Volume clawrium1100-c1ab67dd9ed9cdb18cfa_clawrium-db Created 
+ Network clawrium1100-c1ab67dd9ed9cdb18cfa_edge Created 
+ Network clawrium1100-c1ab67dd9ed9cdb18cfa_database Created 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-db-1 Creating 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-db-1 Created 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-server-1 Creating 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-server-1 Created 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-proxy-1 Creating 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-proxy-1 Created 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-db-1 Starting 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-db-1 Started 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-db-1 Waiting 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-db-1 Healthy 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-server-1 Starting 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-server-1 Started 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-server-1 Waiting 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-server-1 Healthy 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-proxy-1 Starting 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-proxy-1 Started 
+immutable verifier server image confirmed
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-proxy-1 Restarting 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-proxy-1 Started 
+normal certificate persistence before restart
+serial=F1696DC76DF3E0652D57BEF4F1292C57
+sha256 Fingerprint=68:04:17:DE:C7:AD:37:0B:82:1C:4F:3C:06:2E:18:CE:2C:28:94:94:DF:1C:C4:C8:17:8B:D5:20:1E:41:DD:2F
+notAfter=Dec 25 06:02:56 2026 GMT
+normal certificate persistence after restart
+serial=F1696DC76DF3E0652D57BEF4F1292C57
+sha256 Fingerprint=68:04:17:DE:C7:AD:37:0B:82:1C:4F:3C:06:2E:18:CE:2C:28:94:94:DF:1C:C4:C8:17:8B:D5:20:1E:41:DD:2F
+notAfter=Dec 25 06:02:56 2026 GMT
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-proxy-1 Stopping 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-proxy-1 Stopped 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-proxy-1 Removing 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-proxy-1 Removed 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-server-1 Stopping 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-server-1 Stopped 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-server-1 Removing 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-server-1 Removed 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-db-1 Stopping 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-db-1 Stopped 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-db-1 Removing 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-db-1 Removed 
+ Network clawrium1100-c1ab67dd9ed9cdb18cfa_edge Removing 
+ Network clawrium1100-c1ab67dd9ed9cdb18cfa_database Removing 
+ Network clawrium1100-c1ab67dd9ed9cdb18cfa_database Removed 
+ Network clawrium1100-c1ab67dd9ed9cdb18cfa_edge Removed 
+{"entrypoint":["caddy","run","--config","/etc/caddy/renewal.json"],"ports":[{"mode":"ingress","host_ip":"127.0.0.1","target":80,"published":"18480","protocol":"tcp"},{"mode":"ingress","host_ip":"127.0.0.1","target":443,"published":"18443","protocol":"tcp"}],"volumes":[{"type":"bind","source":"/tmp/clawrium1100-c1ab67dd9ed9cdb18cfa.7C8Txk/renewal.json","target":"/etc/caddy/renewal.json","read_only":true,"bind":{}},{"type":"volume","source":"clawrium-caddy-renewal-data","target":"/data","volume":{}},{"type":"volume","source":"clawrium-caddy-renewal-config","target":"/config","volume":{}}]}
+ Volume clawrium1100-c1ab67dd9ed9cdb18cfa_clawrium-caddy-renewal-config Creating 
+ Network clawrium1100-c1ab67dd9ed9cdb18cfa_edge Creating 
+ Network clawrium1100-c1ab67dd9ed9cdb18cfa_database Creating 
+ Volume clawrium1100-c1ab67dd9ed9cdb18cfa_clawrium-caddy-renewal-data Creating 
+ Volume clawrium1100-c1ab67dd9ed9cdb18cfa_clawrium-caddy-renewal-config Created 
+ Volume clawrium1100-c1ab67dd9ed9cdb18cfa_clawrium-caddy-renewal-data Created 
+ Network clawrium1100-c1ab67dd9ed9cdb18cfa_database Created 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-db-1 Creating 
+ Network clawrium1100-c1ab67dd9ed9cdb18cfa_edge Created 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-db-1 Created 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-server-1 Creating 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-server-1 Created 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-proxy-1 Creating 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-proxy-1 Created 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-db-1 Starting 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-db-1 Started 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-db-1 Waiting 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-db-1 Healthy 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-server-1 Starting 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-server-1 Started 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-server-1 Waiting 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-server-1 Healthy 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-proxy-1 Starting 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-proxy-1 Started 
+immutable verifier server image confirmed
+short-lived certificate before automatic renewal
+serial=B6C3F081EB75B473765353CEC3236AA7
+sha256 Fingerprint=49:62:49:88:A2:72:97:C5:B8:6D:67:6B:C3:D8:86:03:F8:7A:89:49:F9:8F:FB:29:C6:69:E1:AB:6E:6A:E3:5B
+notAfter=Dec 24 18:03:44 2026 GMT
+short-lived certificate after automatic renewal
+serial=B32ADAF0EB389720743247097DE6B07D
+sha256 Fingerprint=8B:52:8A:33:8F:CF:14:F1:77:7C:43:6D:E3:C9:97:38:B7:01:E0:E0:C5:EB:BB:30:74:7B:AA:57:56:71:E7:9D
+notAfter=Dec 24 18:04:00 2026 GMT
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-proxy-1 Stopping 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-proxy-1 Stopped 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-proxy-1 Removing 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-proxy-1 Removed 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-server-1 Stopping 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-server-1 Stopped 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-server-1 Removing 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-server-1 Removed 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-db-1 Stopping 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-db-1 Stopped 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-db-1 Removing 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-db-1 Removed 
+ Network clawrium1100-c1ab67dd9ed9cdb18cfa_edge Removing 
+ Network clawrium1100-c1ab67dd9ed9cdb18cfa_database Removing 
+ Network clawrium1100-c1ab67dd9ed9cdb18cfa_edge Removed 
+ Network clawrium1100-c1ab67dd9ed9cdb18cfa_database Removed 
+ Network clawrium1100-c1ab67dd9ed9cdb18cfa_database Creating 
+ Network clawrium1100-c1ab67dd9ed9cdb18cfa_edge Creating 
+ Network clawrium1100-c1ab67dd9ed9cdb18cfa_edge Created 
+ Network clawrium1100-c1ab67dd9ed9cdb18cfa_database Created 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-db-1 Creating 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-db-1 Created 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-server-1 Creating 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-server-1 Created 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-proxy-1 Creating 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-proxy-1 Created 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-db-1 Starting 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-db-1 Started 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-db-1 Waiting 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-db-1 Healthy 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-server-1 Starting 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-server-1 Started 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-server-1 Waiting 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-server-1 Healthy 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-proxy-1 Starting 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-proxy-1 Started 
+immutable verifier server image confirmed
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-proxy-1 Stopping 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-proxy-1 Stopped 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-proxy-1 Removing 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-proxy-1 Removed 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-server-1 Stopping 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-server-1 Stopped 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-server-1 Removing 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-server-1 Removed 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-db-1 Stopping 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-db-1 Stopped 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-db-1 Removing 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-db-1 Removed 
+ Network clawrium1100-c1ab67dd9ed9cdb18cfa_edge Removing 
+ Network clawrium1100-c1ab67dd9ed9cdb18cfa_database Removing 
+ Network clawrium1100-c1ab67dd9ed9cdb18cfa_edge Removed 
+ Network clawrium1100-c1ab67dd9ed9cdb18cfa_database Removed 
+ Network clawrium1100-c1ab67dd9ed9cdb18cfa_edge Creating 
+ Network clawrium1100-c1ab67dd9ed9cdb18cfa_database Creating 
+ Network clawrium1100-c1ab67dd9ed9cdb18cfa_edge Created 
+ Network clawrium1100-c1ab67dd9ed9cdb18cfa_database Created 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-db-1 Creating 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-db-1 Created 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-server-1 Creating 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-server-1 Created 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-proxy-1 Creating 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-proxy-1 Error response from daemon: invalid mount config for type "bind": bind source path does not exist: /tmp/clawrium1100-c1ab67dd9ed9cdb18cfa.7C8Txk/missing.pem 
+Error response from daemon: invalid mount config for type "bind": bind source path does not exist: /tmp/clawrium1100-c1ab67dd9ed9cdb18cfa.7C8Txk/missing.pem
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-server-1 Stopping 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-server-1 Stopped 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-server-1 Removing 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-server-1 Removed 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-db-1 Stopping 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-db-1 Stopped 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-db-1 Removing 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-db-1 Removed 
+ Network clawrium1100-c1ab67dd9ed9cdb18cfa_edge Removing 
+ Network clawrium1100-c1ab67dd9ed9cdb18cfa_database Removing 
+ Network clawrium1100-c1ab67dd9ed9cdb18cfa_edge Removed 
+ Network clawrium1100-c1ab67dd9ed9cdb18cfa_database Removed 
+ Network clawrium1100-c1ab67dd9ed9cdb18cfa_database Creating 
+ Network clawrium1100-c1ab67dd9ed9cdb18cfa_edge Creating 
+ Network clawrium1100-c1ab67dd9ed9cdb18cfa_database Created 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-db-1 Creating 
+ Network clawrium1100-c1ab67dd9ed9cdb18cfa_edge Created 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-db-1 Created 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-server-1 Creating 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-server-1 Created 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-proxy-1 Creating 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-proxy-1 Created 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-db-1 Starting 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-db-1 Started 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-db-1 Waiting 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-db-1 Healthy 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-server-1 Starting 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-server-1 Started 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-server-1 Waiting 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-server-1 Healthy 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-proxy-1 Starting 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-proxy-1 Started 
+{"Status":"restarting","Running":true,"Paused":false,"Restarting":true,"OOMKilled":false,"Dead":false,"Pid":0,"ExitCode":1,"Error":"","StartedAt":"2026-12-24T18:04:13.542898814Z","FinishedAt":"2026-12-24T18:04:14.486691238Z"}
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-proxy-1 Stopping 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-proxy-1 Stopped 
+HTTPS acceptance passed
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-proxy-1 Stopping 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-proxy-1 Stopped 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-proxy-1 Removing 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-proxy-1 Removed 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-server-1 Stopping 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-server-1 Stopped 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-server-1 Removing 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-server-1 Removed 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-db-1 Stopping 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-db-1 Stopped 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-db-1 Removing 
+ Container clawrium1100-c1ab67dd9ed9cdb18cfa-db-1 Removed 
+ Volume clawrium1100-c1ab67dd9ed9cdb18cfa_clawrium-caddy-config Removing 
+ Volume clawrium1100-c1ab67dd9ed9cdb18cfa_clawrium-db Removing 
+ Network clawrium1100-c1ab67dd9ed9cdb18cfa_database Removing 
+ Volume clawrium1100-c1ab67dd9ed9cdb18cfa_clawrium-caddy-config Removed 
+ Network clawrium1100-c1ab67dd9ed9cdb18cfa_edge Removing 
+ Volume clawrium1100-c1ab67dd9ed9cdb18cfa_clawrium-db Removed 
+ Volume clawrium1100-c1ab67dd9ed9cdb18cfa_clawrium-key Removing 
+ Volume clawrium1100-c1ab67dd9ed9cdb18cfa_clawrium-caddy-data Removing 
+ Volume clawrium1100-c1ab67dd9ed9cdb18cfa_clawrium-key Removed 
+ Volume clawrium1100-c1ab67dd9ed9cdb18cfa_clawrium-caddy-data Removed 
+ Network clawrium1100-c1ab67dd9ed9cdb18cfa_database Removed 
+ Network clawrium1100-c1ab67dd9ed9cdb18cfa_edge Removed 
+clawrium1100-c1ab67dd9ed9cdb18cfa_clawrium-caddy-renewal-config
+clawrium1100-c1ab67dd9ed9cdb18cfa_clawrium-caddy-renewal-data

@@ -18,7 +18,7 @@ case "${GITHUB_EVENT_NAME:?}" in
     ;;
   *) exit 1 ;;
 esac
-test "$tag" = v26.12.4
+test "$tag" = v26.12.5
 [[ "$expected" =~ ^[[:xdigit:]]{40}$ ]]
 git show-ref --verify --quiet "refs/tags/$tag"
 test "$(git cat-file -t "refs/tags/$tag")" = tag
