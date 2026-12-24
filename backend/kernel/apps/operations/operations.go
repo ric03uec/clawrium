@@ -97,6 +97,10 @@ type Host struct {
 	Observation    *Observation      `json:"observation,omitempty"`
 	LastKnown      *Observation      `json:"last_known_observation,omitempty"`
 	Platform       string            `json:"platform"`
+	// EnrollmentID is present only while the host is saved but not set up, and
+	// Setup, its script, only on that host's own description.
+	EnrollmentID string `json:"enrollment_id,omitempty"`
+	Setup        string `json:"setup,omitempty"`
 	// Account and SSHKeyFingerprint are safe operator projections.  The
 	// controller-only paths and key material below must never cross HTTP.
 	Account           string           `json:"account,omitempty"`
@@ -853,66 +857,6 @@ func normalizeAddress(address string) (string, error) {
 	return address, nil
 }
 
-func (s *Service) Setup(name, address, user string, labels map[string]string) (string, string, error) {
-	if !safeTarget.MatchString(name) {
-		return "", "", fmt.Errorf("invalid host name or address")
-	}
-	address, err := normalizeAddress(address)
-	if err != nil {
-		return "", "", err
-	}
-	if user == "" {
-		user = "clawrium"
-	}
-	if !safeUser.MatchString(user) {
-		return "", "", fmt.Errorf("invalid ssh user")
-	}
-	for k, v := range labels {
-		if k == "" || v == "" {
-			return "", "", fmt.Errorf("labels must have string keys and values")
-		}
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if _, exists := s.hosts[name]; exists {
-		return "", "", fmt.Errorf("host name already exists")
-	}
-	for _, e := range s.enrollments {
-		if e.HostID == name {
-			return e.ID, setupBlock(e.User, e.PublicKey), nil
-		}
-	}
-	b := make([]byte, 16)
-	if _, err := rand.Read(b); err != nil {
-		return "", "", err
-	}
-	id := "enr-" + hex.EncodeToString(b)
-	dir := s.enrollmentDir()
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		return "", "", err
-	}
-	path := filepath.Join(dir, id)
-	cmd := exec.Command("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", path, "-C", "clawrium-host-"+name)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return "", "", fmt.Errorf("create kernel ssh key: %s", strings.TrimSpace(string(out)))
-	}
-	_ = os.Chmod(path, 0600)
-	pub, err := os.ReadFile(path + ".pub")
-	if err != nil {
-		return "", "", err
-	}
-	e := &enrollment{ID: id, HostID: name, Address: address, User: user, Labels: maps.Clone(labels), IdentityPath: path, PublicKey: strings.TrimSpace(string(pub))}
-	s.enrollments[id] = e
-	labelsJSON, _ := json.Marshal(labels)
-	if err := s.persist(`INSERT INTO host_enrollments(id,host_id,address,ssh_user,labels,identity_path,public_key) VALUES($1,$2,$3,$4,$5,$6,$7)`, id, name, address, user, labelsJSON, path, e.PublicKey); err != nil {
-		delete(s.enrollments, id)
-		_ = os.Remove(path)
-		_ = os.Remove(path + ".pub")
-		return "", "", err
-	}
-	return id, setupBlock(user, e.PublicKey), nil
-}
-
 const sandboxProvisioner = `#!/bin/sh
 set -eu
 test "$#" = 3 || { echo 'invalid sandbox provisioning request' >&2; exit 64; }
@@ -973,10 +917,51 @@ userdel --remove "$user"
 rm -f "$owner"
 `
 
+// setupBlock is one script for both pasting into a terminal and running as a
+// file: the body runs in its own bash, so a failure stops the script without
+// closing the operator's shell. The public key is its only credential.
 func setupBlock(user, publicKey string) string {
-	// The public key is intentionally the only credential in the operator block.
-	return fmt.Sprintf("run() { if [ \"$(id -u)\" -eq 0 ]; then \"$@\"; else sudo \"$@\"; fi; }\nuser=%s\nif ! id -u \"$user\" >/dev/null 2>&1; then run useradd --create-home --shell /bin/bash \"$user\"; fi\nhome=$(getent passwd \"$user\" | cut -d: -f6)\ngroup=$(id -gn \"$user\")\nrun install -d -m 700 -o \"$user\" -g \"$group\" \"$home/.ssh\"\nkey=%s\nrun touch \"$home/.ssh/authorized_keys\"\nif ! run grep -qxF \"$key\" \"$home/.ssh/authorized_keys\"; then printf '%%s\\n' \"$key\" | run tee -a \"$home/.ssh/authorized_keys\" >/dev/null; fi\nrun chown \"$user:$group\" \"$home/.ssh/authorized_keys\"\nrun chmod 600 \"$home/.ssh/authorized_keys\"\nrun install -d -m 755 /usr/local/libexec\nrun tee /usr/local/libexec/clawrium-provision-sandbox >/dev/null <<'CLAWRIUM_PROVISIONER'\n%s\nCLAWRIUM_PROVISIONER\nrun tee /usr/local/libexec/clawrium-remove-sandbox >/dev/null <<'CLAWRIUM_REMOVER'\n%s\nCLAWRIUM_REMOVER\nrun chown root:root /usr/local/libexec/clawrium-provision-sandbox /usr/local/libexec/clawrium-remove-sandbox\nrun chmod 755 /usr/local/libexec/clawrium-provision-sandbox /usr/local/libexec/clawrium-remove-sandbox\nprintf '%%s\\n' \"$user ALL=(root) NOPASSWD: /usr/local/libexec/clawrium-provision-sandbox, /usr/local/libexec/clawrium-remove-sandbox\" | run tee /etc/sudoers.d/clawrium-sandbox-provisioner >/dev/null\nrun chmod 440 /etc/sudoers.d/clawrium-sandbox-provisioner", shellQuote(user), shellQuote(publicKey), sandboxProvisioner, sandboxRemover)
+	return fmt.Sprintf(setupScript, shellQuote(user), shellQuote(publicKey), sandboxProvisioner, sandboxRemover)
 }
+
+const setupScript = `#!/usr/bin/env bash
+# Clawrium host setup. Run it as root or as a user with sudo.
+# It is safe to run again, and it contains only a public key.
+bash <<'CLAWRIUM_SETUP'
+set -euo pipefail
+trap 'echo "Clawrium setup failed at: $BASH_COMMAND" >&2' ERR
+run() { if [ "$(id -u)" -eq 0 ]; then "$@"; else sudo "$@"; fi; }
+run true
+user=%s
+key=%s
+
+# Account that Clawrium signs in with, and its authorized key.
+if ! id -u "$user" >/dev/null 2>&1; then run useradd --create-home --shell /bin/bash "$user"; fi
+home=$(getent passwd "$user" | cut -d: -f6)
+group=$(id -gn "$user")
+run install -d -m 700 -o "$user" -g "$group" "$home/.ssh"
+authorized="$home/.ssh/authorized_keys"
+run touch "$authorized"
+if ! run grep -qxF "$key" "$authorized"; then
+  if [ -n "$(run tail -c 1 "$authorized")" ]; then echo | run tee -a "$authorized" >/dev/null; fi
+  printf '%%s\n' "$key" | run tee -a "$authorized" >/dev/null
+fi
+run chown "$user:$group" "$authorized"
+run chmod 600 "$authorized"
+
+# The two root commands Clawrium may run to add and remove sandbox accounts.
+run install -d -m 755 /usr/local/libexec
+run tee /usr/local/libexec/clawrium-provision-sandbox >/dev/null <<'CLAWRIUM_PROVISIONER'
+%sCLAWRIUM_PROVISIONER
+run tee /usr/local/libexec/clawrium-remove-sandbox >/dev/null <<'CLAWRIUM_REMOVER'
+%sCLAWRIUM_REMOVER
+run chown root:root /usr/local/libexec/clawrium-provision-sandbox /usr/local/libexec/clawrium-remove-sandbox
+run chmod 755 /usr/local/libexec/clawrium-provision-sandbox /usr/local/libexec/clawrium-remove-sandbox
+printf '%%s\n' "$user ALL=(root) NOPASSWD: /usr/local/libexec/clawrium-provision-sandbox, /usr/local/libexec/clawrium-remove-sandbox" | run tee /etc/sudoers.d/clawrium-sandbox-provisioner >/dev/null
+run chmod 440 /etc/sudoers.d/clawrium-sandbox-provisioner
+echo "Clawrium host setup finished. Validate the host in Clawrium."
+CLAWRIUM_SETUP`
+
 func shellQuote(v string) string { return "'" + strings.ReplaceAll(v, "'", "'\\''") + "'" }
 func (s *Service) Validate(id string) (*Host, error) {
 	s.mu.RLock()
@@ -999,10 +984,13 @@ func (s *Service) Validate(id string) (*Host, error) {
 	if e.MachineIdentity != "" && e.MachineIdentity != machine {
 		return nil, fmt.Errorf("machine identity changed at this address; refusing to operate")
 	}
-	if s.db != nil {
-		if err := s.persist(`UPDATE host_enrollments SET machine_identity=$2,platform=$3,verified_at=now() WHERE id=$1`, e.ID, machine, platform); err != nil {
-			return nil, fmt.Errorf("persist verified enrollment: %w", err)
-		}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.enrollments[id] != e {
+		return nil, fmt.Errorf("host changed during validation; retry")
+	}
+	if err := s.persist(`UPDATE host_enrollments SET machine_identity=$2,platform=$3,verified_at=now() WHERE id=$1`, e.ID, machine, platform); err != nil {
+		return nil, fmt.Errorf("persist verified enrollment: %w", err)
 	}
 	e.Platform, e.MachineIdentity = platform, machine
 	h := &Host{ID: e.HostID, Name: e.HostID, Kind: "host", Address: e.Address, Labels: maps.Clone(e.Labels), Platform: e.Platform, DesiredState: "ready", Actual: "verified", User: e.User, IdentityPath: e.IdentityPath, KnownHostsPath: known, Port: mustPort(port)}
@@ -1144,13 +1132,15 @@ func (s *Service) InitializeEnrollment(id string) (*Host, *Operation, error) {
 		s.mu.Unlock()
 		return nil, nil, fmt.Errorf("enrollment not found")
 	}
+	if e.Address != h.Address || e.HostID != h.ID {
+		s.mu.Unlock()
+		return nil, nil, fmt.Errorf("host changed during initialization; retry")
+	}
 	if existing := s.hosts[e.HostID]; existing != nil {
 		out := cloneHost(existing)
 		s.mu.Unlock()
 		return out, nil, fmt.Errorf("host name already exists")
 	}
-	e.mu.Lock()
-	defer e.mu.Unlock()
 	h.Actual = "initializing"
 	labels, _ := json.Marshal(h.Labels)
 	h.MachineIdentity = e.MachineIdentity
@@ -1253,7 +1243,7 @@ func (s *Service) Enroll(id, platform string) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, ok := s.hosts[id]; ok {
+	if _, ok := s.hosts[id]; ok || s.pendingLocked(id) != nil {
 		return fmt.Errorf("host already enrolled")
 	}
 	if err := s.persist(`INSERT INTO hosts(id,name,platform,ssh_user,ssh_identity_path,ssh_known_hosts_path,ssh_port) VALUES($1,$2,$3,$4,$5,$6,$7)`, id, id, platform, c.User, c.IdentityPath, c.KnownHostsPath, c.Port); err != nil {
@@ -1271,8 +1261,9 @@ func (s *Service) StartType(host, operationType string) (*Operation, error) {
 	s.mu.Lock()
 	h := s.resolveLocked(host)
 	if h == nil {
+		err := s.missingLocked(host)
 		s.mu.Unlock()
-		return nil, fmt.Errorf("host not found")
+		return nil, err
 	}
 	for _, pending := range h.Operations {
 		if pending.Type == Delete && (pending.Status == "waiting" || pending.Status == "running") {
@@ -1318,8 +1309,15 @@ func (s *Service) DeleteHost(reference string, force bool, confirmed ...string) 
 	s.mu.Lock()
 	h := s.resolveLocked(reference)
 	if h == nil {
-		s.mu.Unlock()
-		return "", fmt.Errorf("host not found")
+		defer s.mu.Unlock()
+		e := s.pendingLocked(reference)
+		if e == nil {
+			return "", fmt.Errorf("host not found")
+		}
+		if len(confirmed) > 0 {
+			return "", &hostInventoryChanged{[]string{}}
+		}
+		return "", s.deletePendingLocked(e)
 	}
 	if s.deleter == nil {
 		s.mu.Unlock()
@@ -1661,6 +1659,9 @@ func (s *Service) Logs(host string) ([]*Operation, error) {
 	defer s.mu.RUnlock()
 	h := s.resolveLocked(host)
 	if h == nil {
+		if s.pendingLocked(host) != nil {
+			return []*Operation{}, nil
+		}
 		return nil, fmt.Errorf("host not found")
 	}
 	a := make([]*Operation, len(h.Operations))
@@ -1682,6 +1683,11 @@ func (s *Service) Hosts() []*Host {
 		setObservationAge(&x)
 		out = append(out, &x)
 	}
+	for _, e := range s.enrollments {
+		if s.resolveLocked(e.HostID) == nil {
+			out = append(out, pendingHost(e))
+		}
+	}
 	return out
 }
 func (s *Service) Host(id string) (*Host, error) {
@@ -1689,7 +1695,13 @@ func (s *Service) Host(id string) (*Host, error) {
 	defer s.mu.RUnlock()
 	h := s.resolveLocked(id)
 	if h == nil {
-		return nil, fmt.Errorf("host not found")
+		e := s.pendingLocked(id)
+		if e == nil {
+			return nil, fmt.Errorf("host not found")
+		}
+		p := pendingHost(e)
+		p.Setup, p.Operations = setupBlock(e.User, e.PublicKey), []*Operation{}
+		return p, nil
 	}
 	x := *h
 	x.Labels = maps.Clone(h.Labels)
@@ -1820,8 +1832,8 @@ func (s *Service) Update(reference string, in UpdateInput) (result *Host, retErr
 	s.mu.RLock()
 	current := s.resolveLocked(reference)
 	if current == nil {
-		s.mu.RUnlock()
-		return nil, fmt.Errorf("host not found")
+		defer s.mu.RUnlock()
+		return nil, s.missingLocked(reference)
 	}
 	snapshot := cloneHost(current)
 	statusMu := current.statusMu
@@ -1908,7 +1920,7 @@ func (s *Service) Update(reference string, in UpdateInput) (result *Host, retErr
 		return nil, fmt.Errorf("host changed during update")
 	}
 	if in.Name != nil && *in.Name != h.Name {
-		if other := s.resolveLocked(*in.Name); other != nil && other.ID != h.ID {
+		if other := s.resolveLocked(*in.Name); (other != nil && other.ID != h.ID) || s.pendingLocked(*in.Name) != nil {
 			return nil, fmt.Errorf("host name already exists")
 		}
 	}
@@ -1985,8 +1997,8 @@ func (s *Service) Check(ctx context.Context, id string) (*Host, error) {
 	s.mu.RLock()
 	h := s.resolveLocked(id)
 	if h == nil {
-		s.mu.RUnlock()
-		return nil, fmt.Errorf("host not found")
+		defer s.mu.RUnlock()
+		return nil, s.missingLocked(id)
 	}
 	input := cloneHost(h)
 	s.mu.RUnlock()
@@ -2218,17 +2230,12 @@ func (s *Service) Handler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(p) == 1 && p[0] == "setup" && r.Method == "POST" {
-		var in struct {
-			Name    string            `json:"name"`
-			Address string            `json:"address"`
-			User    string            `json:"user"`
-			Labels  map[string]string `json:"labels"`
-		}
+		var in SetupRequest
 		if json.NewDecoder(r.Body).Decode(&in) != nil {
 			write(w, 400, map[string]string{"error": "invalid host setup"})
 			return
 		}
-		id, block, err := s.Setup(in.Name, in.Address, in.User, in.Labels)
+		id, block, err := s.SaveHost(in)
 		if err != nil {
 			status := 400
 			if strings.Contains(err.Error(), "already exists") {
@@ -2281,7 +2288,7 @@ func (s *Service) Handler(w http.ResponseWriter, r *http.Request) {
 			if err.Error() == "host not found" {
 				status = 404
 			}
-			if strings.Contains(err.Error(), "already exists") || strings.Contains(err.Error(), "stale") {
+			if strings.Contains(err.Error(), "already exists") || strings.Contains(err.Error(), "stale") || errors.Is(err, ErrNotSetUp) {
 				status = 409
 			}
 			write(w, status, map[string]string{"error": err.Error()})
@@ -2302,15 +2309,12 @@ func (s *Service) Handler(w http.ResponseWriter, r *http.Request) {
 			write(w, 400, map[string]string{"error": "invalid validation request"})
 			return
 		}
-		s.mu.RLock()
-		e := s.enrollments[in.EnrollmentID]
-		valid := e != nil && e.HostID == host
-		s.mu.RUnlock()
-		if !valid {
+		id := s.enrollmentFor(host, in.EnrollmentID)
+		if id == "" {
 			write(w, 404, map[string]string{"error": "enrollment not found"})
 			return
 		}
-		h, e2 := s.Validate(in.EnrollmentID)
+		h, e2 := s.Validate(id)
 		if e2 != nil {
 			write(w, 422, map[string]string{"error": e2.Error()})
 			return
@@ -2326,15 +2330,12 @@ func (s *Service) Handler(w http.ResponseWriter, r *http.Request) {
 			write(w, 400, map[string]string{"error": "invalid initialization request"})
 			return
 		}
-		s.mu.RLock()
-		e := s.enrollments[in.EnrollmentID]
-		valid := e != nil && e.HostID == host
-		s.mu.RUnlock()
-		if !valid {
+		id := s.enrollmentFor(host, in.EnrollmentID)
+		if id == "" {
 			write(w, 404, map[string]string{"error": "enrollment not found"})
 			return
 		}
-		h, o, e2 := s.InitializeEnrollment(in.EnrollmentID)
+		h, o, e2 := s.InitializeEnrollment(id)
 		if e2 != nil {
 			status := 422
 			if strings.Contains(e2.Error(), "already exists") {
@@ -2347,7 +2348,13 @@ func (s *Service) Handler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(p) == 2 && p[1] == "operations" && r.Method == "POST" {
-		o, e := s.Start(host)
+		var o *Operation
+		var e error
+		if id := s.enrollmentFor(host, ""); id != "" {
+			_, o, e = s.InitializeEnrollment(id)
+		} else {
+			o, e = s.Start(host)
+		}
 		if e != nil {
 			write(w, 404, map[string]string{"error": e.Error()})
 			return
@@ -2383,6 +2390,9 @@ func (s *Service) Handler(w http.ResponseWriter, r *http.Request) {
 			status := 500
 			if e.Error() == "host not found" {
 				status = 404
+			}
+			if errors.Is(e, ErrNotSetUp) {
+				status = http.StatusConflict
 			}
 			if errors.Is(e, context.DeadlineExceeded) || errors.Is(e, context.Canceled) {
 				status = http.StatusGatewayTimeout

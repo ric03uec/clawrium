@@ -1,3 +1,4 @@
+import { Button } from "@/design-system/button";
 import { Card } from "@/design-system/card";
 import { KeyValueItem, KeyValueList } from "@/design-system/key-value-list";
 
@@ -32,7 +33,9 @@ type HostOverviewData = {
   machine_identity?: string;
 };
 function labelText(labels?: Record<string, string>) {
-  const entries = Object.entries(labels || {}).sort(([left], [right]) =>
+  const entries = Object.entries(labels || {})
+    .filter(([key]) => key !== "description")
+    .sort(([left], [right]) =>
     left.localeCompare(right),
   );
   return entries.length
@@ -96,19 +99,33 @@ export function observationReason(observation?: Observation) {
   );
 }
 
-export function HostOverview({ host }: { host: HostOverviewData }) {
+export function HostOverview({
+  host,
+  editDescription,
+}: {
+  host: HostOverviewData;
+  editDescription: () => void;
+}) {
   return (
     <div className="space-y-4">
       <Card trackingId="hosts.card.description" className="p-4 space-y-2">
-        <h2>Description</h2>
+        <div className="flex items-center justify-between gap-2">
+          <h2>Description</h2>
+          <Button
+            trackingId="hosts.button.edit-description"
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={editDescription}
+          >
+            Edit
+          </Button>
+        </div>
         <p>{host.labels?.description || "No description recorded."}</p>
       </Card>
-      <Card
-        role="region"
-        aria-label="Machine"
-        trackingId="hosts.card.machine"
-        className="p-4 space-y-3"
-      >
+      <Card trackingId="hosts.card.details" className="p-4 space-y-4">
+        <h2>Details</h2>
+        <section aria-label="Machine" className="space-y-3">
         <h3>Machine</h3>
         <KeyValueList trackingId="hosts.key-value.machine">
           <KeyValueItem label="Platform">
@@ -127,13 +144,8 @@ export function HostOverview({ host }: { host: HostOverviewData }) {
           </KeyValueItem>
           <KeyValueItem label="Disk">{diskText(host.observation)}</KeyValueItem>
         </KeyValueList>
-      </Card>
-      <Card
-        role="region"
-        aria-label="Connectivity"
-        trackingId="hosts.card.connectivity"
-        className="p-4 space-y-3"
-      >
+        </section>
+        <section aria-label="Connectivity" className="space-y-3">
         <h3>Connectivity</h3>
         <KeyValueList trackingId="hosts.key-value.connectivity">
           <KeyValueItem label="Address">
@@ -178,6 +190,7 @@ export function HostOverview({ host }: { host: HostOverviewData }) {
               </KeyValueItem>
             )}
         </KeyValueList>
+        </section>
       </Card>
 
       <Card

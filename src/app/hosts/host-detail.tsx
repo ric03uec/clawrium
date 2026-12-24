@@ -17,7 +17,8 @@ import { ConfirmDialog } from "@/design-system/confirm-dialog";
 import { Field } from "@/design-system/field";
 import { Input } from "@/design-system/input";
 import { PageHeader } from "@/design-system/page-header";
-import { StatusChip } from "@/design-system/status-chip";
+import { Badge } from "@/design-system/badge";
+import { HostState } from "./host-state";
 import { TabNav, TabNavItem } from "@/design-system/tab-nav";
 import { Terminal } from "@/design-system/terminal";
 import {
@@ -28,6 +29,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/design-system/ui/dialog";
+import { PendingHostPage, type PendingHost } from "./host-setup";
 import { HostSandboxes } from "./host-sandboxes";
 import { HostSandboxLogs } from "./host-sandboxes";
 import { HostOverview, observationReason } from "./host-overview";
@@ -54,6 +56,8 @@ type Host = {
   last_observed_at?: string;
   observation_age_seconds?: number;
   account?: string;
+  enrollment_id?: string;
+  setup?: string;
   ssh_key_fingerprint?: string;
   machine_identity?: string;
   operations?: Operation[];
@@ -82,21 +86,21 @@ type DeleteFailure = { reason: string; forceEligible: boolean };
 const hostName = (host?: Host | null) => host?.name || host?.id || "";
 const format = (value?: string) =>
   value ? new Date(value).toLocaleString() : "never";
-const status = (value?: string) =>
-  value === "ready" || value === "succeeded"
-    ? "online"
-    : value === "failed"
-      ? "error"
-      : value === "unreachable"
-        ? "offline"
-        : value === "running" || value === "initializing"
-          ? "checking"
-          : value || "unknown";
 const route = (id: string, tab = "overview") =>
   `/hosts/${encodeURIComponent(id)}/${tab}/`;
 async function errorMessage(response: Response) {
   const body = await response.json().catch(() => ({}));
   return body.error || body.message || `Request failed (${response.status}).`;
+}
+
+function withDescription(
+  labels: Record<string, string> | undefined,
+  description: string,
+) {
+  const next = { ...labels };
+  if (description) next.description = description;
+  else delete next.description;
+  return next;
 }
 
 export function HostDetail({
@@ -130,7 +134,9 @@ export function HostDetail({
     logs.find((item) => item.id === selectedOperationId) || null;
   const setOperation = (item: Operation | null) =>
     setSelectedOperationId(item?.id || null);
-  const [editor, setEditor] = useState<"rename" | "address" | "labels" | null>(
+  const [editor, setEditor] = useState<
+    "rename" | "address" | "labels" | "description" | null
+  >(
     null,
   );
   const [value, setValue] = useState("");
@@ -269,7 +275,9 @@ export function HostDetail({
           ? { name: value }
           : editor === "address"
             ? { address: value }
-            : { labels: JSON.parse(value) };
+            : editor === "description"
+              ? { labels: withDescription(host?.labels, value.trim()) }
+              : { labels: JSON.parse(value) };
     } catch {
       setError("Labels must be a JSON object of string keys and values.");
       return;
@@ -452,6 +460,8 @@ export function HostDetail({
       </div>
     );
   if (!host) return <p role="status">{loadError || "Loading host…"}</p>;
+  if (host.enrollment_id)
+    return <PendingHostPage host={host as PendingHost} onChange={refresh} />;
   const title = hostName(host);
   const reference = host.id || hostId;
   return (
@@ -468,10 +478,8 @@ export function HostDetail({
             <code className="app-code">
               {host.address || "Pending verification"}
             </code>
-            <StatusChip
-              trackingId="host.header.status"
-              status={status(host.readiness || host.actual_state)}
-              label={host.readiness || host.actual_state || "unknown"}
+            <HostState
+              value={host.readiness || host.actual_state || "unknown"}
             />
           </span>
         }
@@ -489,7 +497,10 @@ export function HostDetail({
           active={tab === "sandboxes"}
           trackingId="hosts.tab.sandboxes"
         >
-          Sandboxes
+          Sandboxes{" "}
+          <Badge tone="neutral" trackingId="hosts.badge.sandbox-count">
+            {host.sandboxes?.length || 0}
+          </Badge>
         </TabNavItem>
         <TabNavItem
           href={route(reference, "logs")}
@@ -530,12 +541,20 @@ export function HostDetail({
           role="status"
         />
       )}
-      {tab === "overview" && requestedOperation && (
+      {tab === "overview" &&
+        requestedOperation &&
+        followedOperation?.status !== "failed" && (
         <Callout
           trackingId="hosts.initialization.following"
           role="status"
-          tone="info"
-          title="Initialize operation started; following host readiness."
+          tone={
+            followedOperation?.status === "succeeded" ? "success" : "info"
+          }
+          title={
+            followedOperation?.status === "succeeded"
+              ? "Host initialized."
+              : "Initialize operation started; following host readiness."
+          }
           action={
             <a
               className="ds-link"
@@ -553,6 +572,19 @@ export function HostDetail({
           role="alert"
           tone="danger"
           trackingId="hosts.callout.operation-failure"
+          action={
+            followedOperation.type === "initialize" && (
+              <Button
+                trackingId="hosts.button.retry-failed"
+                type="button"
+                size="sm"
+                onClick={() => void start("operations")}
+                disabled={busy}
+              >
+                Retry initialization
+              </Button>
+            )
+          }
           title={
             followedOperation.type +
             " failed: " +
@@ -562,7 +594,16 @@ export function HostDetail({
           }
         />
       )}
-      {tab === "overview" && <HostOverview host={host} />}
+      {tab === "overview" && (
+        <HostOverview
+          host={host}
+          editDescription={() => {
+            setEditor("description");
+            setValue(host.labels?.description || "");
+            setError("");
+          }}
+        />
+      )}
       {tab === "sandboxes" && (
         <HostSandboxes hostId={reference} hostName={title} />
       )}
@@ -642,6 +683,8 @@ export function HostDetail({
                   ? "Rename host"
                   : editor === "address"
                     ? "Change address"
+                    : editor === "description"
+                    ? "Edit description"
                     : "Edit labels"}
               </DialogTitle>
               <DialogDescription>
@@ -649,7 +692,9 @@ export function HostDetail({
                   ? "The host keeps its recorded operations and installed sandboxes."
                   : editor === "address"
                     ? "Changing the address verifies the intended machine identity."
-                    : "Replace labels with a JSON object."}
+                    : editor === "description"
+                      ? "A short note shown on this page."
+                      : "Replace labels with a JSON object."}
               </DialogDescription>
             </DialogHeader>
             {error && (
@@ -668,7 +713,9 @@ export function HostDetail({
                     ? "Host name"
                     : editor === "address"
                       ? "Address"
-                      : "Labels (JSON object)"
+                      : editor === "description"
+                        ? "Description"
+                        : "Labels (JSON object)"
                 }
                 htmlFor="host-editor-value"
                 hint={
@@ -682,14 +729,14 @@ export function HostDetail({
                   trackingId="hosts.input.editor"
                   value={value}
                   onChange={(event) => setValue(event.target.value)}
-                  required
+                  required={editor !== "description"}
                 />
               </Field>
               <DialogFooter>
                 <Button
                   trackingId="hosts.button.cancel-edit"
                   type="button"
-                  variant="outline"
+                  variant="ghost"
                   onClick={() => setEditor(null)}
                   disabled={busy}
                 >
@@ -859,6 +906,7 @@ export function HostDetail({
               <Button
                 trackingId="hosts.button.copy-cleanup-command"
                 type="button"
+                variant="outline"
                 onClick={() =>
                   void navigator.clipboard
                     .writeText(cleanup)
@@ -905,11 +953,7 @@ function Logs({
               >
                 {row.type} · {format(row.started_at)} · {row.duration_ms ?? 0}ms
               </Button>
-              <StatusChip
-                trackingId="hosts.status.operation"
-                status={status(row.status)}
-                label={row.status}
-              />
+              <HostState value={row.status} />
             </li>
           ))}
         </ul>
@@ -967,6 +1011,7 @@ function Settings({
             <Button
               trackingId="hosts.button.check"
               size="sm"
+              variant="outline"
               onClick={check}
               disabled={busy}
             >
@@ -1077,7 +1122,7 @@ function Settings({
             <Button
               trackingId="hosts.button.delete-open"
               size="sm"
-              variant="destructive"
+              variant="outline"
               onClick={remove}
               disabled={busy}
             >

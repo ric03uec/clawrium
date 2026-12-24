@@ -221,6 +221,8 @@ type host struct {
 	ObservationAgeSeconds *int64            `json:"observation_age_seconds"`
 	Observation           observation       `json:"observation"`
 	LastKnownObservation  observation       `json:"last_known_observation"`
+	EnrollmentID          string            `json:"enrollment_id,omitempty"`
+	Setup                 string            `json:"setup,omitempty"`
 	Sandboxes             []struct {
 		Name        string `json:"name"`
 		Identifier  string `json:"identifier"`
@@ -275,6 +277,9 @@ func printHost(h host) {
 	}
 	sort.Strings(labels)
 	fmt.Printf("Name: %s\nKind: %s\nAddress: %s\nPlatform: %s\nDesired state: %s\nActual state: %s\nReadiness: %s\nLast checked: %s\nLast observed: %s\n", hostName(h), h.Kind, h.Address, h.Platform, h.DesiredState, h.ActualState, valueOr(h.Readiness, "unknown"), valueOr(h.LastCheckedAt, "never"), observedText(h))
+	if h.EnrollmentID != "" {
+		fmt.Printf("Enrollment ID: %s\nSetup script: clawctl host setup %s\n", h.EnrollmentID, hostName(h))
+	}
 	if len(labels) > 0 {
 		fmt.Printf("Labels: %s\n", strings.Join(labels, ", "))
 	}
@@ -546,6 +551,14 @@ func parseHostCreate(args []string) (name, address, user string, labels map[stri
 			positional = append(positional, a)
 			continue
 		}
+		if a == "--description" {
+			i++
+			if i >= len(args) || args[i] == "" {
+				return "", "", "", nil, errors.New("--description requires a value")
+			}
+			labels["description"] = args[i]
+			continue
+		}
 		if a == "--label" {
 			i++
 			if i >= len(args) {
@@ -591,7 +604,7 @@ func parseHostCreate(args []string) (name, address, user string, labels map[stri
 		}
 		return positional[0], positional[1], user, labels, nil
 	}
-	return "", "", "", nil, errors.New("usage: host create <host> [--port N] [--user USER] [--alias NAME] [--label KEY=VALUE]")
+	return "", "", "", nil, errors.New("usage: host create <host> [--port N] [--user USER] [--alias NAME] [--description TEXT] [--label KEY=VALUE]")
 }
 
 func followOperation(c *client, name, operationID string) {
@@ -671,10 +684,11 @@ Commands:
   sign-out               revoke this local session
   status                 show server, versions, session, and database state
   password change [--password-stdin]  change the admin password
-  host create <host> [--port N] [--user USER] [--alias NAME] [--label KEY=VALUE]
-  host create <name> <HOST[:PORT]> [--user USER] [--label KEY=VALUE]
-                              start host setup and print its one-time setup block
-  host validate <name> <enrollment-id> verify a prepared host without registering it
+  host create <host> [--port N] [--user USER] [--alias NAME] [--description TEXT] [--label KEY=VALUE]
+  host create <name> <HOST[:PORT]> [--user USER] [--description TEXT] [--label KEY=VALUE]
+                              save a host and print its setup script
+  host setup <name>           print that script again
+  host validate <name> [enrollment-id] verify a prepared host without registering it
   host initialize <name> [enrollment-id]
                               complete enrollment (with an ID), or retry and follow it
   host edit <name> [--name NAME] [--address HOST[:PORT]] [--label KEY=VALUE] [--remove-label KEY] [--confirm-name NAME]
@@ -1269,14 +1283,27 @@ func Run() {
 			fail("host setup returned a malformed response")
 		}
 		fmt.Printf("Run this setup block on %s:\n%s\n\nEnrollment ID: %s\n", name, v.Setup, v.EnrollmentID)
+		fmt.Printf("The host is saved. Print the script again with: clawctl host setup %s\n", name)
 		if v.ExpiresAt != "" {
 			fmt.Printf("Expires at: %s\n", v.ExpiresAt)
 		}
 		fmt.Printf("Then run: clawctl host validate %s %s\n", name, v.EnrollmentID)
 		return
 	}
-	if len(args) == 4 && args[0] == "host" && args[1] == "validate" {
-		r := mustReach(c, http.MethodPost, "/api/hosts/"+url.PathEscape(args[2])+"/validate", map[string]string{"enrollment_id": args[3]}, true)
+	if len(args) == 3 && args[0] == "host" && args[1] == "setup" {
+		h := getHost(c, args[2])
+		if h.Setup == "" {
+			fail("host setup: %s is already set up", args[2])
+		}
+		fmt.Println(h.Setup)
+		return
+	}
+	if (len(args) == 3 || len(args) == 4) && args[0] == "host" && args[1] == "validate" {
+		body := map[string]string{}
+		if len(args) == 4 {
+			body["enrollment_id"] = args[3]
+		}
+		r := mustReach(c, http.MethodPost, "/api/hosts/"+url.PathEscape(args[2])+"/validate", body, true)
 		if r.StatusCode != http.StatusOK {
 			fail("host validation failed: %s", message(r))
 		}

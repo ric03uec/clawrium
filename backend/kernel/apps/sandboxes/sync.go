@@ -50,6 +50,9 @@ func (s *Service) Sync(ctx context.Context, ref, hostRef string) (*Operation, er
 	if err != nil {
 		return nil, errors.New("host not found")
 	}
+	if h.EnrollmentID != "" {
+		return nil, operations.ErrNotSetUp
+	}
 	if h.Readiness != "ready" {
 		return nil, fmt.Errorf("host %s is not ready", h.Name)
 	}

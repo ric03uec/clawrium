@@ -54,6 +54,9 @@ func (s *Service) uninstall(ctx context.Context, ref, hostRef string, retiringHo
 	if err != nil {
 		return nil, errors.New("host not found")
 	}
+	if h.EnrollmentID != "" {
+		return nil, operations.ErrNotSetUp
+	}
 	tx, err := s.DB.Begin(ctx)
 	if err != nil {
 		return nil, err

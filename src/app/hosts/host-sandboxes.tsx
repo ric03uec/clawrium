@@ -7,7 +7,7 @@ import { Callout } from "@/design-system/callout";
 import { ConfirmDialog } from "@/design-system/confirm-dialog";
 import { DataTable } from "@/design-system/data-table";
 import { PickerDialog } from "@/design-system/picker-dialog";
-import { StatusChip } from "@/design-system/status-chip";
+import { HostState } from "./host-state";
 import { Terminal } from "@/design-system/terminal";
 
 type Install = {
@@ -50,12 +50,6 @@ const timestamp = (value?: string) => {
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
 };
-const chipStatus = (state: string) =>
-  state === "installed" || state === "succeeded"
-    ? "online"
-    : state === "failed"
-      ? "error"
-      : "checking";
 async function responseMessage(response: Response) {
   const body = await response.json().catch(() => ({}));
   return body.error || body.message || `Request failed (${response.status}).`;
@@ -247,6 +241,7 @@ export function HostSandboxes({
       header: "Sandbox",
       cell: ({ row }) => (
         <a
+          className="ds-link"
           href={`/sandboxes/${encodeURIComponent(row.original.identifier)}/overview/`}
         >
           {row.original.name}
@@ -261,7 +256,7 @@ export function HostSandboxes({
         row.original.agents?.length ? (
           <div className="flex flex-col gap-1">
             {row.original.agents.map((agent) => (
-              <a key={agent.identifier} href={`/agents/${encodeURIComponent(agent.identifier)}/`}>
+              <a key={agent.identifier} className="ds-link" href={`/agents/${encodeURIComponent(agent.identifier)}/`}>
                 {agent.name} ({agent.type} {agent.version})
               </a>
             ))}
@@ -280,11 +275,7 @@ export function HostSandboxes({
       accessorKey: "state",
       header: "Status",
       cell: ({ row }) => (
-        <StatusChip
-          trackingId="hosts.sandboxes.status"
-          status={chipStatus(row.original.state)}
-          label={row.original.state}
-        />
+        <HostState value={row.original.state} />
       ),
     },
     {
@@ -295,6 +286,7 @@ export function HostSandboxes({
           <Button
             trackingId="hosts.sandboxes.sync"
             size="sm"
+            variant="outline"
             disabled={busy}
             onClick={() => void run("sync", row.original)}
           >
@@ -303,7 +295,7 @@ export function HostSandboxes({
           <Button
             trackingId="hosts.sandboxes.uninstall"
             size="sm"
-            variant="destructive"
+            variant="outline"
             disabled={busy}
             onClick={() => setUninstall(row.original)}
           >
@@ -312,7 +304,7 @@ export function HostSandboxes({
           <Button
             trackingId="hosts.sandboxes.details"
             size="sm"
-            variant="outline"
+            variant="ghost"
             onClick={() => selectDetails(row.original)}
           >
             Show details
@@ -356,6 +348,7 @@ export function HostSandboxes({
         ))}
       <DataTable
         trackingId="hosts.table.sandboxes"
+        density="compact"
         title="Sandboxes"
         columns={columns}
         data={rows}
@@ -448,11 +441,7 @@ export function HostSandboxes({
                 className="space-y-2"
               >
                 <div className="flex flex-wrap items-center gap-2">
-                  <StatusChip
-                    trackingId="hosts.status.operation"
-                    status={chipStatus(operation.status)}
-                    label={operation.status}
-                  />
+                  <HostState value={operation.status} />
                   <strong>{operation.type}</strong>
                   <code>{operation.id}</code>
                   {operation.reason && <span>Reason: {operation.reason}</span>}
@@ -580,11 +569,7 @@ export function HostSandboxLogs({ hostId }: { hostId: string }) {
           className="space-y-2"
         >
           <div className="flex flex-wrap items-center gap-2">
-            <StatusChip
-              trackingId="hosts.logs.status"
-              status={chipStatus(operation.status)}
-              label={operation.status}
-            />
+            <HostState value={operation.status} />
             <strong>
               {operation.sandbox
                 ? `${operation.sandbox} ${operation.type}`
