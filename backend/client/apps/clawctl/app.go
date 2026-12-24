@@ -739,6 +739,7 @@ Commands:
   provider create <name> --type codex-api-key [--model NAME] [--description TEXT] [--label KEY=VALUE]
   provider edit <provider> [--credential [--file PATH]] [--model NAME] [--description TEXT] [--label KEY=VALUE]
                               the API key comes from a prompt or standard input
+  provider check <provider>   test the stored credential against the service
   provider delete <provider> [--yes]
                               remove a provider and its credential; type its name to confirm, or --yes for scripts
   agent get [--sandbox <sandbox>] list agents

@@ -47,8 +47,13 @@ type provider struct {
 	Labels              map[string]string `json:"labels"`
 	DefaultModel        string            `json:"default_model"`
 	CredentialChangedAt string            `json:"credential_changed_at"`
-	Models              []providerModel   `json:"models"`
-	Agents              []struct {
+	Check               *struct {
+		Status    string `json:"status"`
+		Detail    string `json:"detail"`
+		CheckedAt string `json:"checked_at"`
+	} `json:"check"`
+	Models []providerModel `json:"models"`
+	Agents []struct {
 		Name        string `json:"name"`
 		Sandbox     string `json:"sandbox"`
 		State       string `json:"state"`
@@ -284,6 +289,16 @@ func modelLine(m providerModel) string {
 	return line
 }
 
+// checkWords names a test result as the other clients do.
+var checkWords = map[string]string{"valid": "valid", "refused": "refused", "could_not_test": "could not test"}
+
+func checkLine(p provider) string {
+	if p.Check == nil {
+		return "Connection: not tested"
+	}
+	return fmt.Sprintf("Connection: %s\nLast checked: %s\n%s", valueOr(checkWords[p.Check.Status], p.Check.Status), p.Check.CheckedAt, p.Check.Detail)
+}
+
 func printProvider(p provider) {
 	fmt.Printf("Name: %s\nType: %s\nDescription: %s\nDefault model: %s\nCredential changed: %s\n", p.Name, p.Type, valueOr(p.Description, "none"), p.DefaultModel, p.CredentialChangedAt)
 	labels := make([]string, 0, len(p.Labels))
@@ -294,6 +309,7 @@ func printProvider(p provider) {
 	if len(labels) > 0 {
 		fmt.Printf("Labels: %s\n", strings.Join(labels, ", "))
 	}
+	fmt.Println(checkLine(p))
 	for _, m := range p.Models {
 		fmt.Println(modelLine(m))
 	}
@@ -430,7 +446,11 @@ func runProvider(c *client, args []string) {
 		}
 		providerResponse(c, "get", http.MethodGet, "/api/providers", nil, http.StatusOK, &v)
 		for _, p := range v.Providers {
-			fmt.Printf("%s %s default-model=%s credential-changed=%s\n", p.Name, p.Type, p.DefaultModel, p.CredentialChangedAt)
+			status, checked := "not tested", "never"
+			if p.Check != nil {
+				status, checked = valueOr(checkWords[p.Check.Status], p.Check.Status), p.Check.CheckedAt
+			}
+			fmt.Printf("%s %s default-model=%s credential-changed=%s status=%q last-checked=%s\n", p.Name, p.Type, p.DefaultModel, p.CredentialChangedAt, status, checked)
 		}
 	case len(args) == 2 && args[0] == "get" && args[1] == "--types":
 		for _, kind := range providerTypes(c) {
@@ -445,6 +465,16 @@ func runProvider(c *client, args []string) {
 		}
 		providerResponse(c, "describe", http.MethodGet, "/api/providers/"+url.PathEscape(args[1]), nil, http.StatusOK, &v)
 		printProvider(v.Provider)
+	case len(args) == 2 && args[0] == "check":
+		var v struct {
+			Provider provider `json:"provider"`
+		}
+		providerResponse(c, "check", http.MethodPost, "/api/providers/"+url.PathEscape(args[1])+"/check", nil, http.StatusOK, &v)
+		fmt.Println(checkLine(v.Provider))
+		// A test that did not pass fails the command, so a script can rely on it.
+		if v.Provider.Check == nil || v.Provider.Check.Status != "valid" {
+			os.Exit(1)
+		}
 	case len(args) >= 1 && args[0] == "create":
 		request, err := providerCreateArgs(args[1:])
 		if err != nil {

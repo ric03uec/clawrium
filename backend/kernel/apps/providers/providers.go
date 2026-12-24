@@ -23,6 +23,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -93,6 +94,8 @@ type Provider struct {
 	CredentialChangedAt string            `json:"credential_changed_at"`
 	Models              []Model           `json:"models"`
 	Agents              []Agent           `json:"agents"`
+	// Check is absent until the stored credential has been tested.
+	Check *Check `json:"check,omitempty"`
 }
 
 type createRequest struct {
@@ -180,15 +183,18 @@ func lookup(name string) (Type, error) {
 type Service struct {
 	DB *pgxpool.Pool
 	// Client reaches the model service. Tests replace it with the stand-in's.
-	Client *http.Client
-	key    []byte
+	Client       *http.Client
+	CheckTimeout time.Duration
+	key          []byte
+	checking     sync.Map
+	now          func() time.Time
 }
 
 func New(db *pgxpool.Pool, installationKey []byte) (*Service, error) {
 	if len(installationKey) != 32 {
 		return nil, errors.New("provider encryption key is invalid")
 	}
-	return &Service{DB: db, key: slices.Clone(installationKey), Client: &http.Client{
+	return &Service{DB: db, key: slices.Clone(installationKey), now: time.Now, CheckTimeout: validationTimeout, Client: &http.Client{
 		Timeout: validationTimeout,
 		// A redirect must never carry the key somewhere else.
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
@@ -467,7 +473,7 @@ func (s *Service) Edit(ctx context.Context, name string, req editRequest) (*Chan
 		if _, err := tx.Exec(ctx, "UPDATE provider_credentials SET ciphertext=$2 WHERE provider_name=$1", name, sealed); err != nil {
 			return nil, err
 		}
-		if _, err := tx.Exec(ctx, "UPDATE providers SET credential_changed_at=now() WHERE name=$1", name); err != nil {
+		if _, err := tx.Exec(ctx, "UPDATE providers SET credential_changed_at=now(),check_status='',check_detail='',checked_at=NULL WHERE name=$1", name); err != nil {
 			return nil, err
 		}
 	}
@@ -606,14 +612,20 @@ const projection = `SELECT name,type,description,labels,default_model,created_at
      (SELECT coalesce(jsonb_agg(jsonb_build_object('name',h.host_name,'display_name',coalesce(nullif(m.name,''),h.host_name)) ORDER BY h.host_name), '[]'::jsonb)
        FROM sandbox_hosts h JOIN hosts m ON m.id=h.host_name WHERE h.sandbox_name=r.sandbox_name)) ORDER BY r.name)
    FROM agent_providers x JOIN agent_records r ON r.identifier=x.agent_identifier WHERE x.provider_name=providers.name AND x.removed_type IS NULL), '[]'::jsonb)
+ ,check_status,check_detail,checked_at
  FROM providers`
 
 func scan(row pgx.CollectableRow) (Provider, error) {
 	var p Provider
 	var labels, agents []byte
 	var created, changed time.Time
-	if err := row.Scan(&p.Name, &p.Type, &p.Description, &labels, &p.DefaultModel, &created, &changed, &agents); err != nil {
+	var status, detail string
+	var checked *time.Time
+	if err := row.Scan(&p.Name, &p.Type, &p.Description, &labels, &p.DefaultModel, &created, &changed, &agents, &status, &detail, &checked); err != nil {
 		return p, err
+	}
+	if checked != nil {
+		p.Check = &Check{status, detail, checked.UTC().Format(time.RFC3339Nano)}
 	}
 	if err := json.Unmarshal(labels, &p.Labels); err != nil {
 		return p, err
@@ -715,6 +727,13 @@ func TypesHandler(w http.ResponseWriter, r *http.Request) {
 func (s *Service) Handler(w http.ResponseWriter, r *http.Request) {
 	name := strings.TrimPrefix(strings.TrimPrefix(r.URL.Path, "/api/providers"), "/")
 	switch {
+	case strings.HasSuffix(name, "/check") && strings.Count(name, "/") == 1 && r.Method == http.MethodPost:
+		p, err := s.Check(r.Context(), strings.TrimSuffix(name, "/check"))
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		write(w, http.StatusOK, map[string]any{"provider": p})
 	case strings.Contains(name, "/"):
 		write(w, http.StatusNotFound, map[string]string{"error": "not found"})
 	case name == "" && r.Method == http.MethodGet:

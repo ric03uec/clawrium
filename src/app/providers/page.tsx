@@ -6,6 +6,7 @@ import { BackLink } from "@/app/_components/design-system-pending/back-link";
 import { FormEvent, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
 import { PreviewShell } from "@/app/_components/preview-shell";
+import { type Check, ConnectionState, connectionWord, TestConnectionButton, testOnArrival, useConnectionTest } from "./connection";
 import styles from "@/app/_components/narrow-shell.module.css";
 import { Badge } from "@/design-system/badge";
 import { Button } from "@/design-system/button";
@@ -55,6 +56,7 @@ type Provider = {
   credential_changed_at: string;
   models: Model[];
   agents: Agent[];
+  check?: Check;
 };
 
 type SyncNeeded = { host: string; command: string };
@@ -131,6 +133,18 @@ const listColumns: ColumnDef<Provider>[] = [
   { accessorKey: "type", header: "Type" },
   { accessorKey: "default_model", header: "Default model" },
   {
+    id: "status",
+    header: "Status",
+    accessorFn: (provider) => connectionWord(provider.check),
+    cell: ({ row }) => <ConnectionState check={row.original.check} />,
+  },
+  {
+    id: "checked",
+    header: "Last checked",
+    accessorFn: (provider) => provider.check?.checked_at ?? "",
+    cell: ({ row }) => (row.original.check ? stamp(row.original.check.checked_at) : "never"),
+  },
+  {
     accessorKey: "credential_changed_at",
     header: "Credential changed",
     cell: ({ row }) => stamp(row.original.credential_changed_at),
@@ -201,6 +215,7 @@ function AddProvider() {
       });
       const body = await response.json().catch(() => ({}));
       if (!response.ok) throw Error(body.error || "Request failed (" + response.status + ").");
+      if (kind.credential === "file") testOnArrival(body.provider.name);
       go(href(body.provider.name));
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Unable to add the provider.");
@@ -569,6 +584,7 @@ function ProviderDetail({
   const [needed, setNeeded] = useState<SyncNeeded[]>([]);
   const [removal, setRemoval] = useState<Provider | null>(null);
   const [removed, setRemoved] = useState(false);
+  const connection = useConnectionTest<Provider>(provider.name, onChanged);
   const labels = Object.entries(provider.labels).map(([k, v]) => k + "=" + v);
   const dialog = {
     provider,
@@ -584,6 +600,8 @@ function ProviderDetail({
       });
       refused.current = false;
       onChanged(body.provider);
+      // Nothing checked a replacement sign-in file, so test it once.
+      if (changes.credential !== undefined && provider.type === "codex-chatgpt") void connection.test();
       // A change that needs no sync leaves an earlier notice standing.
       if (body.needs_sync.length) setNeeded(body.needs_sync);
       setEditing(null);
@@ -631,9 +649,25 @@ function ProviderDetail({
         <KeyValueList trackingId="providers.key-value-list.details">
           <KeyValueItem className={stacked} label="Type">{provider.type}</KeyValueItem>
           <KeyValueItem className={stacked} label="Default model">{provider.default_model}</KeyValueItem>
-          <KeyValueItem className={stacked} label="Credential changed">{stamp(provider.credential_changed_at)}</KeyValueItem>
           <KeyValueItem className={stacked} label="Labels">{labels.length ? labels.join(", ") : "None"}</KeyValueItem>
         </KeyValueList>
+      </Card>
+      <Card trackingId="providers.card.credential" className="grid gap-3 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 className="font-semibold">Credential</h2>
+          <TestConnectionButton testing={connection.testing} onClick={() => void connection.test()} />
+        </div>
+        <KeyValueList trackingId="providers.key-value-list.credential">
+          <KeyValueItem className={stacked} label="Status">
+            <span role="status">{connection.testing ? "Testing…" : <ConnectionState check={provider.check} />}</span>
+          </KeyValueItem>
+          <KeyValueItem className={stacked} label="Last checked">{provider.check ? stamp(provider.check.checked_at) : "never"}</KeyValueItem>
+          {provider.check && !connection.testing && (
+            <KeyValueItem className={stacked} label="Result">{provider.check.detail}</KeyValueItem>
+          )}
+          <KeyValueItem className={stacked} label="Credential changed">{stamp(provider.credential_changed_at)}</KeyValueItem>
+        </KeyValueList>
+        {connection.error && <Callout trackingId="providers.credential.error" tone="danger" title={connection.error} role="alert" />}
       </Card>
       <DataTable trackingId="providers.models.table" title="Models" data={provider.models} columns={modelColumns} searchable={false} itemLabel={{ one: "model", other: "models" }} headerActions={
         <Button trackingId="providers.detail.model" variant="outline" onClick={() => setEditing("model")}>

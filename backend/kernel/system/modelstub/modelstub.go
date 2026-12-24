@@ -46,6 +46,7 @@ type Request struct {
 type Stub struct {
 	mu       sync.Mutex
 	refused  map[string]string
+	offered  []string
 	requests []Request
 	held     string
 	release  chan struct{}
@@ -72,6 +73,13 @@ func (s *Stub) Requests() []Request {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return slices.Clone(s.requests)
+}
+
+// Offer sets the models the API lists; without it, one placeholder.
+func (s *Stub) Offer(models ...string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.offered = models
 }
 
 // Hold records but does not answer requests whose path ends in suffix until
@@ -104,7 +112,7 @@ func (s *Stub) Reset() {
 	s.Release()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.refused, s.requests = map[string]string{}, nil
+	s.refused, s.requests, s.offered = map[string]string{}, nil, nil
 }
 
 // ServeHTTP is the model service itself.
@@ -123,6 +131,10 @@ func (s *Stub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	s.requests = append(s.requests, Request{Method: r.Method, Host: r.Host, Path: r.URL.Path, Credential: credential, Header: r.Header.Clone(), Body: string(body), Accepted: !refused})
 	release := s.release
+	offered := s.offered
+	if offered == nil {
+		offered = []string{"stub-model"}
+	}
 	if release != nil && strings.HasSuffix(r.URL.Path, s.held) {
 		s.waiting++
 		s.mu.Unlock()
@@ -147,7 +159,11 @@ func (s *Stub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/codex/models"):
 		writeJSON(w, http.StatusOK, map[string]any{"models": []any{}})
 	case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/models"):
-		writeJSON(w, http.StatusOK, map[string]any{"object": "list", "data": []any{map[string]string{"id": "stub-model", "object": "model"}}})
+		listed := []any{}
+		for _, id := range offered {
+			listed = append(listed, map[string]string{"id": id, "object": "model"})
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"object": "list", "data": listed})
 	case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/responses"):
 		// A compressed body cannot be read for "stream", so ask what is accepted.
 		respond(w, body, strings.Contains(r.Header.Get("Accept"), "text/event-stream"))
