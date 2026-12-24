@@ -45,16 +45,18 @@ describe("browser authentication interactions", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Unable to sign in. Check your password and try again.");
   });
 
-  it("loads live settings, clears fields on success, and never renders arbitrary API errors", async () => {
-    const fetch = vi.fn((url: string) => Promise.resolve(url === "/healthz" ? response(200, { version: "26.12.4", database: "connected" }) : url === "/api/auth/password" ? response(500, { error: "internal database address" }) : response(200, { status: "signed in" })));
+  it("loads live settings, saves a password, and never renders arbitrary API errors", async () => {
+    const fetch = vi.fn((url: string) => Promise.resolve(url === "/healthz" ? response(200, { version: "26.12.4", database: "connected" }) : url === "/api/settings" ? response(200, { default_max_install_count: 3, operation_limit: 2, gui_port: 12000 }) : url === "/api/auth/password" ? response(500, { error: "internal database address" }) : response(200, { status: "signed in" })));
     vi.stubGlobal("fetch", fetch);
     const user = userEvent.setup();
     render(<Settings />);
-    expect(await screen.findByText("Version: 26.12.4")).toBeVisible();
-    expect(screen.getByText("Database: connected")).toBeVisible();
+    expect(await screen.findByText("26.12.4")).toBeVisible();
+    expect(screen.getByText("connected")).toBeVisible();
+    expect(await screen.findByText("12000")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Edit password" }));
     await user.type(screen.getByLabelText("Current password"), "old-password-123");
     await user.type(screen.getByLabelText("New password"), "new-password-456");
-    await user.click(screen.getByRole("button", { name: "Change password" }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Unable to change password. Please try again.");
     expect(screen.queryByText("internal database address")).not.toBeInTheDocument();
     expect(fetch).toHaveBeenLastCalledWith("/api/auth/password", expect.objectContaining({ body: JSON.stringify({ current_password: "old-password-123", new_password: "new-password-456" }) }));
@@ -66,10 +68,14 @@ describe("browser authentication interactions", () => {
     const user = userEvent.setup();
     render(<Settings />);
     expect(await screen.findByRole("alert")).toHaveTextContent("Server status is unavailable.");
+    await user.click(screen.getByRole("button", { name: "Edit password" }));
     await user.type(screen.getByLabelText("Current password"), "old-password-123");
     await user.type(screen.getByLabelText("New password"), "new-password-456");
-    await user.click(screen.getByRole("button", { name: "Change password" }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
     expect(await screen.findByRole("status")).toHaveTextContent("Password changed. Other sessions have been signed out.");
+    expect(screen.queryByLabelText("Current password")).not.toBeInTheDocument();
+    // Reopening the dialog starts with empty fields.
+    await user.click(screen.getByRole("button", { name: "Edit password" }));
     expect(screen.getByLabelText("Current password")).toHaveValue("");
     expect(screen.getByLabelText("New password")).toHaveValue("");
   });

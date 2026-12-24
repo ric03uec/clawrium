@@ -82,7 +82,6 @@ describe("GUI preview DOM composition", () => {
       ["Agents", "/agents"],
       ["Hosts", "/hosts"],
       ["Providers", "/providers"],
-      ["Integrations", "/integrations"],
       ["Settings", "/settings"],
     ])
       expect(screen.getByRole("link", { name })).toHaveAttribute("href", href);
@@ -90,16 +89,16 @@ describe("GUI preview DOM composition", () => {
       within(document.querySelector("nav")!)
         .getAllByRole("link")
         .map((link) => link.getAttribute("href")),
-    ).toEqual(["/sandboxes", "/agents", "/hosts", "/providers", "/integrations"]);
-    expect(screen.getByRole("link", { name: "GitHub" })).toHaveAttribute(
-      "href",
-      "https://github.com/ric03uec/clawrium",
-    );
+    ).toEqual(["/sandboxes", "/agents", "/hosts", "/providers"]);
+    // Integrations is named and marked as later, with nothing to open.
+    expect(screen.getByTitle("Integrations - later")).toBeVisible();
+    for (const link of screen.getAllByRole("link", { name: "GitHub" }))
+      expect(link).toHaveAttribute("href", "https://github.com/ric03uec/clawrium");
     expect(screen.getByText("Configuration")).toBeVisible();
     expect(screen.getByText("Agent fleet manager")).toBeVisible();
     expect(document.querySelector('[data-nav-style="plain"]')).toBeTruthy();
     expect(screen.getByLabelText("Collapse sidebar")).toBeEnabled();
-    expect(screen.getByText(/v26\.12\.4/)).toBeVisible();
+    expect(screen.getAllByText(/v26\.12\.4/)[0]).toBeVisible();
     expect(screen.getByRole("link", { name: "Hosts" })).toHaveAttribute(
       "aria-current",
       "page",
@@ -110,8 +109,8 @@ describe("GUI preview DOM composition", () => {
       document.querySelector('[data-i7n-name="preview.sidebar.settings"]'),
     ).toBeTruthy();
     rerender(<SettingsPreview />);
-    expect(screen.getByLabelText("Current password")).toBeVisible();
-    expect(screen.getByText("Change password")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Edit password" })).toBeVisible();
+    expect(screen.queryByLabelText("Current password")).not.toBeInTheDocument();
     rerender(<SignInPreview />);
     expect(screen.getByLabelText("Administrator username")).toHaveAttribute(
       "autocomplete",
@@ -126,40 +125,35 @@ describe("GUI preview DOM composition", () => {
     ).toBeEnabled();
   });
 
-  it("requests a pasteable setup block, validates, initializes, and renders projected host state", async () => {
+  it("saves a host, shows its setup script, and renders projected host state", async () => {
     const host = { name: "edge-1", kind: "host", address: "edge-1:22", labels: { role: "web" }, platform: "ubuntu/x86_64", platform_details: { os: "ubuntu", architecture: "x86_64" }, desired_state: "ready", actual_state: "initializing" };
-    vi.stubGlobal("fetch", vi.fn(async (input, init) => {
+    const fetch = vi.fn(async (input, init) => {
       const url = String(input); const method = init?.method || "GET";
-      const body = url.endsWith("/setup") ? { enrollment_id: "enrollment-1", setup: "curl --fail setup", expires_at: "2030-01-01T00:00:00Z" }
-        : url.endsWith("/validate") ? { host: { ...host, actual_state: "verified" } }
-          : url.endsWith("/initialize") ? { host, operation: { id: "op-1", type: "initialize", status: "running", lines: ["workflow initialize started"] } }
-            : url.endsWith("/logs") ? { operations: [{ id: "op-1", type: "initialize", status: "running", lines: ["workflow initialize started"] }] }
-              : url.endsWith("/edge-1") ? { host } : method === "GET" ? { hosts: [host] } : {};
+      const body = url.endsWith("/setup") ? { enrollment_id: "enrollment-1", setup: "echo fixture setup", expires_at: "2030-01-01T00:00:00Z" }
+        : url.endsWith("/logs") ? { operations: [{ id: "op-1", type: "initialize", status: "running", lines: ["workflow initialize started"] }] }
+          : url.endsWith("/edge-1") ? { host } : method === "GET" ? { hosts: [host] } : {};
       return new Response(JSON.stringify(body), { status: 200 });
-    }));
+    });
+    vi.stubGlobal("fetch", fetch);
     const user = userEvent.setup();
     const addPage = render(<HostsPage />);
     await user.click(screen.getAllByRole("button", { name: "Add host" })[0]);
-    await user.type(screen.getByLabelText("Host name"), "edge-1");
-    await user.type(screen.getByLabelText("Address"), "edge-1:22");
-    await user.clear(screen.getByLabelText("SSH user"));
-    await user.type(screen.getByLabelText("SSH user"), "operator");
-    await user.clear(screen.getByLabelText("Labels (JSON object)"));
-    fireEvent.change(screen.getByLabelText("Labels (JSON object)"), { target: { value: '{"role":"web"}' } });
-    await user.click(screen.getByRole("button", { name: "Request setup block" }));
-    expect(await screen.findByTestId("host-setup-block")).toHaveTextContent("curl --fail setup");
-    expect(screen.getByRole("button", { name: "Copy setup block" })).toBeVisible();
-    await user.click(screen.getByRole("button", { name: "Validate host" }));
-    expect(await screen.findByText("Host verified. Initialize when you are ready to register it.")).toBeVisible();
-    await user.click(screen.getByRole("button", { name: "Initialize host" }));
-    await waitFor(() => expect(fetch).toHaveBeenCalledWith("/api/hosts/edge-1/initialize", expect.objectContaining({
+    const form = within(screen.getByRole("dialog"));
+    await user.type(form.getByLabelText("Name"), "edge-1");
+    await user.type(form.getByLabelText("Address"), "edge-1:22");
+    await user.clear(form.getByLabelText("Clawrium account"));
+    await user.type(form.getByLabelText("Clawrium account"), "operator");
+    await user.type(form.getByLabelText("Description (optional)"), "Build machine");
+    await user.click(form.getByRole("button", { name: "Add host" }));
+    expect(await screen.findByTestId("host-setup-block")).toHaveTextContent("echo fixture setup");
+    expect(screen.getByRole("button", { name: "Download script" })).toBeVisible();
+    expect(fetch).toHaveBeenCalledWith("/api/hosts/setup", expect.objectContaining({
       method: "POST",
-      body: JSON.stringify({enrollment_id:"enrollment-1"}),
-    })));
+      body: JSON.stringify({ name: "edge-1", address: "edge-1:22", user: "operator", labels: { description: "Build machine" } }),
+    }));
     addPage.unmount();
     const detailPage = render(<HostDetail hostId="edge-1" tab="overview" />);
     expect((await screen.findAllByText("edge-1:22"))[0]).toBeVisible();
-    expect(screen.getAllByText("ready")[0]).toBeVisible();
     expect(screen.getAllByText("initializing")[0]).toBeVisible();
     detailPage.rerender(<HostDetail hostId="edge-1" tab="logs" />);
     await waitFor(() => expect(document.querySelector('[data-operation-id="op-1"]')).toHaveTextContent(/initialize.*running/i));
@@ -177,12 +171,12 @@ describe("GUI preview DOM composition", () => {
     expect(await screen.findByRole("heading", { name: host.name })).toBeVisible();
     expect(checks).toBe(0);
     view.rerender(<HostDetail hostId={host.name} tab="settings" />);
-    await user.click(await screen.findByRole("button", { name: "Check host" }));
+    await user.click(await screen.findByRole("button", { name: "Check status" }));
     expect(checks).toBe(1);
     expect(await screen.findByRole("status")).toHaveTextContent("Host check: host unreachable");
     view.rerender(<HostDetail hostId={host.name} tab="overview" />);
-    expect(screen.getAllByText(/61s ago/)[0]).toBeVisible();
-    expect(screen.getByRole("region", { name: "Machine" })).toHaveTextContent("logical cores");
+    expect(screen.getByText("Status reason")).toBeVisible();
+    expect(screen.getByText("reachable · managed state: present")).toBeVisible();
   });
 
   it("keeps an open detail attached to the stable host id after an external rename", async () => {
