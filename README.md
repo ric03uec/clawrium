@@ -27,7 +27,7 @@ or agent changes no machine.
 This version has one agent type, Codex, and two provider types:
 `codex-chatgpt` (a ChatGPT sign-in file) and `codex-api-key` (an API key). The
 only supported host platform is Ubuntu x86_64. Clawrium installs agents; it
-does not start or stop them. The **Integrations** page is a placeholder.
+does not start or stop them. **Integrations** is marked as later and does nothing yet.
 
 The legacy Python product is unsupported. Its source and history remain at the immutable [`legacy-v26.11.0`](https://github.com/ric03uec/clawrium/tree/legacy-v26.11.0) tag.
 
@@ -196,11 +196,13 @@ operation. A subsequent `host check` performs a fresh bounded observation;
 `describe` and `hosts` display the stored readiness and observation time without
 rechecking. If initialization fails, correct the stated condition and retry with
 `./bin/clawctl host initialize "$host_name"`.
+`./bin/clawctl dashboard` shows the totals and the latest activity that the
+browser's **Fleet dashboard** shows.
 
 The browser offers the same workflow at `http://127.0.0.1:12000/hosts`: **Add
 host** saves the host and shows the script, and the host's page offers the script
-again, then **Validate host** and **Initialize host**. **Check host** samples the
-host now. The detail view labels the current observation separately from **Last
+again, then **Validate host** and **Initialize host**. **Check status** on the
+host's **Settings** tab samples the host now. The detail view labels the current observation separately from **Last
 known state**, which is retained when a current check is unreachable. Its
 **Sandboxes** tab shows the sandboxes on the host and their agents.
 
@@ -213,7 +215,7 @@ Clawrium uses two SSH credentials:
 
 - **Host access key.** The kernel creates this key during enrollment and uses it
   to sign in as the enrolled host user for initialization, status checks,
-  sandbox installation and removal. The setup block grants that user permission
+  sandbox installation and removal. The setup script grants that user permission
   to run the two sandbox account-management helpers with `sudo`. The host also
   presents its own SSH identity, which the kernel pins during validation.
 - **Sandbox key.** Each sandbox has its own key. The kernel uses it to sign in
@@ -289,7 +291,7 @@ The agent's state is `configured` when it has a provider, `created` when it has
 none, and `failed` when a provider it lists has been removed.
 
 In the browser, use **Create agent** at `http://127.0.0.1:12000/agents`, or
-**Add agent** on the sandbox's **Agents** tab.
+**Create agent** on the sandbox's **Agents** tab.
 
 ## Install the sandbox on the host
 
@@ -315,7 +317,17 @@ sync` that gets an answer clears it. An agent with no provider is installed with
 a warning and no request.
 
 In the browser, open the sandbox at `http://127.0.0.1:12000/sandboxes`; its
-**Hosts** tab offers install, sync, uninstall and the log of each operation.
+**Hosts** tab offers **Install on host**, **Sync**, **Uninstall** and, under
+**View details**, the log of the latest operation.
+
+### Open a terminal in the sandbox
+
+On the same tab, **SSH** opens a terminal in the browser as the sandbox's user on
+that host. The server makes the SSH connection with the sandbox's key, which the
+browser never receives. It needs your signed-in session and closes when you
+disconnect, leave the page, sign out or uninstall the sandbox, or after 30
+minutes without input. What you type and what is shown are not stored; the host's
+log records that a terminal was opened and closed.
 
 ## Change providers and agents, then sync
 
