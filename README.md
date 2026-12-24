@@ -40,7 +40,7 @@ one source checkout, as below.
 ## Install on Ubuntu x86_64
 
 Use two machines for this walkthrough. The **control-plane machine** runs
-Docker and serves the GUI on `127.0.0.1:8080`. The **host** is the Ubuntu
+Docker and serves the GUI on `127.0.0.1:12000`. The **host** is the Ubuntu
 machine where the agent will be installed, reached from the server over SSH.
 Run commands on the control-plane machine unless a step names the host. The
 Docker build provides Go, Node, Ansible and the kernel's SSH client; the host
@@ -55,7 +55,7 @@ its Compose plugin from Docker's official Ubuntu repository before continuing.
 
 ```bash
 sudo apt-get update
-sudo apt-get install -y git curl ca-certificates docker.io docker-compose-v2
+sudo apt-get install -y git make curl ca-certificates docker.io docker-compose-v2
 sudo systemctl enable --now docker
 sudo usermod -aG docker "$USER"
 ```
@@ -64,7 +64,7 @@ Log out and back in so Docker recognizes the new group membership. In an empty d
 
 ```bash
 uname -m  # expected: x86_64
-command -v git docker
+command -v git make docker
 docker compose version
 docker run --rm hello-world
 git clone --branch main --single-branch https://github.com/ric03uec/clawrium.git clawrium-main
@@ -88,33 +88,32 @@ ${EDITOR:-vi} .env
 )
 ```
 
-Build and start the server and database. These commands use the Compose project name `clawrium-main` throughout.
+Build the server from the checkout:
+
+```bash
+make build-server
+```
+
+Start the server and database. These commands use the Compose project name `clawrium-main` throughout.
 
 ```bash
 (
 set -euo pipefail
 cd build
 project=clawrium-main
-docker compose -p "$project" -f docker-compose.yml --env-file .env up -d --build --wait
+docker compose -p "$project" -f docker-compose.yml --env-file .env up -d --wait
 docker compose -p "$project" -f docker-compose.yml --env-file .env ps
-curl -fsS http://127.0.0.1:8080/healthz
+curl -fsS http://127.0.0.1:12000/healthz
 )
 ```
 
-Open `http://127.0.0.1:8080`, sign in as `admin` with the private bootstrap password, and change it. After changing the password, use the new one for subsequent sign-ins.
+Open `http://127.0.0.1:12000`, sign in as `admin` with the private bootstrap password, and change it. After changing the password, use the new one for subsequent sign-ins.
 
-Build a matching client from the same commit with Docker's Go image. The result is a static Linux x86_64 binary at `bin/clawctl`; `bin/` is ignored by Git. This source build and the source-built server share the same development release prefix.
+Build a matching client from the same commit. The result is a static Linux x86_64 binary at `bin/clawctl`; `bin/` is ignored by Git. This source build and the source-built server share the same development release prefix.
 
 ```bash
-(
-set -euo pipefail
-install -d -m 0700 bin
-docker run --rm --user "$(id -u):$(id -g)" --env HOME=/tmp --env GOPATH=/tmp/go --env GOCACHE=/tmp/go-build \
-  --volume "$PWD:/src" --workdir /src golang:1.26-bookworm \
-  sh -ceu 'CGO_ENABLED=0 go build -trimpath -o bin/clawctl ./backend/client/cmd/clawctl'
-test -x bin/clawctl
+make build-cli
 ./bin/clawctl version
-)
 ```
 
 Select this server and sign in. The client keeps its configuration for this walkthrough outside the checkout. `sign-in` prompts without echo; `--password-stdin` is available for automation, but never pass a password as an argument.
@@ -125,7 +124,7 @@ set -euo pipefail
 client_state="$HOME/.config/clawrium-main"
 install -d -m 0700 "$client_state"
 export CLAWRIUM_CONFIG_DIR="$client_state"
-./bin/clawctl server set http://127.0.0.1:8080
+./bin/clawctl server set http://127.0.0.1:12000
 ./bin/clawctl sign-in
 ./bin/clawctl status
 ./bin/clawctl --help
@@ -195,7 +194,7 @@ observation time without rechecking. If initialization fails after
 registration, correct the stated condition and retry with
 `./bin/clawctl host initialize "$host_name"`.
 
-The browser offers the same workflow at `http://127.0.0.1:8080/hosts`: use
+The browser offers the same workflow at `http://127.0.0.1:12000/hosts`: use
 **Add host**, select a host for its detail view, and use its actions and
 operation logs. **Check host** samples the host now. The detail view labels the
 current observation separately from **Last known state**, which is retained when
@@ -259,7 +258,7 @@ checked until a sandbox is installed or synced.
 Both commands accept `--model NAME`, `--description TEXT` and repeated
 `--label KEY=VALUE`. Without `--model`, the provider gets its type's default
 model. In the browser, use **Add provider** at
-`http://127.0.0.1:8080/providers`.
+`http://127.0.0.1:12000/providers`.
 
 ```bash
 ./bin/clawctl provider get
@@ -286,7 +285,7 @@ until you give it one.
 The agent's state is `configured` when it has a provider, `created` when it has
 none, and `failed` when a provider it lists has been removed.
 
-In the browser, use **Create agent** at `http://127.0.0.1:8080/agents`, or
+In the browser, use **Create agent** at `http://127.0.0.1:12000/agents`, or
 **Add agent** on the sandbox's **Agents** tab.
 
 ## Install the sandbox on the host
@@ -309,7 +308,7 @@ step and the reason, and the host is `failed`. Fix the cause and run the same
 `sandbox install` again. An agent with no provider is installed with a warning
 and no request.
 
-In the browser, open the sandbox at `http://127.0.0.1:8080/sandboxes`; its
+In the browser, open the sandbox at `http://127.0.0.1:12000/sandboxes`; its
 **Hosts** tab offers install, sync, uninstall and the log of each operation.
 
 ## Change providers and agents, then sync
@@ -490,13 +489,14 @@ docker compose -p clawrium-main -f docker-compose.yml --env-file .env down
 )
 ```
 
-Do not add `-v` unless you have independently decided to permanently destroy this installation's database and encryption key. For the same checkout, start again with the earlier `up -d --build --wait` command.
+Do not add `-v` unless you have independently decided to permanently destroy this installation's database and encryption key. For the same checkout, start again with the earlier `up -d --wait` command.
 
 ## Optional HTTPS
 
 The source checkout includes supported Compose overlays for a real deployment.
 They remove the kernel's loopback host port and publish Caddy instead; use the
-same `-p clawrium-main` project and `--env-file .env` arguments. Do not expose
+same `-p clawrium-main` project and `--env-file .env` arguments. They start the
+image that `make build-server` built. Do not expose
 the local test installation merely to exercise these modes.
 
 - **Managed public HTTPS** requires a DNS name you control, its A/AAAA records
@@ -510,7 +510,7 @@ the local test installation merely to exercise these modes.
   set -euo pipefail
   cd build
   CLAWRIUM_DOMAIN=clawrium.example.net CLAWRIUM_ACME_EMAIL=ops@example.net \
-    docker compose -p clawrium-main -f docker-compose.yml -f docker-compose.https.yml --env-file .env up -d --build --wait
+    docker compose -p clawrium-main -f docker-compose.yml -f docker-compose.https.yml --env-file .env up -d --wait
   )
   ```
 
@@ -524,7 +524,7 @@ the local test installation merely to exercise these modes.
   set -euo pipefail
   cd build
   CLAWRIUM_ADDRESS=192.0.2.20 \
-    docker compose -p clawrium-main -f docker-compose.yml -f docker-compose.https.internal.yml --env-file .env up -d --build --wait
+    docker compose -p clawrium-main -f docker-compose.yml -f docker-compose.https.internal.yml --env-file .env up -d --wait
   )
   ```
 
@@ -538,7 +538,7 @@ the local test installation merely to exercise these modes.
   CLAWRIUM_DOMAIN=clawrium.example.net \
   CLAWRIUM_TLS_CERT_FILE=/secure/path/fullchain.pem \
   CLAWRIUM_TLS_KEY_FILE=/secure/path/privkey.pem \
-    docker compose -p clawrium-main -f docker-compose.yml -f docker-compose.https.supplied.yml --env-file .env up -d --build --wait
+    docker compose -p clawrium-main -f docker-compose.yml -f docker-compose.https.supplied.yml --env-file .env up -d --wait
   )
   ```
 
