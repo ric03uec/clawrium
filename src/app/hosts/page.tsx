@@ -227,7 +227,7 @@ function HostInventory() {
       {
         accessorFn: hostName,
         id: "name",
-        header: "Alias",
+        header: "Name",
         cell: ({ row }) => (
           <a
             data-i7n-name="hosts.link.host"
