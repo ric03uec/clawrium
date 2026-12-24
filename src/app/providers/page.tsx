@@ -11,6 +11,7 @@ import { ConfirmDialog } from "@/app/_components/design-system-pending/confirm-d
 import { CardHeading } from "@/app/_components/design-system-pending/card-heading";
 import { DescriptionCard } from "@/app/_components/design-system-pending/description-card";
 import { DividedDialogFooter } from "@/app/_components/design-system-pending/dialog-footer";
+import { useFlash } from "@/app/_components/flash";
 import { fromRows, LabelRows, toRows, type LabelRow } from "@/app/_components/design-system-pending/label-rows";
 import { Select } from "@/app/_components/design-system-pending/select";
 import { PreviewShell } from "@/app/_components/preview-shell";
@@ -788,13 +789,9 @@ function ProviderDetail({
 }
 
 function ProviderList({ items, loading }: { items: Provider[] | null; loading: boolean }) {
-  // Read once, on the page a removal returns to.
-  const [removed] = useState<{ name: string; needed: SyncNeeded[] } | null>(() => {
-    if (typeof window === "undefined") return null;
-    const stored = sessionStorage.getItem(removedKey);
-    sessionStorage.removeItem(removedKey);
-    return stored ? JSON.parse(stored) : null;
-  });
+  // Left by the page a removal returns from.
+  const stored = useFlash(removedKey);
+  const removed = stored ? (JSON.parse(stored) as { name: string; needed: SyncNeeded[] }) : null;
   return (
     <>
       <PageHeader

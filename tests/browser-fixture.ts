@@ -23,7 +23,7 @@ export async function openHostDetail(
   // replace that navigation with the inventory navigation: wait until the
   // authenticated redirect has completed before following the painted row.
   if (new URL(page.url()).pathname === "/sign-in")
-    await expect(page).toHaveURL(/\/hosts\/?$/, { timeout: 15_000 });
+    await expect(page).toHaveURL(/\/sandboxes\/?$/, { timeout: 15_000 });
   const origin = new URL(page.url()).origin;
   await page.goto(`${origin}/hosts/`);
   const row = page

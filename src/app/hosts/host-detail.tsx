@@ -102,8 +102,9 @@ function withDescription(
 }
 
 // What the operation log records about a failed initialization, and what to do.
-function initializationFailure(entries: LogEntry[] = []) {
-  const failed = entries.find((entry) => entry.result === "failed");
+// An operation that has not started has a null log.
+function initializationFailure(entries?: LogEntry[] | null) {
+  const failed = entries?.find((entry) => entry.result === "failed");
   const check = failed?.detail || failed?.text || "see the operation log";
   if (check.includes("identity"))
     return {

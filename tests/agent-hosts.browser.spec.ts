@@ -33,7 +33,7 @@ async function signIn(page: Page) {
   await page.goto(`${base}/sign-in`);
   await page.getByLabel("Password").fill(password!);
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page).toHaveURL(/\/hosts\/?$/, { timeout: 15_000 });
+  await expect(page).toHaveURL(/\/sandboxes\/?$/, { timeout: 15_000 });
 }
 async function api(page: Page, method: string, path: string, data?: unknown) {
   const response = await page.request.fetch(`${base}${path}`, { method, data });
@@ -54,14 +54,17 @@ const sandboxRow = (page: Page, name: string) =>
   named(page, "hosts.table.sandboxes.table").getByRole("row").filter({ has: page.getByRole("link", { name, exact: true }) });
 const openHosts = (page: Page, sandbox: string) => page.goto(`${base}/sandboxes/${sandbox}/hosts/`);
 // Clicks an operation button on the sandbox's Hosts tab and returns the ID the page reports.
-async function start(page: Page, button: "Sync" | "Reinstall on host") {
+async function start(page: Page, button: "Sync" | "Reinstall") {
   const accepted = page.waitForResponse((response) => response.request().method() === "POST" && /\/api\/sandboxes\/[^/]+\/(sync|install)$/.test(response.url()));
-  await hostRow(page).getByRole("button", { name: button, exact: true }).click();
+  await hostRow(page).getByRole("button", { name: `${button} on test-host`, exact: true }).click();
   const id: string = (await (await accepted).json()).operation.id;
-  await expect(page.locator(`section[data-operation-id="${id}"]`)).toBeVisible();
+  await expect(shown(page, id)).toBeVisible();
   return id;
 }
-const shown = (page: Page, id: string) => page.locator(`section[data-operation-id="${id}"]`);
+// The host's card under the table, with the log of its latest operation.
+const shown = (page: Page, id: string) => named(page, "sandboxes.card.host-details").and(page.locator(`[data-operation-id="${id}"]`));
+const card = (page: Page) => named(page, "sandboxes.card.host-details");
+const viewDetails = (page: Page) => hostRow(page).getByRole("button", { name: "View details of test-host", exact: true }).click();
 
 test("installing and syncing a sandbox in the browser puts its agents on the host @agent-1178", async ({ page }) => {
   test.setTimeout(480_000);
@@ -88,14 +91,14 @@ test("installing and syncing a sandbox in the browser puts its agents on the hos
     // Install from the host's page: the agent steps show live, the host lists
     // the sandbox with its agent, and the sandbox is Installed.
     await openHostDetail(page, "test-host", "sandboxes");
-    await page.getByRole("button", { name: "Install a sandbox" }).click();
+    await page.getByRole("button", { name: "Install sandbox", exact: true }).click();
     const picker = page.getByRole("dialog", { name: /^Install a sandbox on / });
     await picker.getByRole("listitem").filter({ hasText: "gui host one" }).click();
     await picker.getByRole("button", { name: "Install" }).click();
     const details = page.getByRole("region", { name: "Sandbox details" });
     await expect(details).toContainText("agent Gui Host: the model answered", { timeout: 90_000 });
     await expect(sandboxRow(page, "gui host one")).toContainText("installed", { timeout: 30_000 });
-    await expect(sandboxRow(page, "gui host one")).toContainText("Gui Host (codex 0.180.0)");
+    await expect(sandboxRow(page, "gui host one")).toContainText("Gui Host");
     const home = "/home/claw-gui-host-one";
     expect(onHost(`${home}/.local/bin/codex --version`)).toContain("0.180.0");
     expect(holding(token)).toEqual([`${home}/.codex/auth.json`]);
@@ -104,17 +107,17 @@ test("installing and syncing a sandbox in the browser puts its agents on the hos
 
     // No provider: installed, with a warning on both pages.
     await openHosts(page, "gui-host-two");
-    await page.getByRole("button", { name: "Install on the host", exact: true }).click();
+    await page.getByRole("button", { name: "Install on host", exact: true }).click();
     const hostPicker = page.getByRole("dialog", { name: "Install gui host two on a host" });
     await hostPicker.getByRole("listitem").filter({ hasText: "test-host" }).click();
     await hostPicker.getByRole("button", { name: "Install" }).click();
     const warning = "agent Gui Bare has no provider and cannot reach a model";
-    await expect(named(page, "sandboxes.host.warning")).toContainText(warning, { timeout: 90_000 });
-    await expect(hostRow(page)).toContainText("installed");
+    await expect(card(page)).toContainText(warning, { timeout: 90_000 });
+    await expect(hostRow(page)).toContainText("installed · warning");
     await captureScreen(page, "sandbox-hosts-warning");
     await openHostDetail(page, "test-host", "sandboxes");
     await expect(named(page, "hosts.sandboxes.warning")).toContainText(warning);
-    await expect(sandboxRow(page, "gui host two")).toContainText("Gui Bare (codex 0.180.0)");
+    await expect(sandboxRow(page, "gui host two")).toContainText("Gui Bare");
     await captureScreen(page, "host-sandbox-agents");
 
     // A step that fails: the sandbox is Failed, the page names the agent and the
@@ -124,14 +127,13 @@ test("installing and syncing a sandbox in the browser puts its agents on the hos
     await expect(hostRow(page)).toContainText("configured");
     const failed = await start(page, "Sync");
     const reason = "agent Gui Host: installing: codex 9.9.9 was not found in the package registry";
-    await expect(shown(page, failed).getByRole("alert")).toContainText(reason, { timeout: 90_000 });
+    await expect(shown(page, failed).locator('[data-result="failed"]')).toContainText("codex 9.9.9 was not found in the package registry", { timeout: 90_000 });
     await expect(hostRow(page)).toContainText("failed");
-    await expect(named(page, "sandboxes.host.failure")).toContainText(`test-host: ${reason}`);
     await captureScreen(page, "sandbox-hosts-failure", shown(page, failed));
     await openHostDetail(page, "test-host", "sandboxes");
     await expect(named(page, "hosts.sandboxes.failed")).toContainText(`gui host one: ${reason}`);
     await openHosts(page, "gui-host-one");
-    await hostRow(page).getByRole("button", { name: "Show details" }).click();
+    await viewDetails(page);
     expect((await operation(page, "gui-host-one", failed)).reason).toBe(reason);
     expect((await api(page, "GET", "/api/sandboxes/gui-host-two")).sandbox.hosts[0].state).toBe("installed");
     // Followed by its ID with clawctl.
@@ -141,7 +143,7 @@ test("installing and syncing a sandbox in the browser puts its agents on the hos
     expect(printed).toContain(`${failed} failed`);
     expect(printed).toContain(reason);
     await api(page, "PATCH", "/api/agents/gui-host", { version: "0.179.0" });
-    const retried = await start(page, "Reinstall on host");
+    const retried = await start(page, "Reinstall");
     await finished(page, "gui-host-one", retried, "succeeded");
     await expect(hostRow(page)).toContainText("installed");
     expect(onHost(`${home}/.local/bin/codex --version`)).toContain("0.179.0");
@@ -153,7 +155,7 @@ test("installing and syncing a sandbox in the browser puts its agents on the hos
     expect(await asked(page, token)).toBe(before + 1);
     const fromCli = (await api(page, "GET", "/api/sandboxes/gui-host-one/logs?host=test-host")).operations[0] as Operation;
     await openHostDetail(page, "test-host", "sandboxes");
-    await sandboxRow(page, "gui host one").getByRole("button", { name: "Show details" }).click();
+    await sandboxRow(page, "gui host one").getByRole("button", { name: "View details of gui host one", exact: true }).click();
     const followed = page.locator(`article[data-operation-id="${fromCli.id}"]`);
     await expect(followed).toContainText("succeeded");
     for (const line of fromCli.lines) await expect(followed).toContainText(line);
@@ -184,8 +186,8 @@ test("installing and syncing a sandbox in the browser puts its agents on the hos
     await signIn(page);
     await openHosts(page, "gui-host-one");
     await expect(hostRow(page)).toContainText("failed");
-    await hostRow(page).getByRole("button", { name: "Show details" }).click();
-    await expect(shown(page, interrupted).getByRole("alert")).toContainText("workflow interrupted by kernel restart");
+    await viewDetails(page);
+    await expect(shown(page, interrupted)).toContainText("interrupted by kernel restart");
     await finished(page, "gui-host-one", await start(page, "Sync"), "succeeded");
     await expect(hostRow(page)).toContainText("installed");
 
@@ -194,7 +196,7 @@ test("installing and syncing a sandbox in the browser puts its agents on the hos
     const dropped = await start(page, "Sync");
     harness("model-reached");
     harness("interrupt", "disconnect");
-    await expect(shown(page, dropped).getByRole("alert")).toContainText("the connection to the host was lost", { timeout: 60_000 });
+    await expect(shown(page, dropped)).toContainText("the connection to the host was lost", { timeout: 60_000 });
     await expect(hostRow(page)).toContainText("failed");
     harness("release-model");
     await finished(page, "gui-host-one", await start(page, "Sync"), "succeeded");
@@ -206,7 +208,7 @@ test("installing and syncing a sandbox in the browser puts its agents on the hos
     await api(page, "POST", "/api/providers", { name: "gui host late", type: "codex-api-key", credential: lateKey });
     await api(page, "POST", "/api/sandboxes", { name: "gui host three" });
     await openHosts(page, "gui-host-three");
-    await page.getByRole("button", { name: "Install on the host", exact: true }).click();
+    await page.getByRole("button", { name: "Install on host", exact: true }).click();
     const lastPicker = page.getByRole("dialog", { name: "Install gui host three on a host" });
     await lastPicker.getByRole("listitem").filter({ hasText: "test-host" }).click();
     await lastPicker.getByRole("button", { name: "Install" }).click();
@@ -216,7 +218,7 @@ test("installing and syncing a sandbox in the browser puts its agents on the hos
     await openHosts(page, "gui-host-two");
     const bare = await finished(page, "gui-host-two", await start(page, "Sync"), "succeeded");
     expect(bare.warning).toBe(warning);
-    await expect(named(page, "sandboxes.host.warning")).toContainText(warning);
+    await expect(card(page)).toContainText(warning);
     await api(page, "POST", "/api/agents", { name: "Gui Late", type: "codex", sandbox: "gui-host-three", providers: ["gui host late"] });
     await openHosts(page, "gui-host-three");
     await expect(hostRow(page)).toContainText("configured");
@@ -229,8 +231,8 @@ test("installing and syncing a sandbox in the browser puts its agents on the hos
     await page.goto(`${base}/sandboxes/gui-host-three/agents/`);
     await expect(named(page, "sandboxes.agents.table")).toContainText("Gui Late");
     await openHostDetail(page, "test-host", "logs");
-    const logged = page.locator(`article[data-operation-id="${late}"]`);
-    await logged.getByRole("button", { name: "Show log" }).click();
+    const logged = page.locator(`[data-operation-id="${late}"]`);
+    await logged.getByRole("button", { name: /^Log of Sync sandbox/ }).click();
     await expect(logged).toContainText("agent Gui Late: the model answered");
 
     // A removed provider and a deleted agent leave the host at the next sync.
@@ -251,8 +253,8 @@ test("installing and syncing a sandbox in the browser puts its agents on the hos
 
     // Uninstall from the host's page takes the user space with it.
     await openHostDetail(page, "test-host", "sandboxes");
-    await sandboxRow(page, "gui host two").getByRole("button", { name: "Uninstall" }).click();
-    await page.getByRole("dialog", { name: "Uninstall sandbox" }).getByRole("button", { name: "Uninstall" }).click();
+    await sandboxRow(page, "gui host two").getByRole("button", { name: "Uninstall gui host two", exact: true }).click();
+    await page.getByRole("dialog", { name: "Uninstall gui host two from test-host?" }).getByRole("button", { name: "Uninstall" }).click();
     await expect(sandboxRow(page, "gui host two")).toHaveCount(0, { timeout: 60_000 });
     await expect.poll(() => onHost("getent passwd claw-gui-host-two || echo gone"), { timeout: 60_000 }).toBe("gone");
   } finally {

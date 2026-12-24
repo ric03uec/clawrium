@@ -27,6 +27,7 @@ import { DividedDialogFooter } from "@/app/_components/design-system-pending/dia
 import { fromRows, LabelRows, toRows, type LabelRow } from "@/app/_components/design-system-pending/label-rows";
 import { CreateLayout } from "@/app/_components/design-system-pending/create-layout";
 import { formatTime } from "@/app/_components/time";
+import { useFlash } from "@/app/_components/flash";
 import { Icon } from "@/design-system/icon";
 import { DataTable } from "@/design-system/data-table";
 import { Field } from "@/design-system/field";
@@ -255,20 +256,9 @@ export default function SandboxesPage() {
   );
   const [editorValue, setEditorValue] = useState("");
   const [metadata, setMetadata] = useState<{ description: string; labels: LabelRow[] }>({ description: "", labels: [] });
-  // Read once, on the page an agent's deletion returns to.
-  const [deletedAgent] = useState(() => {
-    if (typeof window === "undefined") return "";
-    const name = window.sessionStorage.getItem("clawrium.agent-deleted") ?? "";
-    window.sessionStorage.removeItem("clawrium.agent-deleted");
-    return name;
-  });
-  // Read once, on the page a deletion returns to.
-  const [deleted] = useState(() => {
-    if (typeof window === "undefined") return "";
-    const name = window.sessionStorage.getItem(deletedKey) ?? "";
-    window.sessionStorage.removeItem(deletedKey);
-    return name;
-  });
+  // Left by the pages a deletion returns from.
+  const deletedAgent = useFlash("clawrium.agent-deleted");
+  const deleted = useFlash(deletedKey);
   const [editorError, setEditorError] = useState("");
   const [confirmKeys, setConfirmKeys] = useState(false);
   const [agentTypes, setAgentTypes] = useState<AgentType[]>([]);

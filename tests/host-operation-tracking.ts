@@ -44,7 +44,8 @@ export async function expectOperationAcrossClients(
   }
 
   const row = page.locator(`[data-operation-id="${operation.id}"]`);
-  await expect(row.getByRole("button")).toContainText(operation.type);
+  const label = { initialize: "Initialize host", reinitialize: "Reinitialize" }[operation.type] || operation.type;
+  await expect(row).toContainText(label);
   await expect(row).toContainText(status);
 
   for (const client of clients) {

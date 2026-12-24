@@ -21,7 +21,7 @@ async function signIn(page: Page) {
   await page.goto(`${base}/sign-in`);
   await page.getByLabel("Password").fill(password!);
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page).toHaveURL(/\/hosts\/?$/, { timeout: 15_000 });
+  await expect(page).toHaveURL(/\/sandboxes\/?$/, { timeout: 15_000 });
 }
 async function api(page: Page, method: string, path: string, data?: unknown) {
   const response = await page.request.fetch(`${base}${path}`, { method, data });
@@ -33,7 +33,7 @@ const named = (page: Page, name: string) => page.locator(`[data-i7n-name="${name
 const tabs = (page: Page, of: "agents" | "sandboxes") => named(page, `${of}.tab-nav.sections`).getByRole("link");
 const agentsTable = (page: Page) => named(page, "sandboxes.agents.table");
 const addAgent = (page: Page) => named(page, "sandboxes.agents.add");
-const needsSync = (page: Page) => named(page, "sandboxes.callout.needs-sync");
+const needsSync = (page: Page) => page.locator("main").getByRole("status").filter({ hasText: "Changes are not yet on" });
 const confirmation = (page: Page) => page.getByRole("dialog", { name: /^Delete / });
 // Every control and table on the page belongs to a design-system component.
 const outsideBundle = (page: Page) =>
@@ -66,7 +66,7 @@ test("the provider, agent, sandbox and host pages work together @gui-1179", asyn
       await expect(page.getByText("Coming soon")).toHaveCount(0);
     }
     await page.goto(`${base}/integrations/`);
-    await expect(page.locator("main")).toContainText("Integration management is not available yet.");
+    await expect(page.locator("main")).toContainText("Integrations come later.");
     await expect(page.locator("main table")).toHaveCount(0);
 
     // Add agent is always shown, and opens the create page on this sandbox.
@@ -77,17 +77,13 @@ test("the provider, agent, sandbox and host pages work together @gui-1179", asyn
     await tabs(page, "sandboxes").filter({ hasText: "Agents" }).click();
     await expect(page).toHaveURL(/\/sandboxes\/pages-gui-one\/agents\/$/);
     await expect(agentsTable(page)).toContainText("No agents in this sandbox.");
-    await expect(named(page, "sandboxes.agents.full")).toHaveCount(0);
+    await expect(page.getByText("This sandbox already has")).toHaveCount(0);
     await addAgent(page).click();
-    await expect(named(page, "agents.sandbox.choose")).toHaveText("pages gui one");
+    await expect(page.locator("#agent-sandbox")).toHaveValue("pages-gui-one");
     // An agent has no hosts of its own and no max install count.
-    await expect(page.getByLabel(/host|max install/i)).toHaveCount(0);
+    await expect(page.getByLabel(/^hosts?$|max install/i)).toHaveCount(0);
     await page.getByLabel("Name").fill("Pages Agent");
-    await named(page, "agents.providers.add").click();
-    const picker = page.getByRole("dialog", { name: "Add provider" });
-    await expect(picker.getByRole("searchbox")).toBeVisible();
-    await picker.getByRole("listitem").filter({ hasText: "pages gui key" }).click();
-    await picker.getByRole("button", { name: "Add" }).click();
+    await page.getByRole("checkbox", { name: /pages gui key/ }).check();
     await named(page, "agents.create.button").click();
     await expect(page).toHaveURL(/\/agents\/pages-agent\/$/);
 
@@ -106,17 +102,17 @@ test("the provider, agent, sandbox and host pages work together @gui-1179", asyn
       await expect(tabs(page, "agents").filter({ hasText: /^Hosts/ })).toHaveCount(0);
       expect(await outsideBundle(page)).toEqual([]);
     }
-    await expect(named(page, "agents.settings.actions").getByRole("button")).toHaveText(["Rename", "Change version"]);
+    await expect(named(page, "agents.settings.actions").getByRole("button")).toHaveText(["Edit", "Edit"]);
     await expect(main.locator("section").last()).toHaveAttribute("data-tone", "danger");
 
     // Another create for a taken sandbox says why.
     await page.goto(`${base}/agents/new/?sandbox=pages-gui-one`);
-    await expect(main.getByRole("alert")).toContainText("pages gui one already has a Codex agent: Pages Agent.");
+    await expect(page.locator('#agent-sandbox option[value="pages-gui-one"]')).toHaveText("pages gui one (already has a Codex agent: Pages Agent)");
 
     // With an agent of every type, Add agent is disabled and says why.
     await page.goto(`${base}/sandboxes/pages-gui-one/agents/`);
     await expect(addAgent(page)).toBeDisabled();
-    await expect(named(page, "sandboxes.agents.full")).toContainText("already has an agent of every available type (Codex)");
+    await expect(page.getByText("This sandbox already has a Codex agent.", { exact: true })).toBeVisible();
     await expect(needsSync(page)).toHaveCount(0);
     await captureScreen(page, "sandbox-agents");
     // On a narrow screen every tab is still on it.
@@ -137,19 +133,19 @@ test("the provider, agent, sandbox and host pages work together @gui-1179", asyn
     cli("", "server", "set", base!);
     cli(password + "\n", "sign-in", "--password-stdin");
     cli("", "agent", "edit", "pages-agent", "--version", "0.179.0");
-    await expect(needsSync(page)).toContainText("clawctl sandbox sync pages-gui-one --host test-host");
+    await expect(needsSync(page)).toContainText("1 host");
     await captureScreen(page, "sandbox-agents-sync-needed");
-    await needsSync(page).getByRole("link", { name: "Open the Hosts tab" }).click();
+    await needsSync(page).getByRole("link", { name: "Hosts tab" }).click();
     await expect(page).toHaveURL(/\/sandboxes\/pages-gui-one\/hosts\/$/);
     await expect(named(page, "sandboxes.hosts.table")).toContainText("configured");
     await openHostDetail(page, "test-host", "sandboxes");
-    await expect(named(page, "hosts.table.sandboxes.table")).toContainText("Pages Agent (codex 0.179.0)");
+    await expect(named(page, "hosts.table.sandboxes.table")).toContainText("Pages Agent");
     expect(await outsideBundle(page)).toEqual([]);
 
     // Deleting from the row: the confirmation names the hosts, a rename while it
     // is open is refused with the reason, and the new name is confirmed.
     await page.goto(`${base}/sandboxes/pages-gui-one/agents/`);
-    await agentsTable(page).getByRole("button", { name: "Delete", exact: true }).click();
+    await agentsTable(page).getByRole("button", { name: "Delete Pages Agent", exact: true }).click();
     await expect(confirmation(page)).toContainText("is installed on: test-host");
     cli("", "agent", "edit", "pages-agent", "--name", "Pages Renamed");
     await confirmation(page).getByRole("button", { name: "Delete agent" }).click();
@@ -167,10 +163,9 @@ test("the provider, agent, sandbox and host pages work together @gui-1179", asyn
     // A provider page whose change is refused shows the reason in the dialog and,
     // once it is closed, the provider as it now is.
     await page.goto(`${base}/providers/pages%20gui%20key/`);
-    await expect(named(page, "providers.models.table").getByRole("button", { name: "Change default model" })).toBeVisible();
-    await expect(named(page, "providers.detail.header").getByRole("button")).toHaveText(["Replace credential", "Edit details"]);
+    await expect(named(page, "providers.detail.actions").getByRole("button")).toHaveText(["Replace credential", "Edit"]);
     expect(await outsideBundle(page)).toEqual([]);
-    await page.getByRole("button", { name: "Edit details" }).click();
+    await page.getByRole("button", { name: "Edit description", exact: true }).click();
     const edit = page.getByRole("dialog", { name: "Edit description and labels" });
     cli("", "provider", "delete", "pages gui key", "--yes");
     await edit.getByLabel("Description").fill("too late");

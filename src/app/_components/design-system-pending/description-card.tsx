@@ -15,6 +15,7 @@ export function DescriptionCard({ text, onEdit, children }: { text?: string; onE
           size="sm"
           variant="ghost"
           icon={<PendingIcon name="pencil" size={12} trackingId="description-card.icon.edit" />}
+          aria-label="Edit description"
           onClick={onEdit}
         >
           Edit

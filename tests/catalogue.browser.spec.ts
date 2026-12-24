@@ -8,7 +8,7 @@ test("catalogue shows the danger action list and searchable picker at desktop an
     await page.goto(`${base}/sign-in`);
     await page.getByLabel("Password", { exact: true }).fill(password);
     await page.getByRole("button", { name: "Sign in", exact: true }).click();
-    await expect(page).toHaveURL(/\/hosts\/?$/);
+    await expect(page).toHaveURL(/\/sandboxes\/?$/);
   } else {
     // The static-export fixture has no authentication service.
     await page.route("**/api/auth/session", (route) =>

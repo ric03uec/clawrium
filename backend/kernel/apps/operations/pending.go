@@ -108,7 +108,7 @@ func (s *Service) SaveHost(in SetupRequest) (string, string, error) {
 		return "", "", err
 	}
 	labels, _ := json.Marshal(next.Labels)
-	if err := s.persist(`UPDATE host_enrollments SET address=$2,labels=$3,machine_identity=NULLIF($4,''),platform=NULLIF($5,''),verified_at=CASE WHEN $4='' THEN NULL ELSE verified_at END,updated_at=$6 WHERE id=$1`, next.ID, next.Address, labels, next.MachineIdentity, next.Platform, next.UpdatedAt); err != nil {
+	if err := s.persist(`UPDATE host_enrollments SET address=$2,labels=$3,machine_identity=NULLIF($4,''),platform=NULLIF($5,''),verified_at=CASE WHEN $5='' THEN NULL ELSE verified_at END,updated_at=$6 WHERE id=$1`, next.ID, next.Address, labels, next.MachineIdentity, next.Platform, next.UpdatedAt); err != nil {
 		return "", "", err
 	}
 	s.enrollments[next.ID] = next
@@ -177,7 +177,9 @@ func (s *Service) deletePendingLocked(e *enrollment) error {
 
 func pendingHost(e *enrollment) *Host {
 	h := &Host{ID: e.HostID, Name: e.HostID, Kind: "host", Address: e.Address, Labels: maps.Clone(e.Labels), DesiredState: "ready", Actual: "pending", CreatedAt: e.CreatedAt, UpdatedAt: e.UpdatedAt, Platform: e.Platform, User: e.User, EnrollmentID: e.ID}
-	if e.MachineIdentity != "" {
+	// Only validation records a platform. A machine may have an empty
+	// /etc/machine-id, so its identity does not say whether it was validated.
+	if e.Platform != "" {
 		h.Actual = "verified"
 	}
 	h.setIdentityProjection(e.PublicKey)

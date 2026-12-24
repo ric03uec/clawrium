@@ -62,6 +62,28 @@ describe("browser authentication interactions", () => {
     expect(fetch).toHaveBeenLastCalledWith("/api/auth/password", expect.objectContaining({ body: JSON.stringify({ current_password: "old-password-123", new_password: "new-password-456" }) }));
   });
 
+  it("saves the default max install count and refuses less than 1", async () => {
+    const fetch = vi.fn((url: string, init?: RequestInit) => Promise.resolve(url === "/api/settings" && init?.method === "PUT" ? response(200) : url === "/api/settings" ? response(200, { default_max_install_count: 3, operation_limit: 2, gui_port: 12000 }) : response(200, { version: "26.12.4", database: "connected" })));
+    vi.stubGlobal("fetch", fetch);
+    const user = userEvent.setup();
+    render(<Settings />);
+    await screen.findByText("12000");
+    await user.click(screen.getByRole("button", { name: "Edit default max install count" }));
+    const input = screen.getByRole("spinbutton");
+    await user.clear(input);
+    await user.type(input, "0");
+    // Submitted past the field's own minimum, as an assistive tool can.
+    fireEvent.submit(input.closest("form")!);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Default max install count must be a whole number of 1 or more.");
+    expect(fetch.mock.calls.filter(([, init]) => init?.method === "PUT")).toHaveLength(0);
+    await user.clear(input);
+    await user.type(input, "7");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByRole("status")).toHaveTextContent("Default max install count saved.");
+    expect(screen.getByText("7")).toBeVisible();
+    expect(fetch).toHaveBeenLastCalledWith("/api/settings", expect.objectContaining({ method: "PUT", body: JSON.stringify({ default_max_install_count: 7 }) }));
+  });
+
   it("shows status load failure and supports successful password completion", async () => {
     const fetch = vi.fn((url: string) => url === "/healthz" ? Promise.reject(new Error("offline")) : Promise.resolve(response(200, url === "/api/auth/password" ? { status: "password changed" } : { status: "signed in" })));
     vi.stubGlobal("fetch", fetch);

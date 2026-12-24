@@ -30,7 +30,7 @@ async function signIn(page: Page) {
   await page.goto(`${base}/sign-in`);
   await page.getByLabel("Password").fill(password!);
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page).toHaveURL(/\/hosts\/?$/, { timeout: 15_000 });
+  await expect(page).toHaveURL(/\/sandboxes\/?$/, { timeout: 15_000 });
 }
 // Everything the browser receives is kept and checked for credentials.
 function record(page: Page) {
@@ -45,11 +45,17 @@ async function openAdd(page: Page) {
   await page.goto(`${base}/providers/`);
   await page.getByRole("button", { name: "Add provider" }).click();
   await expect(page.getByRole("heading", { name: "Add provider" })).toBeVisible();
-  await expect(page.getByLabel("Default model")).toHaveText("gpt-6.3-astra");
+}
+// The first step offers the types; choosing one opens its form.
+const kindName = { "codex-chatgpt": "Codex (ChatGPT sign-in)", "codex-api-key": "Codex (API key)" } as const;
+async function choose(page: Page, type: keyof typeof kindName) {
+  await page.locator('[data-i7n-name="providers.create.kind"]').filter({ hasText: kindName[type] }).click();
+  await expect(page.getByLabel("Default model")).toHaveValue("gpt-6.3-astra");
 }
 const submit = (page: Page) => page.getByRole("button", { name: "Add provider" }).click();
 const alert = (page: Page) => page.locator("main").getByRole("alert");
-const details = (page: Page) => page.locator('[data-i7n-name="providers.key-value-list.details"]');
+const details = (page: Page) => page.locator('[data-i7n-name="providers.card.credential"]');
+const described = (page: Page) => page.locator('[data-i7n-name="description-card.card.root"]');
 const models = (page: Page) => page.locator('[data-i7n-name="providers.models.table"]');
 const rows = (page: Page) => page.locator('[data-i7n-name="providers.list.table"]').getByRole("row");
 async function stored(page: Page, name: string) {
@@ -57,7 +63,7 @@ async function stored(page: Page, name: string) {
   expect(response.ok()).toBe(true);
   return (await response.json()).provider;
 }
-const local = (page: Page, value: string) => page.evaluate((x) => new Date(x).toLocaleString(), value);
+const local = (page: Page, value: string) => page.evaluate((x) => new Date(x).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" }).replace(/\s/g, " "), value);
 
 test(`an operator adds both Codex provider types in the browser ${tag}`, async ({ page }) => {
   test.setTimeout(90_000);
@@ -75,57 +81,60 @@ test(`an operator adds both Codex provider types in the browser ${tag}`, async (
   const content = JSON.stringify({ tokens: { refresh_token: refresh } }) + "\n";
   writeFileSync(join(directory, "auth.json"), content);
   await openAdd(page);
-  // Only the two Codex types are offered.
-  await expect(page.locator('[data-i7n-name="providers.type.control"] button')).toHaveText(["ChatGPT sign-in file", "API key"]);
-  await submit(page);
-  await expect(page).toHaveURL(/\/providers\/new\/?$/);
+  // Only the two Codex types are offered, and nothing can be added before one is chosen.
+  await expect(page.locator('[data-i7n-name="providers.create.kind"]')).toHaveText([/^Codex \(ChatGPT sign-in\)/, /^Codex \(API key\)/]);
+  await expect(page.getByRole("button", { name: "Add provider" })).toHaveCount(0);
+  await choose(page, "codex-chatgpt");
+  await expect(page.getByRole("button", { name: "Add provider" })).toBeDisabled();
   await page.getByLabel("Name").fill("gui sign-in");
-  await page.getByLabel("Sign-in file").setInputFiles(join(directory, "auth.json"));
-  await expect(page.locator('[data-i7n-name="providers.field.file"]')).toContainText(`File to send: auth.json (${content.length} bytes)`);
+  await page.getByLabel(/Upload the sign-in file/).setInputFiles(join(directory, "auth.json"));
   await page.getByLabel("Description").fill("added in the browser");
-  await page.getByLabel("Labels (JSON object)").fill('{"surface":"gui"}');
   await captureScreen(page, "provider-add-chatgpt");
   await submit(page);
   await expect(page).toHaveURL(/\/providers\/gui%20sign-in\/$/);
   rmSync(directory, { recursive: true, force: true });
+  // Labels are edited on the provider's page.
+  await page.getByRole("button", { name: "Edit description", exact: true }).click();
+  const labelled = page.getByRole("dialog", { name: "Edit description and labels" });
+  await labelled.getByLabel("Label 1 key").fill("surface");
+  await labelled.getByLabel("Label 1 value").fill("gui");
+  await labelled.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(labelled).toBeHidden();
   await page.reload();
   const file = await stored(page, "gui sign-in");
   await expect(page.getByRole("heading", { name: "gui sign-in" })).toBeVisible();
   await expect(page.getByText("added in the browser")).toBeVisible();
-  await expect(details(page)).toContainText("codex-chatgpt");
-  await expect(details(page)).toContainText("surface=gui");
+  await expect(details(page)).toContainText(kindName["codex-chatgpt"]);
+  await expect(described(page)).toContainText("Labels: surface=gui");
   await expect(details(page)).toContainText(await local(page, file.credential_changed_at));
   await expect(page.getByText("No agents use this provider.")).toBeVisible();
   await expect(models(page).getByRole("row").filter({ hasText: "Default" })).toContainText("gpt-6.3-astra");
   for (const offered of file.models) {
     const row = models(page).getByRole("row").filter({ hasText: offered.name });
-    await expect(row).toContainText(offered.context_window.toLocaleString("en-US"));
-    await expect(row).toContainText(offered.max_output_tokens.toLocaleString("en-US"));
+    const tokens = new Intl.NumberFormat("en-US", { notation: "compact" });
+    await expect(row).toContainText(`${tokens.format(offered.context_window)} tokens`);
+    await expect(row).toContainText(`${tokens.format(offered.max_output_tokens)} tokens`);
     await expect(row).toContainText(offered.thinking_modes.join(", "));
   }
   await captureScreen(page, "provider-detail", page.getByText("No agents use this provider."));
 
   const key = `sk-${secret("key")}`;
   await openAdd(page);
-  await page.getByRole("radio", { name: "API key" }).click();
+  await choose(page, "codex-api-key");
   await page.getByLabel("Name").fill("gui-key");
   await page.getByLabel("API key").fill(key);
   await expect(page.getByLabel("API key")).toHaveAttribute("type", "password");
-  await page.getByLabel("Default model").click();
-  const picker = page.getByRole("dialog", { name: "Choose the default model" });
-  await picker.getByRole("listitem").filter({ hasText: "gpt-6-sol" }).click();
-  await picker.getByRole("button", { name: "Select" }).click();
-  await expect(page.getByLabel("Default model")).toHaveText("gpt-6-sol");
+  await page.getByLabel("Default model").selectOption("gpt-6-sol");
   await captureScreen(page, "provider-add-api-key");
   await submit(page);
   await expect(page).toHaveURL(/\/providers\/gui-key\/$/);
-  await expect(details(page)).toContainText("codex-api-key");
+  await expect(details(page)).toContainText(kindName["codex-api-key"]);
   await expect(models(page).getByRole("row").filter({ hasText: "Default" })).toContainText("gpt-6-sol");
   expect((await model(page, key)).map((request: { path: string }) => request.path)).toEqual(["/v1/models"]);
 
   // A duplicate name and a refused key show their reasons and save nothing.
   await openAdd(page);
-  await page.getByRole("radio", { name: "API key" }).click();
+  await choose(page, "codex-api-key");
   await page.getByLabel("Name").fill("gui-key");
   await page.getByLabel("API key").fill(key);
   await submit(page);
@@ -166,7 +175,7 @@ test(`an operator adds both Codex provider types in the browser ${tag}`, async (
   ]) {
     const added = await stored(page, name);
     const row = rows(page).filter({ has: page.getByRole("link", { name, exact: true }) });
-    for (const value of [type, chosen, await local(page, added.credential_changed_at)]) await expect(row).toContainText(value);
+    for (const value of [kindName[type as keyof typeof kindName], chosen, await local(page, added.credential_changed_at)]) await expect(row).toContainText(value);
   }
   await captureScreen(page, "providers-list");
   await page.getByRole("link", { name: "cli-for-gui", exact: true }).click();
@@ -201,9 +210,10 @@ async function apply(page: Page, kind: "install" | "sync", sandbox: string) {
     }, { timeout: 60_000 })
     .toBe("succeeded");
 }
-const editDialog = (page: Page, title: string) => page.getByRole("dialog", { name: title });
+const editDialog = (page: Page, title: string | RegExp) => page.getByRole("dialog", { name: title });
 const needsSync = (page: Page) => page.locator('[data-i7n-name="providers.detail.needs-sync"]');
 const header = (page: Page) => page.locator('[data-i7n-name="providers.detail.header"]');
+const replaceTitle = /^Replace the credential of /;
 const agentsTable = (page: Page) => page.locator('[data-i7n-name="providers.agents.table"]');
 
 test("an operator updates a provider in the browser @provider-1176", async ({ page }) => {
@@ -248,23 +258,20 @@ test("an operator updates a provider in the browser @provider-1176", async ({ pa
     const used = (await model(page, key)).length;
 
     // A description and labels change nothing on any host.
-    await page.getByRole("button", { name: "Edit details" }).click();
+    await page.getByRole("button", { name: "Edit description", exact: true }).click();
     const form = editDialog(page, "Edit description and labels");
     // Neither the name nor the type can be changed here.
     await expect(form.getByLabel(/name|type/i)).toHaveCount(0);
     await form.getByLabel("Description").fill("changed in the browser");
     await captureScreen(page, "provider-edit-dialog");
-    await form.getByLabel("Labels (JSON object)").fill("not json");
+    await form.getByLabel("Label 1 key").fill("surface");
     await form.getByRole("button", { name: "Save" }).click();
-    await expect(form.getByRole("alert")).toContainText("Labels must be a JSON object.");
-    await form.getByLabel("Labels (JSON object)").fill('{"surface":""}');
-    await form.getByRole("button", { name: "Save" }).click();
-    await expect(form.getByRole("alert")).toContainText("non-empty keys and values");
-    await form.getByLabel("Labels (JSON object)").fill('{"surface":"gui"}');
+    await expect(form.getByRole("alert")).toContainText("Every label needs both a key and a value.");
+    await form.getByLabel("Label 1 value").fill("gui");
     await form.getByRole("button", { name: "Save" }).click();
     await expect(form).toHaveCount(0);
-    await expect(header(page)).toContainText("changed in the browser");
-    await expect(details(page)).toContainText("surface=gui");
+    await expect(described(page)).toContainText("changed in the browser");
+    await expect(described(page)).toContainText("Labels: surface=gui");
     await expect(needsSync(page)).toHaveCount(0);
     expect(await states(page)).toEqual(installed);
     expect((await stored(page, "edit gui key")).credential_changed_at).toBe(added.credential_changed_at);
@@ -273,7 +280,7 @@ test("an operator updates a provider in the browser @provider-1176", async ({ pa
     expect(await model(page, key)).toHaveLength(used);
     expect((await page.request.post(`${modelURL}/refuse`, { data: { credential: refused, reason: "fixture: this key is revoked" } })).ok()).toBe(true);
     await page.getByRole("button", { name: "Replace credential" }).click();
-    const replace = editDialog(page, "Replace credential");
+    const replace = editDialog(page, replaceTitle);
     await expect(replace.getByLabel("API key")).toHaveAttribute("type", "password");
     await replace.getByLabel("API key").fill(refused);
     await replace.getByRole("button", { name: "Replace credential" }).click();
@@ -303,18 +310,18 @@ test("an operator updates a provider in the browser @provider-1176", async ({ pa
     await page.goto(`${base}/sandboxes/edit-gui-two/hosts/`);
     await expect(page.locator('[data-i7n-name="sandboxes.hosts.table"]')).toContainText(/configured/i);
     await page.goto(`${base}/agents/edit-gui-second/`);
-    await expect(page.locator('[data-i7n-name="agents.callout.needs-sync"]')).toContainText(command("edit-gui-two"));
+    await expect(page.locator("main").getByRole("status").filter({ hasText: "Changes are not yet on" })).toContainText("1 host");
     await resync();
 
     // A new default model, from the provider's list.
     await page.goto(`${base}/providers/edit%20gui%20key/`);
-    await page.getByRole("button", { name: "Change default model" }).click();
-    const picker = editDialog(page, "Change default model");
+    await page.getByRole("button", { name: "Edit default model", exact: true }).click();
+    const picker = editDialog(page, "Edit default model");
     await expect(picker.getByRole("listitem").filter({ hasText: added.default_model })).toHaveCount(0);
     await expect(picker.getByRole("listitem")).toHaveCount(added.models.length - 1);
     await picker.getByRole("listitem").filter({ hasText: "gpt-6-sol" }).click();
     await captureScreen(page, "provider-default-model-dialog");
-    await picker.getByRole("button", { name: "Change model" }).click();
+    await picker.getByRole("button", { name: "Save", exact: true }).click();
     await expect(picker).toHaveCount(0);
     await expect(models(page).getByRole("row").filter({ hasText: "Default" })).toContainText("gpt-6-sol");
     await expect(needsSync(page)).toContainText(command("edit-gui-two"));
@@ -350,14 +357,14 @@ test("an operator updates a provider in the browser @provider-1176", async ({ pa
       expect(printed).toContain(line);
     cli("", "provider", "edit", "edit gui key", "--description", "changed from clawctl", "--model", "gpt-6-luna");
     await page.goto(`${base}/providers/edit%20gui%20key/`);
-    await expect(header(page)).toContainText("changed from clawctl");
+    await expect(described(page)).toContainText("changed from clawctl");
     await expect(models(page).getByRole("row").filter({ hasText: "Default" })).toContainText("gpt-6-luna");
     await expect(agentsTable(page).getByRole("row").filter({ hasText: "edit gui first" })).toContainText("configured");
     await resync();
     const later = `sk-${secret("edit-later")}`;
     const changed = await api(page, "PATCH", "/api/providers/edit%20gui%20key", { credential: later, labels: { surface: "http" } });
     await page.reload();
-    await expect(details(page)).toContainText("surface=http");
+    await expect(described(page)).toContainText("surface=http");
     await expect(details(page)).toContainText(await local(page, changed.provider.credential_changed_at));
     await expect(agentsTable(page).getByRole("row").filter({ hasText: "edit gui second" })).toContainText("configured");
 
@@ -386,10 +393,16 @@ test("an operator removes a provider in the browser @provider-1177", async ({ pa
     const host = (await api(page, "GET", "/api/hosts/test-host")).host;
     return sandboxes.map((id) => host.sandboxes.find((sandbox: { identifier: string }) => sandbox.identifier === id)?.state);
   };
-  const dialog = page.getByRole("dialog", { name: "Remove remove gui key?" });
-  const removeButton = () => page.getByRole("button", { name: "Remove provider" });
+  const dialog = page.getByRole("dialog", { name: "Delete remove gui key?" });
+  const removeButton = () => page.getByRole("button", { name: "Delete provider" });
   const table = page.locator('[data-i7n-name="agents.providers.table"]');
-  const failed = page.locator('[data-i7n-name="agents.callout.failed"]');
+  // A failed agent says so in its header and gives the reason on its Overview.
+  const failed = page.locator('[data-i7n-name="agents.detail.header"]').getByText("failed", { exact: true });
+  const failure = page.locator('[data-i7n-name="agents.key-value-list.details"]');
+  const takeOff = async () => {
+    await page.getByRole("button", { name: "Remove remove gui key", exact: true }).click();
+    await page.getByRole("dialog", { name: /^Remove remove gui key from / }).getByRole("button", { name: "Remove", exact: true }).click();
+  };
   harness("acquire");
   try {
     for (const [name, type, credential] of [
@@ -409,10 +422,10 @@ test("an operator removes a provider in the browser @provider-1177", async ({ pa
     // A provider no agent uses asks the same and affects nothing else.
     await page.goto(`${base}/providers/remove%20gui%20spare/`);
     await removeButton().click();
-    const spare = page.getByRole("dialog", { name: "Remove remove gui spare?" });
+    const spare = page.getByRole("dialog", { name: "Delete remove gui spare?" });
     await expect(spare).toContainText("No agent uses it.");
-    await spare.getByRole("button", { name: "Remove provider" }).click();
-    await expect(page.getByText("Removed provider remove gui spare.")).toBeVisible();
+    await spare.getByRole("button", { name: "Delete provider" }).click();
+    await expect(page.getByText("Deleted provider remove gui spare.")).toBeVisible();
     await expect(needsSync(page)).toHaveCount(0);
     expect(await onHost()).toEqual(["installed", "installed", "installed"]);
 
@@ -423,7 +436,7 @@ test("an operator removes a provider in the browser @provider-1177", async ({ pa
       "remove-gui-first (sandbox remove gui one)",
       "remove-gui-second (sandbox remove gui two)",
       "installed on 1 host: test-host",
-      "The credential stays on each host until the sandbox is synced there or uninstalled.",
+      "Each host keeps the credential until the sandbox is synced or uninstalled there.",
     ])
       await expect(dialog).toContainText(text);
     await expect(dialog).not.toContainText("remove-gui-third");
@@ -435,18 +448,18 @@ test("an operator removes a provider in the browser @provider-1177", async ({ pa
     // refusal is shown with the new scope, and needs a fresh decision.
     await removeButton().click();
     await api(page, "PATCH", "/api/agents/remove-gui-third", { add_providers: ["remove gui key"] });
-    await dialog.getByRole("button", { name: "Remove provider" }).click();
+    await dialog.getByRole("button", { name: "Delete provider" }).click();
     await expect(dialog.getByRole("alert")).toContainText("what uses the provider changed");
     await expect(dialog).toContainText("remove-gui-third (sandbox remove gui three)");
     await api(page, "PATCH", "/api/agents/remove-gui-third", { remove_providers: ["remove gui key"] });
-    await dialog.getByRole("button", { name: "Remove provider" }).click();
+    await dialog.getByRole("button", { name: "Delete provider" }).click();
     await expect(dialog.getByRole("alert")).toContainText("remove-gui-first, remove-gui-second;");
     await expect(dialog).not.toContainText("remove-gui-third");
     await apply(page, "sync", "remove-gui-three");
     expect((await stored(page, "remove gui key")).agents).toHaveLength(2);
 
-    await dialog.getByRole("button", { name: "Remove provider" }).click();
-    await expect(page.getByText("Removed provider remove gui key.")).toBeVisible();
+    await dialog.getByRole("button", { name: "Delete provider" }).click();
+    await expect(page.getByText("Deleted provider remove gui key.")).toBeVisible();
     for (const id of ["remove-gui-one", "remove-gui-two"]) await expect(needsSync(page)).toContainText(command(id));
     await expect(needsSync(page)).not.toContainText("remove-gui-three");
     expect((await page.request.get(`${base}${path}`)).status()).toBe(404);
@@ -461,26 +474,28 @@ test("an operator removes a provider in the browser @provider-1177", async ({ pa
     const reason = "provider remove gui key was removed";
     await page.goto(`${base}/agents/`);
     for (const name of ["remove-gui-first", "remove-gui-second"])
-      await expect(page.getByRole("row").filter({ hasText: name })).toContainText(`failed (${reason})`);
+      await expect(page.getByRole("row").filter({ hasText: name })).toContainText("failed");
     await page.goto(`${base}/sandboxes/remove-gui-one/agents/`);
-    await expect(page.locator("main")).toContainText(reason);
+    await expect(page.locator('[data-i7n-name="sandboxes.agents.table"]')).toContainText("failed");
+    await page.goto(`${base}/agents/remove-gui-second/`);
+    await expect(failure).toContainText(reason);
     await page.goto(`${base}/agents/remove-gui-second/providers/`);
-    await expect(failed).toContainText(reason);
+    await expect(failed).toBeVisible();
     const gone = table.getByRole("row").filter({ hasText: "remove gui key" });
-    await expect(gone).toContainText("Removed");
-    await expect(gone).toContainText("Default");
-    await expect(gone.getByRole("button", { name: "Make default" })).toHaveCount(0);
+    await expect(gone).toContainText("Deleted");
+    await expect(gone.locator('[data-i7n-name="agents.provider.default"]')).toBeVisible();
+    await expect(gone.getByRole("button", { name: /as default$/ })).toHaveCount(0);
     await captureScreen(page, "agent-providers-warning", table);
     for (const id of ["remove-gui-one", "remove-gui-two"]) await apply(page, "sync", id);
 
     // Taking it off recovers the agent; the next provider becomes the default.
-    await gone.getByRole("button", { name: "Take off" }).click();
+    await takeOff();
     await expect(failed).toHaveCount(0);
-    await expect(table.getByRole("row").filter({ hasText: "remove gui other" })).toContainText("Default");
+    await expect(table.getByRole("row").filter({ hasText: "remove gui other" }).locator('[data-i7n-name="agents.provider.default"]')).toBeVisible();
     await page.goto(`${base}/agents/remove-gui-second/`);
     await expect(page.locator('[data-i7n-name="agents.key-value-list.details"]')).toContainText("configured");
     await page.goto(`${base}/agents/remove-gui-first/providers/`);
-    await table.getByRole("button", { name: "Take off" }).click();
+    await takeOff();
     await expect(page.getByText("This agent has no provider")).toBeVisible();
     await expect(failed).toHaveCount(0);
 
@@ -490,9 +505,10 @@ test("an operator removes a provider in the browser @provider-1177", async ({ pa
     cli(password + "\n", "sign-in", "--password-stdin");
     expect(cli("", "provider", "get")).not.toContain("remove gui key ");
     cli("", "provider", "delete", "remove gui other", "--yes");
+    await page.goto(`${base}/agents/remove-gui-third/`);
+    await expect(failure).toContainText("provider remove gui other was removed");
     await page.goto(`${base}/agents/remove-gui-third/providers/`);
-    await expect(failed).toContainText("provider remove gui other was removed");
-    await expect(table.getByRole("row").filter({ hasText: "remove gui other" })).toContainText("Removed");
+    await expect(table.getByRole("row").filter({ hasText: "remove gui other" })).toContainText("Deleted");
     expect((await api(page, "GET", "/api/agents/remove-gui-third")).agent.state).toBe("failed");
     expect((await onHost())[2]).toBe("configured");
 
