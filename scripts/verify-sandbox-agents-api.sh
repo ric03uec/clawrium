@@ -570,7 +570,8 @@ line 'removed agent solo-claude and its credentials'
 only_in "$cc_spare"
 on_host sh -c "cd $cc && for path in .claude .claude.json .cache/claude-cli-nodejs .local/bin/claude .local/share/clawrium/claude .local/share/clawrium/claude-agent /tmp/claude-\$(id -u claw-agents-claude); do
   test ! -e \"\$path\" || { echo \"left behind: \$path\" >&2; exit 1; }; done"
-test -z "$(on_host find /home /tmp /var/tmp -user claw-agents-claude \( -iname '*claude*' -o -name 'cc-*' \) ! -path "$cc" ! -path '*/clawrium/pi/*' ! -path '*/clawrium/codex/*' -print)"
+left=$(on_host find /home /tmp /var/tmp -user claw-agents-claude \( -iname '*claude*' -o -name 'cc-*' \) ! -path "$cc" ! -path '*/clawrium/pi/*' ! -path '*/clawrium/codex/*' -printf '%p (%y)\n') || true
+test -z "$left" || { printf 'left behind: %s\n' "$left" >&2; false; }
 on_host sh -c "test -x $cc/.local/bin/codex && test -x $cc/.local/bin/pi && test -e $cc/.codex && test -e $cc/.pi"
 # A Claude Code agent goes with the sandbox's user space too.
 ok 201 POST /api/agents '{"name":"Last Claude","type":"claude-code","sandbox":"agents-claude","providers":["cc spare"]}'
