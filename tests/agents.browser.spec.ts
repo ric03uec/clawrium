@@ -2,7 +2,7 @@
 // and gives them providers. #1175: the operator changes and deletes them. Runs in an owned host-operations fixture with the test
 // host; every credential is made up.
 import { expect, test, type Page } from "@playwright/test";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { composeArgs, pickerChoices } from "./browser-fixture";
 import { captureScreen } from "./screen-captures";
 import { agentType, chooseProviders, createAgent, openAgent, providerChoice } from "./create-flow";
@@ -407,4 +407,68 @@ test("an operator changes and deletes agents in the browser @agent-1175", async 
     harness("release");
   }
   sql("DELETE FROM sandboxes WHERE identifier LIKE 'change-gui-%'; DELETE FROM providers WHERE name='gui change key'");
+});
+
+test("an operator clones an agent from the list, and neither agent changes the other @gui-1212", async ({ page }) => {
+  await signIn(page);
+  for (const name of ["clone gui one", "clone gui two"]) await api(page, "POST", "/api/sandboxes", { name });
+  for (const name of ["gui clone key", "gui clone spare"])
+    await api(page, "POST", "/api/providers", { name, type: "codex-api-key", credential: `sk-fixture-${name.replaceAll(" ", "-")}`, model: "gpt-6.3-astra" });
+  await api(page, "POST", "/api/agents", {
+    name: "Clone Source", type: "codex", sandbox: "clone-gui-one", version: "0.179.0", description: "made to be cloned",
+    providers: ["gui clone key", "gui clone spare"], default_provider: "gui clone spare",
+  });
+  const source = await stored(page, "clone-source");
+
+  const writes: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() !== "GET") writes.push(`${request.method()} ${new URL(request.url()).pathname}`);
+  });
+  await page.goto(`${base}/agents/`);
+  await page.getByRole("button", { name: "Clone Clone Source", exact: true }).click();
+  await page.locator("#agent-sandbox").selectOption("clone-gui-two");
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
+  await page.getByLabel("Name", { exact: true }).fill("Clone Copy");
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
+  await expect(providerChoice(page, "gui clone spare")).toContainText("Default");
+  expect(writes).toEqual([]);
+  await page.getByRole("button", { name: "Clone agent and open it", exact: true }).click();
+  await expect(page).toHaveURL(/\/agents\/clone-copy\/$/);
+  expect(writes).toEqual(["POST /api/agents"]);
+
+  const settings = (agent: Record<string, unknown> & { providers: { name: string; default: boolean }[] }) => ({
+    name: agent.name, type: agent.type, version: agent.version, description: agent.description,
+    default_provider: agent.default_provider, providers: agent.providers.map((each) => each.name).sort(),
+  });
+  const copy = await stored(page, "clone-copy");
+  expect(copy.identifier).not.toBe(source.identifier);
+  expect(copy.sandbox.identifier).toBe("clone-gui-two");
+  expect(settings(copy)).toEqual({ ...settings(source), name: "Clone Copy" });
+  expect(await stored(page, "clone-source")).toEqual(source);
+
+  await api(page, "PATCH", "/api/agents/clone-source", {
+    name: "Clone Original", version: "0.180.0", description: "source changed",
+    remove_providers: ["gui clone spare"], default_provider: "gui clone key",
+  });
+  expect(await stored(page, "clone-copy")).toEqual(copy);
+  const changed = await stored(page, "clone-source");
+  await api(page, "PATCH", "/api/agents/clone-copy", {
+    name: "Clone Second", description: "clone changed", remove_providers: ["gui clone key"], default_provider: "gui clone spare",
+  });
+  expect(await stored(page, "clone-source")).toEqual(changed);
+
+  cli("", "server", "set", base!);
+  cli(password + "\n", "sign-in", "--password-stdin");
+  // clawctl answers this with its usage, on stderr and with a failing status.
+  const { stdout, stderr } = spawnSync(clawctl!, ["agent", "--help"], { env, encoding: "utf8" });
+  const help = stdout + stderr;
+  expect(help).toContain("agent create");
+  expect(help).not.toMatch(/clone/i);
+
+  await api(page, "DELETE", "/api/agents/clone-source", { confirm_name: "Clone Original", hosts: [] });
+  await api(page, "DELETE", "/api/agents/clone-copy", { confirm_name: "Clone Second", hosts: [] });
+  for (const name of ["clone gui one", "clone gui two"])
+    await api(page, "DELETE", `/api/sandboxes/${name.replaceAll(" ", "-")}`, { confirm_name: name, hosts: [], agents: [] });
+  for (const name of ["gui clone key", "gui clone spare"])
+    await api(page, "DELETE", `/api/providers/${encodeURIComponent(name)}`, { confirm_name: name, agents: [], hosts: [] });
 });

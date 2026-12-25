@@ -312,7 +312,11 @@ none, and `failed` when a provider it lists has been removed.
 In the browser, use **Create agent** at `http://127.0.0.1:12000/agents`, or
 **Create agent** on the sandbox's **Agents** tab. It is guided: choose the
 sandbox, create the agent or clone an existing one under a new name, then add
-providers. **Create sandbox** on the **Sandboxes** page does the same for a new
+providers. **Clone** on an agent in the **Agents** list opens the same three
+steps filled in from that agent: choose the sandbox and a name, change anything
+else, and nothing is created until **Clone agent and open it**. The original is
+not changed. `clawctl` and the HTTP interface have no clone command or request.
+**Create sandbox** on the **Sandboxes** page does the same for a new
 sandbox and ends with installing it on a host. You can stop after any step and
 finish from the sandbox's configuration checklist.
 

@@ -1,75 +1,20 @@
 "use client";
 // The guided create agent flow (#1211): Sandbox, Agent, Providers. Choosing the
 // sandbox creates nothing. The step and what was created are in the address, so
-// a reload continues where it was.
-import { FormEvent, useEffect, useState } from "react";
-import { call, reason, type Agent, type AgentType } from "@/app/agents/shared";
-import { listed } from "@/app/sandboxes/configuration";
+// a reload continues where it was. An address naming a source agent opens the
+// clone flow (#1212) instead.
+import { type Agent } from "@/app/agents/shared";
 import { AgentStep } from "@/app/_components/create-flow/agent-step";
-import { agentPage, go, LeaveButton, Missing, moveTo, Problem, sandboxPage, StepActions, StepFrame, useQuery, useRecord, type FlowSandbox } from "@/app/_components/create-flow/flow";
+import { agentPage, go, LeaveButton, Missing, moveTo, Problem, sandboxPage, StepFrame, useQuery, useRecord, type FlowSandbox } from "@/app/_components/create-flow/flow";
+import { CloneFlow } from "@/app/_components/create-flow/clone-flow";
 import { ProvidersStep } from "@/app/_components/create-flow/providers-step";
-import { Select } from "@/app/_components/design-system-pending/select";
+import { SandboxChoiceStep } from "@/app/_components/create-flow/sandbox-choice-step";
 import { PreviewShell } from "@/app/_components/preview-shell";
 import styles from "@/app/_components/narrow-shell.module.css";
 import { Button } from "@/design-system/button";
-import { Field } from "@/design-system/field";
 import { printable } from "@/lib/printable";
 
 const steps = ["Sandbox", "Agent", "Providers"];
-function SandboxStep({ initial }: { initial: string }) {
-  const [sandboxes, setSandboxes] = useState<FlowSandbox[] | null>(null);
-  const [types, setTypes] = useState<AgentType[]>([]);
-  const [chosen, setChosen] = useState(initial);
-  const [error, setError] = useState("");
-  useEffect(() => {
-    Promise.all([call<{ sandboxes: FlowSandbox[] }>("/api/sandboxes"), call<{ agent_types: AgentType[] }>("/api/agent-types")])
-      .then(([boxes, kinds]) => {
-        setSandboxes(boxes.sandboxes);
-        setTypes(kinds.agent_types);
-      })
-      .catch((cause) => setError(reason(cause)));
-  }, []);
-  // A sandbox holds at most one agent of each type.
-  const full = (box: FlowSandbox) => types.length > 0 && types.every((kind) => box.agents.some((agent) => agent.type === kind.type));
-  const box = sandboxes?.find((candidate) => candidate.identifier === chosen && !full(candidate));
-  const submit = (event: FormEvent) => {
-    event.preventDefault();
-    if (box) moveTo({ step: "agent", sandbox: box.identifier });
-  };
-  return (
-    <form className="grid gap-5" onSubmit={submit}>
-      <Problem message={error} />
-      <Field
-        trackingId="agents.field.sandbox"
-        label="Sandbox"
-        htmlFor="agent-sandbox"
-        hint={
-          <>
-            {sandboxes?.length === 0 ? "There are no sandboxes yet." : "The sandbox cannot be changed later."}{" "}
-            <a className="ds-link" href="/sandboxes/new/">Create sandbox</a>
-          </>
-        }
-      >
-        <Select id="agent-sandbox" value={box?.identifier ?? ""} onChange={(event) => setChosen(event.target.value)} required>
-          <option value="">Choose a sandbox</option>
-          {(sandboxes ?? []).map((candidate) => (
-            <option key={candidate.identifier} value={candidate.identifier} disabled={full(candidate)}>
-              {printable(candidate.name)}
-              {full(candidate) ? ` (already has ${listed(types.map((kind) => `a ${kind.label}`))} agent)` : ""}
-            </option>
-          ))}
-        </Select>
-      </Field>
-      <StepActions>
-        <LeaveButton label="Cancel" to="/agents/" />
-        <Button trackingId="agents.create.next" type="submit" variant="primary" disabled={!box}>
-          Continue
-        </Button>
-      </StepActions>
-    </form>
-  );
-}
-
 function CreateAgent({ query }: { query: URLSearchParams }) {
   const id = query.get("sandbox") ?? "";
   const agentId = query.get("agent") ?? "";
@@ -82,7 +27,7 @@ function CreateAgent({ query }: { query: URLSearchParams }) {
   if (step === "sandbox")
     return (
       <StepFrame steps={steps} current={0}>
-        <SandboxStep initial={id} />
+        <SandboxChoiceStep initial={id} onContinue={(chosen) => moveTo({ step: "agent", sandbox: chosen })} />
       </StepFrame>
     );
   if (!id || sandbox.missing) return <Missing what="Sandbox" start="/agents/new/" />;
@@ -129,9 +74,10 @@ function CreateAgent({ query }: { query: URLSearchParams }) {
 
 export default function CreateAgentPage() {
   const query = useQuery();
+  const source = query?.get("clone");
   return (
     <PreviewShell className={styles.shell} title="Agents" subtitle="Create agent" active="/agents">
-      {query ? <CreateAgent query={query} /> : <p>Loading…</p>}
+      {!query ? <p>Loading…</p> : source ? <CloneFlow key={source} source={source} /> : <CreateAgent query={query} />}
     </PreviewShell>
   );
 }
