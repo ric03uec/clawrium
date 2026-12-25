@@ -39,7 +39,7 @@
 }
 .iteration-design-system .pending-card-heading { margin: 0 0 16px; font: 600 12px var(--font-sans); text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted-foreground); }
 
-/* The description card of a sandbox, agent, host or provider. */
+/* The description card of an agent, host or provider. */
 .iteration-design-system .pending-description { padding: 16px; gap: 8px; border-radius: 12px; box-shadow: none; background: rgb(250, 250, 250); }
 .iteration-design-system[data-theme="dark"] .pending-description, [data-theme="dark"] .pending-description { background: rgb(23, 23, 23); }
 .pending-description-heading { font: 400 11px var(--font-mono); text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted-foreground); }

@@ -18,7 +18,7 @@ components and tokens only. `src/design-system` is not edited.
 | `description-card.tsx` | Description with its Edit button | `Card`, `Button` |
 | `fingerprint.tsx` | A long value shortened in the middle | `code-text.tsx` |
 | `select.tsx` | A native drop-down | `Input` |
-| `create-layout.tsx` | Create page with "How it works" beside the form | `Card`, `Eyebrow` |
+| `create-layout.tsx` | A help panel beside the content: a create page's "How it works", a sandbox's configuration | `Card`, `Eyebrow` |
 | `confirm-dialog.tsx` | Confirmation with a ghost Cancel; destructive only for a final delete | `ui/dialog`, `Button` |
 | `choice-list.tsx` | Radio buttons or checkboxes with a detail line, a disabled row saying why | `Badge`, `Button` |
 | `narrow-pages.css` | Stacks key-value lists on narrow screens | `KeyValueList` |
