@@ -115,7 +115,7 @@ recorded "$since" '[["sandbox","agent api one","Created","succeeded"],["sandbox"
 since=$(newest)
 apply install
 recorded "$since" '[["sandbox","agent api one","Installed on test-host","succeeded"]]'
-body '.activity[0]|.log and .exists and .host=="test-host" and .reference=="agent-api-one" and .operation_id!="" and .reason==""'
+body '.activity[0]|.log and .exists and .host=="test-host" and .reference=="agent-api-one" and .operation_id!="" and (has("reason")|not)'
 
 # A credential the model service turns away: recorded as failed with its
 # reason, and the credential is in neither the reply nor the database.
@@ -342,8 +342,9 @@ refused 409 'confirm current agents: Api Reviewer' DELETE /api/sandboxes/agent-a
 ok 200 GET /api/agents/api-reviewer
 since=$(newest)
 ok 200 DELETE /api/sandboxes/agent-api-one '{"confirm_name":"agent api one","hosts":["test-host"],"agents":["Api Reviewer"]}'
-recorded "$since" '[["sandbox","agent api one","Deleted","succeeded"],["agent","Api Reviewer","Deleted","succeeded"]]'
-body --argjson since "$since" '[.activity[]|select(.id>$since)|.exists]==[false,false]'
+# Deleting an installed sandbox uninstalls it, an operation with its own record.
+recorded "$since" '[["sandbox","agent api one","Deleted","succeeded"],["sandbox","agent api one","Uninstalled from test-host","succeeded"],["agent","Api Reviewer","Deleted","succeeded"]]'
+body --argjson since "$since" '[.activity[]|select(.id>$since)|.exists]==[false,false,false]'
 refused 404 'agent not found' GET /api/agents/api-reviewer
 ok 200 GET /api/providers
 body '[.providers[].name|select(startswith("agent "))]|length==3'

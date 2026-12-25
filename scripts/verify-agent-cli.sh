@@ -58,7 +58,7 @@ curl -fsS -b "$tmp/cookie" "$CLAWRIUM_HOSTOPS_URL/api/activity?size=1" >"$tmp/ac
 jq -e '.activity[0]|[.type,.name,.summary,.result]==["agent","Cli Reviewer","Created","succeeded"]' "$tmp/activity" >/dev/null ||
   { cat "$tmp/activity" >&2; exit 1; }
 run totals dashboard
-grep -Eq '^Agents: [0-9]+$' "$tmp/totals" || { cat "$tmp/totals" >&2; exit 1; }
+grep -Eq '^Agents: [0-9]+ \([0-9]+ installed\)$' "$tmp/totals" || { cat "$tmp/totals" >&2; exit 1; }
 if grep -Eiq 'activity|Cli Reviewer' "$tmp/totals"; then echo 'clawctl dashboard lists activity' >&2; cat "$tmp/totals" >&2; exit 1; fi
 run help --help
 grep -Eq '^ +dashboard +show fleet totals$' "$tmp/help" || { cat "$tmp/help" >&2; exit 1; }
