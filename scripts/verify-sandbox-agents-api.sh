@@ -187,7 +187,7 @@ activity() { # RESULT REASON
   local what='Sync on test-host'
   test "$1" != warning || what='Synced on test-host'
   ok 200 GET '/api/activity?size=1'
-  body --arg id "$op" --arg r "$1" --arg w "$2" --arg c "$key" --arg s "$what" '.activity[0]|.operation_id==$id and .type=="sandbox" and .summary==$s and .result==$r and .log and (.reason|contains($w)) and (tostring|contains($c)|not)'
+  body --arg id "$op" --arg r "$1" --arg w "$2" --arg c "$key" --arg s "$what" '.activity[0]|.operation_id==$id and .type=="sandbox" and .summary==$s and .result==$r and .log and ((.reason//"")|contains($w)) and (tostring|contains($c)|not)'
   sql 'SELECT * FROM activity' >"$tmp/rows"
   grep -Fq -- "$2" "$tmp/rows"
   if grep -Fq -- "$key" "$tmp/rows"; then echo 'a credential is in the activity table' >&2; return 1; fi
