@@ -31,6 +31,7 @@ const listAndCreate: Expected[] = [
   ["/hosts/", "Hosts"],
   ["/sandboxes/", "Sandboxes"],
   ["/agents/", "Agents"],
+  ["/sandboxes/?view=topology", "Sandboxes"],
   ["/agents/?view=topology", "Agents"],
   ["/providers/", "Providers"],
   ["/sandboxes/new/", "Sandboxes", "Create sandbox"],

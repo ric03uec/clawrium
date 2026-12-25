@@ -12,6 +12,11 @@ export function records() {
     agent: { name: "reviewer", identifier: "reviewer", type: "codex", state: "created", state_reason: "", version: "1.0.0", description: "", providers: [], default_provider: "", sandbox: { identifier: "build-tools", name: "build tools" }, hosts: [], created_at: at },
     provider: { name: "team key", type: "codex-api-key", description: "", labels: {}, default_model: "model-a", created_at: at, credential_changed_at: at, agents: [], not_applied: [] },
     providerTypes: [{ type: "codex-api-key", credential: "api-key" }],
+    agentTypes: [{ type: "codex", label: "Codex", provider_types: ["codex-api-key"], default_version: "1.0.0" }],
+    // Whole lists, where one record of each kind is not enough.
+    lists: {} as { hosts?: Record<string, unknown>[]; sandboxes?: Record<string, unknown>[]; agents?: Record<string, unknown>[] },
+    // Agents deleted through the interface, with what each request confirmed.
+    deleted: [] as { identifier: string; confirmed: unknown }[],
     // Sections whose list is empty.
     empty: new Set<string>(),
     // Resources that answer 404, and requests held until released.
@@ -49,20 +54,29 @@ export async function serve(page: Page, state: Records) {
         const none = { total: 0, installed: 0, attention: 0, valid: 0 };
         return answer(route, { agents: none, hosts: none, providers: none, sandboxes: none, activity: [] });
       }
-      if (kind === "agent-types") return answer(route, { agent_types: [{ type: "codex", label: "Codex", provider_types: ["codex-api-key"], default_version: "1.0.0" }] });
+      if (kind === "agent-types") return answer(route, { agent_types: state.agentTypes });
       if (kind === "provider-types") return answer(route, { provider_types: state.providerTypes });
       if (extra === "logs") return answer(route, { operations: [] });
+      // One of a given list by its identifier or ID, or else the single record.
+      const listed = (of: "hosts" | "sandboxes" | "agents", single: Record<string, unknown>) =>
+        state.empty.has(of) ? [] : (state.lists[of] ?? [single]).filter((each) => !state.deleted.some((gone) => gone.identifier === each.identifier));
+      const one = (of: "hosts" | "sandboxes" | "agents", single: Record<string, unknown>) =>
+        state.lists[of]?.find((each) => each.identifier === name || each.id === name) ?? single;
       if (kind === "hosts") {
         if (change) Object.assign(state.host, change);
-        return answer(route, name ? { host: state.host } : { hosts: state.empty.has("hosts") ? [] : [state.host] });
+        return answer(route, name ? { host: one("hosts", state.host) } : { hosts: listed("hosts", state.host) });
       }
       if (kind === "sandboxes") {
         if (change) Object.assign(state.sandbox, change);
-        return answer(route, name ? { sandbox: state.sandbox } : { sandboxes: state.empty.has("sandboxes") ? [] : [state.sandbox] });
+        return answer(route, name ? { sandbox: one("sandboxes", state.sandbox) } : { sandboxes: listed("sandboxes", state.sandbox) });
       }
       if (kind === "agents") {
         if (change) Object.assign(state.agent, change);
-        return answer(route, name ? { agent: state.agent } : { agents: state.empty.has("agents") ? [] : [state.agent] });
+        if (method === "DELETE") {
+          state.deleted.push({ identifier: name, confirmed: route.request().postDataJSON() });
+          return answer(route, { needs_sync: [] });
+        }
+        return answer(route, name ? { agent: one("agents", state.agent) } : { agents: listed("agents", state.agent) });
       }
       if (kind === "providers") return answer(route, name ? { provider: state.provider } : { providers: state.empty.has("providers") ? [] : [state.provider] });
       return answer(route, { error: `no fixture for ${path}` }, 500);

@@ -39,6 +39,8 @@ import { KeyValueItem, KeyValueList } from "@/design-system/key-value-list";
 import { PickerDialog } from "@/design-system/picker-dialog";
 import { StatusChip } from "@/design-system/status-chip";
 import { TabNav, TabNavItem } from "@/design-system/tab-nav";
+import { StatusLegend } from "@/design-system/status-legend";
+import { Topology } from "./topology";
 import { StepLog, type LogEntry } from "@/app/_components/step-log";
 import { SshSession } from "./ssh-session";
 import { Textarea } from "@/design-system/textarea";
@@ -224,6 +226,9 @@ export default function SandboxesPage() {
   const query = new URLSearchParams(search);
   const openHost = query.get("host") ?? "";
   const view = query.get("view") === "ssh" ? "ssh" : "details";
+  // The Sandboxes page's own two views; a sandbox's pages do not have them.
+  const onList = !route.id && !route.create;
+  const topology = onList && query.get("view") === "topology";
   // The host whose SSH button was last pressed, which is a request to connect.
   const [asked, setAsked] = useState({ host: "", times: 0 });
   // The host whose SSH tab has been opened, so their terminal stays.
@@ -306,6 +311,8 @@ export default function SandboxesPage() {
     } as const;
     let timer: number;
     async function read() {
+      // The topology reads its own records.
+      if (topology) return;
       try {
         if (route.create) {
           const response = await fetch("/api/settings", options);
@@ -362,7 +369,7 @@ export default function SandboxesPage() {
       controller.abort();
       window.clearTimeout(timer);
     };
-  }, [route.create, route.id, route.tab, reload]);
+  }, [route.create, route.id, route.tab, topology, reload]);
   const go = (x: string) => location.assign(x);
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -1332,6 +1339,16 @@ export default function SandboxesPage() {
       }
       active="/sandboxes"
     >
+      {onList && (
+        <TabNav trackingId="sandboxes.tab-nav.views">
+          <TabNavItem href="/sandboxes/" active={!topology} trackingId="sandboxes.tab.list">
+            List
+          </TabNavItem>
+          <TabNavItem href="/sandboxes/?view=topology" active={topology} trackingId="sandboxes.tab.topology">
+            Topology
+          </TabNavItem>
+        </TabNav>
+      )}
       {loadError && (
         <Callout
           trackingId="sandboxes.list.error"
@@ -1398,6 +1415,19 @@ export default function SandboxesPage() {
         </>
       ) : route.id ? (
         loading && <p>Loading sandbox…</p>
+      ) : topology ? (
+        <>
+          <StatusLegend
+            trackingId="sandboxes.topology.legend"
+            items={[
+              { tone: "green", label: "Healthy" },
+              { tone: "yellow", label: "Degraded" },
+              { tone: "red", label: "Offline" },
+              { tone: "gray", label: "In setup" },
+            ]}
+          />
+          <Topology />
+        </>
       ) : (
         listPage
       )}

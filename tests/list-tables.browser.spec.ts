@@ -37,11 +37,13 @@ async function expectInHeader(page: Page, list: List) {
 }
 
 // Nothing is between the top bar and the table but the page's own padding. The
-// Agents page has two views, so their tab bar comes first and the table follows
-// it with no more than the space between any two parts of a page.
+// Sandboxes page has two views, so their tab bar comes first and the table
+// follows it with no more than the space between any two parts of a page.
 async function expectUnderTopBar(page: Page, list: List) {
   const table = named(page, list.table);
-  const first = list.kind === "agents" ? named(page, "agents.tab-nav.views") : table;
+  const first = list.kind === "sandboxes" ? named(page, "sandboxes.tab-nav.views") : table;
+  // A page with one view has no switch.
+  await expect(content(page).locator('[data-i7n-component="tab-nav"]')).toHaveCount(list.kind === "sandboxes" ? 1 : 0);
   const padding = await style(content(page), "paddingTop");
   expect((await box(first)).y - (await bottom(page.locator(".ds-app-topbar"))), list.section).toBeCloseTo(padding, 0);
   if (first !== table) {
@@ -49,15 +51,6 @@ async function expectUnderTopBar(page: Page, list: List) {
     expect(space).toBeGreaterThanOrEqual(0);
     expect(space).toBeLessThanOrEqual(await style(content(page), "rowGap"));
   }
-}
-
-// The only card left on a list is the Agents page's list of accepted types,
-// which is details and not a list to act on.
-async function expectNoCards(page: Page, list: List) {
-  const cards = content(page).locator('[data-i7n-component="card"]');
-  if (list.kind !== "agents") return expect(cards).toHaveCount(0);
-  await expect(cards).toHaveCount(1);
-  await expect(cards).toHaveAttribute("data-i7n-name", "agents.card.accepted-providers");
 }
 
 for (const list of lists) {
@@ -88,7 +81,7 @@ for (const list of lists) {
           await expect(action).toBeEnabled();
           // A failure's message is the one thing that may come before the table.
           if (shown !== "failed") await expectUnderTopBar(page, list);
-          if (shown === "populated") await expectNoCards(page, list);
+          if (shown === "populated") await expect(content(page).locator('[data-i7n-component="card"]')).toHaveCount(0);
           const frame = await box(table);
           for (const part of [table.locator(".ds-data-table-search"), action]) {
             const inner = await box(part);
@@ -104,24 +97,35 @@ for (const list of lists) {
   });
 }
 
-test("the Agents page's two views share one tab bar under the top bar", async ({ page }) => {
+test("the Sandboxes page's two views share one tab bar under the top bar", async ({ page }) => {
   await serve(page, records());
-  const tabs = named(page, "agents.tab-nav.views");
-  const action = content(page).getByRole("button", { name: "Create agent", exact: true });
-  await page.goto(`${base}/agents/`);
-  await expect(named(page, "agents.list.table")).toBeVisible();
+  const tabs = named(page, "sandboxes.tab-nav.views");
+  await page.goto(`${base}/sandboxes/`);
+  await expect(named(page, "sandboxes.list.table")).toBeVisible();
+  await expect(tabs.getByRole("link")).toHaveText(["List", "Topology"]);
   await expect(tabs.getByRole("button")).toHaveCount(0);
   const onList = await box(tabs);
+  const space = await style(content(page), "rowGap");
   await tabs.getByRole("link", { name: "Topology", exact: true }).click();
-  await expect(named(page, "agents.topology.host")).toBeVisible();
+  await expect(page).toHaveURL(/\/sandboxes\/?\?view=topology$/);
+  await expect(named(page, "sandboxes.topology.host")).toBeVisible();
   expect(await box(tabs)).toEqual(onList);
-  await expect(named(page, "agents.list.table")).toHaveCount(0);
-  // Create agent stays available, below the tab bar.
-  await expect(action).toHaveCount(1);
-  expect((await box(action)).y).toBeGreaterThanOrEqual(await bottom(tabs));
-  await page.screenshot({ path: test.info().outputPath("1208-agents-topology.png") });
-  await action.click();
-  await expect(page.locator(".ds-app-topbar-subtitle")).toHaveText("Create agent");
+  const legend = named(page, "sandboxes.topology.legend");
+  expect((await box(legend)).y - (await bottom(tabs))).toBeLessThanOrEqual(space);
+  await expect(named(page, "sandboxes.list.table")).toHaveCount(0);
+  // Create sandbox is in the list's table header only.
+  await expect(content(page).getByRole("button", { name: "Create sandbox", exact: true })).toHaveCount(0);
+  await page.screenshot({ path: test.info().outputPath("1210-sandboxes-topology.png") });
+  await tabs.getByRole("link", { name: "List", exact: true }).click();
+  await expect(named(page, "sandboxes.list.table")).toBeVisible();
+  expect(await box(tabs)).toEqual(onList);
+  // A sandbox's own pages and the create page do not have these two views.
+  for (const path of ["new", ...["overview", "agents", "hosts", "settings"].map((tab) => `build-tools/${tab}`)]) {
+    await page.goto(`${base}/sandboxes/${path}/?view=topology`);
+    await expect(page.locator(".ds-app-topbar-subtitle")).toHaveText(path === "new" ? "Create sandbox" : "build tools");
+    await expect(tabs).toHaveCount(0);
+    await expect(named(page, "sandboxes.topology.legend")).toHaveCount(0);
+  }
 });
 
 const types = [
