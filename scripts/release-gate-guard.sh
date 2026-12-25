@@ -18,7 +18,7 @@ case "${GITHUB_EVENT_NAME:?}" in
     ;;
   *) exit 1 ;;
 esac
-test "$tag" = v26.12.5
+test "$tag" = v26.12.6
 [[ "$expected" =~ ^[[:xdigit:]]{40}$ ]]
 # actions/checkout writes a pushed tag as its commit, so read the tag object again.
 git fetch --quiet --force origin "refs/tags/$tag:refs/tags/$tag"

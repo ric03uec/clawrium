@@ -1,6 +1,6 @@
 # Release
 
-This document is the maintainer procedure for v26.12.5 and lists the HTTPS
+This document is the maintainer procedure for v26.12.6 and lists the HTTPS
 inputs. To install or upgrade, follow the [README](../README.md#install).
 Releases are made from a reviewed commit on `main`; do not publish from a pull
 request or a local tree. Earlier release records remain historical evidence.
@@ -14,13 +14,13 @@ never mix a tagged Compose file with a branch Caddyfile or validator.
 ```bash
 mkdir -p deploy/https
 for file in build/docker-compose.install.yml build/docker-compose.https.yml build/docker-compose.https.internal.yml build/docker-compose.https.supplied.yml deploy/https/Caddyfile.managed deploy/https/Caddyfile.internal deploy/https/Caddyfile.supplied deploy/https/validate-and-run.sh; do
-  curl -fLo "$file" "https://raw.githubusercontent.com/ric03uec/clawrium/v26.12.5/$file"
+  curl -fLo "$file" "https://raw.githubusercontent.com/ric03uec/clawrium/v26.12.6/$file"
 done
 chmod 0755 deploy/https/validate-and-run.sh
 ```
 
 The install file alone is
-<https://raw.githubusercontent.com/ric03uec/clawrium/v26.12.5/build/docker-compose.install.yml>.
+<https://raw.githubusercontent.com/ric03uec/clawrium/v26.12.6/build/docker-compose.install.yml>.
 The `build/` and `deploy/https/` paths must remain siblings: the overlays bind
 their Caddy inputs through `../deploy/https` relative to `build/`. Use the
 matching install file and overlay, for example
@@ -46,14 +46,14 @@ run them.
 1. Merge a reviewed PR after all required CI checks are green. Confirm
    the merged `main` SHA is the reviewed source; never retag a changed source.
 2. On the exact reviewed `main` commit, create and push the new annotated tag
-   `v26.12.5`. Never move or overwrite a tag or release.
+   `v26.12.6`. Never move or overwrite a tag or release.
 3. Before publication, the release workflow validates the exact tag/ref/version,
    main ancestry, and that neither the GitHub release nor immutable image tag
    already exists. The gate runs every tier of `make full-test` and the release-artifact check. On the hosted runner it invokes the five CI UI shards sequentially, retaining their tests and timeouts.
    The one complete local/release command is `make full-test`; it runs the four
    independently runnable tiers (`make test-unit`, `make test-api`, `make test-cli`,
    and `make test-ui`) plus the release-only checks. Only then does it publish
-   `ghcr.io/ric03uec/clawrium:26.12.5` for
+   `ghcr.io/ric03uec/clawrium:26.12.6` for
    `linux/amd64,linux/arm64` and the four `clawctl-*` assets plus `checksums.txt`.
 4. Independently perform the [install steps](../README.md#install) on a clean machine and record the health
    version, client `version`, GUI footer version, image digest, asset checksum

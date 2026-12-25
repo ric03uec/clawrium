@@ -18,7 +18,7 @@ services:
     build:
       context: ..
       args:
-        CLAWRIUM_VERSION: ${CLAWRIUM_VERSION:-26.12.5}
+        CLAWRIUM_VERSION: ${CLAWRIUM_VERSION:-26.12.6}
     environment:
       DATABASE_URL: postgres://clawrium:clawrium@db:5432/clawrium?sslmode=disable
       CLAWRIUM_ADMIN_PASSWORD: ${CLAWRIUM_ADMIN_PASSWORD:-}
