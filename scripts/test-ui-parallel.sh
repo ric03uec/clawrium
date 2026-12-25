@@ -177,11 +177,14 @@ run_export_assertions() {
   if ! wait_stage 'exported Chromium assertion' "$browser"; then status=1; fi
   return "$status"
 }
-browser_selection='follows host history|host queue|@host-initialize|@host-status|@host-update|@host-delete|@catalogue-1144|@sandbox-1145|@sandbox-1148|@provider-1173|@provider-1176|@provider-1177|@agent-1174|@agent-1175|@agent-1178|@agent-1204|@agent-1205|@gui-1179|@gui-1209|updates, repairs, and safely rotates'
+browser_selection='follows host history|host queue|@host-initialize|@host-status|@host-update|@host-delete|@catalogue-1144|@sandbox-1145|@sandbox-1148|@provider-1173|@provider-1176|@provider-1177|@agent-1174|@agent-1175|@agent-1178|@agent-1204|@agent-1205|@gui-1179|@gui-1209|@gui-1211|updates, repairs, and safely rotates'
 browser_initialize_selection='@host-status|@host-initialize'
 # These two flows use different enrolled hosts. Run them concurrently in
 # separate Compose projects under the same job and share the built images.
-browser_update_selection='@host-update'
+# The guided flow from nothing to installed (#1211) runs here, not beside the
+# other agent flows: theirs is the longest hosted job and this one has the most
+# room.
+browser_update_selection='@host-update|@gui-1211'
 browser_sandbox_selection='@sandbox-1148'
 # Provider update and removal run here, one test at a time: this shard has the
 # room in its step budget.
@@ -230,7 +233,7 @@ run_fixture() {
     # The update shard validates completed edits, recovery, and rotation. It
     # does not assert queue/follower timing, so avoid the fixture-only delay
     # reserved for the initialize/history concurrency coverage.
-    group_env=("CLAWRIUM_HOSTOPS_BROWSER_GREP=$browser_update_selection" "CLAWRIUM_TEST_OPERATION_DELAY=0")
+    group_env=("CLAWRIUM_HOSTOPS_BROWSER_GREP=$browser_update_selection" "CLAWRIUM_TEST_OPERATION_DELAY=0" "CLAWRIUM_HOSTOPS_BROWSER_WORKERS=1")
   elif test "$group" = sandbox; then
     group_env=("CLAWRIUM_HOSTOPS_BROWSER_GREP=$browser_sandbox_selection" "CLAWRIUM_SANDBOX_BROWSER_ONLY=1" "CLAWRIUM_TEST_OPERATION_DELAY=0")
   elif test "$group" = delete; then

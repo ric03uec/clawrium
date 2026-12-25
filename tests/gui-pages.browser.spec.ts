@@ -5,6 +5,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { openHostDetail } from "./browser-fixture";
+import { agentType, chooseProviders, createAgent, openAgent } from "./create-flow";
 import { captureScreen } from "./screen-captures";
 
 const base = process.env.CLAWRIUM_LIVE_BASE_URL;
@@ -90,12 +91,13 @@ test("the provider, agent, sandbox and host pages work together @gui-1179", asyn
     await expect(agentsTable(page)).toContainText("No agents in this sandbox.");
     await expect(page.getByText("This sandbox already has")).toHaveCount(0);
     await addAgent(page).click();
-    await expect(page.locator("#agent-sandbox")).toHaveValue("pages-gui-one");
+    await expect(named(page, "create-flow.card.step")).toContainText("Sandbox: pages gui one");
     // An agent has no hosts of its own and no max install count.
     await expect(page.getByLabel(/^hosts?$|max install/i)).toHaveCount(0);
-    await page.getByLabel("Name").fill("Pages Agent");
-    await page.getByRole("checkbox", { name: /pages gui key/ }).check();
-    await named(page, "agents.create.button").click();
+    await createAgent(page, { name: "Pages Agent" });
+    await expect(page.getByLabel(/^hosts?$|max install/i)).toHaveCount(0);
+    await chooseProviders(page, ["pages gui key"]);
+    await openAgent(page);
     await expect(page).toHaveURL(/\/agents\/pages-agent\/$/);
 
     // The agent page: an address from the identifier and three tabs.
@@ -118,7 +120,8 @@ test("the provider, agent, sandbox and host pages work together @gui-1179", asyn
 
     // Another create for a taken sandbox says why.
     await page.goto(`${base}/agents/new/?sandbox=pages-gui-one`);
-    await expect(page.locator('#agent-sandbox option[value="pages-gui-one"]')).toHaveText("pages gui one (already has a Codex agent: Pages Agent)");
+    await expect(agentType(page, "Codex")).toBeDisabled();
+    await expect(named(page, "create-flow.card.step")).toContainText("already in this sandbox: Pages Agent");
 
     // With an agent of every type, Add agent is disabled and says why.
     await page.goto(`${base}/sandboxes/pages-gui-one/agents/`);

@@ -163,7 +163,7 @@ test("each missing item's action goes to where it is done", async ({ page }) => 
   }
   Object.assign(state.sandbox, { identifier: "build-tools", name: "build tools" });
   await act("Add agent");
-  await expect(page.getByLabel("Sandbox", { exact: true })).toHaveValue("build-tools");
+  await expect(named(page, "create-flow.card.step")).toContainText("Sandbox: build tools");
   // The first agent that has no provider.
   Object.assign(state.sandbox, { agents: [reviewer, agent("tester"), agent("writer")] });
   await act("Add provider");

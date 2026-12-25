@@ -2,7 +2,6 @@
 import { printable } from "@/lib/printable";
 import { BackLink } from "@/app/_components/design-system-pending/back-link";
 import {
-  FormEvent,
   useCallback,
   useEffect,
   useMemo,
@@ -24,11 +23,12 @@ import { CodeText } from "@/app/_components/design-system-pending/code-text";
 import { Fingerprint } from "@/app/_components/design-system-pending/fingerprint";
 import { DividedDialogFooter } from "@/app/_components/design-system-pending/dialog-footer";
 import { fromRows, LabelRows, toRows, type LabelRow } from "@/app/_components/design-system-pending/label-rows";
-import { CreateLayout, SideLayout } from "@/app/_components/design-system-pending/create-layout";
+import { SideLayout } from "@/app/_components/design-system-pending/create-layout";
 import { PendingIcon } from "@/app/_components/design-system-pending/icon";
 import { Checklist, ChecklistItem } from "@/design-system/checklist";
 import { Eyebrow } from "@/design-system/eyebrow";
 import { configuration, listed } from "./configuration";
+import { InstallPicker, type ReadyHost } from "./install-picker";
 import { formatTime } from "@/app/_components/time";
 import { useFlash } from "@/app/_components/flash";
 import { Icon } from "@/design-system/icon";
@@ -36,7 +36,6 @@ import { DataTable } from "@/design-system/data-table";
 import { Field } from "@/design-system/field";
 import { Input } from "@/design-system/input";
 import { KeyValueItem, KeyValueList } from "@/design-system/key-value-list";
-import { PickerDialog } from "@/design-system/picker-dialog";
 import { StatusChip } from "@/design-system/status-chip";
 import { TabNav, TabNavItem } from "@/design-system/tab-nav";
 import { StatusLegend } from "@/design-system/status-legend";
@@ -134,12 +133,6 @@ const agentColumns: ColumnDef<SandboxAgent>[] = [
     cell: ({ row }) => <AgentState agent={row.original} />,
   },
 ];
-type Form = {
-  name: string;
-  description: string;
-  maximum: string;
-  labels: LabelRow[];
-};
 type Operation = {
   id: string;
   host: string;
@@ -153,7 +146,6 @@ type Operation = {
 type Removal =
   | { kind: "uninstall"; host: Host }
   | { kind: "delete"; identifier: string; name: string; hosts: string[]; agents: string[] };
-const blank: Form = { name: "", description: "", maximum: "", labels: [] };
 const deletedKey = "clawrium.sandbox-deleted";
 const notFound = "Sandbox not found. It may have been deleted.";
 const meaning: Record<string, string> = {
@@ -176,12 +168,7 @@ function parseRoute(path: string) {
   const tab = ["overview", "agents", "hosts", "settings"].includes(parts[index + 2])
     ? parts[index + 2]
     : "overview";
-  const create = identifier === "new" && !parts[index + 2];
-  return {
-    id: create ? "" : identifier,
-    tab,
-    create,
-  };
+  return { id: identifier, tab };
 }
 const stamp = (x?: string) => formatTime(x, "Not recorded");
 // A terminal needs the sandbox on the host; a warning or a waiting sync does not stop one.
@@ -227,7 +214,7 @@ export default function SandboxesPage() {
   const openHost = query.get("host") ?? "";
   const view = query.get("view") === "ssh" ? "ssh" : "details";
   // The Sandboxes page's own two views; a sandbox's pages do not have them.
-  const onList = !route.id && !route.create;
+  const onList = !route.id;
   const topology = onList && query.get("view") === "topology";
   // The host whose SSH button was last pressed, which is a request to connect.
   const [asked, setAsked] = useState({ host: "", times: 0 });
@@ -240,16 +227,7 @@ export default function SandboxesPage() {
   const [reload, setReload] = useState(0);
   const [items, setItems] = useState<Sandbox[]>([]),
     [selected, setSelected] = useState<Sandbox | null>(null),
-    [form, setForm] = useState<Form>(blank),
-    [defaultMax, setDefaultMax] = useState<number | null>(null),
-    [hosts, setHosts] = useState<
-      {
-        name: string;
-        display_name?: string;
-        address?: string;
-        readiness?: string;
-      }[]
-    >([]),
+    [hosts, setHosts] = useState<ReadyHost[]>([]),
     [picker, setPicker] = useState(false),
     [operations, setOperations] = useState<Operation[]>([]),
     [announced, setAnnounced] = useState<{ id: string; text: string } | null>(null),
@@ -314,14 +292,7 @@ export default function SandboxesPage() {
       // The topology reads its own records.
       if (topology) return;
       try {
-        if (route.create) {
-          const response = await fetch("/api/settings", options);
-          if (!response.ok)
-            throw Error("Unable to load the default max install count.");
-          const settings = await response.json();
-          if (!controller.signal.aborted)
-            setDefaultMax(settings.default_max_install_count);
-        } else if (route.id) {
+        if (route.id) {
           const endpoint = "/api/sandboxes/" + encodeURIComponent(route.id);
           const response = await fetch(endpoint, options);
           if (response.status === 404) {
@@ -369,45 +340,8 @@ export default function SandboxesPage() {
       controller.abort();
       window.clearTimeout(timer);
     };
-  }, [route.create, route.id, route.tab, topology, reload]);
+  }, [route.id, route.tab, topology, reload]);
   const go = (x: string) => location.assign(x);
-  const submit = async (e: FormEvent) => {
-    e.preventDefault();
-    setError("");
-    const n = form.maximum.trim();
-    if (n && (!Number.isInteger(+n) || +n < 1)) {
-      setError("Max install count must be a whole number of 1 or more.");
-      return;
-    }
-    let labels = {};
-    try {
-      labels = fromRows(form.labels);
-    } catch (cause) {
-      setError(reason(cause));
-      return;
-    }
-    setBusy(true);
-    try {
-      const r = await fetch("/api/sandboxes", {
-        method: "POST",
-        credentials: "same-origin",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          name: form.name,
-          description: form.description,
-          labels,
-          ...(n ? { max_install_count: +n } : {}),
-        }),
-      });
-      if (!r.ok) throw Error(await message(r));
-      const s = (await r.json()).sandbox;
-      go(href(s.identifier));
-    } catch (x) {
-      setError(x instanceof Error ? x.message : "Unable to save sandbox.");
-    } finally {
-      setBusy(false);
-    }
-  };
   // Replaced, not pushed: Back then leaves the page, which asks first.
   const show = useCallback((host: string, tab: "details" | "ssh") => {
     const next = host ? `?host=${encodeURIComponent(host)}&view=${tab}` : "";
@@ -852,15 +786,6 @@ export default function SandboxesPage() {
       )}
     </>
   );
-  const atLimit = Boolean(
-    selected && selected.hosts.length >= selected.max_install_count,
-  );
-  const available = (atLimit ? [] : hosts).filter(
-    (h) =>
-      h.readiness === "ready" &&
-      h.name &&
-      !selected?.hosts.some((x) => x.name === h.name),
-  );
   const state = selected && configuration(selected);
   const header = selected && state && (
     <div className="text-muted-foreground" data-i7n-name="sandboxes.detail.summary">
@@ -869,82 +794,17 @@ export default function SandboxesPage() {
     </div>
   );
   const pickerDialog = selected && (
-    <PickerDialog
+    <InstallPicker
+      sandbox={selected}
+      hosts={hosts}
       open={picker}
       onOpenChange={setPicker}
-      title={`Install ${printable(selected.name)} on a host`}
-      searchPlaceholder="Search hosts by name or address…"
-      description={
-        atLimit
-          ? "Max install count reached: " +
-            selected.hosts.length +
-            " of " +
-            selected.max_install_count +
-            "."
-          : "Installing creates the sandbox's user on the host, installs its agents and tests each agent's model."
-      }
-      items={available.map((h) => ({
-        id: h.name,
-        label: h.display_name || h.name,
-        detail: [h.address, h.readiness].filter(Boolean).join(" · "),
-      }))}
       onPick={async (id) => {
         if (await run("install", id)) setPicker(false);
       }}
-      confirmLabel="Install"
-      emptyMessage={
-        atLimit
-          ? "Max install count reached: " +
-            selected.hosts.length +
-            " of " +
-            selected.max_install_count +
-            "."
-          : "No ready hosts are available for this sandbox."
-      }
       pending={busy}
       error={error}
-      trackingId="sandboxes.install.picker"
     />
-  );
-  const createPage = (
-    <>
-      {messages}
-      <CreateLayout
-        current={0}
-        steps={[
-          "Create the sandbox. It gets its own SSH key.",
-          "Create an agent in it and add a provider.",
-          "Install it on a host. Sync after later changes.",
-        ]}
-      >
-      <Card trackingId="sandboxes.card.create" className="p-4">
-        <form className="grid gap-4" onSubmit={(e) => void submit(e)}>
-          <Field trackingId="sandboxes.field.name" label="Name" htmlFor="sandbox-name" hint="Unique name for this sandbox.">
-            <Input id="sandbox-name" trackingId="sandboxes.name.input" placeholder="build-tools" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required />
-          </Field>
-          <Field
-            trackingId="sandboxes.field.maximum"
-            label="Max install count"
-            htmlFor="sandbox-max"
-            hint={`Maximum number of hosts. Leave empty for the default${defaultMax === null ? "" : `, ${defaultMax}`}.`}
-          >
-            <Input id="sandbox-max" trackingId="sandboxes.maximum.input" type="number" min="1" placeholder={defaultMax === null ? undefined : String(defaultMax)} value={form.maximum} onChange={(e) => setForm({ ...form, maximum: e.target.value })} />
-          </Field>
-          <Field trackingId="sandboxes.field.description" label="Description (optional)" htmlFor="sandbox-description" hint="Purpose of this sandbox.">
-            <Textarea id="sandbox-description" trackingId="sandboxes.description.input" placeholder="Tools for code review" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
-          </Field>
-          <DividedDialogFooter trackingId="sandboxes.create.footer">
-            <Button trackingId="sandboxes.create.cancel" type="button" variant="ghost" onClick={() => go("/sandboxes/")}>
-              Cancel
-            </Button>
-            <Button trackingId="sandboxes.create.button" type="submit" variant="primary" disabled={busy || !form.name.trim()}>
-              {busy ? "Creating…" : "Create sandbox"}
-            </Button>
-          </DividedDialogFooter>
-        </form>
-      </Card>
-      </CreateLayout>
-    </>
   );
   const overview = selected && state && (
     <SideLayout
@@ -1325,9 +1185,7 @@ export default function SandboxesPage() {
       className={styles.shell}
       title="Sandboxes"
       subtitle={
-        route.create
-          ? "Create sandbox"
-          : !route.id
+        !route.id
             ? undefined
             : selected
               ? printable(selected.name)
@@ -1367,9 +1225,7 @@ export default function SandboxesPage() {
           }
         />
       )}
-      {route.create ? (
-        createPage
-      ) : route.id && selected ? (
+      {route.id && selected ? (
         <>
           <BackLink trackingId="sandboxes.link.all" href="/sandboxes/">All sandboxes</BackLink>
           {header}

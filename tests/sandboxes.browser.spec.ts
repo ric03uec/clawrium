@@ -227,7 +227,7 @@ test(`Create and inspect sandboxes on their own pages ${tags}`, async ({
   await page.getByLabel(/^Description/).fill("GUI origin");
   await page.getByLabel("Max install count", { exact: true }).fill("0");
   await page
-    .getByRole("button", { name: "Create sandbox", exact: true })
+    .getByRole("button", { name: "Create sandbox and continue", exact: true })
     .click();
   expect(
     await page
@@ -239,8 +239,12 @@ test(`Create and inspect sandboxes on their own pages ${tags}`, async ({
   ).toBe(404);
   await page.getByLabel("Max install count", { exact: true }).fill("5");
   await page
-    .getByRole("button", { name: "Create sandbox", exact: true })
+    .getByRole("button", { name: "Create sandbox and continue", exact: true })
     .click();
+  await expect(page).toHaveURL(
+    new RegExp("/sandboxes/new/\\?step=agent&sandbox=" + guiID + "$"),
+  );
+  await page.getByRole("button", { name: "Finish later", exact: true }).click();
   await expect(page).toHaveURL(
     new RegExp("/sandboxes/" + guiID + "/overview/?$"),
   );
@@ -340,6 +344,8 @@ async function useTerminal(page: Page, id: string) {
 test(`Install with the searchable picker and follow all three client origins ${tags}`, async ({
   page,
 }) => {
+  // Three real installs, each of which may take as long as its own wait.
+  test.setTimeout(120_000);
   await signIn(page);
   const setup = await page.request.post(`${base}/api/hosts/setup`, {
     data: {
@@ -709,17 +715,15 @@ test(`Edit sandbox settings, keep its address, and update defaults ${tags}`, asy
   ).toHaveAttribute("placeholder", /6/);
   await page.getByLabel("Name", { exact: true }).fill("gui-default-sandbox");
   await page
-    .getByRole("button", { name: "Create sandbox", exact: true })
+    .getByRole("button", { name: "Create sandbox and continue", exact: true })
     .click();
-  await expect(page).toHaveURL(
-    /\/sandboxes\/gui-default-sandbox\/overview\/?$/,
-  );
+  await expect(page).toHaveURL(/step=agent&sandbox=gui-default-sandbox$/);
   expect((await record(page, "gui-default-sandbox")).max_install_count).toBe(6);
   expect((await record(page, httpID)).max_install_count).toBe(2);
   await page.goto(`${base}/sandboxes/new/`);
   await page.getByLabel("Name", { exact: true }).fill(httpID);
   await page
-    .getByRole("button", { name: "Create sandbox", exact: true })
+    .getByRole("button", { name: "Create sandbox and continue", exact: true })
     .click();
   await expect(
     page.getByRole("alert").filter({ hasText: /already|taken/i }),

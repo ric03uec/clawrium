@@ -260,7 +260,7 @@ test("the create page says once, under the whole type list, what the chosen type
   const state = records();
   state.agentTypes = agentTypes;
   await serve(page, state);
-  await page.goto(`${base}/agents/new/`);
+  await page.goto(`${base}/agents/new/?sandbox=build-tools`);
   const hint = typeList(page).locator("p");
   for (const [label, accepted] of [
     ["Codex", "Codex (API key), Codex (ChatGPT sign-in)"],
@@ -277,7 +277,8 @@ test("the create page says once, under the whole type list, what the chosen type
   expect((await hint.boundingBox())!.y).toBeGreaterThanOrEqual(last.y + last.height);
   await expect(typeList(page).locator("label").filter({ hasText: "API key" })).toHaveCount(0);
   // Where no provider can be offered the page still says so.
-  await typeList(page).getByRole("radio", { name: /Claude Code$/ }).check();
+  state.agent.type = "claude-code";
+  await page.goto(`${base}/agents/new/?step=providers&sandbox=build-tools&agent=reviewer`);
   await expect(content(page)).toContainText("No provider of a type Claude Code accepts exists. An agent needs one to use a model. Accepted provider types: Claude (API key).");
 });
 
@@ -327,7 +328,7 @@ test("Claude Code is marked by a letter wherever an agent type is shown", async 
   await visit("/sandboxes/build-tools/hosts/?host=host-1&view=details", () => named(page, "sandboxes.key-value-list.host"), { label: false });
   await visit("/hosts/host-1/sandboxes/", () => named(page, "hosts.table.sandboxes.table"), { label: false });
   await visit("/providers/team%20key/", () => named(page, "providers.agents.table"));
-  await visit("/agents/new/", () => typeList(page));
+  await visit("/agents/new/?sandbox=build-tools", () => typeList(page));
   // On a host card the bundle also writes the name beside the agent.
   await visit("/sandboxes/?view=topology", () => cards(page));
   await expect(cards(page).locator("a.ds-host-agent").filter({ hasText: "claude one" }).locator(".ds-host-agent-kind")).toHaveText("Claude Code");
