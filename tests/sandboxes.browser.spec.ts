@@ -292,7 +292,7 @@ test(`Create and inspect sandboxes on their own pages ${tags}`, async ({
   await capture(
     page,
     "overview",
-    page.locator('[data-i7n-name="sandboxes.detail.header"]'),
+    page.locator('[data-i7n-name="sandboxes.detail.summary"]'),
   );
   await page.goto(`${base}/sandboxes`);
   await expect(
@@ -517,7 +517,7 @@ test(`Install with the searchable picker and follow all three client origins ${t
   await capture(
     page,
     "overview",
-    page.locator('[data-i7n-name="sandboxes.detail.header"]'),
+    page.locator('[data-i7n-name="sandboxes.detail.summary"]'),
   );
 });
 
@@ -629,11 +629,7 @@ test(`Edit sandbox settings, keep its address, and update defaults ${tags}`, asy
     new RegExp("/sandboxes/" + guiID + "/settings/?$"),
   );
   await page.reload();
-  await expect(
-    page
-      .getByRole("heading", { name: "gui-browser-renamed", exact: true })
-      .first(),
-  ).toBeVisible();
+  await expect(page.locator(".ds-app-topbar-subtitle")).toHaveText("gui-browser-renamed");
   await page
     .getByRole("button", { name: "Edit max install count", exact: true })
     .click();

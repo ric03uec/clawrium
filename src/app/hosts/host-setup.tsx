@@ -12,7 +12,6 @@ import { Button } from "@/design-system/button";
 import { Callout } from "@/design-system/callout";
 import { Card } from "@/design-system/card";
 import { ConfirmDialog } from "@/app/_components/design-system-pending/confirm-dialog";
-import { PageHeader } from "@/design-system/page-header";
 import { Terminal } from "@/design-system/terminal";
 import { CardTitle } from "@/design-system/ui/card";
 import { HostState } from "./host-state";
@@ -208,17 +207,10 @@ export function PendingHostPage({
       <BackLink trackingId="hosts.link.all" href="/hosts/">
         All hosts
       </BackLink>
-      <PageHeader
-        trackingId="hosts.page-header.pending"
-        eyebrow="Hosts"
-        title={host.name}
-        description={
-          <span className="flex flex-wrap items-center gap-2">
-            <span className="min-w-0 break-all"><CodeText>{host.address}</CodeText></span>
-            <HostState value={host.actual_state} />
-          </span>
-        }
-      />
+      <div className="flex flex-wrap items-center gap-2 text-muted-foreground" data-i7n-name="hosts.pending.summary">
+        <span className="min-w-0 break-all"><CodeText>{host.address}</CodeText></span>
+        <HostState value={host.actual_state} />
+      </div>
       {host.labels?.description && <p>{host.labels.description}</p>}
       <Card trackingId="hosts.card.setup" className="grid gap-4 p-4">
         <CardTitle>

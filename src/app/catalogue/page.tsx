@@ -85,12 +85,6 @@ export default function Catalogue() {
       className={styles.shell}
       title="Design system catalogue"
     >
-      <PageHeader
-        trackingId="catalogue.page-header.root"
-        eyebrow="Reference"
-        title="Every upstream primitive"
-        description="Interactive visual verification surface."
-      />
       <Eyebrow number="01" trackingId="catalogue.eyebrow.base">
         Base primitives
       </Eyebrow>
@@ -137,6 +131,13 @@ export default function Catalogue() {
             </DialogDescription>
           </DialogHeader>
           <p>Dialog content</p>
+          {/* It draws an h1, so it is shown here: the page keeps one. */}
+          <PageHeader
+            trackingId="catalogue.page-header.root"
+            eyebrow="Reference"
+            title="Every upstream primitive"
+            description="Interactive visual verification surface."
+          />
         </DialogContent>
       </Dialog>
       <Eyebrow number="02" trackingId="catalogue.eyebrow.design-system">

@@ -73,7 +73,7 @@ test("the provider, agent, sandbox and host pages work together @gui-1179", asyn
     // The navigation leads to real pages; Integrations is still a placeholder.
     for (const link of ["Agents", "Providers"]) {
       await page.getByRole("link", { name: link, exact: true }).click();
-      await expect(named(page, `${link.toLowerCase()}.list.header`)).toContainText(link);
+      await expect(page.locator("h1")).toHaveText(link);
       await expect(page.getByText("Coming soon")).toHaveCount(0);
     }
     await page.goto(`${base}/integrations/`);
@@ -191,7 +191,7 @@ test("the provider, agent, sandbox and host pages work together @gui-1179", asyn
     await expect(edit.getByRole("alert")).toContainText("provider not found");
     await edit.getByRole("button", { name: "Cancel" }).click();
     await expect(main.getByRole("alert")).toContainText("provider not found");
-    await expect(named(page, "providers.detail.header")).toHaveCount(0);
+    await expect(named(page, "providers.detail.summary")).toHaveCount(0);
 
     // Everything the pages did went over the HTTP interface, and no credential
     // reached the browser.

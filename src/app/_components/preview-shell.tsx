@@ -2,9 +2,9 @@
 /* eslint-disable @next/next/no-img-element */
 
 import { PendingIcon } from "@/app/_components/design-system-pending/icon";
-import { Crumbs, footerLinks, TopbarLinks } from "@/app/_components/design-system-pending/frame";
+import { footerLinks, TopbarLinks } from "@/app/_components/design-system-pending/frame";
 import type { ReactNode } from "react";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   AppFooter,
   AppMain,
@@ -35,18 +35,32 @@ function readCompactPreference() {
   const preference = window.localStorage.getItem("clawrium.sidebar.collapsed");
   return preference === null ? undefined : preference === "true";
 }
+// A view below the shell that loads a resource reports its name to the top bar.
+const SubtitleContext = createContext<(subtitle?: string) => void>(() => {});
+export function useSubtitle(subtitle: string) {
+  const report = useContext(SubtitleContext);
+  useLayoutEffect(() => {
+    report(subtitle);
+    return () => report(undefined);
+  }, [report, subtitle]);
+}
 export function PreviewShell({
   title,
+  subtitle,
   active,
   className,
   children,
 }: {
-  // The section, shown after Home in the top bar.
+  // The section: the page's title.
   title: string;
+  // The resource or action on the page, shown after the section.
+  subtitle?: string;
   active?: string;
   className?: string;
   children: ReactNode;
 }) {
+  const [reported, setReported] = useState<string>();
+  const shown = reported ?? subtitle;
   const [signingOut, setSigningOut] = useState(false);
   const [signOutError, setSignOutError] = useState("");
   const narrow = useSyncExternalStore(
@@ -213,8 +227,14 @@ export function PreviewShell({
         </AppSidebarFooter>
       </AppSidebar>
       <AppMain>
-        <AppTopbar title={<Crumbs section={title} />} actions={<TopbarLinks />} />
-        <AppPage>{children}</AppPage>
+        <AppTopbar
+          title={shown ? <a href={`${active}/`}>{title}</a> : title}
+          subtitle={shown}
+          actions={<TopbarLinks />}
+        />
+        <AppPage>
+          <SubtitleContext.Provider value={setReported}>{children}</SubtitleContext.Provider>
+        </AppPage>
         {signOutError && <p role="alert">{signOutError}</p>}
         <AppFooter links={footerLinks}>
           <strong>Clawrium</strong> — agent fleet manager

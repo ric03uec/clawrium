@@ -31,9 +31,7 @@ test("host list and direct tab addresses survive reload and handle a missing hos
     await expect(
       page.locator(`[data-i7n-name="hosts.tab.${tab}"]`),
     ).toHaveAttribute("aria-current", "page");
-    await expect(
-      page.getByRole("heading", { name: "ssh-target", exact: true }).first(),
-    ).toBeVisible();
+    await expect(page.locator(".ds-app-topbar-subtitle")).toHaveText("ssh-target");
     if (tab === "overview") {
       const details = page.locator('[data-i7n-name="hosts.card.details"]');
       await expect(details).toContainText("Address");

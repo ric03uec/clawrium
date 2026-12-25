@@ -24,7 +24,8 @@ import { HostLogs, type HostOperation, type SandboxOperation } from "./host-logs
 import { Field } from "@/design-system/field";
 import { Textarea } from "@/design-system/textarea";
 import { Input } from "@/design-system/input";
-import { PageHeader } from "@/design-system/page-header";
+import { printable } from "@/lib/printable";
+import { useSubtitle } from "@/app/_components/preview-shell";
 import { HostState } from "./host-state";
 import { TabNav, TabNavItem } from "@/design-system/tab-nav";
 import { Terminal } from "@/design-system/terminal";
@@ -456,14 +457,16 @@ export function HostDetail({
     () => (logs.length ? logs : host?.operations || []),
     [host?.operations, logs],
   );
-  if (missing && !cleanup && !deleting)
+  const gone = missing && !cleanup && !deleting;
+  useSubtitle(gone ? "Not found" : host ? printable(hostName(host)) : loadError ? "Unavailable" : "Loading…");
+  if (gone)
     return (
       <div className="space-y-4">
-        <PageHeader
-          trackingId="host.not-found.header"
-          eyebrow="Hosts"
-          title="Host not found"
-          description="This host may have been deleted or its address is no longer valid."
+        <Callout
+          trackingId="host.not-found.callout"
+          tone="danger"
+          title="Host not found. It may have been deleted or its address is no longer valid."
+          role="alert"
         />
         <BackLink trackingId="hosts.link.all" href="/hosts/">
           All hosts
@@ -493,20 +496,11 @@ export function HostDetail({
       <BackLink trackingId="hosts.link.all" href="/hosts/">
         All hosts
       </BackLink>
-      <PageHeader
-        trackingId="hosts.page-header.detail"
-        eyebrow="Hosts"
-        title={title}
-        description={
-          <span className="flex flex-wrap items-center gap-2">
-            <span className="min-w-0 break-all"><CodeText>{host.address || "Pending verification"}</CodeText></span>
-            <span aria-hidden="true">·</span>
-            <HostState
-              value={host.readiness || host.actual_state || "unknown"}
-            />
-          </span>
-        }
-      />
+      <div className="flex flex-wrap items-center gap-2 text-muted-foreground" data-i7n-name="hosts.detail.summary">
+        <span className="min-w-0 break-all"><CodeText>{host.address || "Pending verification"}</CodeText></span>
+        <span aria-hidden="true">·</span>
+        <HostState value={host.readiness || host.actual_state || "unknown"} />
+      </div>
       <TabNav trackingId="host.tab-nav.sections">
         <TabNavItem
           href={route(reference)}

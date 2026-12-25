@@ -26,7 +26,7 @@ async function expectConnectivityAddress(page: import("@playwright/test").Page, 
     const response = await fetch(`/api/hosts/${encodeURIComponent(host)}`, { credentials: "same-origin" });
     return response.ok ? (await response.json()).host.address : "";
   }, name), { timeout: 15_000 }).toBe(address);
-  await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
+  await expect(page.locator(".ds-app-topbar-subtitle")).toHaveText(name);
   await expect(page.locator('[data-i7n-name="hosts.card.details"]').getByText(address, { exact: true })).toBeVisible({ timeout: 15_000 });
 }
 
@@ -93,7 +93,7 @@ async function submitAddHost(page: import("@playwright/test").Page, name: string
 async function openPendingHost(page: import("@playwright/test").Page, name: string) {
   await page.getByRole("dialog", { name: "Add host" }).getByRole("button", { name: "Done" }).click();
   await page.locator('[data-i7n-name="hosts.table.list"]').getByRole("link", { name, exact: true }).click();
-  await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
+  await expect(page.locator(".ds-app-topbar-subtitle")).toHaveText(name);
 }
 
 // Starts initialization again on a ready host from its Settings tab, and
@@ -327,7 +327,8 @@ test("a signed-in browser removes sandboxes and deletes reachable and unreachabl
     await expect(inventory).toBeVisible();
     await expect(inventory.getByRole("link", {name:host, exact:true})).toHaveCount(0);
     await page.goto(`${base}/hosts/${encodeURIComponent(host)}/logs/`);
-    await expect(page.getByRole("heading", {name:"Host not found"})).toBeVisible();
+    await expect(page.locator(".ds-app-topbar-subtitle")).toHaveText("Not found");
+    await expect(page.locator('[data-i7n-name="host.not-found.callout"]')).toContainText("Host not found.");
     await expect(page.locator("[data-operation-id]")).toHaveCount(0);
   };
 
@@ -714,7 +715,7 @@ test("a signed-in browser follows host history across navigation", async ({ brow
   await expect(cliRow).toContainText(/Initialize host.*succeeded/);
   await assertRecord(cliID, "succeeded");
   await openOperationLog(page, cliID);
-  await expect(page.getByRole("heading", { name: "ssh-target", exact: true })).toBeVisible();
+  await expect(page.locator(".ds-app-topbar-subtitle")).toHaveText("ssh-target");
   await openHostDetail(page, "ssh-target", "settings");
   const uiID = await reinitialize(page, "ssh-target");
   await expectHostTab(page, "logs", uiID);
@@ -763,7 +764,7 @@ test("a signed-in browser renders host queue, recovery, and failure history", as
     await openHostDetail(view, host, "settings");
   };
   const startPainted = async (view: typeof page, host: string) => {
-    await expect(view.getByRole("heading", { name: host, exact: true })).toBeVisible();
+    await expect(view.locator(".ds-app-topbar-subtitle")).toHaveText(host);
     await view.locator('[data-i7n-name="hosts.tab.settings"]').click();
     const id = await reinitialize(view, host);
     await expectHostTab(view, "logs", id);
@@ -860,7 +861,7 @@ test("a signed-in browser @host-initialize adds, verifies, initializes, and obse
   await page.goto(`${base}/settings`);
   await page.goto(`${base}/hosts`);
   await openHostDetail(page, "browser-1121-host");
-  await expect(page.getByRole("heading", { name: "browser-1121-host", exact: true })).toBeVisible();
+  await expect(page.locator(".ds-app-topbar-subtitle")).toHaveText("browser-1121-host");
   await expect(page.getByText("ready", { exact: true }).first()).toBeVisible();
 });
 
@@ -989,7 +990,7 @@ test("a signed-in browser @host-initialize recovers a real preparation failure",
   await expectHostTab(page, "logs", retryID);
   await expectFocusedOperationLog(page, retryID);
   await page.locator('[data-i7n-name="hosts.tab.overview"]').click();
-  await expect(page.locator('[data-i7n-name="hosts.page-header.detail"]').locator('[data-state="ready"]')).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator('[data-i7n-name="hosts.detail.summary"]').locator('[data-state="ready"]')).toBeVisible({ timeout: 20_000 });
 });
 
 test("a signed-in browser @host-initialize reads a GUI-created host consistently through HTTP and clawctl", async ({ page }) => {
@@ -1139,7 +1140,7 @@ test("@host-update a signed-in browser updates, repairs, and safely rotates a ho
   expect(metadataLog.lines?.length).toBeGreaterThan(0);
   await expect(await openOperationLog(page, metadataLog.id)).toContainText(metadataLog.entries![0].text);
   await captureHostEvidence(page, "operation-log");
-  await expect(page.getByRole("heading", { name: "browser-1123-host", exact: true })).toBeVisible();
+  await expect(page.locator(".ds-app-topbar-subtitle")).toHaveText("browser-1123-host");
   await page.reload();
   await openHostDetail(page, "browser-1123-host", "logs");
   await expect(page.locator(`[data-operation-id="${metadataLog.id}"]`)).toContainText(metadataLog.status);
@@ -1162,12 +1163,12 @@ test("@host-update a signed-in browser updates, repairs, and safely rotates a ho
   expect(checkLog.lines?.length).toBeGreaterThan(0);
   await openHostDetail(page, "browser-1123-host", "logs");
   await expect(await openOperationLog(page, checkLog.id)).toContainText(checkLog.entries![0].text);
-  await expect(page.getByRole("heading", { name: "browser-1123-host", exact: true })).toBeVisible();
+  await expect(page.locator(".ds-app-topbar-subtitle")).toHaveText("browser-1123-host");
 
   await openHostDetail(page, "browser-1123-host", "overview");
   const paintedLabels = () => page.evaluate(() => ({
     path: location.pathname,
-    heading: document.querySelector('[data-i7n-name="hosts.page-header.detail"] h1')?.textContent,
+    heading: document.querySelector(".ds-app-topbar-subtitle")?.textContent,
     labels: Array.from(document.querySelectorAll("dt")).find(d => d.textContent === "Labels")?.nextElementSibling?.textContent,
   }));
   // HTTP and clawctl changes are immediately painted by the same signed-in page.

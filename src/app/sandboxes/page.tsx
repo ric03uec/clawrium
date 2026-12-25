@@ -34,7 +34,6 @@ import { DataTable } from "@/design-system/data-table";
 import { Field } from "@/design-system/field";
 import { Input } from "@/design-system/input";
 import { KeyValueItem, KeyValueList } from "@/design-system/key-value-list";
-import { PageHeader } from "@/design-system/page-header";
 import { PickerDialog } from "@/design-system/picker-dialog";
 import { StatusChip } from "@/design-system/status-chip";
 import { TabNav, TabNavItem } from "@/design-system/tab-nav";
@@ -152,6 +151,7 @@ type Removal =
   | { kind: "delete"; identifier: string; name: string; hosts: string[]; agents: string[] };
 const blank: Form = { name: "", description: "", maximum: "", labels: [] };
 const deletedKey = "clawrium.sandbox-deleted";
+const notFound = "Sandbox not found. It may have been deleted.";
 const meaning: Record<string, string> = {
   installed: "Installed and up to date.",
   configured: "Changes are not yet on this host. Sync to apply them.",
@@ -322,7 +322,7 @@ export default function SandboxesPage() {
               setSelected(null);
               setOperations([]);
             }
-            throw Error("Sandbox not found. It may have been deleted.");
+            throw Error(notFound);
           }
           if (!response.ok)
             throw Error("Unable to load sandbox details. Please retry.");
@@ -838,21 +838,10 @@ export default function SandboxesPage() {
       h.name &&
       !selected?.hosts.some((x) => x.name === h.name),
   );
-  const header = (
-    <PageHeader
-      trackingId="sandboxes.detail.header"
-      eyebrow="Sandboxes"
-      title={selected?.name || "Sandboxes"}
-      description={
-        selected ? (
-          <>
-            <CodeText>{selected.identifier}</CodeText> · {summary(selected.hosts)}
-          </>
-        ) : (
-          "Create a sandbox, then install it on hosts."
-        )
-      }
-    />
+  const header = selected && (
+    <div className="text-muted-foreground" data-i7n-name="sandboxes.detail.summary">
+      <CodeText>{selected.identifier}</CodeText> · {summary(selected.hosts)}
+    </div>
   );
   const pickerDialog = selected && (
     <PickerDialog
@@ -894,12 +883,6 @@ export default function SandboxesPage() {
   );
   const createPage = (
     <>
-      <PageHeader
-        trackingId="sandboxes.create.header"
-        eyebrow="Sandboxes"
-        title="Create sandbox"
-        description="No host changes until the sandbox is installed."
-      />
       {messages}
       <CreateLayout
         current={0}
@@ -1233,22 +1216,16 @@ export default function SandboxesPage() {
   );
   const listPage = (
     <>
-      <PageHeader
-        trackingId="sandboxes.list.header"
-        eyebrow="Fleet"
-        title="Sandboxes"
-        description="A sandbox is a Linux user space. Create it once, then install it on any number of hosts."
-        actions={
-          <Button
-            trackingId="sandboxes.list.create"
-            variant="primary"
-            icon={<Icon name="plus" size={16} trackingId="sandboxes.icon.create" />}
-            onClick={() => go("/sandboxes/new/")}
-          >
-            Create sandbox
-          </Button>
-        }
-      />
+      <div className="flex justify-end">
+        <Button
+          trackingId="sandboxes.list.create"
+          variant="primary"
+          icon={<Icon name="plus" size={16} trackingId="sandboxes.icon.create" />}
+          onClick={() => go("/sandboxes/new/")}
+        >
+          Create sandbox
+        </Button>
+      </div>
       {deleted && <Callout trackingId="sandboxes.callout.deleted" tone="success" title={`Deleted sandbox ${deleted}.`} role="status" />}
       {loading ? (
         <p>Loading sandboxes…</p>
@@ -1272,6 +1249,19 @@ export default function SandboxesPage() {
     <PreviewShell
       className={styles.shell}
       title="Sandboxes"
+      subtitle={
+        route.create
+          ? "Create sandbox"
+          : !route.id
+            ? undefined
+            : selected
+              ? printable(selected.name)
+              : loadError
+                ? loadError === notFound
+                  ? "Not found"
+                  : "Unavailable"
+                : "Loading…"
+      }
       active="/sandboxes"
     >
       {loadError && (

@@ -15,7 +15,7 @@ import { CardHeading } from "@/app/_components/design-system-pending/card-headin
 import { DescriptionCard } from "@/app/_components/design-system-pending/description-card";
 import { StatusChip } from "@/design-system/status-chip";
 import { DividedDialogFooter } from "@/app/_components/design-system-pending/dialog-footer";
-import { PreviewShell } from "@/app/_components/preview-shell";
+import { PreviewShell, useSubtitle } from "@/app/_components/preview-shell";
 import { formatAge, formatTime } from "@/app/_components/time";
 import styles from "@/app/_components/narrow-shell.module.css";
 import { ConnectionState, connectionWord } from "@/app/providers/connection";
@@ -29,7 +29,6 @@ import { Field } from "@/design-system/field";
 import { Icon } from "@/design-system/icon";
 import { Input } from "@/design-system/input";
 import { KeyValueItem, KeyValueList } from "@/design-system/key-value-list";
-import { PageHeader } from "@/design-system/page-header";
 import { PickerDialog } from "@/design-system/picker-dialog";
 import { TabNav, TabNavItem } from "@/design-system/tab-nav";
 import { Textarea } from "@/design-system/textarea";
@@ -314,12 +313,6 @@ function CreateAgent() {
   };
   return (
     <>
-      <PageHeader
-        trackingId="agents.create.header"
-        eyebrow="Agents"
-        title="Create agent"
-        description="Agents are deployed when their sandbox is installed or synced."
-      />
       <Problem message={error} />
       <CreateLayout
         current={0}
@@ -498,6 +491,7 @@ function Editor({
 
 function AgentDetail({ id, tab }: { id: string; tab: Tab }) {
   const [agent, setAgent] = useState<Agent | null>(null);
+  const [missing, setMissing] = useState(false);
   const [offered, setOffered] = useState<{ offered: Provider[]; accepted: string } | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -516,7 +510,10 @@ function AgentDetail({ id, tab }: { id: string; tab: Tab }) {
       } catch (cause) {
         if (live) {
           // Deleted from here or from another surface: show nothing stale.
-          if (cause instanceof Refused && cause.status === 404) setAgent(null);
+          if (cause instanceof Refused && cause.status === 404) {
+            setAgent(null);
+            setMissing(true);
+          }
           setError(reason(cause));
         }
       }
@@ -549,26 +546,20 @@ function AgentDetail({ id, tab }: { id: string; tab: Tab }) {
       setError(reason(cause));
     }
   };
+  useSubtitle(agent ? printable(agent.name) : missing ? "Not found" : error ? "Unavailable" : "Loading…");
   if (!agent) return error ? <Problem message={error} /> : <p>Loading agent…</p>;
   const tabHref = (to: Tab) => href(agent.identifier) + to + "/";
   return (
     <>
-      <PageHeader
-        trackingId="agents.detail.header"
-        eyebrow="Agents"
-        title={printable(agent.name)}
-        description={
-          <span className="flex flex-wrap items-center gap-3">
-            <AgentKind type={agent.type} />
-            <span aria-hidden="true">·</span>
-            <span>
-              in <a className="ds-link" href={sandboxHref(agent.sandbox.identifier)}>{agent.sandbox.name}</a>
-            </span>
-            <span aria-hidden="true">·</span>
-            <AgentState agent={agent} />
-          </span>
-        }
-      />
+      <div className="flex flex-wrap items-center gap-3 text-muted-foreground" data-i7n-name="agents.detail.summary">
+        <AgentKind type={agent.type} />
+        <span aria-hidden="true">·</span>
+        <span>
+          in <a className="ds-link" href={sandboxHref(agent.sandbox.identifier)}>{agent.sandbox.name}</a>
+        </span>
+        <span aria-hidden="true">·</span>
+        <AgentState agent={agent} />
+      </div>
       <TabNav trackingId="agents.tab-nav.sections">
         <TabNavItem href={tabHref("overview")} active={tab === "overview"} trackingId="agents.tab.overview">
           Overview
@@ -778,17 +769,11 @@ function AgentList({ view }: { view: "list" | "topology" }) {
   }, []);
   return (
     <>
-      <PageHeader
-        trackingId="agents.list.header"
-        eyebrow="Fleet"
-        title="Agents"
-        description="An agent lives in one sandbox and uses providers to reach a model."
-        actions={
-          <Button trackingId="agents.list.create" variant="primary" icon={<Icon name="plus" size={16} trackingId="agents.icon.create" />} onClick={() => go("/agents/new/")}>
-            Create agent
-          </Button>
-        }
-      />
+      <div className="flex justify-end">
+        <Button trackingId="agents.list.create" variant="primary" icon={<Icon name="plus" size={16} trackingId="agents.icon.create" />} onClick={() => go("/agents/new/")}>
+          Create agent
+        </Button>
+      </div>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <TabNav trackingId="agents.tab-nav.views">
           <TabNavItem href="/agents/" active={view === "list"} trackingId="agents.tab.list">
@@ -844,11 +829,11 @@ export default function AgentsPage() {
     () => "list" as const,
   );
   return (
-    <PreviewShell className={styles.shell} title="Agents" active="/agents">
+    <PreviewShell className={styles.shell} title="Agents" subtitle={route.create ? "Create agent" : undefined} active="/agents">
       {route.id && (
         <BackLink trackingId="agents.link.all" href="/agents/">All agents</BackLink>
       )}
-      {route.create ? <CreateAgent /> : route.id ? <AgentDetail id={route.id} tab={route.tab} /> : <AgentList view={view} />}
+      {route.create ? <CreateAgent /> : route.id ? <AgentDetail key={route.id} id={route.id} tab={route.tab} /> : <AgentList view={view} />}
     </PreviewShell>
   );
 }
