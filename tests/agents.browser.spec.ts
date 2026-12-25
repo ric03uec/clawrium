@@ -94,7 +94,7 @@ test("an operator creates Codex agents and gives them providers in the browser @
     await page.goto(`${base}/agents/new/`);
     await expect(page.locator("main")).toContainText(
       "No provider of a type Codex accepts exists. An agent needs one to use a model. Accepted provider types: Codex (API key), Codex (ChatGPT sign-in).");
-    await expect(page.getByRole("group", { name: "Agent" }).locator("label")).toHaveText(["Codex", "Pi"]);
+    await expect(page.getByRole("group", { name: "Agent" }).locator("label")).toHaveText(["Codex", "Pi", "Claude Code"]);
     await api(page, "DELETE", "/api/providers/gui%20agent%20router", { confirm_name: "gui agent router", agents: [], hosts: [] });
     await api(page, "POST", "/api/providers", { name: "gui agent sign-in", type: "codex-chatgpt", credential: harness("signin", "agent-gui"), model: "gpt-6.3-astra" });
     for (const name of ["gui agent key", "gui agent spare"])

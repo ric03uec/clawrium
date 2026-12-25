@@ -502,11 +502,13 @@ test("a Claude Code agent works from the browser, alone and beside Codex and Pi 
   await signIn(page);
   harness("acquire");
   try {
-    const claude = "sk-fixture-gui-cc-claude";
-    const spare = "sk-fixture-gui-cc-spare";
-    const codexKey = "sk-fixture-gui-cc-codex";
-    const piKey = "sk-fixture-gui-cc-pi";
-    const claudeNext = "sk-fixture-gui-next-cc-claude";
+    // A log line that shares six characters with a credential is blanked, so
+    // these share none with anything a line says.
+    const claude = "zz-9f3c1e7b2a84";
+    const spare = "zz-b4d8e2a6f05c";
+    const codexKey = "zz-c7e1a3f9d268";
+    const piKey = "zz-d2a6b8c4e913";
+    const claudeNext = "zz-e5b7f1d3a096";
     const noCredential = async () => {
       const content = await page.content();
       for (const value of [claude, spare, codexKey, piKey, claudeNext]) expect(content).not.toContain(value);
