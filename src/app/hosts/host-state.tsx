@@ -19,6 +19,10 @@ const tones: Record<string, StatusLightTone> = {
   unreachable: "red",
 };
 
+// The word a host is shown with, on the Hosts list and in Topology.
+export const hostStateValue = (host: { readiness?: string; actual_state?: string }) =>
+  host.readiness || host.actual_state || "unknown";
+
 export function HostState({ value }: { value: string }) {
   return (
     <span className="inline-flex items-center gap-2" data-state={value}>

@@ -14,13 +14,3 @@ export function formatDuration(milliseconds: number) {
   if (seconds < 60) return `${seconds} s`;
   return `${Math.floor(seconds / 60)} min ${seconds % 60} s`;
 }
-
-// How long ago, in one unit: 45s, 10m, 5h, 3d.
-export function formatAge(value?: string, missing = "Not recorded") {
-  if (!value) return missing;
-  const seconds = Math.max(0, Math.floor((Date.now() - Date.parse(value)) / 1000));
-  if (seconds < 60) return `${seconds}s`;
-  if (seconds < 3600) return `${Math.floor(seconds / 60)}m`;
-  if (seconds < 86400) return `${Math.floor(seconds / 3600)}h`;
-  return `${Math.floor(seconds / 86400)}d`;
-}

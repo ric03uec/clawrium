@@ -3,8 +3,9 @@
 // Providers and Settings tabs. The kernel decides what
 // an agent may be; these pages show its records and its refusals.
 import { printable } from "@/lib/printable";
-import { FormEvent, useEffect, useState, useSyncExternalStore } from "react";
+import { FormEvent, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
+import { Pencil, Trash2 } from "lucide-react";
 import { BackLink } from "@/app/_components/design-system-pending/back-link";
 import { ChoiceList } from "@/app/_components/design-system-pending/choice-list";
 import { CreateLayout } from "@/app/_components/design-system-pending/create-layout";
@@ -16,7 +17,7 @@ import { DescriptionCard } from "@/app/_components/design-system-pending/descrip
 import { StatusChip } from "@/design-system/status-chip";
 import { DividedDialogFooter } from "@/app/_components/design-system-pending/dialog-footer";
 import { PreviewShell, useSubtitle } from "@/app/_components/preview-shell";
-import { formatAge, formatTime } from "@/app/_components/time";
+import { formatTime } from "@/app/_components/time";
 import styles from "@/app/_components/narrow-shell.module.css";
 import { ConnectionState, connectionWord } from "@/app/providers/connection";
 import { ActionList, ActionRow } from "@/design-system/action-list";
@@ -28,12 +29,11 @@ import { DataTable } from "@/design-system/data-table";
 import { Field } from "@/design-system/field";
 import { Icon } from "@/design-system/icon";
 import { Input } from "@/design-system/input";
+import { RowAction, RowActions } from "@/design-system/row-action";
 import { KeyValueItem, KeyValueList } from "@/design-system/key-value-list";
 import { PickerDialog } from "@/design-system/picker-dialog";
 import { TabNav, TabNavItem } from "@/design-system/tab-nav";
 import { Textarea } from "@/design-system/textarea";
-import { StatusLegend } from "@/design-system/status-legend";
-import { Topology } from "./topology";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/design-system/ui/dialog";
 import { acceptedNames, AgentKind, AgentState, call, DeleteAgent, kindName, reason, Refused, send, type Agent, type AgentType, type Change, type Held, type Host, type Provider, type Sandbox } from "./shared";
 
@@ -69,52 +69,28 @@ const meanings: Record<string, string> = {
   configured: "A provider is set. The agent is deployed when its sandbox is installed or synced.",
   failed: "Unusable until the cause below is fixed.",
 };
-const listColumns: ColumnDef<Agent>[] = [
+const listColumns = (onDelete: (identifier: string) => void): ColumnDef<Agent>[] => [
   { accessorKey: "name", header: "Name", cell: ({ row }) => <a className="ds-link" href={href(row.original.identifier)}>{printable(row.original.name)}</a> },
   { accessorKey: "type", header: "Type", cell: ({ row }) => <AgentKind type={row.original.type} /> },
   {
-    id: "providers",
-    header: "Providers",
-    accessorFn: (agent) => agent.providers.map((provider) => printable(provider.name)).join(", ") || "none",
-    cell: ({ row }) =>
-      row.original.providers.length ? (
-        <span className="flex flex-wrap gap-2">
-          {row.original.providers.map((provider) =>
-            provider.removed ? (
-              <span key={provider.name}>{printable(provider.name)}</span>
-            ) : (
-              <a key={provider.name} className="ds-link" href={`/providers/${encodeURIComponent(provider.name)}/`}>{printable(provider.name)}</a>
-            ),
-          )}
-        </span>
-      ) : (
-        <span className="text-destructive">none</span>
-      ),
-  },
-  {
-    id: "default",
-    header: "Default provider",
-    accessorFn: (agent) => printable(agent.default_provider) || "None",
-    cell: ({ row }) =>
-      row.original.default_provider ? (
-        <a className="ds-link" href={`/providers/${encodeURIComponent(row.original.default_provider)}/`}>{printable(row.original.default_provider)}</a>
-      ) : (
-        "None"
-      ),
-  },
-  { accessorKey: "version", header: "Version", cell: ({ row }) => <CodeText>{row.original.version}</CodeText> },
-  { id: "state", header: "Agent state", accessorFn: (agent) => (agent.warning ? "warning" : agent.state), cell: ({ row }) => <AgentState agent={row.original} /> },
-  {
     id: "sandbox",
     header: "Sandbox",
-    accessorFn: (agent) => agent.sandbox.name,
-    cell: ({ row }) => <a className="ds-link" href={sandboxHref(row.original.sandbox.identifier)}>{row.original.sandbox.name}</a>,
+    accessorFn: (agent) => printable(agent.sandbox.name),
+    cell: ({ row }) => <a className="ds-link" href={sandboxHref(row.original.sandbox.identifier)}>{printable(row.original.sandbox.name)}</a>,
   },
-  { id: "hosts", header: "Sandbox on hosts", accessorFn: (agent) => hostSummary(agent.hosts) },
+  { accessorKey: "version", header: "Version", cell: ({ row }) => <CodeText>{row.original.version}</CodeText> },
+  { id: "state", header: "State", accessorFn: (agent) => (agent.warning ? "warning" : agent.state), cell: ({ row }) => <AgentState agent={row.original} /> },
+  { accessorKey: "created_at", header: "Created", cell: ({ row }) => formatTime(row.original.created_at, "Not recorded") },
   {
-    accessorKey: "created_at",
-    header: "Age",
-    cell: ({ row }) => <span title={formatTime(row.original.created_at, "Not recorded")}>{formatAge(row.original.created_at)}</span>,
+    id: "actions",
+    header: "Actions",
+    enableSorting: false,
+    cell: ({ row }) => (
+      <RowActions className="justify-start!">
+        <RowAction trackingId="agents.list.edit" icon={<Pencil aria-hidden="true" />} label={`Edit ${printable(row.original.name)}`} onClick={() => go(href(row.original.identifier))} />
+        <RowAction trackingId="agents.list.delete" tone="destructive" icon={<Trash2 aria-hidden="true" />} label={`Delete ${printable(row.original.name)}`} onClick={() => onDelete(row.original.identifier)} />
+      </RowActions>
+    ),
   },
 ];
 
@@ -352,10 +328,11 @@ function CreateAgent() {
               </Select>
             </Field>
             <ChoiceList
-              legend="Agent"
+              legend="Agent type"
               name="agent-type"
               choices={types.map((candidate) => ({ id: candidate.type, label: <AgentKind type={candidate.type} /> }))}
               chosen={[type]}
+              hint={kind && `Accepted provider types: ${acceptedNames(kind)}.`}
               onChange={([next]) => {
                 setType(next);
                 // Each type has its own release.
@@ -734,88 +711,63 @@ function AgentDetail({ id, tab }: { id: string; tab: Tab }) {
   );
 }
 
-// What each agent type accepts, as the kernel holds it. It ships with
-// Clawrium, so there is nothing here to change.
-function AcceptedProviders() {
-  const [types, setTypes] = useState<AgentType[]>([]);
-  const [error, setError] = useState("");
-  useEffect(() => {
-    call<{ agent_types: AgentType[] }>("/api/agent-types")
-      .then((body) => setTypes(body.agent_types))
-      .catch((cause) => setError(reason(cause)));
-  }, []);
-  return (
-    <Card trackingId="agents.card.accepted-providers" className="p-4">
-      <CardHeading>Accepted provider types</CardHeading>
-      <Problem message={error} />
-      <KeyValueList trackingId="agents.key-value-list.accepted-providers">
-        {types.map((kind) => (
-          <KeyValueItem key={kind.type} label={<AgentKind type={kind.type} />}>
-            {acceptedNames(kind)}
-          </KeyValueItem>
-        ))}
-      </KeyValueList>
-    </Card>
-  );
-}
-
 // One empty list, so that the table is not handed new data on every render.
 const noAgents: Agent[] = [];
 
-function AgentList({ view }: { view: "list" | "topology" }) {
+function AgentList() {
   const [items, setItems] = useState<Agent[] | null>(null);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [removal, setRemoval] = useState<Agent | null>(null);
+  const [reload, setReload] = useState(0);
   useEffect(() => {
     call<{ agents: Agent[] }>("/api/agents")
       .then((body) => setItems(body.agents))
       .catch((cause) => setError(reason(cause)));
-  }, []);
-  // In the table's header; the topology has no table, so there it joins the legend.
-  const create = (
-    <Button trackingId="agents.list.create" variant="primary" size="sm" icon={<Icon name="plus" size={16} trackingId="agents.icon.create" />} onClick={() => go("/agents/new/")}>
-      Create agent
-    </Button>
+  }, [reload]);
+  // The confirmation names the hosts, so it starts from the agent as it is now.
+  const columns = useMemo(
+    () =>
+      listColumns((identifier) => {
+        setError("");
+        setNotice("");
+        call<{ agent: Agent }>("/api/agents/" + encodeURIComponent(identifier))
+          .then((body) => setRemoval(body.agent))
+          .catch((cause) => setError(reason(cause)));
+      }),
+    [],
   );
   return (
     <>
-      <TabNav trackingId="agents.tab-nav.views">
-        <TabNavItem href="/agents/" active={view === "list"} trackingId="agents.tab.list">
-          List
-        </TabNavItem>
-        <TabNavItem href="/agents/?view=topology" active={view === "topology"} trackingId="agents.tab.topology">
-          Topology
-        </TabNavItem>
-      </TabNav>
-      {view === "topology" && (
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <StatusLegend
-            trackingId="agents.topology.legend"
-            items={[
-              { tone: "green", label: "Healthy" },
-              { tone: "yellow", label: "Degraded" },
-              { tone: "red", label: "Offline" },
-            ]}
-          />
-          {create}
-        </div>
-      )}
+      {notice && <Callout trackingId="agents.callout.deleted" tone="success" title={notice} role="status" />}
       <Problem message={error} />
-      {view === "topology" ? (
-        <Topology />
-      ) : (
-        <DataTable
-          trackingId="agents.list.table"
-          data={items ?? noAgents}
-          columns={listColumns}
-          searchPlaceholder="Search agents…"
-          onRowClick={(agent) => go(href(agent.identifier))}
-          emptyMessage={items ? "No agents yet. Create an agent to run it in a sandbox." : error ? "Unable to load agents." : "Loading agents…"}
-          density="compact"
-          itemLabel={{ one: "agent", other: "agents" }}
-          headerActions={create}
+      <DataTable
+        trackingId="agents.list.table"
+        data={items ?? noAgents}
+        columns={columns}
+        searchPlaceholder="Search agents…"
+        onRowClick={(agent) => go(href(agent.identifier))}
+        emptyMessage={items ? "No agents yet. Create an agent to run it in a sandbox." : error ? "Unable to load agents." : "Loading agents…"}
+        density="compact"
+        itemLabel={{ one: "agent", other: "agents" }}
+        headerActions={
+          <Button trackingId="agents.list.create" variant="primary" size="sm" icon={<Icon name="plus" size={16} trackingId="agents.icon.create" />} onClick={() => go("/agents/new/")}>
+            Create agent
+          </Button>
+        }
+      />
+      {removal && (
+        <DeleteAgent
+          url={"/api/agents/" + encodeURIComponent(removal.identifier)}
+          shown={removal}
+          onClose={() => setRemoval(null)}
+          onDeleted={(name) => {
+            setRemoval(null);
+            setNotice(`Deleted agent ${printable(name)}.`);
+            setReload((count) => count + 1);
+          }}
         />
       )}
-      {view === "list" && <AcceptedProviders />}
     </>
   );
 }
@@ -827,17 +779,12 @@ export default function AgentsPage() {
     () => "/agents/",
   );
   const route = parseRoute(path);
-  const view = useSyncExternalStore(
-    subscribeLocation,
-    () => (new URLSearchParams(window.location.search).get("view") === "topology" ? "topology" : "list"),
-    () => "list" as const,
-  );
   return (
     <PreviewShell className={styles.shell} title="Agents" subtitle={route.create ? "Create agent" : undefined} active="/agents">
       {route.id && (
         <BackLink trackingId="agents.link.all" href="/agents/">All agents</BackLink>
       )}
-      {route.create ? <CreateAgent /> : route.id ? <AgentDetail key={route.id} id={route.id} tab={route.tab} /> : <AgentList view={view} />}
+      {route.create ? <CreateAgent /> : route.id ? <AgentDetail key={route.id} id={route.id} tab={route.tab} /> : <AgentList />}
     </PreviewShell>
   );
 }

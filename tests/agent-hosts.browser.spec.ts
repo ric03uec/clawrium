@@ -306,7 +306,7 @@ test("a Codex and a Pi agent in one sandbox work from the browser @agent-1204", 
     await named(page, "sandboxes.agents.add").click();
     await expect(page.getByRole("radio", { name: /Codex$/ })).toBeChecked();
     await page.getByRole("radio", { name: /Pi$/ }).check();
-    await expect(page.getByRole("group", { name: "Agent" }).locator('img[data-kind="pi"]')).toHaveAttribute("src", "/agents/pi.svg");
+    await expect(page.getByRole("group", { name: "Agent type", exact: true }).locator('img[data-kind="pi"]')).toHaveAttribute("src", "/agents/pi.svg");
     await page.locator("#agent-sandbox").selectOption("gui-mixed");
     await expect(page.getByRole("checkbox", { name: /gui mixed sign-in/ })).toHaveCount(0);
     await page.getByLabel("Name").fill("Gui Mixed Pi");
@@ -525,7 +525,10 @@ test("a Claude Code agent works from the browser, alone and beside Codex and Pi 
     // Created in the browser, with its logo; only Claude API keys are offered.
     await page.goto(`${base}/agents/new/?sandbox=gui-trio`);
     await page.getByRole("radio", { name: /Claude Code$/ }).check();
-    await expect(page.getByRole("group", { name: "Agent" }).locator('img[data-kind="claude-code"]')).toHaveAttribute("src", "/agents/claude.svg");
+    // Claude Code is marked by a letter until its logo may be used (#1210).
+    const typeList = page.getByRole("group", { name: "Agent type", exact: true });
+    await expect(typeList.locator('[data-kind="Claude Code"]')).toHaveText("C");
+    await expect(typeList.locator('img[src="/agents/claude.svg"]')).toHaveCount(0);
     await expect(page.getByRole("checkbox", { name: /gui cc codex/ })).toHaveCount(0);
     await page.getByLabel("Name").fill("Gui Claude");
     for (const provider of ["claude", "spare"]) await page.getByRole("checkbox", { name: new RegExp(`gui cc ${provider}`) }).check();
@@ -570,10 +573,22 @@ test("a Claude Code agent works from the browser, alone and beside Codex and Pi 
       for (const [name, type, label] of [["Gui Claude", "claude-code", "Claude Code"], ["Gui Trio Codex", "codex", "Codex"], ["Gui Trio Pi", "pi", "Pi"]]) {
         const row = named(page, table).getByRole("row").filter({ has: page.getByRole("link", { name, exact: true }) });
         await expect(row).toContainText(label);
-        await expect(row.locator(`img[data-kind="${type}"]`)).toBeVisible();
+        await expect(row.locator(type === "claude-code" ? '[data-kind="Claude Code"]' : `img[data-kind="${type}"]`)).toBeVisible();
       }
     }
     await captureScreen(page, "agents-list-trio");
+
+    // Topology (#1210): the test host's card names the sandbox installed on it
+    // and the agents it put there, each with its state on that host.
+    await page.goto(`${base}/sandboxes/?view=topology`);
+    const hostCard = named(page, "sandboxes.topology.host").filter({ has: page.getByRole("link", { name: "test-host", exact: true }) });
+    await expect(hostCard.locator("dt").filter({ hasText: "Sandboxes" }).locator("+ dd")).toHaveText("gui trio");
+    await expect(hostCard.locator("a.ds-host-agent")).toHaveCount(3);
+    for (const [name, id] of [["Gui Claude", "gui-claude"], ["Gui Trio Codex", "gui-trio-codex"], ["Gui Trio Pi", "gui-trio-pi"]]) {
+      const agent = hostCard.locator("a.ds-host-agent").filter({ hasText: name });
+      await expect(agent).toHaveAttribute("href", `/agents/${id}/`);
+      await expect(agent).toHaveAttribute("title", "needs sync, in sandbox gui trio");
+    }
 
     // One that fails names itself next to the host and hides nobody else.
     await api(page, "PATCH", "/api/agents/gui-claude", { version: "9.9.9" });

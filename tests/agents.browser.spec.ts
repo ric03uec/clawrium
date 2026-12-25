@@ -94,7 +94,7 @@ test("an operator creates Codex agents and gives them providers in the browser @
     await page.goto(`${base}/agents/new/`);
     await expect(page.locator("main")).toContainText(
       "No provider of a type Codex accepts exists. An agent needs one to use a model. Accepted provider types: Codex (API key), Codex (ChatGPT sign-in).");
-    await expect(page.getByRole("group", { name: "Agent" }).locator("label")).toHaveText(["Codex", "Pi", "Claude Code"]);
+    await expect(page.getByRole("group", { name: "Agent type", exact: true }).locator("label")).toHaveText(["Codex", "Pi", "CClaude Code"]);
     await api(page, "DELETE", "/api/providers/gui%20agent%20router", { confirm_name: "gui agent router", agents: [], hosts: [] });
     await api(page, "POST", "/api/providers", { name: "gui agent sign-in", type: "codex-chatgpt", credential: harness("signin", "agent-gui"), model: "gpt-6.3-astra" });
     for (const name of ["gui agent key", "gui agent spare"])
@@ -229,20 +229,24 @@ test("an operator creates Codex agents and gives them providers in the browser @
         expect(printed).toContain(line);
       await page.goto(`${base}/agents/`);
       const row = named(page, "agents.list.table").getByRole("row").filter({ has: page.getByRole("link", { name: agent.name, exact: true }) });
-      for (const value of ["Codex", agent.state, agent.default_provider || "None", agent.sandbox.name]) await expect(row).toContainText(value);
+      for (const value of ["Codex", agent.state, agent.version, agent.sandbox.name]) await expect(row).toContainText(value);
     }
-    await expect(named(page, "agents.list.table")).toContainText("1 configured");
-    // What each agent type accepts reads the same as over HTTP and clawctl.
+    await captureScreen(page, "agents-list");
+    // What each agent type accepts, under the create page's type list, reads
+    // the same as over HTTP and clawctl.
     const kinds: Record<string, string> = { "codex-chatgpt": "Codex (ChatGPT sign-in)", "codex-api-key": "Codex (API key)",
       "openrouter-api-key": "OpenRouter (API key)", "claude-api-key": "Claude (API key)" };
-    const accepted = named(page, "agents.key-value-list.accepted-providers").locator(":scope > div");
     const types = (await api(page, "GET", "/api/agent-types")).agent_types as { type: string; label: string; provider_types: string[] }[];
-    await expect(accepted).toHaveText(types.map((kind) =>
-      new RegExp(`${kind.label}\\s*${kind.provider_types.map((type) => kinds[type]).join(", ").replace(/[()]/g, "\\$&")}$`)));
+    await page.goto(`${base}/agents/new/`);
+    const typeList = page.getByRole("group", { name: "Agent type", exact: true });
+    await expect(typeList.getByRole("radio")).toHaveCount(types.length);
+    for (const kind of types) {
+      await typeList.getByRole("radio", { name: new RegExp(`${kind.label}$`) }).check();
+      await expect(typeList.locator("p")).toHaveText(`Accepted provider types: ${kind.provider_types.map((type) => kinds[type]).join(", ")}.`);
+    }
     const printedTypes = cli("", "agent", "get", "--types");
     for (const kind of types) expect(printedTypes).toContain(`provider-types=${kind.provider_types.join(",")}`);
     await expect(page.getByRole("button", { name: /provider type/i })).toHaveCount(0);
-    await captureScreen(page, "agents-list");
 
     // The sandbox lists its agent, and the provider the agents that use it.
     await page.goto(`${base}/sandboxes/agent-gui-one/agents/`);

@@ -23,7 +23,7 @@ import { Input } from "@/design-system/input";
 import { Field } from "@/design-system/field";
 import { Icon } from "@/design-system/icon";
 import { osName } from "./os-name";
-import { HostState } from "./host-state";
+import { HostState, hostStateValue } from "./host-state";
 import { DataTable } from "@/design-system/data-table";
 import { Callout } from "@/design-system/callout";
 import {
@@ -247,14 +247,8 @@ function HostInventory() {
       {
         id: "status",
         header: "Status",
-        accessorFn: (host) => host.readiness || host.actual_state || "unknown",
-        cell: ({ row }) => (
-          <HostState
-            value={
-              row.original.readiness || row.original.actual_state || "unknown"
-            }
-          />
-        ),
+        accessorFn: hostStateValue,
+        cell: ({ row }) => <HostState value={hostStateValue(row.original)} />,
       },
       {
         id: "sandboxes",
