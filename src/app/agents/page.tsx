@@ -759,6 +759,9 @@ function AcceptedProviders() {
   );
 }
 
+// One empty list, so that the table is not handed new data on every render.
+const noAgents: Agent[] = [];
+
 function AgentList({ view }: { view: "list" | "topology" }) {
   const [items, setItems] = useState<Agent[] | null>(null);
   const [error, setError] = useState("");
@@ -767,23 +770,24 @@ function AgentList({ view }: { view: "list" | "topology" }) {
       .then((body) => setItems(body.agents))
       .catch((cause) => setError(reason(cause)));
   }, []);
+  // In the table's header; the topology has no table, so there it joins the legend.
+  const create = (
+    <Button trackingId="agents.list.create" variant="primary" size="sm" icon={<Icon name="plus" size={16} trackingId="agents.icon.create" />} onClick={() => go("/agents/new/")}>
+      Create agent
+    </Button>
+  );
   return (
     <>
-      <div className="flex justify-end">
-        <Button trackingId="agents.list.create" variant="primary" icon={<Icon name="plus" size={16} trackingId="agents.icon.create" />} onClick={() => go("/agents/new/")}>
-          Create agent
-        </Button>
-      </div>
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <TabNav trackingId="agents.tab-nav.views">
-          <TabNavItem href="/agents/" active={view === "list"} trackingId="agents.tab.list">
-            List
-          </TabNavItem>
-          <TabNavItem href="/agents/?view=topology" active={view === "topology"} trackingId="agents.tab.topology">
-            Topology
-          </TabNavItem>
-        </TabNav>
-        {view === "topology" && (
+      <TabNav trackingId="agents.tab-nav.views">
+        <TabNavItem href="/agents/" active={view === "list"} trackingId="agents.tab.list">
+          List
+        </TabNavItem>
+        <TabNavItem href="/agents/?view=topology" active={view === "topology"} trackingId="agents.tab.topology">
+          Topology
+        </TabNavItem>
+      </TabNav>
+      {view === "topology" && (
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <StatusLegend
             trackingId="agents.topology.legend"
             items={[
@@ -792,24 +796,24 @@ function AgentList({ view }: { view: "list" | "topology" }) {
               { tone: "red", label: "Offline" },
             ]}
           />
-        )}
-      </div>
+          {create}
+        </div>
+      )}
       <Problem message={error} />
       {view === "topology" ? (
         <Topology />
-      ) : items ? (
+      ) : (
         <DataTable
           trackingId="agents.list.table"
-          data={items}
+          data={items ?? noAgents}
           columns={listColumns}
           searchPlaceholder="Search agents…"
           onRowClick={(agent) => go(href(agent.identifier))}
-          emptyMessage="No agents yet. Create an agent to run it in a sandbox."
+          emptyMessage={items ? "No agents yet. Create an agent to run it in a sandbox." : error ? "Unable to load agents." : "Loading agents…"}
           density="compact"
           itemLabel={{ one: "agent", other: "agents" }}
+          headerActions={create}
         />
-      ) : (
-        !error && <p>Loading agents…</p>
       )}
       {view === "list" && <AcceptedProviders />}
     </>

@@ -62,7 +62,7 @@ const listed: Record<Kind, string[]> = {
   "claude-api-key": ["claude-fixture-opus", "claude-fixture-sonnet", "claude-fixture-haiku"],
 };
 async function choose(page: Page, type: Kind) {
-  await page.locator('[data-i7n-name="providers.create.kind"]').filter({ hasText: kindName[type] }).click();
+  await page.getByRole("button", { name: `Select ${kindName[type]}`, exact: true }).click();
   // No model is picked for the operator, and none can be before the list is.
   await expect(page.getByLabel("Default model")).toBeDisabled();
   await expect(page.getByLabel("Default model")).toHaveValue("");
@@ -99,15 +99,15 @@ test(`an operator adds a provider of every type in the browser ${tag}`, async ({
   // be added before one is chosen. Claude shows a letter until the owner
   // decides on its logo's terms.
   await openAdd(page);
-  const tiles = page.locator('[data-i7n-name="providers.create.kind"]');
-  await expect(tiles).toHaveCount(4);
+  const types = page.locator('[data-i7n-name="providers.create.types"] tbody tr');
+  await expect(types).toHaveCount(4);
   for (const [index, [type, logo]] of [["codex-chatgpt", "codex"], ["codex-api-key", "codex"], ["openrouter-api-key", "openrouter"], ["claude-api-key", "claude"]].entries()) {
-    await expect(tiles.nth(index)).toContainText(kindName[type as Kind]);
-    await expect(tiles.nth(index).locator('[data-i7n-name="providers.create.logo"]')).toHaveAttribute("data-kind", logo);
+    await expect(types.nth(index)).toContainText(kindName[type as Kind]);
+    await expect(types.nth(index).locator('[data-i7n-name="providers.create.logo"]')).toHaveAttribute("data-kind", logo);
   }
-  await expect(tiles.nth(1).locator("img")).toHaveAttribute("src", "/agents/openai.svg");
-  await expect(tiles.nth(2).locator('img[data-on="light"]')).toHaveAttribute("src", "/agents/openrouter.svg");
-  await expect(tiles.nth(3).locator("img")).toHaveCount(0);
+  await expect(types.nth(1).locator("img")).toHaveAttribute("src", "/agents/openai.svg");
+  await expect(types.nth(2).locator('img[data-on="light"]')).toHaveAttribute("src", "/agents/openrouter.svg");
+  await expect(types.nth(3).locator("img")).toHaveCount(0);
   await expect(addButton(page)).toHaveCount(0);
   await captureScreen(page, "provider-add-types");
 

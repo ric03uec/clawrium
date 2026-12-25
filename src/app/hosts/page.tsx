@@ -292,26 +292,6 @@ function HostInventory() {
   );
   return (
     <>
-      <div className="flex justify-end">
-        <Button
-          trackingId="hosts.button.add"
-          type="button"
-          icon={<Icon name="plus" size={16} trackingId="hosts.icon.add" />}
-          onClick={() => {
-            setName("");
-            setAddress("");
-            setUser("clawrium");
-            setDescription("");
-            setEditing(true);
-            setAliasError("");
-            setNotice("");
-            setSetup(null);
-            setAddOpen(true);
-          }}
-        >
-          Add host
-        </Button>
-      </div>
       <DataTable
         trackingId="hosts.table.list"
         className="pending-tight-table"
@@ -322,6 +302,27 @@ function HostInventory() {
         itemLabel={{ one: "host", other: "hosts" }}
         emptyMessage="No hosts yet. Add a host to install sandboxes on it."
         onRowClick={(host) => navigateHost(overview(host))}
+        headerActions={
+          <Button
+            trackingId="hosts.button.add"
+            type="button"
+            size="sm"
+            icon={<Icon name="plus" size={16} trackingId="hosts.icon.add" />}
+            onClick={() => {
+              setName("");
+              setAddress("");
+              setUser("clawrium");
+              setDescription("");
+              setEditing(true);
+              setAliasError("");
+              setNotice("");
+              setSetup(null);
+              setAddOpen(true);
+            }}
+          >
+            Add host
+          </Button>
+        }
       />
       {deleted && (
         <Callout
