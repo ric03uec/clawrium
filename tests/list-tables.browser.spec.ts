@@ -132,7 +132,7 @@ const types = [
   { type: "codex-chatgpt", credential: "file", name: "Codex (ChatGPT sign-in)", takes: "Sign-in file", billing: "ChatGPT plan", logo: "codex" },
   { type: "codex-api-key", credential: "api-key", name: "Codex (API key)", takes: "API key", billing: "By usage", logo: "codex" },
   { type: "openrouter-api-key", credential: "api-key", name: "OpenRouter (API key)", takes: "API key", billing: "By usage", logo: "openrouter" },
-  { type: "claude-api-key", credential: "api-key", name: "Claude (API key)", takes: "API key", billing: "By usage", logo: "claude" },
+  { type: "claude-api-key", credential: "api-key", name: "Claude (API key)", takes: "API key", billing: "By usage", logo: "claude-code" },
 ];
 const typeTable = (page: Page) => named(page, "providers.create.types");
 
@@ -151,9 +151,9 @@ test("the provider to add is chosen from a table of the supported types", async 
   for (const [index, each] of types.entries()) {
     await test.step(each.name, async () => {
       const row = rows.nth(index);
-      // A service with no logo file is marked by a letter in the same cell.
-      await expect(row.locator("td")).toHaveText([new RegExp(`${each.name.replace(/[()]/g, "\\$&")}$`), each.takes, each.billing, "Select"]);
+      await expect(row.locator("td")).toHaveText([each.name, each.takes, each.billing, "Select"]);
       await expect(row.locator('[data-i7n-name="providers.create.logo"]')).toHaveAttribute("data-kind", each.logo);
+      await expect(row.locator("td").first().getByRole("img")).toHaveCount(0);
       await row.getByRole("button", { name: `Select ${each.name}`, exact: true }).click();
       await expect(content(page).locator("form strong")).toHaveText(each.name);
       await expect(page.getByLabel("API key", { exact: true })).toHaveCount(each.credential === "api-key" ? 1 : 0);

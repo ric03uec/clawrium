@@ -1,5 +1,5 @@
 // #1210 browser acceptance: topology is on the Sandboxes page, the Agents list
-// is about agents only and Claude Code is marked by a letter. It runs against
+// is about agents only and Claude Code is marked by its logo. It runs against
 // the exported GUI with the HTTP interface answered here, so that each state of
 // a host, sandbox and agent can be set up exactly. The same path against a real
 // server is in agent-hosts.browser.spec.ts (@agent-1205).
@@ -299,7 +299,7 @@ test("the create page says once, under the whole type list, what the chosen type
   await expect(content(page)).toContainText("No provider of a type Claude Code accepts exists. An agent needs one to use a model. Accepted provider types: Claude (API key).");
 });
 
-test("Claude Code is marked by a letter wherever an agent type is shown", async ({ page }) => {
+test("Claude Code is marked by its logo wherever an agent type is shown", async ({ page }) => {
   const state = records();
   state.agentTypes = agentTypes;
   const hosts = [{ name: "host-1", display_name: "edge", state: "installed", installed_at: at }];
@@ -316,10 +316,16 @@ test("Claude Code is marked by a letter wherever an agent type is shown", async 
   const requested: string[] = [];
   page.on("request", (request) => requested.push(new URL(request.url()).pathname));
 
-  // The letter is there, the name is beside it and no logo is asked for.
-  const letter = async (scope: Locator, label = true) => {
-    const mark = scope.locator('[data-kind="Claude Code"]').first();
-    await expect(mark).toHaveText("C");
+  // The mark is there, square as its file is, in both themes; the name is beside it.
+  const claude = async (scope: Locator, label = true) => {
+    const mark = scope.locator('img[data-kind="claude-code"]').first();
+    await expect(mark).toHaveAttribute("src", "/agents/claude.svg");
+    for (const value of ["dark", "light"]) {
+      await theme(page, value);
+      await expect(mark).toBeVisible();
+      const shape = await mark.evaluate((image: HTMLImageElement) => [image.naturalWidth / image.naturalHeight, image.clientWidth / image.clientHeight]);
+      expect(shape, value).toEqual([1, 1]);
+    }
     if (label) await expect(mark.locator("xpath=..")).toContainText("Claude Code");
   };
   const logos = async (scope: Locator) => {
@@ -329,10 +335,8 @@ test("Claude Code is marked by a letter wherever an agent type is shown", async 
   const visit = async (path: string, scope: () => Locator, options: { label?: boolean; others?: boolean } = {}) => {
     await test.step(path, async () => {
       await page.goto(`${base}${path}`);
-      await letter(scope(), options.label ?? true);
+      await claude(scope(), options.label ?? true);
       if (options.others ?? true) await logos(scope());
-      await page.waitForLoadState("load");
-      await expect(page.locator('img[src="/agents/claude.svg"]')).toHaveCount(0);
     });
   };
 
@@ -341,16 +345,16 @@ test("Claude Code is marked by a letter wherever an agent type is shown", async 
     await visit(`/agents/claude-one/${tab}/`, () => named(page, "agents.detail.summary"), { others: false });
   await visit("/agents/claude-one/overview/", () => named(page, "agents.key-value-list.details"), { others: false });
   await visit("/sandboxes/build-tools/agents/", () => named(page, "sandboxes.agents.table"));
-  // A link in a list with no column for the type has the letter alone.
+  // A link in a list with no column for the type has the mark alone.
   await visit("/sandboxes/build-tools/hosts/?host=host-1&view=details", () => named(page, "sandboxes.key-value-list.host"), { label: false });
   await visit("/hosts/host-1/sandboxes/", () => named(page, "hosts.table.sandboxes.table"), { label: false });
   await visit("/providers/team%20key/", () => named(page, "providers.agents.table"));
   await visit("/agents/new/?sandbox=build-tools", () => typeList(page));
-  // On a host card the bundle also writes the name beside the agent.
+  // On a host card the bundle also writes the type's kind beside the agent.
   await visit("/sandboxes/?view=topology", () => cards(page));
-  await expect(cards(page).locator("a.ds-host-agent").filter({ hasText: "claude one" }).locator(".ds-host-agent-kind")).toHaveText("Claude Code");
+  await expect(cards(page).locator("a.ds-host-agent").filter({ hasText: "claude one" }).locator(".ds-host-agent-kind")).toHaveText("claude-code");
 
   expect(requested).toContain("/agents/openai.svg");
   expect(requested).toContain("/agents/pi.svg");
-  expect(requested).not.toContain("/agents/claude.svg");
+  expect(requested).toContain("/agents/claude.svg");
 });

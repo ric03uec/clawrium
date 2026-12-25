@@ -129,7 +129,7 @@ const kinds: Record<string, { logo: string; billing: string; placeholder?: strin
   "codex-chatgpt": { logo: "codex", billing: "ChatGPT plan" },
   "codex-api-key": { logo: "codex", billing: "By usage" },
   "openrouter-api-key": { logo: "openrouter", billing: "By usage", placeholder: "sk-or-…" },
-  "claude-api-key": { logo: "claude", billing: "By usage", placeholder: "sk-ant-…" },
+  "claude-api-key": { logo: "claude-code", billing: "By usage", placeholder: "sk-ant-…" },
 };
 // One empty list, so that a table is not handed new data on every render.
 const noTypes: ProviderType[] = [];

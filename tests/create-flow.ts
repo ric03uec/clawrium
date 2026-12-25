@@ -3,10 +3,9 @@
 import { expect, type Page } from "@playwright/test";
 
 const button = (page: Page, name: string) => page.locator("main").getByRole("button", { name, exact: true });
-// Claude Code is marked by a letter, which its label's text begins with.
 export const agentType = (page: Page, label: string) =>
   page.getByRole("group", { name: "Agent type", exact: true }).locator("label")
-    .filter({ hasText: new RegExp(`^(C(?=Claude))?${label}`) }).getByRole("radio");
+    .filter({ hasText: new RegExp(`^${label}`) }).getByRole("radio");
 // On the Providers step a chosen row says or offers the default.
 export const providerChoice = (page: Page, name: string) => page.locator("fieldset > div").filter({ hasText: name });
 

@@ -8,7 +8,7 @@ import { Callout } from "@/design-system/callout";
 import { Card } from "@/design-system/card";
 import { HostCard, type HostCardAgent } from "@/design-system/host-card";
 import { CodeText } from "@/app/_components/design-system-pending/code-text";
-import { call, logoKind, reason, type Agent } from "@/app/agents/shared";
+import { call, reason, type Agent } from "@/app/agents/shared";
 
 const go = (to: string) => location.assign(to);
 
@@ -52,7 +52,7 @@ function agentsOn(host: FleetHost, agents: Agent[]): HostCardAgent[] {
     const light = failed ? "red" : on.state === "installed" && !on.warning ? "green" : "yellow";
     const state = failed ? "failed" : on.warning ? "installed with a warning" : on.state === "configured" ? "needs sync" : on.state;
     const title = `${state}, in sandbox ${printable(agent.sandbox.name)}`;
-    return [{ id: agent.identifier, name: printable(agent.name), kind: logoKind(agent.type), light, title, href: `/agents/${encodeURIComponent(agent.identifier)}/` }];
+    return [{ id: agent.identifier, name: printable(agent.name), kind: agent.type, light, title, href: `/agents/${encodeURIComponent(agent.identifier)}/` }];
   });
 }
 
