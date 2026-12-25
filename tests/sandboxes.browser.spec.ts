@@ -344,6 +344,8 @@ async function useTerminal(page: Page, id: string) {
 test(`Install with the searchable picker and follow all three client origins ${tags}`, async ({
   page,
 }) => {
+  // Three real installs, each of which may take as long as its own wait.
+  test.setTimeout(120_000);
   await signIn(page);
   const setup = await page.request.post(`${base}/api/hosts/setup`, {
     data: {
