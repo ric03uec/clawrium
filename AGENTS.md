@@ -166,9 +166,9 @@ logos the application displays (`public/clawrium-logo.png` and the files in
     own, such as disk block totals.
     [TLS key check](https://github.com/ric03uec/clawrium/pull/1189),
     [host comparison](https://github.com/ric03uec/clawrium/pull/1191).
-    Write an expected value from what a real run returned, not from what the code
-    suggests: an empty field may be omitted and one action may record two
-    entries. Run a changed verifier or spec on its own before its full tier.
+    Take what is expected from the criterion, then check it against a real run
+    before the full tier: an empty field may be omitted and one action may record
+    two entries. Run a changed verifier or spec on its own before its full tier.
     [Omitted reason and extra record](https://github.com/ric03uec/clawrium/pull/1230),
     [running record](https://github.com/ric03uec/clawrium/pull/1231).
 
@@ -184,5 +184,5 @@ logos the application displays (`public/clawrium-logo.png` and the files in
 18. **Raise both schema numbers with a migration:** `schemaVersion` in
     `backend/kernel/cmd/clawrium-server/main.go` and `KERNEL_SCHEMA_VERSION` in
     `Dockerfile`. The image is built with the Dockerfile's number, and no
-    pull-request check compares the two.
+    pull-request check compares the two; only `make test-release` does.
     [Migration not run](https://github.com/ric03uec/clawrium/pull/1221).
