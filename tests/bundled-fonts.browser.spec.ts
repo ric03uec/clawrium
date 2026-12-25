@@ -28,11 +28,18 @@ test("no page asks another site for anything, and text is drawn with the bundled
   const outside: string[] = [];
   const fonts = new Set<string>();
   let signedIn = false;
-  await context.route("**/*", (route) => {
+  await context.route("**/*", async (route) => {
     const url = new URL(route.request().url());
     if (url.origin !== origin) return route.abort();
-    if (password || !/^\/(api\/|healthz$)/.test(url.pathname)) return route.continue();
     const session = url.pathname === "/api/auth/session";
+    // The shell reads only this answer's status. With the server's own headers
+    // (Cache-Control: no-store) Chromium keeps the unread request open and
+    // "networkidle" never comes, so pass on the status and body without them.
+    if (password && session) {
+      const real = await route.fetch();
+      return route.fulfill({ status: real.status(), contentType: "application/json", body: await real.text() });
+    }
+    if (password || !/^\/(api\/|healthz$)/.test(url.pathname)) return route.continue();
     const status = session ? (signedIn ? 200 : 401) : 404;
     return route.fulfill({ status, contentType: "application/json", body: session ? "{}" : '{"error":"not found"}' });
   });
