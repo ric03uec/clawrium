@@ -337,7 +337,7 @@ test "$(on_host stat -c %a "$mix/.pi" "$agent_dir" "$agent_dir/auth.json" "$agen
 only_in "$router" "$agent_dir/auth.json"; only_in "$claude" "$agent_dir/providers/pi claude.json"; only_in "$pi_key" "$agent_dir/providers/pi key.json"
 only_in "$mixed" "$mix/.codex/auth.json"
 # What the operator runs in the sandbox, with no options, uses the default.
-on_host runuser -u claw-agents-mixed -- env HOME="$mix" PI_OFFLINE=1 NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt sh -c 'cd && .local/bin/pi --print --no-session "Say ok."' >/dev/null
+on_host runuser -u claw-agents-mixed -- env HOME="$mix" PI_OFFLINE=1 NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt sh -c 'cd && .local/bin/pi --print --no-session "Say ok." </dev/null' >/dev/null
 test "$(asked_at /chat/completions "$router")" = 2; test "$(model_in /chat/completions "$router")" = fixture/alpha
 
 # An unchanged sync asks again and rewrites nothing.
