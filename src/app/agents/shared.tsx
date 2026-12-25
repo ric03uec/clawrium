@@ -7,7 +7,7 @@ import { printable } from "@/lib/printable";
 import { useState } from "react";
 import { ConfirmDialog } from "@/app/_components/design-system-pending/confirm-dialog";
 
-export type AgentType = { type: string; label: string; default_version: string; provider_types: string[]; creatable: boolean };
+export type AgentType = { type: string; label: string; default_version: string; provider_types: string[] };
 export type Host = { name: string; display_name: string; state: string; warning?: string };
 export type Held = { name: string; type: string; default: boolean; removed?: boolean; model?: string; status?: string };
 export type Agent = {

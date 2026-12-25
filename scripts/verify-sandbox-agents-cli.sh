@@ -217,7 +217,68 @@ only_in "$pi_key"
 on_host sh -c "test ! -e $mix/.pi && test -x $mix/.local/bin/codex"
 apply uninstall mixed
 
-for value in "$key" "$next" "$token" "$pi_key" "$router" "$claude" "$router_next" "$claude_next"; do
+# #1205: a Claude Code agent from clawctl, alone in a sandbox and then beside
+# Codex and Pi.
+cc_key=sk-host-cli-cc-$(random); cc_spare=sk-host-cli-ccspare-$(random); trio_codex=sk-host-cli-triocodex-$(random); trio_pi=sk-host-cli-triopi-$(random)
+printf '%s\n' "$cc_key" | run c1 provider create 'cli cc key' --type claude-api-key --model claude-fixture-opus
+printf '%s\n' "$cc_spare" | run c2 provider create 'cli cc spare' --type claude-api-key --model claude-fixture-haiku
+printf '%s\n' "$trio_codex" | run c3 provider create 'cli trio codex' --type codex-api-key --model gpt-6-sol
+printf '%s\n' "$trio_pi" | run c4 provider create 'cli trio pi' --type codex-api-key --model gpt-6-sol
+run trio sandbox create 'agents cli claude'
+rejected 'provider "cli trio codex" is of type codex-api-key, which a claude-code agent does not accept; accepted provider types: claude-api-key' \
+  agent create 'Cli Claude' --type claude-code --sandbox agents-cli-claude --provider 'cli trio codex'
+run c5 agent create 'Cli Claude' --type claude-code --sandbox agents-cli-claude --provider 'cli cc key' --provider 'cli cc spare'
+apply install claude
+for text in 'agent Cli Claude: installed claude 2.1.352' 'agent Cli Claude: requesting model claude-fixture-opus through provider cli cc key' 'agent Cli Claude: the model answered' 'sandbox install succeeded'; do has install "$text"; done
+cc=/home/claw-agents-cli-claude
+test "$(asked_at /v1/messages "$cc_key")" = 1
+only_in "$cc_key" "$cc/.claude/clawrium/api-key"; only_in "$cc_spare" "$cc/.claude/clawrium/providers/cli cc spare.key"
+run c6 agent create 'Cli Trio Codex' --type codex --sandbox agents-cli-claude --provider 'cli trio codex'
+run c7 agent create 'Cli Trio Pi' --type pi --sandbox agents-cli-claude --provider 'cli trio pi'
+apply sync claude
+for agent in 'Cli Claude' 'Cli Trio Codex' 'Cli Trio Pi'; do has sync "agent $agent: the model answered"; done
+run describe sandbox describe agents-cli-claude
+has describe 'Agent: Cli Claude (claude-code, configured, default provider cli cc key) version 2.1.352, providers cli cc key, cli cc spare'
+# One agent that fails does not hide the others' results.
+run edit agent edit cli-claude --version 9.9.9
+rejected 'agent Cli Claude: installing: claude 9.9.9 was not found among its published releases' sandbox sync agents-cli-claude --host test-host
+has rejected 'agent Cli Trio Codex: the model answered'; has rejected 'agent Cli Trio Pi: the model answered'
+run describe sandbox describe agents-cli-claude
+has describe 'Host: test-host (failed: agent Cli Claude: installing: claude 9.9.9 was not found among its published releases'
+run edit agent edit cli-claude --version 2.1.352
+apply sync claude
+# Updating, replacing the credential of and removing a Claude provider that
+# Claude Code holds needs the same sync, with the same effect, as Codex's.
+cc_next=sk-host-cli-ccnext-$(random); codex_next=sk-host-cli-triocodexnext-$(random)
+for each in "cli cc key|$cc_next|claude-fixture-sonnet" "cli trio codex|$codex_next|gpt-6-luna"; do
+  IFS='|' read -r provider next_credential next_model <<<"$each"
+  printf '%s\n' "$next_credential" | run edit provider edit "$provider" --credential
+  has edit 'clawctl sandbox sync agents-cli-claude --host test-host'; state claude configured
+  apply sync claude
+  run edit provider edit "$provider" --model "$next_model"
+  has edit 'clawctl sandbox sync agents-cli-claude --host test-host'; state claude configured
+  apply sync claude
+done
+only_in "$cc_key"; only_in "$trio_codex"
+only_in "$cc_next" "$cc/.claude/clawrium/api-key"; only_in "$codex_next" "$cc/.codex/auth.json"
+for each in 'cli cc key|cli-claude' 'cli trio codex|cli-trio-codex'; do
+  IFS='|' read -r provider agent <<<"$each"
+  run delete provider delete "$provider" --yes
+  has delete 'clawctl sandbox sync agents-cli-claude --host test-host'; state claude configured
+  run agentd agent describe "$agent"; has agentd 'State: failed'
+  apply sync claude
+done
+only_in "$cc_next"; only_in "$codex_next"
+on_host cat "$cc/.claude/clawrium/api-key" | grep -Fxq -- "$cc_spare"
+# Deleting it takes what it put there at the next sync and leaves the others.
+run c8 agent delete cli-claude --yes
+apply sync claude; has sync 'removed agent cli-claude and its credentials'
+only_in "$cc_spare"
+on_host sh -c "test ! -e $cc/.claude && test ! -e $cc/.claude.json && test ! -e $cc/.local/bin/claude && test ! -e $cc/.local/share/clawrium/claude && test -x $cc/.local/bin/codex && test -x $cc/.local/bin/pi"
+apply uninstall claude
+
+for value in "$key" "$next" "$token" "$pi_key" "$router" "$claude" "$router_next" "$claude_next" \
+  "$cc_key" "$cc_spare" "$cc_next" "$trio_codex" "$codex_next" "$trio_pi"; do
   if grep -Fq -- "$value" "$seen" || grep -rFq -- "$value" "$CLAWRIUM_CONFIG_DIR"; then echo 'a credential reached clawctl' >&2; exit 1; fi
 done
 held=

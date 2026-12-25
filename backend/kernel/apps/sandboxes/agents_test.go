@@ -4,8 +4,10 @@ package sandboxes
 // an agent on a host, run here against a throwaway home directory.
 
 import (
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -280,6 +282,111 @@ func TestPruneKeepsTheAgentThatStaysBesideOneThatLeaves(t *testing.T) {
 	}
 	if !gone(".codex") || !gone(".local/share/clawrium") {
 		t.Fatal("the last agent left something behind")
+	}
+}
+
+func TestClaudeCodeKeyIsPlacedAloneInAFileItsSettingsRead(t *testing.T) {
+	home := t.TempDir()
+	agent := &stepAgent{ID: "agent", Type: "claude-code", Version: "1.0.0"}
+	key, err := claudeAuth("claude-api-key", []byte("sk-made-up"))
+	if err != nil || string(key) != "sk-made-up" {
+		t.Fatalf("%q %v", key, err)
+	}
+	if _, err := claudeAuth("codex-api-key", key); err == nil {
+		t.Error("a Codex key was written for Claude Code")
+	}
+	// Claude Code's own file, whose other contents are kept.
+	state := filepath.Join(home, ".claude.json")
+	if err := os.WriteFile(state, []byte(`{"machineID":"m"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	read := func(path string) string {
+		t.Helper()
+		info, err := os.Stat(path)
+		if err != nil {
+			return ""
+		}
+		if info.Mode().Perm() != 0o600 {
+			t.Errorf("%s: mode %v", path, info.Mode())
+		}
+		content, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(content)
+	}
+	if out, err := step(t, home, "credentials", stepPayload{Agent: agent, Model: "the-model", Auth: key, Held: map[string][]byte{"spare": []byte("sk-held")}}); err != nil {
+		t.Fatal(out, err)
+	}
+	var settings struct {
+		APIKeyHelper string            `json:"apiKeyHelper"`
+		Model        string            `json:"model"`
+		Env          map[string]string `json:"env"`
+	}
+	written := read(filepath.Join(home, ".claude/settings.json"))
+	if err := json.Unmarshal([]byte(written), &settings); err != nil || settings.Model != "the-model" || settings.Env["ANTHROPIC_DEFAULT_HAIKU_MODEL"] != "the-model" ||
+		settings.Env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] != "1" || settings.Env["DISABLE_UPDATES"] != "1" || strings.Contains(written, "sk-") {
+		t.Fatalf("settings: %s %v", written, err)
+	}
+	printed, err := exec.Command("sh", "-c", settings.APIKeyHelper).Output()
+	if err != nil || string(printed) != "sk-made-up" || read(filepath.Join(home, ".claude/clawrium/providers/spare.key")) != "sk-held" {
+		t.Fatalf("helper %q printed %q: %v", settings.APIKeyHelper, printed, err)
+	}
+	if got := read(state); got != `{"machineID": "m", "hasCompletedOnboarding": true}`+"\n" {
+		t.Fatalf("state: %s", got)
+	}
+	if out, err := step(t, home, "credentials", stepPayload{Agent: agent}); err != nil {
+		t.Fatal(out, err)
+	}
+	for _, path := range []string{".claude/settings.json", ".claude/clawrium/api-key", ".claude/clawrium/providers"} {
+		if _, err := os.Lstat(filepath.Join(home, path)); !os.IsNotExist(err) {
+			t.Errorf("%s survived: %v", path, err)
+		}
+	}
+}
+
+// The release is served from a directory here, in place of the real one.
+func TestClaudeCodeIsInstalledOnlyWhenItMatchesItsPublishedChecksum(t *testing.T) {
+	release, home := t.TempDir(), t.TempDir()
+	program := []byte("#!/bin/sh\necho '1.0.0 (Claude Code)'\n")
+	publish := func(checksum string) {
+		t.Helper()
+		for path, content := range map[string][]byte{"1.0.0/linux-x64/claude": program, "1.0.0/manifest.json": []byte(`{"platforms":{"linux-x64":{"checksum":"` + checksum + `"}}}`)} {
+			full := filepath.Join(release, path)
+			if err := os.MkdirAll(filepath.Dir(full), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(full, content, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	install := func(version string) (string, error) {
+		encoded, err := json.Marshal(stepPayload{Agent: &stepAgent{ID: "agent", Type: "claude-code", Version: version}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		script := strings.Replace(agentStepScript, "\nmain()", "\nKINDS['claude-code'].releases = 'file://"+release+"/%s/'\nmain()", 1)
+		command := exec.Command("python3", "-", "install", "agent")
+		command.Env = []string{"HOME=" + home, "PATH=/usr/bin:/bin"}
+		command.Stdin = strings.NewReader("PAYLOAD = '" + base64.StdEncoding.EncodeToString(encoded) + "'\n" + script)
+		out, err := command.CombinedOutput()
+		return string(out), err
+	}
+	link := filepath.Join(home, ".local/bin/claude")
+	publish(strings.Repeat("0", 64))
+	if out, err := install("1.0.0"); err == nil || !strings.Contains(out, "FAIL the downloaded claude 1.0.0 does not match its published checksum") {
+		t.Fatalf("install: %q %v", out, err)
+	}
+	if _, err := os.Lstat(link); !os.IsNotExist(err) {
+		t.Fatalf("an unchecked program is on the PATH: %v", err)
+	}
+	publish(fmt.Sprintf("%x", sha256.Sum256(program)))
+	if out, err := install("1.0.0"); err != nil || !strings.Contains(out, "LOG installed claude 1.0.0") {
+		t.Fatalf("install: %q %v", out, err)
+	}
+	if out, err := exec.Command(link, "--version").Output(); err != nil || string(out) != "1.0.0 (Claude Code)\n" {
+		t.Fatalf("%q %v", out, err)
 	}
 }
 

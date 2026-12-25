@@ -38,6 +38,8 @@ export const screenCaptures = {
   "agent-create-pi": "Create agent page with Pi chosen, each type shown with its logo",
   "agents-list-mixed": "Agents list with a Codex and a Pi agent in one sandbox",
   "host-sandbox-agents-mixed": "Host page listing a sandbox with a Codex and a Pi agent",
+  "agent-create-claude-code": "Create agent page with Claude Code chosen",
+  "agents-list-trio": "Agents list with a Codex, a Pi and a Claude Code agent in one sandbox",
 } as const;
 
 export type ScreenCapture = keyof typeof screenCaptures;

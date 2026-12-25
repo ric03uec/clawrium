@@ -94,7 +94,7 @@ test("an operator creates Codex agents and gives them providers in the browser @
     await page.goto(`${base}/agents/new/`);
     await expect(page.locator("main")).toContainText(
       "No provider of a type Codex accepts exists. An agent needs one to use a model. Accepted provider types: Codex (API key), Codex (ChatGPT sign-in).");
-    await expect(page.getByRole("group", { name: "Agent" }).locator("label")).toHaveText(["Codex", "Pi"]);
+    await expect(page.getByRole("group", { name: "Agent" }).locator("label")).toHaveText(["Codex", "Pi", "Claude Code"]);
     await api(page, "DELETE", "/api/providers/gui%20agent%20router", { confirm_name: "gui agent router", agents: [], hosts: [] });
     await api(page, "POST", "/api/providers", { name: "gui agent sign-in", type: "codex-chatgpt", credential: harness("signin", "agent-gui"), model: "gpt-6.3-astra" });
     for (const name of ["gui agent key", "gui agent spare"])
@@ -236,11 +236,11 @@ test("an operator creates Codex agents and gives them providers in the browser @
     const kinds: Record<string, string> = { "codex-chatgpt": "Codex (ChatGPT sign-in)", "codex-api-key": "Codex (API key)",
       "openrouter-api-key": "OpenRouter (API key)", "claude-api-key": "Claude (API key)" };
     const accepted = named(page, "agents.key-value-list.accepted-providers").locator(":scope > div");
-    const types = (await api(page, "GET", "/api/agent-types")).agent_types as { type: string; label: string; creatable: boolean; provider_types: string[] }[];
+    const types = (await api(page, "GET", "/api/agent-types")).agent_types as { type: string; label: string; provider_types: string[] }[];
     await expect(accepted).toHaveText(types.map((kind) =>
-      new RegExp(`${kind.label}\\s*${kind.provider_types.map((type) => kinds[type]).join(", ").replace(/[()]/g, "\\$&")}${kind.creatable ? "$" : " · cannot be created yet$"}`)));
+      new RegExp(`${kind.label}\\s*${kind.provider_types.map((type) => kinds[type]).join(", ").replace(/[()]/g, "\\$&")}$`)));
     const printedTypes = cli("", "agent", "get", "--types");
-    for (const kind of types) expect(printedTypes).toContain(`provider-types=${kind.provider_types.join(",")}${kind.creatable ? "" : " (cannot be created yet)"}`);
+    for (const kind of types) expect(printedTypes).toContain(`provider-types=${kind.provider_types.join(",")}`);
     await expect(page.getByRole("button", { name: /provider type/i })).toHaveCount(0);
     await captureScreen(page, "agents-list");
 

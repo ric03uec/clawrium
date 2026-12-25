@@ -124,10 +124,12 @@ test("the provider, agent, sandbox and host pages work together @gui-1179", asyn
     await page.goto(`${base}/sandboxes/pages-gui-one/agents/`);
     await expect(addAgent(page)).toBeEnabled();
     await api(page, "POST", "/api/agents", { name: "Pages Pi", type: "pi", sandbox: "pages-gui-one" });
+    await api(page, "POST", "/api/agents", { name: "Pages Claude", type: "claude-code", sandbox: "pages-gui-one" });
     await page.reload();
     await expect(addAgent(page)).toBeDisabled();
-    await expect(page.getByText("This sandbox already has a Codex and a Pi agent.", { exact: true })).toBeVisible();
+    await expect(page.getByText("This sandbox already has a Codex, a Pi and a Claude Code agent.", { exact: true })).toBeVisible();
     await api(page, "DELETE", "/api/agents/pages-pi", { confirm_name: "Pages Pi", hosts: [] });
+    await api(page, "DELETE", "/api/agents/pages-claude", { confirm_name: "Pages Claude", hosts: [] });
     await page.reload();
     await expect(needsSync(page)).toHaveCount(0);
     await captureScreen(page, "sandbox-agents");

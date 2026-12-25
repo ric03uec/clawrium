@@ -109,9 +109,8 @@ run p5 provider delete 'agent router' --yes
 run types agent get --types
 has types 'codex Codex default-version=0.180.0 provider-types=codex-api-key,codex-chatgpt'
 has types 'pi Pi default-version=1.11.0 provider-types=claude-api-key,codex-api-key,openrouter-api-key'
-has types 'claude-code Claude Code default-version=none provider-types=claude-api-key (cannot be created yet)'
+has types 'claude-code Claude Code default-version=2.1.352 provider-types=claude-api-key'
 test "$(wc -l <"$tmp/types")" = 3
-rejected 'a Claude Code agent cannot be created yet' agent create other --type claude-code --sandbox agent-cli-two
 run edit agent edit cli-reviewer --add-provider 'agent cli-key'
 
 # Shown with its state wherever it is.
@@ -215,6 +214,32 @@ printf 'cli\\u202epi\n' | run delete agent delete cli-pi
 grep -Fq 'Deleted agent: cli\u202epi' "$tmp/delete"
 run p8 provider delete 'agent pi router' --yes
 run p9 provider delete 'agent pi claude' --yes
+
+# #1205: a Claude Code agent takes a Claude API key and nothing else, and is
+# created, changed and deleted from clawctl the same way.
+printf 'sk-fixture-agent-claude\n' | run c1 provider create 'agent claude' --type claude-api-key --model claude-fixture-opus
+printf 'sk-fixture-agent-claude-spare\n' | run c2 provider create 'agent claude spare' --type claude-api-key --model claude-fixture-haiku
+printf 'sk-fixture-agent-router\n' | run c3 provider create 'agent router' --type openrouter-api-key --model fixture/alpha
+for each in 'agent cli-key|codex-api-key' 'agent cli sign-in|codex-chatgpt' 'agent router|openrouter-api-key'; do
+  IFS='|' read -r name type <<<"$each"
+  claude_reason="provider \"$name\" is of type $type, which a claude-code agent does not accept; accepted provider types: claude-api-key"
+  rejected "$claude_reason" agent create 'cli claude' --type claude-code --sandbox agent-cli-one --provider "$name"
+done
+run claude agent create 'cli claude' --type claude-code --sandbox agent-cli-one --provider 'agent claude' --provider 'agent claude spare'
+for line in 'Type: claude-code' 'Version: 2.1.352' 'State: configured' 'Default provider: agent claude' \
+  'Provider: agent claude spare (claude-api-key) model claude-fixture-haiku, status valid'; do has claude "$line"; done
+rejected 'already has a Claude Code agent' agent create 'second claude' --type claude-code --sandbox agent-cli-one
+rejected "$claude_reason" agent edit cli-claude --add-provider 'agent router'
+run edit agent edit cli-claude --default-provider 'agent claude spare' --remove-provider 'agent claude'
+has edit 'Default provider: agent claude spare'
+run edit agent edit cli-claude --name "$(printf 'cli\342\200\256claude')"
+has edit 'Name: cli\u202eclaude'
+run list agent get; has list 'cli\u202eclaude type=claude-code state=configured default-provider=agent claude spare sandbox=agent cli one hosts=1 configured'
+if grep -q "$(printf '\342\200\256')" "$tmp/list" "$tmp/edit"; then echo 'a format character was printed' >&2; exit 1; fi
+curl -fsS -b "$tmp/cookie" "$CLAWRIUM_HOSTOPS_URL/api/agents/cli-claude" | jq -e '.agent|.type=="claude-code" and .default_provider=="agent claude spare" and [.providers[].name]==["agent claude spare"]' >/dev/null
+printf 'cli\\u202eclaude\n' | run delete agent delete cli-claude
+grep -Fq 'Deleted agent: cli\u202eclaude' "$tmp/delete"
+for name in 'agent claude' 'agent claude spare' 'agent router'; do run c4 provider delete "$name" --yes; done
 
 # The sandbox holds a new agent of the type, and takes it when it is deleted.
 run create agent create 'cli again' --type codex --sandbox agent-cli-one --provider 'agent cli-key'

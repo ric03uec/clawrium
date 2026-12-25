@@ -51,6 +51,8 @@ var piServices = map[string]string{apiKeyType: "openai", "openrouter-api-key": "
 var agentRuntimes = map[string]agentRuntime{
 	"codex": {program: "codex", auth: codexAuth},
 	"pi":    {program: "pi", auth: piAuth, services: piServices},
+	// The type's name is claude-code; the program it installs is claude.
+	"claude-code": {program: "claude", auth: claudeAuth},
 }
 
 // plannedProvider is a provider an agent has that still exists.
@@ -201,6 +203,14 @@ func piAuth(kind string, credential []byte) ([]byte, error) {
 		key = "$" + key
 	}
 	return json.Marshal(map[string]map[string]string{service: {"type": "api_key", "key": key}})
+}
+
+// claudeAuth is the file Claude Code's apiKeyHelper prints: the key alone.
+func claudeAuth(kind string, credential []byte) ([]byte, error) {
+	if kind != "claude-api-key" {
+		return nil, fmt.Errorf("a Claude Code agent cannot use a provider of type %s", kind)
+	}
+	return credential, nil
 }
 
 // secrets are the values of a credential that no message may repeat.

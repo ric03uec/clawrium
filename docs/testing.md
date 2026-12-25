@@ -33,15 +33,16 @@ unchanged, so use made-up credentials only.
 
 A sandbox install or sync downloads each agent's published program. In a
 fixture the stand-in also answers `registry.npmjs.org` (Codex) and `github.com`
-(Pi's releases), from packages that `scripts/test-host.sh packages` (run by
-`acquire`) downloads from the real services once per machine into
-`CLAWRIUM_TEST_PACKAGES`, by default `~/.cache/clawrium-test/packages`. Only
-Codex 0.180.0 and 0.179.0 and Pi 1.11.0 and 1.10.0 are there; any other version
-is reported as not found.
+(Pi's releases) and `downloads.claude.ai` (Claude Code's), from packages that
+`scripts/test-host.sh packages` (run by `acquire`) downloads from the real
+services once per machine into `CLAWRIUM_TEST_PACKAGES`, by default
+`~/.cache/clawrium-test/packages`. Only Codex 0.180.0 and 0.179.0, Pi 1.11.0 and
+1.10.0 and Claude Code 2.1.352 and 2.1.351 are there; any other version is
+reported as not found. Claude Code's two are about 320 MB each.
 
-The stand-in answers the model requests both programs make: `/responses`
-(OpenAI and ChatGPT), `/v1/messages` (Claude) and `/api/v1/chat/completions`
-(OpenRouter).
+The stand-in answers the model requests the three programs make: `/responses`
+(OpenAI and ChatGPT), `/v1/messages` (Claude, gzipped by Claude Code) and
+`/api/v1/chat/completions` (OpenRouter).
 
 ## Host ports
 

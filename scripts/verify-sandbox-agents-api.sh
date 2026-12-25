@@ -446,11 +446,146 @@ start uninstall agents-mixed; finished succeeded
 line 'agent Lone Pi: removing it and its credentials'
 only_in "$pi_key"
 
+# #1205: a Claude Code agent alone in a sandbox. Only a Claude API key is taken.
+claude_version=2.1.352; claude_earlier=2.1.351
+cc_key=sk-host-cc-$(random); cc_spare=sk-host-ccspare-$(random); trio_codex=sk-host-triocodex-$(random); trio_pi=sk-host-triopi-$(random)
+ok 201 POST /api/providers "$(add 'cc key' claude-api-key <(printf '%s' "$cc_key") claude-fixture-opus)"
+ok 201 POST /api/providers "$(add 'cc spare' claude-api-key <(printf '%s' "$cc_spare") claude-fixture-haiku)"
+ok 201 POST /api/providers "$(add 'trio codex' codex-api-key <(printf '%s' "$trio_codex") gpt-6-sol)"
+ok 201 POST /api/providers "$(add 'trio pi' codex-api-key <(printf '%s' "$trio_pi") gpt-6-sol)"
+ok 201 POST /api/sandboxes '{"name":"agents claude"}'
+status=$(call POST /api/agents '{"name":"Solo Claude","type":"claude-code","sandbox":"agents-claude","providers":["trio codex"]}'); test "$status" = 422
+body '.error=="provider \"trio codex\" is of type codex-api-key, which a claude-code agent does not accept; accepted provider types: claude-api-key"'
+ok 201 POST /api/agents '{"name":"Solo Claude","type":"claude-code","sandbox":"agents-claude","providers":["cc key","cc spare"]}'
+body '.agent | .type=="claude-code" and .version=="2.1.352" and .default_provider=="cc key"'
+forget_requests
+apply install agents-claude
+for text in "agent Solo Claude: installing claude $claude_version" "agent Solo Claude: installed claude $claude_version" \
+  'agent Solo Claude: requesting model claude-fixture-opus through provider cc key' 'agent Solo Claude: the model answered' 'sandbox install succeeded'; do line "$text"; done
+state agents-claude installed
+test "$(asked_at /v1/messages "$cc_key")" = 1; test "$(model_in /v1/messages "$cc_key")" = claude-fixture-opus
+cc=$(home agents-claude); cc_dir=$cc/.claude
+test "$(on_host "$cc/.local/bin/claude" --version)" = "$claude_version (Claude Code)"
+test "$(on_host cat "$cc_dir/clawrium/api-key")" = "$cc_key"
+on_host cat "$cc_dir/settings.json" | jq -e '.model=="claude-fixture-opus" and .env.DISABLE_UPDATES=="1" and .env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=="1" and .env.DISABLE_TELEMETRY=="1"' >/dev/null
+test -z "$(on_host find "$cc_dir" "$cc/.claude.json" "$cc/.local" ! -user claw-agents-claude -print)"
+test "$(on_host stat -c %a "$cc_dir" "$cc_dir/clawrium" "$cc_dir/clawrium/api-key" "$cc_dir/settings.json" "$cc_dir/clawrium/providers/cc spare.key" | tr '\n' ' ')" = '700 700 600 600 600 '
+test "$(on_host id -nG claw-agents-claude)" = claw-agents-claude
+only_in "$cc_key" "$cc_dir/clawrium/api-key"; only_in "$cc_spare" "$cc_dir/clawrium/providers/cc spare.key"
+
+# The operator starts it in the sandbox with no options: it reaches the default
+# model with that key, and makes no other request of the service.
+forget_requests
+dc exec -T test-host runuser -u claw-agents-claude -- env HOME="$cc" python3 - <"$root/scripts/claude-first-start.py"
+test "$(asked_at /v1/messages "$cc_key")" = 1; test "$(model_in /v1/messages "$cc_key")" = claude-fixture-opus
+curl -fsS "$model/requests" | jq -e '[.requests[]|[.method,.path]]==[["POST","/v1/messages"]]' >/dev/null
+
+# An unchanged sync asks again and rewrites nothing.
+cc_files() { on_host sh -c "find $cc_dir/clawrium $cc_dir/settings.json $cc/.local/share/clawrium/claude -type f -exec stat -c '%n %i %Y' {} + | sort"; }
+cc_files >"$tmp/before"
+apply sync agents-claude; line "claude $claude_version is already installed"
+cc_files >"$tmp/after"; cmp "$tmp/before" "$tmp/after"
+
+# No credential is an argument of any process while the model is asked.
+"$harness" hold-model /v1/messages
+start sync agents-claude; "$harness" model-reached
+on_host sh -c 'cat /proc/[0-9]*/cmdline 2>/dev/null | tr "\0" " "' >"$tmp/arguments" || true
+dc exec -T server sh -c 'cat /proc/[0-9]*/cmdline 2>/dev/null | tr "\0" " "' >>"$tmp/arguments" || true
+grep -q -- '--strict-mcp-config' "$tmp/arguments"
+for value in "$cc_key" "$cc_spare"; do if grep -Fq -- "$value" "$tmp/arguments"; then echo 'a credential was a process argument' >&2; exit 1; fi; done
+"$harness" release-model; finished succeeded
+
+# Beside Codex and Pi in the same sandbox, each asks its own model.
+ok 201 POST /api/agents '{"name":"Trio Codex","type":"codex","sandbox":"agents-claude","providers":["trio codex"]}'
+ok 201 POST /api/agents '{"name":"Trio Pi","type":"pi","sandbox":"agents-claude","providers":["trio pi"]}'
+forget_requests
+apply sync agents-claude
+for agent in 'Solo Claude' 'Trio Codex' 'Trio Pi'; do line "agent $agent: the model answered"; done
+test "$(asked_at /v1/messages "$cc_key")" = 1; test "$(asked_at /responses "$trio_codex")" = 1; test "$(asked_at /responses "$trio_pi")" = 1
+state agents-claude installed
+
+# One agent that fails does not hide the others' results, whichever it is.
+ok 200 PATCH /api/agents/solo-claude '{"version":"9.9.9"}'
+start sync agents-claude; finished failed
+record '.reason=="agent Solo Claude: installing: claude 9.9.9 was not found among its published releases"'
+line 'agent Trio Codex: the model answered'; line 'agent Trio Pi: the model answered'
+pair agents-claude | jq -e '.reason|startswith("agent Solo Claude: ")' >/dev/null
+ok 200 PATCH /api/agents/solo-claude "{\"version\":\"$claude_earlier\"}"
+ok 200 PATCH /api/agents/trio-codex '{"version":"9.9.9"}'
+jq -nc --arg c "$cc_key" '{credential:$c,reason:"this key was turned away"}' | curl -fsS --data @- "$model/refuse" >/dev/null
+start sync agents-claude; finished failed
+record '.reason|startswith("agent Trio Codex: installing: codex 9.9.9 was not found in the package registry; agent Solo Claude: request to the model: ")'
+record '.reason|contains("401 this key was turned away")'
+line "agent Solo Claude: installed claude $claude_earlier"; line 'agent Trio Pi: the model answered'
+test "$(on_host ls "$cc/.local/share/clawrium/claude")" = "$claude_earlier"
+ok 200 PATCH /api/agents/trio-codex '{"version":"0.180.0"}'
+apply sync agents-claude
+record '.warning|startswith("agent Solo Claude: request to the model: ")'
+line 'agent Trio Codex: the model answered'
+ok 200 GET /api/agents/solo-claude; body '.agent.warning|contains("this key was turned away")'
+ok 200 GET /api/agents/trio-codex; body '(.agent.warning//"")==""'
+jq -nc --arg c "$cc_key" '{credential:$c}' | curl -fsS --data @- "$model/accept" >/dev/null
+ok 200 PATCH /api/agents/solo-claude "{\"version\":\"$claude_version\"}"
+apply sync agents-claude
+
+# Format characters in an agent's and a provider's name are written as escapes.
+ok 201 POST /api/providers "$(add "$(printf 'cc\342\200\256odd')" claude-api-key <(printf '%s' "$cc_spare") claude-fixture-haiku)"
+ok 200 PATCH /api/agents/solo-claude '{"name":"Solo\u202eClaude","add_providers":["cc\u202eodd"]}'
+apply sync agents-claude
+line 'agent Solo\u202eClaude: the model answered'; line 'cc\u202eodd'
+record --arg raw "$(printf '\342\200\256')" '[.reason,.warning,.lines[],(.entries[]|.text,.detail)]|all((.//"")|contains($raw)|not)'
+ok 200 PATCH /api/agents/solo-claude '{"name":"Solo Claude","remove_providers":["cc\u202eodd"]}'
+apply sync agents-claude
+
+# Updating, replacing the credential of and removing a Claude provider that
+# Claude Code holds does what it does to the provider of a Codex agent.
+needs='[{host:"test-host",command:"clawctl sandbox sync agents-claude --host test-host"}]'
+changed() { body ".needs_sync==$needs"; state agents-claude configured; }
+cc_next=sk-host-ccnext-$(random); codex_next=sk-host-triocodexnext-$(random)
+for each in "cc%20key|solo-claude|$cc_next|claude-fixture-sonnet" "trio%20codex|trio-codex|$codex_next|gpt-6-luna"; do
+  IFS='|' read -r provider agent next_credential next_model <<<"$each"
+  state agents-claude installed
+  ok 200 PATCH "/api/providers/$provider" "$(jq -nc --arg c "$next_credential" '{credential:$c}')"; changed
+  apply sync agents-claude
+  ok 200 PATCH "/api/providers/$provider" "{\"model\":\"$next_model\"}"; changed
+  apply sync agents-claude
+done
+only_in "$cc_key"; only_in "$trio_codex"
+only_in "$cc_next" "$cc_dir/clawrium/api-key"; only_in "$codex_next" "$cc/.codex/auth.json"
+on_host cat "$cc_dir/settings.json" | jq -e '.model=="claude-fixture-sonnet"' >/dev/null
+for each in "cc%20key|solo-claude|cc key" "trio%20codex|trio-codex|trio codex"; do
+  IFS='|' read -r provider agent name <<<"$each"
+  remove "$provider"; changed
+  ok 200 GET "/api/agents/$agent"; body --arg n "$name" '.agent | .state=="failed" and (.state_reason|contains($n)) and (.providers|any(.name==$n and .removed))'
+  apply sync agents-claude
+done
+only_in "$cc_next"; only_in "$codex_next"
+# The Claude provider that is left is the one in use.
+test "$(on_host cat "$cc_dir/clawrium/api-key")" = "$cc_spare"
+
+# Deleting Claude Code takes everything it put there and leaves the others.
+ok 200 DELETE /api/agents/solo-claude '{"confirm_name":"Solo Claude","hosts":["test-host"]}'
+apply sync agents-claude
+line 'removed agent solo-claude and its credentials'
+only_in "$cc_spare"
+on_host sh -c "cd $cc && for path in .claude .claude.json .cache/claude-cli-nodejs .local/bin/claude .local/share/clawrium/claude .local/share/clawrium/claude-agent /tmp/claude-\$(id -u claw-agents-claude); do
+  test ! -e \"\$path\" || { echo \"left behind: \$path\" >&2; exit 1; }; done"
+test -z "$(on_host find /home /tmp /var/tmp -user claw-agents-claude \( -iname '*claude*' -o -name 'cc-*' \) ! -path "$cc" ! -path '*/clawrium/pi/*' ! -path '*/clawrium/codex/*' -print)"
+on_host sh -c "test -x $cc/.local/bin/codex && test -x $cc/.local/bin/pi && test -e $cc/.codex && test -e $cc/.pi"
+# A Claude Code agent goes with the sandbox's user space too.
+ok 201 POST /api/agents '{"name":"Last Claude","type":"claude-code","sandbox":"agents-claude","providers":["cc spare"]}'
+apply sync agents-claude; line 'agent Last Claude: the model answered'
+start uninstall agents-claude; finished succeeded
+line 'agent Last Claude: removing it and its credentials'
+only_in "$cc_spare"
+on_host sh -c "! getent passwd claw-agents-claude && test ! -e $cc"
+
 # No credential is in a response, a log or the database.
 dc logs --no-color >"$tmp/logs" 2>&1
 dc exec -T db pg_dump -U clawrium clawrium >"$tmp/database"
 for value in "$key" "$spare" "$next_key" "$token" "$next_token" "$during" "$after" \
-  "$pi_key" "$router" "$claude" "$mixed" "$router_next" "$claude_next" "$mixed_next"; do
+  "$pi_key" "$router" "$claude" "$mixed" "$router_next" "$claude_next" "$mixed_next" \
+  "$cc_key" "$cc_spare" "$cc_next" "$trio_codex" "$codex_next" "$trio_pi"; do
   for surface in "$tmp/responses" "$tmp/logs" "$tmp/database"; do
     if grep -Fq -- "$value" "$surface"; then echo "a credential reached ${surface##*/}" >&2; exit 1; fi
   done

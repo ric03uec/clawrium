@@ -789,7 +789,7 @@ Commands:
   agent get [--sandbox <sandbox>] list agents
   agent get --types           list agent types and the provider types each accepts
   agent describe <agent>      show an agent by name or identifier
-  agent create <name> --type codex|pi --sandbox <sandbox> [--provider NAME]... [--default-provider NAME] [--version X.Y.Z] [--description TEXT]
+  agent create <name> --type codex|pi|claude-code --sandbox <sandbox> [--provider NAME]... [--default-provider NAME] [--version X.Y.Z] [--description TEXT]
   agent edit <agent> [--name NAME] [--version X.Y.Z] [--description TEXT] [--add-provider NAME]... [--remove-provider NAME]... [--default-provider NAME]
   agent delete <agent> [--yes]
                               delete an agent; type its name to confirm, or --yes for scripts

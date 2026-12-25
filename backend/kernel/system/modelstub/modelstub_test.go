@@ -1,6 +1,8 @@
 package modelstub
 
 import (
+	"bytes"
+	"compress/gzip"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -103,6 +105,30 @@ func TestAnswersTheRequestsPiMakesOfClaudeAndOpenRouter(t *testing.T) {
 	response.Body.Close()
 	if got := s.Requests(); response.StatusCode != 200 || got[len(got)-1].Credential != "header-key" {
 		t.Fatalf("x-api-key: %d %+v", response.StatusCode, got[len(got)-1])
+	}
+}
+
+func TestReadsTheCompressedRequestClaudeCodeSends(t *testing.T) {
+	s := Start(t)
+	var sent bytes.Buffer
+	compressed := gzip.NewWriter(&sent)
+	if _, err := compressed.Write([]byte(`{"model":"stub-model","stream":true}`)); err != nil || compressed.Close() != nil {
+		t.Fatal(err)
+	}
+	request, err := http.NewRequest("POST", "https://api.anthropic.com/v1/messages?beta=true", &sent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header.Set("X-Api-Key", "header-key")
+	request.Header.Set("Content-Encoding", "gzip")
+	response, err := s.Client().Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	body, err := io.ReadAll(response.Body)
+	if got := s.Requests(); err != nil || !strings.Contains(string(body), "event: message_stop") || got[0].Body != `{"model":"stub-model","stream":true}` {
+		t.Fatalf("%v %d %s %+v", err, response.StatusCode, body, got)
 	}
 }
 
