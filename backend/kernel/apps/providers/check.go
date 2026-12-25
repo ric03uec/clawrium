@@ -13,7 +13,6 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
@@ -160,9 +159,6 @@ type testRequest struct {
 	Type       string `json:"type"`
 	Credential string `json:"credential"`
 	Model      string `json:"model"`
-	// Name is that of the provider being added, so that a failed attempt to
-	// add it can be recorded.
-	Name string `json:"name"`
 }
 
 // Test asks the service about a credential that is not stored and, when it is
@@ -195,28 +191,8 @@ func (s *Service) Test(ctx context.Context, session string, req testRequest) (*C
 			check.Status, check.Detail = CheckRefused, notAccepted(kind)+": "+failed.why
 		}
 	}
-	if failed != nil {
-		if err := s.recordFailedTest(ctx, strings.TrimSpace(req.Name), check.Detail); err != nil {
-			return nil, nil, err
-		}
-	}
 	check.CheckedAt = s.now().UTC().Format(time.RFC3339Nano)
 	return &check, models, nil
-}
-
-// recordFailedTest records the failed attempt to add the named provider. A
-// test that names no provider that could be added records nothing.
-func (s *Service) recordFailedTest(ctx context.Context, name, reason string) error {
-	if s.DB == nil || validName(name) != nil {
-		return nil
-	}
-	var exists bool
-	if err := s.DB.QueryRow(context.WithoutCancel(ctx), "SELECT EXISTS(SELECT 1 FROM providers WHERE name=$1)", name).Scan(&exists); err != nil || exists {
-		return err
-	}
-	record := providerRecord(name, activity.Create)
-	record.Status, record.Reason, record.Gone = activity.Failed, reason, true
-	return s.recordFailure(record, nil)
 }
 
 // TestHandler serves POST /api/provider-tests for a signed-in session.

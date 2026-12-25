@@ -147,6 +147,16 @@ func Drop(ctx context.Context, tx Execer, operation string) error {
 	return err
 }
 
+// Amend completes the running record of a change whose description is known
+// only when it succeeds. The record keeps its ID and the time it started.
+func Amend(ctx context.Context, tx Execer, operation, name, summary string) error {
+	if err := lock(ctx, tx); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, "UPDATE activity SET name=$2,summary=$3,status='succeeded' WHERE operation_id=$1 AND status='running'", operation, name, summary)
+	return err
+}
+
 // Finish gives the running record of an operation its result. A record already
 // removed by the limit is not written again.
 func Finish(ctx context.Context, tx Execer, operation, status, reason string) error {
@@ -236,7 +246,8 @@ type Page struct {
 // Records of equal time are ordered by the order they were written in.
 const list = `SELECT a.id,a.at,a.kind,CASE WHEN a.kind='host' AND NOT a.gone THEN COALESCE(h.name,a.object) ELSE a.object END,
  a.name,a.action,a.summary,a.host_id,a.host_name,a.status,a.reason,a.operation_id,NOT a.gone,
- a.kind IN ('host','sandbox') AND a.operation_id<>'' AND NOT a.gone AND NOT a.host_gone
+ a.operation_id<>'' AND NOT a.gone AND NOT a.host_gone AND (a.kind='host' OR a.kind='sandbox' AND EXISTS(
+   SELECT 1 FROM sandbox_hosts p JOIN sandboxes s ON s.name=p.sandbox_name WHERE s.identifier=a.object AND p.host_name=a.host_id))
  FROM activity a LEFT JOIN hosts h ON a.kind='host' AND h.id=a.object ORDER BY a.at DESC,a.id DESC LIMIT $1 OFFSET $2`
 
 // Read returns one page. The page and its total are of the same moment.

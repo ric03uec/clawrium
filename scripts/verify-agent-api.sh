@@ -8,7 +8,7 @@
 set -Eeuo pipefail
 trap 'printf "VERIFY_AGENT_API_ERROR line=%s\n" "$LINENO" >&2' ERR
 root=$(cd "$(dirname "$0")/.." && pwd)
-: "${CLAWRIUM_HOSTOPS_URL:?}" "${CLAWRIUM_HOSTOPS_PROJECT:?}" "${CLAWRIUM_AGENT_TEST_BINARY:?}" "${CLAWRIUM_SERVER_TEST_BINARY:?}" "${CLAWRIUM_ACTIVITY_TEST_BINARY:?}"
+: "${CLAWRIUM_HOSTOPS_URL:?}" "${CLAWRIUM_HOSTOPS_PROJECT:?}" "${CLAWRIUM_AGENT_TEST_BINARY:?}" "${CLAWRIUM_SERVER_TEST_BINARY:?}" "${CLAWRIUM_ACTIVITY_TEST_BINARY:?}" "${CLAWRIUM_OPERATIONS_TEST_BINARY:?}"
 tmp=$(mktemp -d); held=
 finish() {
   local status=$?
@@ -43,6 +43,9 @@ dc exec -T -e CLAWRIUM_ACTIVITY_UPGRADE_DATABASE_URL='postgres://clawrium:clawri
 dc exec -T db createdb -U clawrium clawrium_activity_contracts
 dc cp "$CLAWRIUM_ACTIVITY_TEST_BINARY" server:/tmp/activity-kernel-tests
 dc exec -T -e CLAWRIUM_ACTIVITY_TEST_DATABASE_URL='postgres://clawrium:clawrium@db:5432/clawrium_activity_contracts?sslmode=disable' server /tmp/activity-kernel-tests -test.run '^TestPostgresActivity$' -test.count=1
+dc exec -T db createdb -U clawrium clawrium_address_contracts
+dc cp "$CLAWRIUM_OPERATIONS_TEST_BINARY" server:/tmp/operations-kernel-tests
+dc exec -T -e CLAWRIUM_ADDRESS_TEST_DATABASE_URL='postgres://clawrium:clawrium@db:5432/clawrium_address_contracts?sslmode=disable' server /tmp/operations-kernel-tests -test.run '^TestPostgresAddressChangeRecord$' -test.count=1
 
 curl -fsS -c "$cookie" -H 'Content-Type: application/json' --data '{"username":"admin","password":"isolated-operations-password"}' "$base/api/auth/sign-in" >/dev/null
 call() { # METHOD PATH [JSON]; prints the status, leaves the body in $tmp/body
@@ -122,6 +125,10 @@ body '.activity[0]|.log and .exists and .host=="test-host" and .reference=="agen
 secret=sk-$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n')
 jq -nc --arg c "$secret" '{credential:$c,reason:("key "+$c+" was turned away")}' | curl -fsS --data @- "$("$harness" model-url)/refuse" >/dev/null
 since=$(newest)
+# Testing details that are not saved records nothing, even when refused.
+ok 200 POST /api/provider-tests "$(jq -nc --arg c "$secret" '{type:"codex-api-key",credential:$c}')"
+body --arg c "$secret" '.check.status=="refused" and (tostring|contains($c)|not)'
+recorded "$since" '[]'
 status=$(call POST /api/providers "$(jq -nc --arg c "$secret" '{name:"agent turned away",type:"codex-api-key",credential:$c,model:"gpt-6.3-astra"}')")
 test "$status" = 422 || { echo "refused credential: $status" >&2; exit 1; }
 recorded "$since" '[["provider","agent turned away","Created","failed"]]'

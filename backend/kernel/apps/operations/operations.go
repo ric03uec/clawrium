@@ -2082,12 +2082,10 @@ func (s *Service) Update(reference string, in UpdateInput) (result *Host, retErr
 			if _, err := tx.Exec(context.Background(), `UPDATE hosts SET name=$2,address=$3,ssh_port=$4,ssh_known_hosts_path=$5,labels=$6,machine_identity=$7,platform=$8,updated_at=$9 WHERE id=$1`, staged.ID, staged.Name, staged.Address, staged.Port, staged.KnownHostsPath, labels, staged.MachineIdentity, staged.Platform, staged.UpdatedAt); err != nil {
 				return err
 			}
-			// The record of an address change that had to reach the host is
-			// written again, to say what changed.
+			// An address change that had to reach the host already has its
+			// record, which now says what changed.
 			if reaching {
-				if err := activity.Drop(context.Background(), tx, action.ID); err != nil {
-					return err
-				}
+				return activity.Amend(context.Background(), tx, action.ID, staged.Name, activity.Changes(changes))
 			}
 			if len(changes) == 0 {
 				return nil

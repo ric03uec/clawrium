@@ -311,6 +311,10 @@ apply install agents-two; state agents-two installed
 start uninstall agents-two; finished succeeded
 line 'agent Keyed: removing it and its credentials'
 on_host sh -c "! getent passwd claw-agents-two && test ! -e $two"
+# Installed and then uninstalled, nothing of the sandbox links to a log there.
+ok 200 GET '/api/activity?size=50'
+body '[.activity[]|select(.type=="sandbox" and .reference=="agents-two" and .host=="test-host")] as $ran
+  | ($ran|any(.summary=="Installed on test-host")) and ($ran[0].summary=="Uninstalled from test-host") and ($ran|all(.log|not))'
 only_in "$spare"
 
 # #1204: a Codex and a Pi agent in one sandbox. Pi holds a provider of every

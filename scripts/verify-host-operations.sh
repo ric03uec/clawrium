@@ -130,7 +130,8 @@ if test -z "$mode" || test "$mode" = api-rotation; then
   CGO_ENABLED=0 go test -c -o "$tmp/agent-kernel-tests" ./backend/kernel/apps/agents
   CGO_ENABLED=0 go test -c -o "$tmp/server-kernel-tests" ./backend/kernel/cmd/clawrium-server
   CGO_ENABLED=0 go test -c -o "$tmp/activity-kernel-tests" ./backend/kernel/apps/activity
-  CLAWRIUM_HOSTOPS_URL="$base" CLAWRIUM_HOSTOPS_PROJECT="$project" CLAWRIUM_AGENT_TEST_BINARY="$tmp/agent-kernel-tests" CLAWRIUM_SERVER_TEST_BINARY="$tmp/server-kernel-tests" CLAWRIUM_ACTIVITY_TEST_BINARY="$tmp/activity-kernel-tests" "$root/scripts/verify-agent-api.sh"
+  CGO_ENABLED=0 go test -c -o "$tmp/operations-kernel-tests" ./backend/kernel/apps/operations
+  CLAWRIUM_HOSTOPS_URL="$base" CLAWRIUM_HOSTOPS_PROJECT="$project" CLAWRIUM_AGENT_TEST_BINARY="$tmp/agent-kernel-tests" CLAWRIUM_SERVER_TEST_BINARY="$tmp/server-kernel-tests" CLAWRIUM_ACTIVITY_TEST_BINARY="$tmp/activity-kernel-tests" CLAWRIUM_OPERATIONS_TEST_BINARY="$tmp/operations-kernel-tests" "$root/scripts/verify-agent-api.sh"
   # Run alone, rotation leaves provider update to the operations fixture,
   # which has more room in its step budget.
   test "$mode" = api-rotation || CLAWRIUM_HOSTOPS_URL="$base" CLAWRIUM_HOSTOPS_PROJECT="$project" CLAWRIUM_PROVIDER_TEST_BINARY="$tmp/provider-kernel-tests" "$root/scripts/verify-provider-update-api.sh"

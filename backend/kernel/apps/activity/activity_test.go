@@ -162,7 +162,7 @@ func TestPostgresActivity(t *testing.T) {
 		f.exec(migration)
 	}
 	t.Setenv("CLAWRIUM_HOST_KEY_DIR", t.TempDir())
-	t.Setenv("CLAWRIUM_HOST_CONNECTIONS", `{"built":{"user":"clawrium","identity_path":"/nonexistent/key","known_hosts_path":"/nonexistent/known","port":22}}`)
+	t.Setenv("CLAWRIUM_HOST_CONNECTIONS", `{"built":{"user":"clawrium","identity_path":"/nonexistent/key","known_hosts_path":"/nonexistent/known","port":22},"linked":{"user":"clawrium","identity_path":"/nonexistent/key","known_hosts_path":"/nonexistent/known","port":22}}`)
 	key := []byte("01234567890123456789012345678901")
 	release := make(chan struct{})
 	t.Cleanup(func() { close(release) })
@@ -192,6 +192,7 @@ func TestPostgresActivity(t *testing.T) {
 	f.providerRecords()
 	f.sandboxAndAgentRecords()
 	f.hostRecords()
+	f.logLinks()
 	f.togetherOrNotAtAll()
 	f.interrupted(key, release)
 	f.limitOrderAndPages()
@@ -202,22 +203,21 @@ func (f *fixture) providerRecords() {
 	const good, bad, worse = "sk-qzvxjw-811", "sk-kfhgpq-272", "sk-mbnczd-593"
 	f.stub.Refuse(bad, "key "+bad+" was revoked")
 	f.stub.Refuse(worse, "no")
-	tested := f.call(200, "POST", "/api/provider-tests", map[string]string{"type": "codex-api-key", "credential": good, "name": "team-key"})
+	tested := f.call(200, "POST", "/api/provider-tests", map[string]string{"type": "codex-api-key", "credential": good})
 	model := tested["models"].([]any)[0].(string)
 	other := tested["models"].([]any)[1].(string)
-	// An accepted test of a credential that is not stored is not a record.
-	if got := f.records(); len(got) != 0 {
-		f.t.Fatalf("after a good test: %+v", got)
-	}
+	// Testing details that are not saved records nothing, whatever the result.
 	f.expect(func() {
-		f.call(200, "POST", "/api/provider-tests", map[string]string{"type": "codex-api-key", "credential": bad, "name": "team-key"})
-	}, "provider team-key: Created = failed")
-	refusedAdd := f.find("provider team-key: Created = failed")
-	if !strings.Contains(refusedAdd.Reason, "revoked") || strings.Contains(refusedAdd.Reason, bad) || refusedAdd.Exists {
-		f.t.Fatalf("failed add = %+v", refusedAdd)
+		f.call(200, "POST", "/api/provider-tests", map[string]string{"type": "codex-api-key", "credential": bad})
+	})
+	if got := f.records(); len(got) != 0 {
+		f.t.Fatalf("after tests of unsaved details: %+v", got)
 	}
 	add := map[string]any{"name": "team-key", "type": "codex-api-key", "credential": bad, "model": model}
 	f.expect(func() { f.call(422, "POST", "/api/providers", add) }, "provider team-key: Created = failed")
+	if record := f.find("provider team-key: Created = failed"); !strings.Contains(record.Reason, "revoked") || strings.Contains(record.Reason, bad) || record.Exists {
+		f.t.Fatalf("failed add = %+v", record)
+	}
 	add["credential"] = good
 	f.expect(func() { f.call(201, "POST", "/api/providers", add) }, "provider team-key: Created = succeeded")
 	// The attempts that added nothing never link to the provider added later.
@@ -371,6 +371,29 @@ func (f *fixture) hostRecords() {
 		if record.Type == activity.Host && record.Reference == "built" && (record.Exists || record.Log) {
 			t.Fatalf("a deleted host is linked: %+v", record)
 		}
+	}
+}
+
+// A sandbox's operation links to its log while the sandbox is on that host.
+func (f *fixture) logLinks() {
+	ctx := context.Background()
+	f.call(201, "POST", "/api/hosts/enroll", map[string]string{"id": "linked", "platform": "ubuntu/x86_64"})
+	if err := activity.In(ctx, f.db, func(tx pgx.Tx) error {
+		return activity.Write(ctx, tx, activity.Record{Kind: activity.Sandbox, Object: "docs", Name: "docs", Action: "install", HostID: "linked", HostName: "linked", OperationID: "linked-install"})
+	}); err != nil {
+		f.t.Fatal(err)
+	}
+	linked := func() bool { return f.find("sandbox docs: Installed on linked = succeeded").Log }
+	if linked() {
+		f.t.Fatal("a log link for a host the sandbox is not on")
+	}
+	f.exec("INSERT INTO sandbox_hosts(sandbox_name,host_name,state,key_fingerprint) VALUES('docs','linked','installed','fixture')")
+	if !linked() {
+		f.t.Fatal("no log link for a host the sandbox is on")
+	}
+	f.exec("DELETE FROM sandbox_hosts WHERE host_name='linked'")
+	if linked() {
+		f.t.Fatal("a log link after the sandbox left the host")
 	}
 }
 

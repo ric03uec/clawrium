@@ -335,7 +335,7 @@ func printProvider(p provider) {
 // pickModel is the second step of adding: it shows the models the service lists
 // for the credential, as they came, and returns the one the operator picks. The
 // credential stays in this process between the two.
-func pickModel(c *client, name, kind, credential string) string {
+func pickModel(c *client, kind, credential string) string {
 	var v struct {
 		Check struct {
 			Status string `json:"status"`
@@ -343,7 +343,7 @@ func pickModel(c *client, name, kind, credential string) string {
 		} `json:"check"`
 		Models []string `json:"models"`
 	}
-	providerResponse(c, "create", http.MethodPost, "/api/provider-tests", map[string]string{"name": name, "type": kind, "credential": credential}, http.StatusOK, &v)
+	providerResponse(c, "create", http.MethodPost, "/api/provider-tests", map[string]string{"type": kind, "credential": credential}, http.StatusOK, &v)
 	if v.Check.Status != "valid" {
 		fail("provider create failed: %s", printable(v.Check.Detail))
 	}
@@ -556,7 +556,7 @@ func runProvider(c *client, args []string) {
 				fail("provider create: %v", err)
 			}
 			if request.Model == "" {
-				request.Model = pickModel(c, request.Name, request.Type, request.Credential)
+				request.Model = pickModel(c, request.Type, request.Credential)
 			}
 		}
 		var v struct {
