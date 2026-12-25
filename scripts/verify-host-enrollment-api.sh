@@ -188,7 +188,11 @@ require_pending unreachable http-unreachable
 
 stage=durable-enrollment
 setup http-durable ssh-target-2:2222 ssh-target-2
+# Compose can return before the killed container has stopped, and `up` would
+# then leave it as a running one.
+server=$("${compose[@]}" ps -q server)
 "${compose[@]}" kill server >/dev/null
+docker wait "$server" >/dev/null
 "${compose[@]}" up -d server >/dev/null
 for _ in $(seq 1 20); do curl -fsS "$base/healthz" >/dev/null && break; sleep 1; done
 signed=0
