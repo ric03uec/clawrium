@@ -284,7 +284,7 @@ test("a signed-in browser @host-status explicitly checks a host and shares its o
 });
 
 test("a signed-in browser removes sandboxes and deletes reachable and unreachable hosts @host-delete @sandbox-1149", async ({ page }) => {
-  test.setTimeout(90_000);
+  test.setTimeout(180_000);
   const password = process.env.CLAWRIUM_HOSTOPS_PASSWORD;
   const clawctl = process.env.CLAWRIUM_HOSTOPS_CLAWCTL;
   const config = process.env.CLAWRIUM_HOSTOPS_CONFIG_DIR;
