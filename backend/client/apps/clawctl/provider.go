@@ -73,9 +73,9 @@ type providerDelete struct {
 }
 
 type providerEdit struct {
-	Credential  *string           `json:"credential,omitempty"`
-	Model       *string           `json:"model,omitempty"`
-	Description *string           `json:"description,omitempty"`
+	Credential  *string `json:"credential,omitempty"`
+	Model       *string `json:"model,omitempty"`
+	Description *string `json:"description,omitempty"`
 	// An empty set is sent: it removes the last label.
 	Labels  map[string]string `json:"labels,omitzero"`
 	removed []string
@@ -405,16 +405,21 @@ func editProvider(c *client, args []string) {
 		fail("provider edit: %v", err)
 	}
 	address := "/api/providers/" + url.PathEscape(name)
-	var v struct {
-		Provider  provider     `json:"provider"`
-		NeedsSync []syncNeeded `json:"needs_sync"`
+	// Each read gets its own value: decoding into a used one would keep the
+	// labels that the next reply no longer has.
+	read := func() provider {
+		var current struct {
+			Provider provider `json:"provider"`
+		}
+		providerResponse(c, "edit", http.MethodGet, address, nil, http.StatusOK, &current)
+		return current.Provider
 	}
 	if request.replace {
-		providerResponse(c, "edit", http.MethodGet, address, nil, http.StatusOK, &v)
+		kind := read().Type
 		types := providerTypes(c)
-		index := slices.IndexFunc(types, func(t providerType) bool { return t.Type == v.Provider.Type })
+		index := slices.IndexFunc(types, func(t providerType) bool { return t.Type == kind })
 		if index < 0 {
-			fail("provider edit: the server does not list the type %s", v.Provider.Type)
+			fail("provider edit: the server does not list the type %s", kind)
 		}
 		credential, err := readCredential(types[index], request.file)
 		if err != nil {
@@ -425,8 +430,11 @@ func editProvider(c *client, args []string) {
 	// --label replaces the whole set; --remove-label alone takes from the one
 	// the provider has now.
 	if request.Labels == nil && request.removed != nil {
-		providerResponse(c, "edit", http.MethodGet, address, nil, http.StatusOK, &v)
-		request.Labels = withoutLabels(v.Provider.Labels, request.removed)
+		request.Labels = withoutLabels(read().Labels, request.removed)
+	}
+	var v struct {
+		Provider  provider     `json:"provider"`
+		NeedsSync []syncNeeded `json:"needs_sync"`
 	}
 	providerResponse(c, "edit", http.MethodPatch, address, request, http.StatusOK, &v)
 	printProvider(v.Provider)
