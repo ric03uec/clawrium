@@ -8,7 +8,6 @@ import { Card } from "@/design-system/card";
 import { Field } from "@/design-system/field";
 import { Input } from "@/design-system/input";
 import { KeyValueItem, KeyValueList } from "@/design-system/key-value-list";
-import { PageHeader } from "@/design-system/page-header";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/design-system/ui/dialog";
 import { CodeText } from "@/app/_components/design-system-pending/code-text";
 import { CardHeading } from "@/app/_components/design-system-pending/card-heading";
@@ -87,12 +86,6 @@ export default function Settings() {
 
   return (
     <PreviewShell className={styles.shell} title="Settings" active="/settings">
-      <PageHeader
-        trackingId="settings.page-header.root"
-        eyebrow="Controller"
-        title="Settings"
-        description="The server that manages your fleet, and its defaults."
-      />
       {loadError && <Callout trackingId="settings.callout.load" tone="danger" title={loadError} role="alert" />}
       {notice && <Callout trackingId="settings.callout.result" tone="success" title={notice} role="status" />}
       <div className="grid items-start gap-6 lg:grid-cols-2">

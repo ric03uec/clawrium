@@ -74,7 +74,7 @@ const removeProvider = async (page: Page, name: string) => {
 const openCreate = async (page: Page) => {
   await page.goto(`${base}/agents/`);
   await page.getByRole("button", { name: "Create agent" }).click();
-  await expect(page.getByRole("heading", { name: "Create agent" })).toBeVisible();
+  await expect(page.locator(".ds-app-topbar-subtitle")).toHaveText("Create agent");
   await expect(page.getByRole("radio", { name: /Codex$/ })).toBeChecked();
 };
 const submit = (page: Page) => named(page, "agents.create.button").click();
@@ -117,7 +117,7 @@ test("an operator creates Codex agents and gives them providers in the browser @
     await page.getByLabel("Description").fill("made in the browser");
     await submit(page);
     await expect(page).toHaveURL(/\/agents\/gui-reviewer\/$/);
-    await expect(page.getByRole("heading", { name: "Gui Reviewer" })).toBeVisible();
+    await expect(page.locator(".ds-app-topbar-subtitle")).toHaveText("Gui Reviewer");
     for (const value of ["Codex", "created", "No provider. The agent cannot use a model.", version, "agent gui one", "1 configured"])
       await expect(details(page)).toContainText(value);
     expect(await hostState(page)).toEqual(["configured"]);
@@ -309,7 +309,7 @@ test("an operator changes and deletes agents in the browser @agent-1175", async 
     await captureScreen(page, "agent-rename-dialog");
     await editor(page, "Edit name").getByLabel("Name").fill("Gui Renamed");
     await editor(page, "Edit name").getByRole("button", { name: "Save" }).click();
-    await expect(page.getByRole("heading", { name: "Gui Renamed" })).toBeVisible();
+    await expect(page.locator(".ds-app-topbar-subtitle")).toHaveText("Gui Renamed");
     await expect(page).toHaveURL(/\/agents\/gui-change\/settings\/$/);
     await openTab(page, "Overview");
     await page.getByRole("button", { name: "Edit description", exact: true }).click();
@@ -336,7 +336,7 @@ test("an operator changes and deletes agents in the browser @agent-1175", async 
     for (const line of ["Name: Gui Renamed", "Identifier: gui-change", "Version: 0.179.0", "Description: changed in the browser", "Host: test-host (configured)"])
       expect(printed).toContain(line);
     cli("", "agent", "edit", "gui-change", "--name", "Gui From Cli");
-    await expect(page.getByRole("heading", { name: "Gui From Cli" })).toBeVisible();
+    await expect(page.locator(".ds-app-topbar-subtitle")).toHaveText("Gui From Cli");
     await run("sync");
     await expect(needsSync(page)).toHaveCount(0);
 

@@ -1,5 +1,4 @@
-/* A thin line closes every page header, and rows of a details card are compact. */
-.iteration-design-system .ds-page-header { padding-bottom: 16px; border-bottom: 1px solid var(--border); }
+/* Rows of a details card are compact. */
 .iteration-design-system .ds-kv-item { padding: 7px 0; }
 /* Column headers sit left over their values, on one line where there is room. */
 .iteration-design-system th, .iteration-design-system th button { text-align: left; justify-content: flex-start; }
@@ -10,13 +9,7 @@
 /* A file input's text sits at the top of the bundle input's fixed height. */
 .iteration-design-system .ds-input[type="file"] { height: auto; padding-block: 12px; }
 
-/* Top bar: on the page background, its line only as wide as the content. */
-.iteration-design-system .ds-app-shell .ds-app-topbar, .iteration-design-system.ds-app-shell .ds-app-topbar, .ds-app-shell[data-nav-style="plain"] .ds-app-main > .ds-app-topbar { height: 72px; margin: 0; padding: 0; background: var(--background); backdrop-filter: none; }
-.ds-app-topbar .ds-app-topbar-title h1 { font: 500 15px var(--font-mono); letter-spacing: 0; }
-.frame-crumbs { display: inline-flex; align-items: baseline; gap: 8px; }
-.frame-crumbs a { color: var(--foreground); font-weight: 600; text-decoration: none; }
-.frame-slash { color: var(--border); }
-.frame-section { color: var(--muted-foreground); }
+/* The links and version in the top bar's actions. */
 .frame-links { display: inline-flex; align-items: center; gap: 18px; font: 500 13px var(--font-sans); color: var(--muted-foreground); }
 .frame-links a { display: inline-flex; align-items: center; gap: 6px; color: inherit; text-decoration: none; }
 .frame-links a:hover { color: var(--foreground); }
@@ -29,14 +22,11 @@
 .ds-app-shell[data-nav="collapsed"] .nav-later-mark { display: none; }
 
 @media (max-width: 640px) {
-  .ds-app-topbar .frame-links { gap: 14px; }
+  .frame-links { gap: 14px; }
   .ds-app-footer .ds-app-footer-links { flex-wrap: wrap; }
 }
 
-/* Content column and the space under a page header: 8px before a list or a
-   form, 24px before tabs, 16px from tabs to their content. */
-@media (min-width: 641px) { .iteration-design-system .ds-app-shell .ds-app-main, .iteration-design-system.ds-app-shell .ds-app-main { padding-inline: 40px; } }
-.iteration-design-system .ds-page-header + :not(.ds-tab-bar) { margin-top: -16px; }
+/* The space from tabs to their content. */
 .iteration-design-system .ds-tab-bar + * { margin-top: -8px; }
 
 /* Details cards: no lines, and a label column as wide as its longest label. */

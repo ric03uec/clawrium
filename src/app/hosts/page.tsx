@@ -18,7 +18,6 @@ import type { ColumnDef } from "@tanstack/react-table";
 import { PreviewShell } from "@/app/_components/preview-shell";
 import { HostDetail } from "./host-detail";
 import { HostScript } from "./host-setup";
-import { PageHeader } from "@/design-system/page-header";
 import { Button } from "@/design-system/button";
 import { Input } from "@/design-system/input";
 import { Field } from "@/design-system/field";
@@ -293,32 +292,26 @@ function HostInventory() {
   );
   return (
     <>
-      <PageHeader
-        trackingId="hosts.page-header.root"
-        eyebrow="Fleet"
-        title="Hosts"
-        description="Manage host connectivity, initialization and operations."
-        actions={
-          <Button
-            trackingId="hosts.button.add"
-            type="button"
-            icon={<Icon name="plus" size={16} trackingId="hosts.icon.add" />}
-            onClick={() => {
-              setName("");
-              setAddress("");
-              setUser("clawrium");
-              setDescription("");
-              setEditing(true);
-              setAliasError("");
-              setNotice("");
-              setSetup(null);
-              setAddOpen(true);
-            }}
-          >
-            Add host
-          </Button>
-        }
-      />
+      <div className="flex justify-end">
+        <Button
+          trackingId="hosts.button.add"
+          type="button"
+          icon={<Icon name="plus" size={16} trackingId="hosts.icon.add" />}
+          onClick={() => {
+            setName("");
+            setAddress("");
+            setUser("clawrium");
+            setDescription("");
+            setEditing(true);
+            setAliasError("");
+            setNotice("");
+            setSetup(null);
+            setAddOpen(true);
+          }}
+        >
+          Add host
+        </Button>
+      </div>
       <DataTable
         trackingId="hosts.table.list"
         className="pending-tight-table"

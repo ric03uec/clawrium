@@ -28,7 +28,6 @@ import { Field } from "@/design-system/field";
 import { Icon } from "@/design-system/icon";
 import { Input } from "@/design-system/input";
 import { KeyValueItem, KeyValueList } from "@/design-system/key-value-list";
-import { PageHeader } from "@/design-system/page-header";
 import { Terminal } from "@/design-system/terminal";
 import { Textarea } from "@/design-system/textarea";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/design-system/ui/dialog";
@@ -211,12 +210,6 @@ function AddProvider() {
   };
   return (
     <>
-      <PageHeader
-        trackingId="providers.create.header"
-        eyebrow="Providers"
-        title="Add provider"
-        description="A provider is one credential for a model service. The credential is stored encrypted and never shown."
-      />
         {!kind ? (
           <div className="grid gap-4">
             <div className="grid gap-4 sm:grid-cols-2">
@@ -642,18 +635,11 @@ function ProviderDetail({
   const replaced = provider.credential_changed_at !== provider.created_at;
   return (
     <>
-      <PageHeader
-        trackingId="providers.detail.header"
-        eyebrow="Providers"
-        title={printable(provider.name)}
-        description={
-          <span className="flex flex-wrap items-center gap-2">
-            <span>{kindName(provider.type)}</span>
-            <span aria-hidden="true">·</span>
-            <ConnectionState check={provider.check} />
-          </span>
-        }
-      />
+      <div className="flex flex-wrap items-center gap-2 text-muted-foreground" data-i7n-name="providers.detail.summary">
+        <span>{kindName(provider.type)}</span>
+        <span aria-hidden="true">·</span>
+        <ConnectionState check={provider.check} />
+      </div>
       {error && <Callout trackingId="providers.detail.error" tone="danger" title={error} role="alert" />}
       <SyncNotice needed={needed} />
       <DescriptionCard text={provider.description} onEdit={() => setEditing("details")}>
@@ -764,22 +750,16 @@ function ProviderList({ items, loading }: { items: Provider[] | null; loading: b
   const removed = stored ? (JSON.parse(stored) as { name: string; needed: SyncNeeded[] }) : null;
   return (
     <>
-      <PageHeader
-        trackingId="providers.list.header"
-        eyebrow="Fleet"
-        title="Providers"
-        description="A provider is one credential for a model service. Agents use providers."
-        actions={
-          <Button
-            trackingId="providers.list.create"
-            variant="primary"
-            icon={<Icon name="plus" size={16} trackingId="providers.icon.create" />}
-            onClick={() => go("/providers/new/")}
-          >
-            Add provider
-          </Button>
-        }
-      />
+      <div className="flex justify-end">
+        <Button
+          trackingId="providers.list.create"
+          variant="primary"
+          icon={<Icon name="plus" size={16} trackingId="providers.icon.create" />}
+          onClick={() => go("/providers/new/")}
+        >
+          Add provider
+        </Button>
+      </div>
       {removed && (
         <>
           <Callout trackingId="providers.list.removed" tone="success" title={`Deleted provider ${printable(removed.name)}.`} role="status" />
@@ -814,6 +794,7 @@ export default function ProvidersPage() {
   const [items, setItems] = useState<Provider[] | null>(null);
   const [selected, setSelected] = useState<Provider | null>(null);
   const [error, setError] = useState("");
+  const [missing, setMissing] = useState(false);
   const [reload, setReload] = useState(0);
   useEffect(() => {
     if (route.create) return;
@@ -822,10 +803,15 @@ export default function ProvidersPage() {
       ? call<{ provider: Provider }>(url(route.name)).then((body) => current && setSelected(body.provider))
       : call<{ providers: Provider[] }>("/api/providers").then((body) => current && setItems(body.providers));
     load
-      .then(() => current && setError(""))
+      .then(() => {
+        if (!current) return;
+        setError("");
+        setMissing(false);
+      })
       .catch((cause) => {
         if (!current) return;
         setSelected(null);
+        setMissing(cause instanceof Refused && cause.status === 404);
         setError(reason(cause));
       });
     return () => {
@@ -837,6 +823,19 @@ export default function ProvidersPage() {
     <PreviewShell
       className={styles.shell}
       title="Providers"
+      subtitle={
+        route.create
+          ? "Add provider"
+          : !route.name
+            ? undefined
+            : selected
+              ? printable(selected.name)
+              : error
+                ? missing
+                  ? "Not found"
+                  : "Unavailable"
+                : "Loading…"
+      }
       active="/providers"
     >
       {error && !route.create && (

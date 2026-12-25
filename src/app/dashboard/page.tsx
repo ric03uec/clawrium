@@ -13,7 +13,6 @@ import { Callout } from "@/design-system/callout";
 import { Card } from "@/design-system/card";
 import { Eyebrow } from "@/design-system/eyebrow";
 import { Icon } from "@/design-system/icon";
-import { PageHeader } from "@/design-system/page-header";
 import { StatBlock } from "@/design-system/stat-block";
 import { StatusChip } from "@/design-system/status-chip";
 
@@ -108,7 +107,6 @@ export default function Dashboard() {
 
   return (
     <PreviewShell className={styles.shell} title="Dashboard" active="/dashboard">
-      <PageHeader trackingId="dashboard.page-header.root" eyebrow="Overview" title="Fleet dashboard" description="Agents, hosts and providers across your fleet." />
       {error && <Callout trackingId="dashboard.callout.error" tone="danger" title={error} role="alert" />}
       <div className="grid gap-6 sm:grid-cols-2 xl:grid-cols-4">
         <a href="/agents/" className="grid no-underline">

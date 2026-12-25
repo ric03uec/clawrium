@@ -44,7 +44,7 @@ function record(page: Page) {
 async function openAdd(page: Page) {
   await page.goto(`${base}/providers/`);
   await page.getByRole("button", { name: "Add provider" }).click();
-  await expect(page.getByRole("heading", { name: "Add provider" })).toBeVisible();
+  await expect(page.locator(".ds-app-topbar-subtitle")).toHaveText("Add provider");
 }
 // The first step offers the types; choosing one opens its form.
 const kindName = {
@@ -93,7 +93,7 @@ test(`an operator adds a provider of every type in the browser ${tag}`, async ({
   expect((await page.request.post(`${base}/api/provider-tests`, { data: {} })).status()).toBe(401);
   await signIn(page);
   await page.getByRole("link", { name: "Providers" }).click();
-  await expect(page.locator('[data-i7n-name="providers.list.header"]')).toBeVisible();
+  await expect(page.locator("h1")).toHaveText("Providers");
 
   // All four types are offered, each with its service's mark, and nothing can
   // be added before one is chosen. Claude shows a letter until the owner
@@ -170,7 +170,7 @@ test(`an operator adds a provider of every type in the browser ${tag}`, async ({
   await expect(labelled).toBeHidden();
   await page.reload();
   const file = await stored(page, "gui sign-in");
-  await expect(page.getByRole("heading", { name: "gui sign-in" })).toBeVisible();
+  await expect(page.locator(".ds-app-topbar-subtitle")).toHaveText("gui sign-in");
   await expect(page.getByText("added in the browser")).toBeVisible();
   await expect(described(page)).toContainText("Labels: surface=gui");
   await expect(details(page)).toContainText(await local(page, file.credential_changed_at));
@@ -255,7 +255,7 @@ test(`an operator adds a provider of every type in the browser ${tag}`, async ({
   await expect(page.locator("main")).not.toContainText("\u202e");
   await captureScreen(page, "providers-list");
   await page.getByRole("link", { name: printed, exact: true }).click();
-  await expect(page.getByRole("heading", { name: printed })).toBeVisible();
+  await expect(page.locator(".ds-app-topbar-subtitle")).toHaveText(printed);
   await page.getByRole("button", { name: "Delete provider" }).click();
   const removing = page.getByRole("dialog", { name: `Delete ${printed}?` });
   await expect(removing).toBeVisible();
@@ -295,7 +295,7 @@ async function apply(page: Page, kind: "install" | "sync", sandbox: string) {
 }
 const editDialog = (page: Page, title: string | RegExp) => page.getByRole("dialog", { name: title });
 const needsSync = (page: Page) => page.locator('[data-i7n-name="providers.detail.needs-sync"]');
-const header = (page: Page) => page.locator('[data-i7n-name="providers.detail.header"]');
+const header = (page: Page) => page.locator('[data-i7n-name="providers.detail.summary"]');
 const replaceTitle = /^Replace the credential of /;
 const agentsTable = (page: Page) => page.locator('[data-i7n-name="providers.agents.table"]');
 
@@ -505,7 +505,7 @@ test("an operator removes a provider in the browser @provider-1177", async ({ pa
   const removeButton = () => page.getByRole("button", { name: "Delete provider" });
   const table = page.locator('[data-i7n-name="agents.providers.table"]');
   // A failed agent says so in its header and gives the reason on its Overview.
-  const failed = page.locator('[data-i7n-name="agents.detail.header"]').getByText("failed", { exact: true });
+  const failed = page.locator('[data-i7n-name="agents.detail.summary"]').getByText("failed", { exact: true });
   const failure = page.locator('[data-i7n-name="agents.key-value-list.details"]');
   const takeOff = async () => {
     await page.getByRole("button", { name: "Remove remove gui key", exact: true }).click();

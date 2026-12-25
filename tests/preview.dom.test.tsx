@@ -7,9 +7,14 @@ import Catalogue from "@/app/catalogue/page";
 import Layout from "@/app/layout";
 import HostsPage from "@/app/hosts/page";
 import { HostDetail } from "@/app/hosts/host-detail";
+import { PreviewShell } from "@/app/_components/preview-shell";
 import SettingsPreview from "@/app/settings/page";
 import SignInPreview from "@/app/sign-in/page";
 import { PRIMITIVE_IDS } from "@/design-system/_registry";
+
+// A host's view inside the shell, whose top bar names the host.
+const inShell = (view: React.ReactNode) => <PreviewShell title="Hosts" active="/hosts">{view}</PreviewShell>;
+const subtitle = () => document.querySelector(".ds-app-topbar-subtitle")?.textContent;
 
 describe("GUI preview DOM composition", () => {
   afterEach(() => vi.unstubAllGlobals());
@@ -103,7 +108,7 @@ describe("GUI preview DOM composition", () => {
       "aria-current",
       "page",
     );
-    expect(screen.getByText(/Manage host connectivity, initialization/)).toBeVisible();
+    expect(screen.getByRole("heading", { level: 1, name: "Hosts" })).toBeVisible();
     expect(screen.getAllByRole("button", { name: "Add host" }).length).toBeGreaterThan(0);
     expect(
       document.querySelector('[data-i7n-name="preview.sidebar.settings"]'),
@@ -167,14 +172,14 @@ describe("GUI preview DOM composition", () => {
       return new Response(JSON.stringify(url.endsWith("/status-edge") ? { host } : { hosts: [host] }), { status: 200 });
     }));
     const user = userEvent.setup();
-    const view = render(<HostDetail hostId={host.name} tab="overview" />);
-    expect(await screen.findByRole("heading", { name: host.name })).toBeVisible();
+    const view = render(inShell(<HostDetail hostId={host.name} tab="overview" />));
+    await waitFor(() => expect(subtitle()).toBe(host.name));
     expect(checks).toBe(0);
-    view.rerender(<HostDetail hostId={host.name} tab="settings" />);
+    view.rerender(inShell(<HostDetail hostId={host.name} tab="settings" />));
     await user.click(await screen.findByRole("button", { name: "Check status" }));
     expect(checks).toBe(1);
     expect(await screen.findByRole("status")).toHaveTextContent("Host check: host unreachable");
-    view.rerender(<HostDetail hostId={host.name} tab="overview" />);
+    view.rerender(inShell(<HostDetail hostId={host.name} tab="overview" />));
     expect(screen.getByText("Status reason")).toBeVisible();
     expect(screen.getByText("reachable · managed state: present")).toBeVisible();
   });
@@ -191,12 +196,12 @@ describe("GUI preview DOM composition", () => {
       if (url.includes("/api/hosts/")) return new Response(null, {status: 404});
       return new Response(JSON.stringify({}));
     }));
-    render(<HostDetail hostId="host-1" tab="overview" />);
-    expect(await screen.findByRole("heading", {name:"edge-original"})).toBeVisible();
+    render(inShell(<HostDetail hostId="host-1" tab="overview" />));
+    await waitFor(() => expect(subtitle()).toBe("edge-original"));
     renamed = true;
-    await waitFor(() => expect(screen.getByRole("heading", { name: "edge-renamed" })).toBeVisible(), { timeout: 1500 });
+    await waitFor(() => expect(subtitle()).toBe("edge-renamed"), { timeout: 1500 });
     removed = true;
-    await waitFor(() => expect(screen.queryByRole("heading", { name: "edge-renamed" })).not.toBeInTheDocument(), {timeout: 1800});
+    await waitFor(() => expect(subtitle()).toBe("Not found"), { timeout: 1800 });
   });
 
   it("names a host before deletion and only uses force after an unreachable failure", async () => {

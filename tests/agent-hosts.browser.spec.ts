@@ -375,7 +375,7 @@ test("a Codex and a Pi agent in one sandbox work from the browser @agent-1204", 
       const renaming = page.getByRole("dialog", { name: "Edit name" });
       await renaming.getByLabel("Name").fill(name);
       await renaming.getByRole("button", { name: "Save" }).click();
-      await expect(page.getByRole("heading", { name })).toBeVisible();
+      await expect(page.locator(".ds-app-topbar-subtitle")).toHaveText(name);
     }
 
     // Install puts both on the host, and Pi asks its default provider.
