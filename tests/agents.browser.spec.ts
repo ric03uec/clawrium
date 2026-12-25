@@ -199,7 +199,10 @@ test("an operator creates Codex agents and gives them providers in the browser @
     await apply(page, "sync");
     await expect(providerRow(page, "gui agent key")).toBeVisible();
     // Hold the page's reads so it still lists what another surface takes off.
-    await page.route("**/api/agents/gui-reviewer", (route) => (route.request().method() === "GET" ? route.abort() : route.continue()));
+    // A failed read would replace the refusal in the page's message, so the
+    // held reads are answered with the agent as it was before.
+    const held = await api(page, "GET", "/api/agents/gui-reviewer");
+    await page.route("**/api/agents/gui-reviewer", (route) => (route.request().method() === "GET" ? route.fulfill({ json: held }) : route.continue()));
     await api(page, "PATCH", "/api/agents/gui-reviewer", { remove_providers: ["gui agent key"] });
     await removeProvider(page, "gui agent key");
     await expect(alert(page).filter({ hasText: "does not have provider" })).toBeVisible();
