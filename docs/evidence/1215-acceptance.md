@@ -3,9 +3,11 @@
 Last issue of the milestone. It changes `AGENTS.md` and `docs/testing.md` and
 adds this record. No product, bundle or test behaviour changes.
 
-Read: #1200–#1214 and their comments, and pull requests #1216–#1232 with their
-descriptions, comments, reviews and commit messages. `PR n` below links the pull
-request.
+Read: #1200–#1214 and their comments; pull requests #1216–#1232 with their
+descriptions and commit messages (GitHub shows no review or review comment on any
+of them); and the logs of the failed hosted runs, two for #1216
+([1](https://github.com/ric03uec/clawrium/actions/runs/51662380046), [2](https://github.com/ric03uec/clawrium/actions/runs/51663844176/attempts/1)) and one for #1228
+([3](https://github.com/ric03uec/clawrium/actions/runs/51719359122)). `PR n` below links the pull request.
 
 **Not covered by this milestone's recorded evidence:** a real key, a real model
 service and a physical host. Every provider and agent type was shown against
