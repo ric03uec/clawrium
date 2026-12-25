@@ -28,12 +28,12 @@ const entry = (minutes: number, fields: Record<string, unknown>) => ({
 });
 // Newest first, as the server lists them.
 const activity = () => [
-  entry(30, { type: "host", reference: "edge", name: "edge", summary: "Initialized", result: "failed", reason: "the host could not be reached over SSH", operation_id: "op-1", log: true }),
-  entry(29, { summary: "Installed on edge", result: "running", host: "host-1", operation_id: "op-2", log: true }),
+  entry(30, { type: "host", reference: "edge", name: "edge", summary: "Initialize", result: "failed", reason: "the host could not be reached over SSH", operation_id: "op-1", log: true }),
+  entry(29, { summary: "Install on edge", result: "running", host: "host-1", operation_id: "op-2", log: true }),
   entry(28, { type: "provider", reference: "team key", name: "team key", summary: "Tested connection", result: "warning", reason: "the model service did not answer" }),
   entry(27, { type: "agent", reference: "reviewer", name: "reviewer", summary: "Provider team key added" }),
   entry(26, { name: "old tools", summary: "Deleted", exists: false }),
-  entry(25, { type: "host", reference: "edge", name: "bidi\u202egpj", summary: "Rotated key", result: "interrupted", reason: "stopped by a\u202erestart" }),
+  entry(25, { type: "host", reference: "edge", name: "bidi\u202egpj", summary: "Rotate key", result: "interrupted", reason: "stopped by a\u202erestart" }),
   ...Array.from({ length: 20 }, (_, index) => entry(20 - index, { name: `filler ${20 - index}` })),
 ];
 
@@ -102,10 +102,10 @@ test("the table lists the activity newest first, with links while the object exi
   const failed = rows(page).nth(0);
   await expect(failed.getByRole("cell").nth(1)).toHaveText("Host");
   await expect(failed.getByRole("link", { name: "edge", exact: true })).toHaveAttribute("href", "/hosts/edge/overview/");
-  await expect(failed.getByRole("link", { name: "Initialized" })).toHaveAttribute("href", "/hosts/edge/logs/?operation=op-1");
+  await expect(failed.getByRole("link", { name: "Initialize" })).toHaveAttribute("href", "/hosts/edge/logs/?operation=op-1");
   await expect(failed.getByRole("cell").nth(4)).toHaveText("Failedthe host could not be reached over SSH");
   const running = rows(page).nth(1);
-  await expect(running.getByRole("link", { name: "Installed on edge" })).toHaveAttribute("href", "/sandboxes/build-tools/hosts/?host=host-1&view=details");
+  await expect(running.getByRole("link", { name: "Install on edge" })).toHaveAttribute("href", "/sandboxes/build-tools/hosts/?host=host-1&view=details");
   await expect(running.getByRole("cell").nth(4)).toHaveText("Running");
   const warned = rows(page).nth(2);
   await expect(warned.getByRole("link")).toHaveCount(1);

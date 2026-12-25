@@ -194,6 +194,7 @@ func TestPostgresActivity(t *testing.T) {
 	f.hostRecords()
 	f.logLinks()
 	f.togetherOrNotAtAll()
+	f.results()
 	f.interrupted(key, release)
 	f.limitOrderAndPages()
 }
@@ -214,8 +215,8 @@ func (f *fixture) providerRecords() {
 		f.t.Fatalf("after tests of unsaved details: %+v", got)
 	}
 	add := map[string]any{"name": "team-key", "type": "codex-api-key", "credential": bad, "model": model}
-	f.expect(func() { f.call(422, "POST", "/api/providers", add) }, "provider team-key: Created = failed")
-	if record := f.find("provider team-key: Created = failed"); !strings.Contains(record.Reason, "revoked") || strings.Contains(record.Reason, bad) || record.Exists {
+	f.expect(func() { f.call(422, "POST", "/api/providers", add) }, "provider team-key: Create = failed")
+	if record := f.find("provider team-key: Create = failed"); !strings.Contains(record.Reason, "revoked") || strings.Contains(record.Reason, bad) || record.Exists {
 		f.t.Fatalf("failed add = %+v", record)
 	}
 	add["credential"] = good
@@ -238,8 +239,8 @@ func (f *fixture) providerRecords() {
 	f.expect(func() {
 		f.call(200, "PATCH", "/api/providers/team-key", map[string]any{"model": other, "description": "private words", "labels": map[string]string{"a": "private"}})
 	}, "provider team-key: Default model changed, description changed, labels changed = succeeded")
-	f.expect(func() { f.call(422, "PATCH", "/api/providers/team-key", map[string]any{"credential": bad}) }, "provider team-key: Credential replaced = failed")
-	if record := f.find("provider team-key: Credential replaced = failed"); !record.Exists || strings.Contains(record.Reason, bad) || !strings.Contains(record.Reason, "revoked") {
+	f.expect(func() { f.call(422, "PATCH", "/api/providers/team-key", map[string]any{"credential": bad}) }, "provider team-key: Replace credential = failed")
+	if record := f.find("provider team-key: Replace credential = failed"); !record.Exists || strings.Contains(record.Reason, bad) || !strings.Contains(record.Reason, "revoked") {
 		f.t.Fatalf("failed replacement = %+v", record)
 	}
 	f.expect(func() { f.call(200, "PATCH", "/api/providers/team-key", map[string]any{"credential": good + "4"}) }, "provider team-key: Credential replaced = succeeded")
@@ -248,8 +249,8 @@ func (f *fixture) providerRecords() {
 		f.t.Fatalf("a connection test has no log to open: %+v", record)
 	}
 	f.stub.Refuse(good+"4", "expired")
-	f.expect(func() { f.call(200, "POST", "/api/providers/team-key/check", nil) }, "provider team-key: Tested connection = failed")
-	if record := f.find("provider team-key: Tested connection = failed"); record.Reason == "" || strings.Contains(record.Reason, "qzvxjw") {
+	f.expect(func() { f.call(200, "POST", "/api/providers/team-key/check", nil) }, "provider team-key: Test connection = failed")
+	if record := f.find("provider team-key: Test connection = failed"); record.Reason == "" || strings.Contains(record.Reason, "qzvxjw") {
 		f.t.Fatalf("failed test = %+v", record)
 	}
 	if n := f.count("SELECT count(*) FROM activity a WHERE a::text ~ 'qzvxjw|kfhgpq|mbnczd|private'"); n != 0 {
@@ -362,7 +363,7 @@ func (f *fixture) hostRecords() {
 		return fmt.Errorf("sk-qzvxjw-811")
 	}))
 	f.call(202, "POST", "/api/hosts/renamed/reinitialize", map[string]any{})
-	failed := f.until("host renamed: Reinitialized = failed")
+	failed := f.until("host renamed: Reinitialize = failed")
 	if failed.Reason != "the machine facts could not be read" || !failed.Log || failed.OperationID == "" {
 		t.Fatalf("failed operation = %+v", failed)
 	}
@@ -394,6 +395,24 @@ func (f *fixture) logLinks() {
 	f.exec("DELETE FROM sandbox_hosts WHERE host_name='linked'")
 	if linked() {
 		f.t.Fatal("a log link after the sandbox left the host")
+	}
+}
+
+// A running record names the action until it succeeds.
+func (f *fixture) results() {
+	ctx := context.Background()
+	for operation, want := range map[string]string{activity.Succeeded: "Installed on edge", activity.Warning: "Installed on edge", activity.Failed: "Install on edge"} {
+		in := func(work func(pgx.Tx) error) {
+			if err := activity.In(ctx, f.db, work); err != nil {
+				f.t.Fatal(err)
+			}
+		}
+		in(func(tx pgx.Tx) error {
+			return activity.Write(ctx, tx, activity.Record{Kind: activity.Sandbox, Object: "docs", Name: "docs", Action: "install", HostID: "edge", HostName: "edge", Status: activity.Running, OperationID: "result-" + operation})
+		})
+		f.find("sandbox docs: Install on edge = running")
+		in(func(tx pgx.Tx) error { return activity.Finish(ctx, tx, "result-"+operation, operation, "") })
+		f.find("sandbox docs: " + want + " = " + operation)
 	}
 }
 
@@ -441,7 +460,8 @@ func (f *fixture) interrupted(key []byte, release chan struct{}) {
 	if err := activity.In(ctx, f.db, func(tx pgx.Tx) error {
 		return activity.Write(ctx, tx,
 			activity.Record{Kind: activity.Sandbox, Object: "docs", Name: "docs", Action: activity.Delete, Status: activity.Running},
-			activity.Record{Kind: activity.Provider, Object: "kept", Name: "kept", Action: activity.Test, Status: activity.Running, OperationID: "check-cut"})
+			activity.Record{Kind: activity.Provider, Object: "kept", Name: "kept", Action: activity.Test, Status: activity.Running, OperationID: "check-cut"},
+			activity.Record{Kind: activity.Sandbox, Object: "docs", Name: "docs", Action: "install", HostID: "edge", HostName: "edge", Status: activity.Running, OperationID: "install-cut"})
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -456,12 +476,12 @@ func (f *fixture) interrupted(key []byte, release chan struct{}) {
 	if _, err := operations.NewPersistent(2, restarted, f.db); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"sandbox docs: Deleted = interrupted", "provider kept: Tested connection = interrupted", "host built: Reinitialized = interrupted"} {
+	for _, want := range []string{"sandbox docs: Delete = interrupted", "provider kept: Test connection = interrupted", "host built: Reinitialize = interrupted", "sandbox docs: Install on edge = interrupted"} {
 		if record := f.find(want); record.Reason != "workflow interrupted by kernel restart" {
 			t.Fatalf("%s: %+v", want, record)
 		}
 	}
-	f.find("host built: Reinitialized = running")
+	f.find("host built: Reinitialize = running")
 }
 
 func (f *fixture) limitOrderAndPages() {

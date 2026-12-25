@@ -96,18 +96,19 @@ test(`an operator adds a provider of every type in the browser ${tag}`, async ({
   await expect(page.locator("h1")).toHaveText("Providers");
 
   // All four types are offered, each with its service's mark, and nothing can
-  // be added before one is chosen. Claude shows a letter until the owner
-  // decides on its logo's terms.
+  // be added before one is chosen.
   await openAdd(page);
   const types = page.locator('[data-i7n-name="providers.create.types"] tbody tr');
   await expect(types).toHaveCount(4);
-  for (const [index, [type, logo]] of [["codex-chatgpt", "codex"], ["codex-api-key", "codex"], ["openrouter-api-key", "openrouter"], ["claude-api-key", "claude"]].entries()) {
+  for (const [index, [type, logo]] of [["codex-chatgpt", "codex"], ["codex-api-key", "codex"], ["openrouter-api-key", "openrouter"], ["claude-api-key", "claude-code"]].entries()) {
     await expect(types.nth(index)).toContainText(kindName[type as Kind]);
     await expect(types.nth(index).locator('[data-i7n-name="providers.create.logo"]')).toHaveAttribute("data-kind", logo);
   }
   await expect(types.nth(1).locator("img")).toHaveAttribute("src", "/agents/openai.svg");
   await expect(types.nth(2).locator('img[data-on="light"]')).toHaveAttribute("src", "/agents/openrouter.svg");
-  await expect(types.nth(3).locator("img")).toHaveCount(0);
+  await expect(types.nth(3).locator("img")).toHaveAttribute("src", "/agents/claude.svg");
+  // The name beside the mark is what a screen reader is given.
+  await expect(types.nth(3).getByRole("img")).toHaveCount(0);
   await expect(addButton(page)).toHaveCount(0);
   await captureScreen(page, "provider-add-types");
 

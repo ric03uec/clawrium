@@ -59,7 +59,7 @@ jq -nc --arg c "$refused" '{credential:$c,reason:"this key was turned away"}' | 
 activity; since=$(jq '.activity[0].id // 0' "$tmp/activity")
 printf '%s\n' "$refused" | rejected 'this key was turned away' provider create 'agent cli refused' --type codex-api-key --model gpt-6.3-astra
 activity
-jq -e --argjson since "$since" '[.activity[]|select(.id>$since)|[.type,.name,.summary,.result]]==[["provider","agent cli refused","Created","failed"]]' "$tmp/activity" >/dev/null ||
+jq -e --argjson since "$since" '[.activity[]|select(.id>$since)|[.type,.name,.summary,.result]]==[["provider","agent cli refused","Create","failed"]]' "$tmp/activity" >/dev/null ||
   { cat "$tmp/activity" >&2; exit 1; }
 
 run create agent create 'Cli Reviewer' --type codex --sandbox 'agent cli one' --description 'from clawctl'

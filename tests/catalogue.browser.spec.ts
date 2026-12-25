@@ -40,13 +40,12 @@ test("catalogue shows the danger action list and searchable picker at desktop an
   await expect(named("step-indicator.example").locator('[aria-current="step"]')).toContainText("Provider");
   await expect(named("checklist.example").getByRole("img", { name: "Done", exact: true })).toHaveCount(1);
   await expect(named("plan-card.example")).toContainText("Preview plan");
-  for (const kind of ["pi", "openrouter"]) {
+  for (const kind of ["pi", "openrouter", "claude"]) {
     const logo = named(`agent-logo.${kind}`).locator("xpath=descendant-or-self::img").first();
     await expect(logo).toBeVisible();
     expect(await logo.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
   }
-  // The Claude provider still shows a letter.
-  await expect(named("agent-logo.claude")).toHaveText("C");
+  await expect(named("agent-logo.claude")).toHaveAttribute("src", "/agents/claude.svg");
 
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.getByRole("link", { name: "Hosts" })).toBeVisible();

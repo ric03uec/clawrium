@@ -91,7 +91,7 @@ test("an operator creates Codex agents and gives them providers in the browser @
     // says what is accepted.
     await api(page, "POST", "/api/providers", { name: "gui agent router", type: "openrouter-api-key", credential: "sk-fixture-gui-router", model: "fixture/alpha" });
     await page.goto(`${base}/agents/new/?sandbox=agent-gui-three`);
-    await expect(page.getByRole("group", { name: "Agent type", exact: true }).locator("label")).toHaveText(["Codex", "Pi", "CClaude Code"]);
+    await expect(page.getByRole("group", { name: "Agent type", exact: true }).locator("label")).toHaveText(["Codex", "Pi", "Claude Code"]);
     await createAgent(page, { name: "gui probe" });
     await expect(page.locator("main")).toContainText(
       "No provider of a type Codex accepts exists. An agent needs one to use a model. Accepted provider types: Codex (API key), Codex (ChatGPT sign-in).");

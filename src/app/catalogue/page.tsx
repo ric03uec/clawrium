@@ -208,7 +208,7 @@ export default function Catalogue() {
       <AgentLogo trackingId="catalogue.agent-logo.example" kind="openai" />
       <AgentLogo trackingId="catalogue.agent-logo.pi" kind="pi" />
       <AgentLogo trackingId="catalogue.agent-logo.openrouter" kind="openrouter" />
-      <AgentLogo trackingId="catalogue.agent-logo.claude" kind="claude" />
+      <AgentLogo trackingId="catalogue.agent-logo.claude" kind="claude-code" />
       <HostCard
         trackingId="catalogue.host-card.example"
         name="Preview host"

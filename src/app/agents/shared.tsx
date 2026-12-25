@@ -35,20 +35,17 @@ const providerKinds: Record<string, string> = {
 export const kindName = (type: string) => providerKinds[type] ?? type;
 const agentKinds: Record<string, string> = { codex: "Codex", pi: "Pi", "claude-code": "Claude Code" };
 export const agentName = (type: string) => agentKinds[type] ?? type;
-// What the bundle's logo component is given for a type. Claude Code is passed by
-// name, so that it draws a letter until Anthropic approves the use of its logo.
-export const logoKind = (type: string) => (type === "claude-code" ? agentName(type) : type);
 // An agent type with its logo, wherever a type is shown.
 export const AgentKind = ({ type }: { type: string }) => (
   <span className="inline-flex items-center gap-2">
-    <AgentLogo kind={logoKind(type)} trackingId="agents.agent-logo.type" />
+    <AgentLogo kind={type} trackingId="agents.agent-logo.type" />
     {agentName(type)}
   </span>
 );
 // An agent named in a list that has no column for its type.
 export const AgentLink = ({ agent }: { agent: { name: string; identifier: string; type: string } }) => (
   <span className="inline-flex items-center gap-2">
-    <AgentLogo kind={logoKind(agent.type)} trackingId="agents.agent-logo.link" />
+    <AgentLogo kind={agent.type} trackingId="agents.agent-logo.link" />
     <a className="ds-link" href={`/agents/${encodeURIComponent(agent.identifier)}/`}>{printable(agent.name)}</a>
   </span>
 );
@@ -117,7 +114,8 @@ export function DeleteAgent({
       title={`Delete ${printable(agent.name)}?`}
       description={
         (hosts
-          ? `Its sandbox ${agent.sandbox.name} is installed on: ${hosts}. No host changes now. The agent and its credentials are removed from a host at its next sync or uninstall.`
+          ? `Its sandbox ${agent.sandbox.name} is installed on: ${hosts}. No host changes now. The agent and its credentials are removed from a host at its next sync or uninstall.` +
+            (agent.type === "claude-code" ? " The next sync also ends open Claude Code sessions in this sandbox." : "")
           : `Its sandbox ${agent.sandbox.name} is not installed on any host.`) + " Its providers and sandbox are not affected."
       }
       confirmLabel="Delete agent"

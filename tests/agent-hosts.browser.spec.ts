@@ -523,10 +523,8 @@ test("a Claude Code agent works from the browser, alone and beside Codex and Pi 
     // Created in the browser, with its logo; only Claude API keys are offered.
     await page.goto(`${base}/agents/new/?sandbox=gui-trio`);
     await agentType(page, "Claude Code").check();
-    // Claude Code is marked by a letter until its logo may be used (#1210).
     const typeList = page.getByRole("group", { name: "Agent type", exact: true });
-    await expect(typeList.locator('[data-kind="Claude Code"]')).toHaveText("C");
-    await expect(typeList.locator('img[src="/agents/claude.svg"]')).toHaveCount(0);
+    await expect(typeList.locator('img[data-kind="claude-code"]')).toHaveAttribute("src", "/agents/claude.svg");
     await page.getByLabel("Name", { exact: true }).fill("Gui Claude");
     await captureScreen(page, "agent-create-claude-code");
     await createAgent(page, { name: "Gui Claude" });
@@ -571,7 +569,7 @@ test("a Claude Code agent works from the browser, alone and beside Codex and Pi 
       for (const [name, type, label] of [["Gui Claude", "claude-code", "Claude Code"], ["Gui Trio Codex", "codex", "Codex"], ["Gui Trio Pi", "pi", "Pi"]]) {
         const row = named(page, table).getByRole("row").filter({ has: page.getByRole("link", { name, exact: true }) });
         await expect(row).toContainText(label);
-        await expect(row.locator(type === "claude-code" ? '[data-kind="Claude Code"]' : `img[data-kind="${type}"]`)).toBeVisible();
+        await expect(row.locator(`img[data-kind="${type}"]`)).toBeVisible();
       }
     }
     await captureScreen(page, "agents-list-trio");
