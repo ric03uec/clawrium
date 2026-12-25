@@ -19,7 +19,7 @@ export const screenCaptures = {
   "provider-remove-dialog": "Remove provider confirmation naming agents and hosts",
   "agents-list": "Agents list across sandboxes",
   "agent-create": "Create agent page, filled in",
-  "agent-create-sandbox-unavailable": "Create agent page with a sandbox that cannot be chosen, and why",
+  "agent-create-type-unavailable": "Create agent flow with a type the sandbox already has, and where it is",
   "agent-overview": "Agent page, Overview tab",
   "agent-providers": "Agent page, Providers tab with the default marked",
   "agent-providers-warning": "Providers tab of a Failed agent listing a removed provider",

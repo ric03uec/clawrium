@@ -5,6 +5,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { composeArgs, pickerChoices } from "./browser-fixture";
 import { captureScreen } from "./screen-captures";
+import { agentType, chooseProviders, createAgent, openAgent, providerChoice } from "./create-flow";
 
 const base = process.env.CLAWRIUM_LIVE_BASE_URL;
 const password = process.env.CLAWRIUM_HOSTOPS_PASSWORD;
@@ -55,11 +56,6 @@ async function pick(page: Page, dialog: string, item: string, confirm: string) {
 }
 const openTab = (page: Page, tab: "Overview" | "Providers" | "Settings") =>
   named(page, "agents.tab-nav.sections").getByRole("link", { name: new RegExp(`^${tab}`) }).click();
-const sandboxSelect = (page: Page) => page.locator("#agent-sandbox");
-const chooseSandbox = (page: Page, identifier: string) => sandboxSelect(page).selectOption(identifier);
-// On the create page providers are checkboxes; a chosen row says or offers the default.
-const choiceRow = (page: Page, name: string) => page.locator("fieldset > div").filter({ hasText: name });
-const checkProvider = (page: Page, name: string) => choiceRow(page, name).getByRole("checkbox").check();
 // On the agent's page they are added from a picker and marked in the table.
 const addProvider = async (page: Page, name: string) => {
   await named(page, "agents.providers.add").click();
@@ -71,13 +67,16 @@ const removeProvider = async (page: Page, name: string) => {
   await page.getByRole("button", { name: `Remove ${name}`, exact: true }).click();
   await page.getByRole("dialog", { name: new RegExp(`^Remove ${name} from `) }).getByRole("button", { name: "Remove", exact: true }).click();
 };
-const openCreate = async (page: Page) => {
+// The create flow, on its Agent step for the sandbox.
+const openCreate = async (page: Page, sandbox: string) => {
   await page.goto(`${base}/agents/`);
   await page.getByRole("button", { name: "Create agent" }).click();
   await expect(page.locator(".ds-app-topbar-subtitle")).toHaveText("Create agent");
-  await expect(page.getByRole("radio", { name: /Codex$/ })).toBeChecked();
+  await page.locator("#agent-sandbox").selectOption(sandbox);
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
+  await expect(page).toHaveURL(/step=agent/);
 };
-const submit = (page: Page) => named(page, "agents.create.button").click();
+const submit = (page: Page) => page.getByRole("button", { name: "Create agent and continue", exact: true }).click();
 
 test("an operator creates Codex agents and gives them providers in the browser @agent-1174", async ({ page }) => {
   test.setTimeout(180_000);
@@ -88,13 +87,15 @@ test("an operator creates Codex agents and gives them providers in the browser @
   harness("acquire");
   try {
     for (const name of ["agent gui one", "agent gui two", "agent gui three"]) await api(page, "POST", "/api/sandboxes", { name });
-    // A provider of a type Codex does not accept is not offered, and the page
+    // A provider of a type Codex does not accept is not offered, and the flow
     // says what is accepted.
     await api(page, "POST", "/api/providers", { name: "gui agent router", type: "openrouter-api-key", credential: "sk-fixture-gui-router", model: "fixture/alpha" });
-    await page.goto(`${base}/agents/new/`);
+    await page.goto(`${base}/agents/new/?sandbox=agent-gui-three`);
+    await expect(page.getByRole("group", { name: "Agent type", exact: true }).locator("label")).toHaveText(["Codex", "Pi", "CClaude Code"]);
+    await createAgent(page, { name: "gui probe" });
     await expect(page.locator("main")).toContainText(
       "No provider of a type Codex accepts exists. An agent needs one to use a model. Accepted provider types: Codex (API key), Codex (ChatGPT sign-in).");
-    await expect(page.getByRole("group", { name: "Agent type", exact: true }).locator("label")).toHaveText(["Codex", "Pi", "CClaude Code"]);
+    await api(page, "DELETE", "/api/agents/gui-probe", { confirm_name: "gui probe", hosts: [] });
     await api(page, "DELETE", "/api/providers/gui%20agent%20router", { confirm_name: "gui agent router", agents: [], hosts: [] });
     await api(page, "POST", "/api/providers", { name: "gui agent sign-in", type: "codex-chatgpt", credential: harness("signin", "agent-gui"), model: "gpt-6.3-astra" });
     for (const name of ["gui agent key", "gui agent spare"])
@@ -104,18 +105,16 @@ test("an operator creates Codex agents and gives them providers in the browser @
     // A name and a sandbox are enough. No host is asked for.
     await page.getByRole("navigation").getByRole("link", { name: "Agents" }).click();
     await expect(page.getByText("No agents yet.")).toBeVisible();
-    await openCreate(page);
+    await openCreate(page, "agent-gui-one");
     await expect(page.getByLabel(/host/i)).toHaveCount(0);
-    await page.getByLabel("Name").fill("Gui Reviewer");
-    await expect(named(page, "agents.create.button")).toBeDisabled();
-    await chooseSandbox(page, "agent-gui-one");
+    await expect(page.getByRole("button", { name: "Create agent and continue" })).toBeDisabled();
+    await page.getByLabel("Name", { exact: true }).fill("Gui Reviewer");
     await page.getByLabel("Version", { exact: true }).fill("latest");
     await submit(page);
     await expect(alert(page)).toContainText("agent version must look like");
     const version = (await api(page, "GET", "/api/agent-types")).agent_types[0].default_version;
-    await page.getByLabel("Version", { exact: true }).fill(version);
-    await page.getByLabel("Description").fill("made in the browser");
-    await submit(page);
+    await createAgent(page, { name: "Gui Reviewer", version, description: "made in the browser" });
+    await page.getByRole("button", { name: "Finish later", exact: true }).click();
     await expect(page).toHaveURL(/\/agents\/gui-reviewer\/$/);
     await expect(page.locator(".ds-app-topbar-subtitle")).toHaveText("Gui Reviewer");
     for (const value of ["Codex", "created", "No provider. The agent cannot use a model.", version, "agent gui one", "1 configured"])
@@ -126,38 +125,36 @@ test("an operator creates Codex agents and gives them providers in the browser @
     await expect(page).toHaveURL(/\/agents\/gui-reviewer\/providers\/$/);
     await expect(page.getByText("This agent has no provider")).toBeVisible();
 
-    // One Codex agent in a sandbox: it cannot be chosen, and the list says why.
-    await openCreate(page);
-    const taken = sandboxSelect(page).locator('option[value="agent-gui-one"]');
-    await expect(taken).toHaveText("agent gui one (already has a Codex agent: Gui Reviewer)");
-    await expect(taken).toBeDisabled();
-    await captureScreen(page, "agent-create-sandbox-unavailable", sandboxSelect(page));
-    // A duplicate name, and a sandbox taken while the form is open.
-    await chooseSandbox(page, "agent-gui-two");
-    await page.getByLabel("Name").fill("Gui Reviewer");
+    // One Codex agent in a sandbox: the type cannot be chosen, and says why.
+    await openCreate(page, "agent-gui-one");
+    await expect(agentType(page, "Codex")).toBeDisabled();
+    await expect(named(page, "create-flow.card.step")).toContainText("already in this sandbox: Gui Reviewer");
+    await captureScreen(page, "agent-create-type-unavailable", page.getByRole("group", { name: "Agent type", exact: true }));
+    // A duplicate name, and a type the sandbox gains while the step is open.
+    await openCreate(page, "agent-gui-two");
+    await page.getByLabel("Name", { exact: true }).fill("Gui Reviewer");
     await submit(page);
     await expect(alert(page)).toContainText("already exists");
     await api(page, "POST", "/api/agents", { name: "http for gui", type: "codex", sandbox: "agent-gui-two" });
-    await page.getByLabel("Name").fill("gui second");
+    await page.getByLabel("Name", { exact: true }).fill("gui second");
     await submit(page);
     await expect(alert(page)).toContainText('sandbox "agent gui two" already has a Codex agent');
-    await expect(page).toHaveURL(/\/agents\/new\/?$/);
+    await expect(page).toHaveURL(/step=agent&sandbox=agent-gui-two$/);
 
-    // Providers at creation: the first is the default unless another is named.
-    await openCreate(page);
-    await chooseSandbox(page, "agent-gui-three");
-    await page.getByLabel("Name").fill("gui second");
-    await checkProvider(page, "gui agent sign-in");
-    await checkProvider(page, "gui agent key");
+    // Providers in the flow: the first is the default unless another is named.
+    await openCreate(page, "agent-gui-three");
+    await createAgent(page, { name: "gui second" });
+    await chooseProviders(page, ["gui agent sign-in", "gui agent key"]);
+    const row = (name: string) => providerChoice(page, name);
     // The first listed is the default until another is named.
-    await expect(choiceRow(page, "gui agent sign-in").getByRole("button")).toHaveCount(0);
+    await expect(row("gui agent sign-in").getByRole("button")).toHaveCount(0);
     await setDefault(page, "gui agent key");
-    await expect(choiceRow(page, "gui agent sign-in").getByRole("button")).toHaveCount(1);
+    await expect(row("gui agent sign-in").getByRole("button")).toHaveCount(1);
     await setDefault(page, "gui agent sign-in");
-    await expect(choiceRow(page, "gui agent sign-in")).toContainText("Default");
-    await expect(choiceRow(page, "gui agent sign-in").getByRole("button")).toHaveCount(0);
+    await expect(row("gui agent sign-in")).toContainText("Default");
+    await expect(row("gui agent sign-in").getByRole("button")).toHaveCount(0);
     await captureScreen(page, "agent-create");
-    await submit(page);
+    await openAgent(page);
     await expect(page).toHaveURL(/\/agents\/gui-second\/$/);
     await expect(details(page)).toContainText("configured");
     await openTab(page, "Providers");
@@ -237,7 +234,8 @@ test("an operator creates Codex agents and gives them providers in the browser @
     const kinds: Record<string, string> = { "codex-chatgpt": "Codex (ChatGPT sign-in)", "codex-api-key": "Codex (API key)",
       "openrouter-api-key": "OpenRouter (API key)", "claude-api-key": "Claude (API key)" };
     const types = (await api(page, "GET", "/api/agent-types")).agent_types as { type: string; label: string; provider_types: string[] }[];
-    await page.goto(`${base}/agents/new/`);
+    await api(page, "POST", "/api/sandboxes", { name: "agent gui free" });
+    await page.goto(`${base}/agents/new/?sandbox=agent-gui-free`);
     const typeList = page.getByRole("group", { name: "Agent type", exact: true });
     await expect(typeList.getByRole("radio")).toHaveCount(types.length);
     for (const kind of types) {

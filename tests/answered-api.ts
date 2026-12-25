@@ -14,7 +14,7 @@ export function records() {
     providerTypes: [{ type: "codex-api-key", credential: "api-key" }],
     agentTypes: [{ type: "codex", label: "Codex", provider_types: ["codex-api-key"], default_version: "1.0.0" }],
     // Whole lists, where one record of each kind is not enough.
-    lists: {} as { hosts?: Record<string, unknown>[]; sandboxes?: Record<string, unknown>[]; agents?: Record<string, unknown>[] },
+    lists: {} as { hosts?: Record<string, unknown>[]; sandboxes?: Record<string, unknown>[]; agents?: Record<string, unknown>[]; providers?: Record<string, unknown>[] },
     // Agents deleted through the interface, with what each request confirmed.
     deleted: [] as { identifier: string; confirmed: unknown }[],
     // Sections whose list is empty.
@@ -78,7 +78,7 @@ export async function serve(page: Page, state: Records) {
         }
         return answer(route, name ? { agent: one("agents", state.agent) } : { agents: listed("agents", state.agent) });
       }
-      if (kind === "providers") return answer(route, name ? { provider: state.provider } : { providers: state.empty.has("providers") ? [] : [state.provider] });
+      if (kind === "providers") return answer(route, name ? { provider: state.provider } : { providers: state.empty.has("providers") ? [] : (state.lists.providers ?? [state.provider]) });
       return answer(route, { error: `no fixture for ${path}` }, 500);
     },
   );

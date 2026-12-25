@@ -5,6 +5,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { composeArgs, openHostDetail, pickerChoices } from "./browser-fixture";
 import { captureScreen } from "./screen-captures";
+import { agentType, chooseProviders, createAgent, createSandbox, openAgent } from "./create-flow";
 
 const base = process.env.CLAWRIUM_LIVE_BASE_URL;
 const password = process.env.CLAWRIUM_HOSTOPS_PASSWORD;
@@ -294,9 +295,8 @@ test("a Codex and a Pi agent in one sandbox work from the browser @agent-1204", 
     // Pi can be the only agent of a sandbox.
     await api(page, "POST", "/api/sandboxes", { name: "gui lone" });
     await page.goto(`${base}/agents/new/?sandbox=gui-lone`);
-    await page.getByRole("radio", { name: /Pi$/ }).check();
-    await page.getByLabel("Name").fill("Gui Lone Pi");
-    await named(page, "agents.create.button").click();
+    await createAgent(page, { name: "Gui Lone Pi", type: "Pi" });
+    await openAgent(page);
     await expect(page).toHaveURL(/\/agents\/gui-lone-pi\/$/);
     await expect(named(page, "agents.key-value-list.details")).toContainText("Pi");
 
@@ -304,26 +304,24 @@ test("a Codex and a Pi agent in one sandbox work from the browser @agent-1204", 
     await page.goto(`${base}/sandboxes/gui-mixed/agents/`);
     await expect(named(page, "sandboxes.agents.add")).toBeEnabled();
     await named(page, "sandboxes.agents.add").click();
-    await expect(page.getByRole("radio", { name: /Codex$/ })).toBeChecked();
-    await page.getByRole("radio", { name: /Pi$/ }).check();
+    // The type the sandbox has is disabled, and the first free one chosen.
+    await expect(agentType(page, "Codex")).toBeDisabled();
+    await expect(agentType(page, "Pi")).toBeChecked();
     await expect(page.getByRole("group", { name: "Agent type", exact: true }).locator('img[data-kind="pi"]')).toHaveAttribute("src", "/agents/pi.svg");
-    await page.locator("#agent-sandbox").selectOption("gui-mixed");
-    await expect(page.getByRole("checkbox", { name: /gui mixed sign-in/ })).toHaveCount(0);
-    await page.getByLabel("Name").fill("Gui Mixed Pi");
-    for (const provider of ["router", "claude", "key"]) await page.getByRole("checkbox", { name: new RegExp(`gui mixed ${provider}`) }).check();
-    const asDefault = page.getByRole("button", { name: "Set gui mixed router as default", exact: true });
-    if (await asDefault.count()) await asDefault.click();
+    await page.getByLabel("Name", { exact: true }).fill("Gui Mixed Pi");
     await captureScreen(page, "agent-create-pi");
-    await named(page, "agents.create.button").click();
+    await createAgent(page, { name: "Gui Mixed Pi" });
+    await expect(page.getByRole("checkbox", { name: /gui mixed router/ })).toBeVisible();
+    await expect(page.getByRole("checkbox", { name: /gui mixed sign-in/ })).toHaveCount(0);
+    await chooseProviders(page, ["gui mixed router", "gui mixed claude", "gui mixed key"], "gui mixed router");
+    await openAgent(page);
     await expect(page).toHaveURL(/\/agents\/gui-mixed-pi\/$/);
     for (const value of ["Pi", "1.11.0", "configured", "gui mixed"]) await expect(named(page, "agents.key-value-list.details")).toContainText(value);
 
     // One agent of each type: the create page and the sandbox page say so.
     await page.goto(`${base}/agents/new/?sandbox=gui-mixed`);
-    await page.getByRole("radio", { name: /Pi$/ }).check();
-    const taken = page.locator('#agent-sandbox option[value="gui-mixed"]');
-    await expect(taken).toHaveText("gui mixed (already has a Pi agent: Gui Mixed Pi)");
-    await expect(taken).toBeDisabled();
+    await expect(agentType(page, "Pi")).toBeDisabled();
+    await expect(named(page, "create-flow.card.step")).toContainText("already in this sandbox: Gui Mixed Pi");
     await page.goto(`${base}/sandboxes/gui-mixed/agents/`);
     await expect(named(page, "sandboxes.agents.add")).toBeEnabled();
 
@@ -524,18 +522,18 @@ test("a Claude Code agent works from the browser, alone and beside Codex and Pi 
 
     // Created in the browser, with its logo; only Claude API keys are offered.
     await page.goto(`${base}/agents/new/?sandbox=gui-trio`);
-    await page.getByRole("radio", { name: /Claude Code$/ }).check();
+    await agentType(page, "Claude Code").check();
     // Claude Code is marked by a letter until its logo may be used (#1210).
     const typeList = page.getByRole("group", { name: "Agent type", exact: true });
     await expect(typeList.locator('[data-kind="Claude Code"]')).toHaveText("C");
     await expect(typeList.locator('img[src="/agents/claude.svg"]')).toHaveCount(0);
-    await expect(page.getByRole("checkbox", { name: /gui cc codex/ })).toHaveCount(0);
-    await page.getByLabel("Name").fill("Gui Claude");
-    for (const provider of ["claude", "spare"]) await page.getByRole("checkbox", { name: new RegExp(`gui cc ${provider}`) }).check();
-    const asDefault = page.getByRole("button", { name: "Set gui cc claude as default", exact: true });
-    if (await asDefault.count()) await asDefault.click();
+    await page.getByLabel("Name", { exact: true }).fill("Gui Claude");
     await captureScreen(page, "agent-create-claude-code");
-    await named(page, "agents.create.button").click();
+    await createAgent(page, { name: "Gui Claude" });
+    await expect(page.getByRole("checkbox", { name: /gui cc spare/ })).toBeVisible();
+    await expect(page.getByRole("checkbox", { name: /gui cc codex/ })).toHaveCount(0);
+    await chooseProviders(page, ["gui cc claude", "gui cc spare"], "gui cc claude");
+    await openAgent(page);
     await expect(page).toHaveURL(/\/agents\/gui-claude\/$/);
     for (const value of ["Claude Code", "2.1.352", "configured", "gui trio"]) await expect(named(page, "agents.key-value-list.details")).toContainText(value);
     // Read the same with clawctl and over HTTP.
@@ -687,9 +685,9 @@ test("a sandbox is completed by following its checklist @gui-1209", async ({ pag
     await page.goto(overview);
     await expect(state).toHaveText("Incomplete · 0 of 3");
     await action("Add agent").click();
-    await expect(page.locator("#agent-sandbox")).toHaveValue("gui-needs");
-    await page.getByLabel("Name").fill("Gui Needs");
-    await named(page, "agents.create.button").click();
+    await expect(named(page, "create-flow.card.step")).toContainText("Sandbox: gui needs");
+    await createAgent(page, { name: "Gui Needs" });
+    await page.getByRole("button", { name: "Finish later", exact: true }).click();
     await expect(page).toHaveURL(/\/agents\/gui-needs\/$/);
 
     await page.goto(overview);
@@ -725,4 +723,50 @@ test("a sandbox is completed by following its checklist @gui-1209", async ({ pag
   } finally {
     harness("release");
   }
+});
+
+// #1211: the whole guided flow against the real server and test host.
+test("a sandbox goes from nothing to installed in one guided flow @gui-1211", async ({ page }) => {
+  test.setTimeout(300_000);
+  await signIn(page);
+  harness("acquire");
+  try {
+    await api(page, "POST", "/api/providers", { name: "gui flow key", type: "codex-api-key", credential: "sk-fixture-gui-flow", model: "gpt-6.3-astra" });
+    await page.getByRole("button", { name: "Create sandbox", exact: true }).click();
+    await createSandbox(page, "gui flow");
+    await createAgent(page, { name: "Gui Flow", description: "made by the flow" });
+    await chooseProviders(page, ["gui flow key"]);
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
+    await page.getByRole("button", { name: "Install on a host", exact: true }).click();
+    const hosts = page.getByRole("dialog", { name: "Install gui flow on a host" });
+    await pickerChoices(hosts).filter({ hasText: "test-host" }).click();
+    await hosts.getByRole("button", { name: "Install", exact: true }).click();
+    // The install's log is shown in the step as it runs.
+    const step = named(page, "create-flow.card.step");
+    await expect(step).toContainText("install operation log");
+    await expect(step).toContainText("agent Gui Flow: the model answered", { timeout: 120_000 });
+    await expect(page.getByRole("button", { name: "Done — open the sandbox", exact: true })).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByRole("navigation", { name: "Progress" }).locator(".ds-step-indicator-label")).toHaveText(
+      ["Sandbox (Done)", "Agent (Done)", "Providers (Done)", "Host (Done)"]);
+    await page.getByRole("button", { name: "Done — open the sandbox", exact: true }).click();
+    await expect(page).toHaveURL(/\/sandboxes\/gui-flow\/overview\/$/);
+    await expect(named(page, "sandboxes.status.panel")).toHaveText("Complete");
+
+    // The same result over HTTP and clawctl.
+    const { sandbox } = await api(page, "GET", "/api/sandboxes/gui-flow");
+    expect(sandbox.hosts.map((host: { name: string; state: string }) => host.state)).toEqual(["installed"]);
+    expect((await api(page, "GET", "/api/agents/gui-flow")).agent).toMatchObject({
+      name: "Gui Flow", type: "codex", description: "made by the flow", state: "configured", default_provider: "gui flow key", sandbox: { identifier: "gui-flow" },
+    });
+    cli("", "server", "set", base!);
+    cli(password + "\n", "sign-in", "--password-stdin");
+    const described = cli("", "agent", "describe", "gui-flow");
+    for (const line of ["Name: Gui Flow", "Type: codex", "Description: made by the flow", "Sandbox: gui flow (gui-flow)", "Default provider: gui flow key", "Host: test-host (installed)"])
+      expect(described).toContain(line);
+    expect(cli("", "sandbox", "describe", "gui-flow")).toContain("test-host");
+  } finally {
+    harness("release");
+  }
+  await api(page, "DELETE", "/api/sandboxes/gui-flow", { confirm_name: "gui flow", hosts: [], agents: ["Gui Flow"] });
+  await api(page, "DELETE", "/api/providers/gui%20flow%20key", { confirm_name: "gui flow key", agents: [], hosts: [] });
 });

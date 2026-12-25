@@ -1,15 +1,12 @@
 "use client";
-// The agent list, the create page and one agent's page with its Overview,
-// Providers and Settings tabs. The kernel decides what
+// The agent list and one agent's page with its Overview, Providers and
+// Settings tabs; creating an agent is in new/. The kernel decides what
 // an agent may be; these pages show its records and its refusals.
 import { printable } from "@/lib/printable";
 import { FormEvent, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
 import { Pencil, Trash2 } from "lucide-react";
 import { BackLink } from "@/app/_components/design-system-pending/back-link";
-import { ChoiceList } from "@/app/_components/design-system-pending/choice-list";
-import { CreateLayout } from "@/app/_components/design-system-pending/create-layout";
-import { Select } from "@/app/_components/design-system-pending/select";
 import { CodeText } from "@/app/_components/design-system-pending/code-text";
 import { ConfirmDialog } from "@/app/_components/design-system-pending/confirm-dialog";
 import { CardHeading } from "@/app/_components/design-system-pending/card-heading";
@@ -35,7 +32,7 @@ import { PickerDialog } from "@/design-system/picker-dialog";
 import { TabNav, TabNavItem } from "@/design-system/tab-nav";
 import { Textarea } from "@/design-system/textarea";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/design-system/ui/dialog";
-import { acceptedNames, AgentKind, AgentState, call, DeleteAgent, kindName, reason, Refused, send, type Agent, type AgentType, type Change, type Held, type Host, type Provider, type Sandbox } from "./shared";
+import { acceptedNames, AgentKind, AgentState, call, DeleteAgent, kindName, reason, Refused, send, type Agent, type AgentType, type Change, type Held, type Host, type Provider } from "./shared";
 
 type Editable = "name" | "version" | "description";
 type Tab = "overview" | "providers" | "settings";
@@ -59,7 +56,7 @@ function parseRoute(path: string) {
   const index = parts.indexOf("agents");
   const segment = index < 0 ? "" : parts[index + 1] || "";
   const tab: Tab = parts[index + 2] === "providers" || parts[index + 2] === "settings" ? (parts[index + 2] as Tab) : "overview";
-  return segment === "new" ? { create: true, id: "", tab } : { create: false, id: segment, tab };
+  return { id: segment, tab };
 }
 const Problem = ({ message }: { message: string }) =>
   message ? <Callout trackingId="agents.callout.error" tone="danger" title={message} role="alert" /> : null;
@@ -226,166 +223,6 @@ async function compatible(type: string, held: string[]) {
     accepted: acceptedNames(kind),
     offered: providers.providers.filter((provider) => kind?.provider_types.includes(provider.type) && !held.includes(provider.name)),
   };
-}
-
-function CreateAgent() {
-  const [types, setTypes] = useState<AgentType[]>([]);
-  const [sandboxes, setSandboxes] = useState<Sandbox[] | null>(null);
-  const [providers, setProviders] = useState<Provider[] | null>(null);
-  const [name, setName] = useState("");
-  const [sandbox, setSandbox] = useState("");
-  const [type, setType] = useState("");
-  const [held, setHeld] = useState<string[]>([]);
-  const [preferred, setPreferred] = useState("");
-  const [version, setVersion] = useState<string | null>(null);
-  const [description, setDescription] = useState("");
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-  useEffect(() => {
-    Promise.all([
-      call<{ agent_types: AgentType[] }>("/api/agent-types"),
-      call<{ sandboxes: Sandbox[] }>("/api/sandboxes"),
-      call<{ providers: Provider[] }>("/api/providers"),
-    ])
-      .then(([kinds, boxes, offered]) => {
-        setTypes(kinds.agent_types);
-        setSandboxes(boxes.sandboxes);
-        setProviders(offered.providers);
-        setType(kinds.agent_types[0]?.type ?? "");
-        // "Add agent" on a sandbox's page opens this page with that sandbox chosen.
-        const wanted = new URLSearchParams(location.search).get("sandbox");
-        const found = boxes.sandboxes.find((box) => box.identifier === wanted);
-        if (found) setSandbox(found.identifier);
-      })
-      .catch((cause) => setError(reason(cause)));
-  }, []);
-  const kind = types.find((candidate) => candidate.type === type);
-  const occupant = (box: Sandbox) => box.agents.find((agent) => agent.type === type);
-  const usable = (providers ?? []).filter((provider) => kind?.provider_types.includes(provider.type));
-  const chosen = usable.filter((provider) => held.includes(provider.name)).map((provider) => provider.name);
-  const defaultName = chosen.includes(preferred) ? preferred : (chosen[0] ?? "");
-  const box = sandboxes?.find((candidate) => candidate.identifier === sandbox && !occupant(candidate));
-  const blocked = !kind || !box || !name.trim();
-  const submit = async (event: FormEvent) => {
-    event.preventDefault();
-    if (!kind || !box) return;
-    setError("");
-    setBusy(true);
-    try {
-      const body = await send<{ agent: Agent }>("/api/agents", "POST", {
-        name,
-        type: kind.type,
-        sandbox: box.identifier,
-        version: version ?? kind.default_version,
-        description,
-        providers: chosen,
-        default_provider: defaultName,
-      });
-      go(href(body.agent.identifier));
-    } catch (cause) {
-      setError(reason(cause));
-      setBusy(false);
-    }
-  };
-  return (
-    <>
-      <Problem message={error} />
-      <CreateLayout
-        current={0}
-        steps={[
-          "The agent is created in its sandbox with the selected providers.",
-          "Installing or syncing the sandbox deploys the agent and its credentials.",
-          "Each sync sends one model request to verify the agent.",
-        ]}
-      >
-        <Card trackingId="agents.card.create" className="p-4">
-          <form className="grid gap-5" onSubmit={(event) => void submit(event)}>
-            <Field trackingId="agents.field.name" label="Name" htmlFor="agent-name" hint="Unique name for this agent.">
-              <Input id="agent-name" trackingId="agents.name.input" placeholder="reviewer" value={name} onChange={(event) => setName(event.target.value)} required />
-            </Field>
-            <Field
-              trackingId="agents.field.sandbox"
-              label="Sandbox"
-              htmlFor="agent-sandbox"
-              hint={
-                sandboxes?.length === 0 ? (
-                  <>
-                    There are no sandboxes yet. <a className="ds-link" href="/sandboxes/new/">Create sandbox</a>
-                  </>
-                ) : (
-                  "The sandbox cannot be changed later."
-                )
-              }
-            >
-              <Select id="agent-sandbox" value={box?.identifier ?? ""} onChange={(event) => setSandbox(event.target.value)} required>
-                <option value="">Choose a sandbox</option>
-                {(sandboxes ?? []).map((candidate) => (
-                  <option key={candidate.identifier} value={candidate.identifier} disabled={Boolean(occupant(candidate))}>
-                    {candidate.name}
-                    {occupant(candidate) ? ` (already has a ${kind?.label} agent: ${printable(occupant(candidate)?.name ?? "")})` : ""}
-                  </option>
-                ))}
-              </Select>
-            </Field>
-            <ChoiceList
-              legend="Agent type"
-              name="agent-type"
-              choices={types.map((candidate) => ({ id: candidate.type, label: <AgentKind type={candidate.type} /> }))}
-              chosen={[type]}
-              hint={kind && `Accepted provider types: ${acceptedNames(kind)}.`}
-              onChange={([next]) => {
-                setType(next);
-                // Each type has its own release.
-                setVersion(null);
-              }}
-            />
-            {providers && usable.length === 0 ? (
-              <p>
-                {providers.length ? `No provider of a type ${kind?.label} accepts exists.` : "No providers exist."} An agent needs one to use a model.
-                Accepted provider types: {acceptedNames(kind)}. <a className="ds-link" href="/providers/new/">Add provider</a>
-              </p>
-            ) : (
-              <ChoiceList
-                legend="Providers"
-                name="providers"
-                multiple
-                hint="The agent uses the default provider."
-                choices={usable.map((provider) => ({
-                  id: provider.name,
-                  label: printable(provider.name),
-                  detail: kindName(provider.type),
-                  extra:
-                    provider.name === defaultName ? (
-                      <Badge trackingId="agents.create.default">Default</Badge>
-                    ) : (
-                      <Button trackingId="agents.create.make-default" type="button" variant="ghost" size="sm" aria-label={`Set ${printable(provider.name)} as default`} onClick={() => setPreferred(provider.name)}>
-                        Set as default
-                      </Button>
-                    ),
-                }))}
-                chosen={chosen}
-                onChange={setHeld}
-              />
-            )}
-            <Field trackingId="agents.field.version" label="Version" htmlFor="agent-version" hint={`The ${kind?.label ?? "agent"} release to install.`}>
-              <Input id="agent-version" trackingId="agents.version.input" value={version ?? kind?.default_version ?? ""} onChange={(event) => setVersion(event.target.value)} />
-            </Field>
-            <Field trackingId="agents.field.description" label="Description (optional)" htmlFor="agent-description">
-              <Textarea id="agent-description" trackingId="agents.description.input" placeholder="Reviews pull requests" value={description} onChange={(event) => setDescription(event.target.value)} />
-            </Field>
-            <DividedDialogFooter trackingId="agents.create.footer">
-              <Button trackingId="agents.create.cancel" type="button" variant="ghost" onClick={() => go("/agents/")}>
-                Cancel
-              </Button>
-              <Button trackingId="agents.create.button" type="submit" variant="primary" disabled={busy || blocked}>
-                {busy ? "Creating…" : "Create agent"}
-              </Button>
-            </DividedDialogFooter>
-          </form>
-        </Card>
-      </CreateLayout>
-    </>
-  );
 }
 
 function NotYetOnHosts({ agent }: { agent: Agent }) {
@@ -780,11 +617,11 @@ export default function AgentsPage() {
   );
   const route = parseRoute(path);
   return (
-    <PreviewShell className={styles.shell} title="Agents" subtitle={route.create ? "Create agent" : undefined} active="/agents">
+    <PreviewShell className={styles.shell} title="Agents" active="/agents">
       {route.id && (
         <BackLink trackingId="agents.link.all" href="/agents/">All agents</BackLink>
       )}
-      {route.create ? <CreateAgent /> : route.id ? <AgentDetail key={route.id} id={route.id} tab={route.tab} /> : <AgentList />}
+      {route.id ? <AgentDetail key={route.id} id={route.id} tab={route.tab} /> : <AgentList />}
     </PreviewShell>
   );
 }
