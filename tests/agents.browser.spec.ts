@@ -102,7 +102,7 @@ test("an operator creates Codex agents and gives them providers in the browser @
     await apply(page, "install");
 
     // A name and a sandbox are enough. No host is asked for.
-    await page.getByRole("link", { name: "Agents" }).click();
+    await page.getByRole("navigation").getByRole("link", { name: "Agents" }).click();
     await expect(page.getByText("No agents yet.")).toBeVisible();
     await openCreate(page);
     await expect(page.getByLabel(/host/i)).toHaveCount(0);

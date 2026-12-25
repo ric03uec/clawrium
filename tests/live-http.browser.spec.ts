@@ -328,7 +328,7 @@ test("a signed-in browser removes sandboxes and deletes reachable and unreachabl
     await expect(inventory.getByRole("link", {name:host, exact:true})).toHaveCount(0);
     await page.goto(`${base}/hosts/${encodeURIComponent(host)}/logs/`);
     await expect(page.locator(".ds-app-topbar-subtitle")).toHaveText("Not found");
-    await expect(page.getByRole("alert")).toContainText("Host not found.");
+    await expect(page.locator('[data-i7n-name="host.not-found.callout"]')).toContainText("Host not found.");
     await expect(page.locator("[data-operation-id]")).toHaveCount(0);
   };
 
