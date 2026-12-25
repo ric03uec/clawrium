@@ -21,12 +21,14 @@ import { Card } from "@/design-system/card";
 import { Callout } from "@/design-system/callout";
 import { ConfirmDialog } from "@/app/_components/design-system-pending/confirm-dialog";
 import { CodeText } from "@/app/_components/design-system-pending/code-text";
-import { CardHeading } from "@/app/_components/design-system-pending/card-heading";
-import { DescriptionCard } from "@/app/_components/design-system-pending/description-card";
 import { Fingerprint } from "@/app/_components/design-system-pending/fingerprint";
 import { DividedDialogFooter } from "@/app/_components/design-system-pending/dialog-footer";
 import { fromRows, LabelRows, toRows, type LabelRow } from "@/app/_components/design-system-pending/label-rows";
-import { CreateLayout } from "@/app/_components/design-system-pending/create-layout";
+import { CreateLayout, SideLayout } from "@/app/_components/design-system-pending/create-layout";
+import { PendingIcon } from "@/app/_components/design-system-pending/icon";
+import { Checklist, ChecklistItem } from "@/design-system/checklist";
+import { Eyebrow } from "@/design-system/eyebrow";
+import { configuration, listed } from "./configuration";
 import { formatTime } from "@/app/_components/time";
 import { useFlash } from "@/app/_components/flash";
 import { Icon } from "@/design-system/icon";
@@ -179,8 +181,6 @@ function parseRoute(path: string) {
     create,
   };
 }
-// "a, b and c"
-const listed = (items: string[]) => [items.slice(0, -1).join(", "), items.at(-1)].filter(Boolean).join(" and ");
 const stamp = (x?: string) => formatTime(x, "Not recorded");
 // A terminal needs the sandbox on the host; a warning or a waiting sync does not stop one.
 const noTerminal = (host: Host) =>
@@ -677,10 +677,26 @@ export default function SandboxesPage() {
         accessorKey: "name",
         header: "Name",
         cell: ({ row }) => (
-          <a className="ds-link" href={href(row.original.identifier)}>{row.original.name}</a>
+          <a className="ds-link" href={href(row.original.identifier)}>{printable(row.original.name)}</a>
         ),
       },
       { accessorKey: "identifier", header: "Identifier", cell: ({ row }) => <CodeText>{row.original.identifier}</CodeText> },
+      {
+        id: "configuration",
+        header: "Configuration",
+        accessorFn: (r) => configuration(r).label,
+        // The least configured first, the complete ones last.
+        sortingFn: (a, b) => configuration(a.original).done - configuration(b.original).done,
+        cell: ({ row }) => {
+          const state = configuration(row.original);
+          return <StatusChip trackingId="sandboxes.status.configuration" status={state.status} label={state.label} />;
+        },
+      },
+      {
+        id: "agents",
+        header: "Agents",
+        accessorFn: (r) => (r.agents ?? []).map((agent) => printable(agent.name)).join(", ") || "none",
+      },
       {
         id: "hosts",
         header: "Hosts",
@@ -838,16 +854,18 @@ export default function SandboxesPage() {
       h.name &&
       !selected?.hosts.some((x) => x.name === h.name),
   );
-  const header = selected && (
+  const state = selected && configuration(selected);
+  const header = selected && state && (
     <div className="text-muted-foreground" data-i7n-name="sandboxes.detail.summary">
-      <CodeText>{selected.identifier}</CodeText> · {summary(selected.hosts)}
+      <CodeText>{selected.identifier}</CodeText> · {summary(selected.hosts)} ·{" "}
+      <StatusChip trackingId="sandboxes.status.summary" status={state.status} label={state.label} />
     </div>
   );
   const pickerDialog = selected && (
     <PickerDialog
       open={picker}
       onOpenChange={setPicker}
-      title={`Install ${selected.name} on a host`}
+      title={`Install ${printable(selected.name)} on a host`}
       searchPlaceholder="Search hosts by name or address…"
       description={
         atLimit
@@ -921,40 +939,89 @@ export default function SandboxesPage() {
       </CreateLayout>
     </>
   );
-  const overview = selected && (
-    <>
-      <DescriptionCard text={selected.description} onEdit={() => openEditor("metadata")} />
-      <Card trackingId="sandboxes.card.details" className="p-4">
-        <CardHeading>Details</CardHeading>
-        <KeyValueList trackingId="sandboxes.key-value-list.details">
-          <KeyValueItem label="Name">{selected.name}</KeyValueItem>
-          <KeyValueItem label="Identifier">
-            <span>
-              <CodeText>{selected.identifier}</CodeText> <span className="text-muted-foreground">cannot change</span>
-            </span>
-          </KeyValueItem>
-          <KeyValueItem label="User on hosts"><CodeText>{selected.user}</CodeText></KeyValueItem>
-          <KeyValueItem label="SSH key">
-            <span>
-              <CodeText>{selected.key_fingerprint}</CodeText> generated {stamp(selected.key_generated_at)}
-            </span>
-          </KeyValueItem>
-          <KeyValueItem label="Hosts">
-            <a className="ds-link" href={href(selected.identifier, "hosts")}>
-              {`${selected.hosts.length} ${selected.hosts.length === 1 ? "host" : "hosts"} of ${selected.max_install_count} allowed`}
-            </a>
-          </KeyValueItem>
-          <KeyValueItem label="Agents">
-            <a className="ds-link" href={href(selected.identifier, "agents")}>
-              {`${selected.agents?.length ?? 0} ${selected.agents?.length === 1 ? "agent" : "agents"}`}
-            </a>
-          </KeyValueItem>
-          <KeyValueItem label="Created">
-            {stamp(selected.created_at)}
-          </KeyValueItem>
-        </KeyValueList>
+  const overview = selected && state && (
+    <SideLayout
+      side={
+        <Card trackingId="sandboxes.card.configuration" className="grid grid-cols-1 content-start gap-3 bg-secondary! p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <Eyebrow trackingId="sandboxes.eyebrow.configuration" role="heading" aria-level={2}>Sandbox configuration</Eyebrow>
+            <StatusChip trackingId="sandboxes.status.panel" status={state.status} label={state.label} />
+          </div>
+          <Checklist trackingId="sandboxes.checklist.configuration">
+            {state.items.map((item) => (
+              <ChecklistItem
+                key={item.name}
+                title={item.name}
+                detail={<span className="wrap-anywhere">{item.detail}</span>}
+                done={item.done}
+                action={
+                  item.action && (
+                    <Button
+                      trackingId="sandboxes.configuration.action"
+                      size="sm"
+                      variant="outline"
+                      aria-label={item.action.accessibleName}
+                      onClick={() => go(item.action!.href)}
+                    >
+                      {item.action.label}
+                    </Button>
+                  )
+                }
+              />
+            ))}
+          </Checklist>
+        </Card>
+      }
+    >
+      <Card trackingId="sandboxes.card.overview" className="grid h-full content-start gap-4 p-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="grid min-w-0 gap-1">
+            <h2 className="wrap-anywhere font-bold">{printable(selected.name)}</h2>
+            {selected.description ? (
+              <p className="break-words text-sm">{selected.description}</p>
+            ) : (
+              <p className="text-sm italic text-muted-foreground">No description yet.</p>
+            )}
+          </div>
+          <Button
+            trackingId="sandboxes.description.edit"
+            size="sm"
+            variant="ghost"
+            icon={<PendingIcon name="pencil" size={12} trackingId="sandboxes.icon.edit-description" />}
+            onClick={() => openEditor("metadata")}
+          >
+            Edit description
+          </Button>
+        </div>
+        <div className="border-t border-border pt-4">
+          <KeyValueList trackingId="sandboxes.key-value-list.details">
+            <KeyValueItem label="Identifier">
+              <span>
+                <CodeText>{selected.identifier}</CodeText> <span className="text-muted-foreground">cannot change</span>
+              </span>
+            </KeyValueItem>
+            <KeyValueItem label="User on hosts"><CodeText>{selected.user}</CodeText></KeyValueItem>
+            <KeyValueItem label="Agents">
+              <a className="ds-link" href={href(selected.identifier, "agents")}>
+                {`${selected.agents?.length ?? 0} ${selected.agents?.length === 1 ? "agent" : "agents"}`}
+              </a>
+            </KeyValueItem>
+            <KeyValueItem label="Hosts">
+              <a className="ds-link" href={href(selected.identifier, "hosts")}>
+                {`${selected.hosts.length} ${selected.hosts.length === 1 ? "host" : "hosts"}`}
+              </a>
+            </KeyValueItem>
+            <KeyValueItem label="Max install count">{selected.max_install_count}</KeyValueItem>
+            <KeyValueItem label="Created">{stamp(selected.created_at)}</KeyValueItem>
+            <KeyValueItem label="SSH key">
+              <span className="wrap-anywhere">
+                <CodeText>{selected.key_fingerprint}</CodeText> generated {stamp(selected.key_generated_at)}
+              </span>
+            </KeyValueItem>
+          </KeyValueList>
+        </div>
       </Card>
-    </>
+    </SideLayout>
   );
   const waiting = selected?.hosts.filter((host) => host.state === "configured") ?? [];
   // A sandbox holds at most one agent of each type.
@@ -1035,7 +1102,7 @@ export default function SandboxesPage() {
         <Card trackingId="sandboxes.card.host-details" className="grid gap-4 p-4" data-operation-id={detail?.id} aria-label={(detailHost.display_name || detailHost.name) + " details"}>
           <div className="flex items-center justify-between gap-3">
             <h2 className="min-w-0 break-words font-bold">
-              {selected.name} on {detailHost.display_name || detailHost.name}
+              {printable(selected.name)} on {detailHost.display_name || detailHost.name}
             </h2>
             <Button trackingId="sandboxes.host.close" size="sm" variant="ghost" onClick={closeCard}>
               Close
@@ -1129,7 +1196,7 @@ export default function SandboxesPage() {
           title="Name"
           description={
             <>
-              Currently <CodeText>{selected.name}</CodeText>. The identifier does not change.
+              Currently <CodeText>{printable(selected.name)}</CodeText>. The identifier does not change.
             </>
           }
           action={
@@ -1216,7 +1283,7 @@ export default function SandboxesPage() {
   );
   const listPage = (
     <>
-      {deleted && <Callout trackingId="sandboxes.callout.deleted" tone="success" title={`Deleted sandbox ${deleted}.`} role="status" />}
+      {deleted && <Callout trackingId="sandboxes.callout.deleted" tone="success" title={`Deleted sandbox ${printable(deleted)}.`} role="status" />}
       <DataTable
         trackingId="sandboxes.list.table"
         density="compact"
@@ -1354,9 +1421,9 @@ export default function SandboxesPage() {
           error={removeError}
           title={
             remove.kind === "delete"
-              ? "Delete " + remove.name + "?"
+              ? "Delete " + printable(remove.name) + "?"
               : "Uninstall " +
-                (selected?.name || "sandbox") +
+                printable(selected?.name || "sandbox") +
                 " from " +
                 (remove.host.display_name || remove.host.name) +
                 "?"
@@ -1491,7 +1558,7 @@ export default function SandboxesPage() {
       {confirmKeys && selected && (
         <ConfirmDialog
           onCancel={() => setConfirmKeys(false)}
-          title={"Rotate the keys of " + selected.name + "?"}
+          title={"Rotate the keys of " + printable(selected.name) + "?"}
           description="Each installed host needs a sync to get the new key."
           confirmLabel="Rotate keys"
           pending={busy}

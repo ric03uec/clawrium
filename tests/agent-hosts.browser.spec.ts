@@ -655,3 +655,59 @@ test("a Claude Code agent works from the browser, alone and beside Codex and Pi 
     harness("release");
   }
 });
+
+// #1209: the checklist's own actions take an empty sandbox to a complete one.
+test("a sandbox is completed by following its checklist @gui-1209", async ({ page }) => {
+  test.setTimeout(300_000);
+  await signIn(page);
+  harness("acquire");
+  try {
+    await api(page, "POST", "/api/sandboxes", { name: "gui needs" });
+    await api(page, "POST", "/api/providers", { name: "gui needs key", type: "codex-api-key", credential: "sk-fixture-gui-needs", model: "gpt-6.3-astra" });
+    const overview = `${base}/sandboxes/gui-needs/overview/`;
+    const state = named(page, "sandboxes.status.panel");
+    const action = (name: string) => named(page, "sandboxes.checklist.configuration").getByRole("button", { name, exact: true });
+    const done = () => named(page, "sandboxes.checklist.configuration").getByRole("img", { name: "Done", exact: true });
+
+    await page.goto(overview);
+    await expect(state).toHaveText("Incomplete · 0 of 3");
+    await action("Add agent").click();
+    await expect(page.locator("#agent-sandbox")).toHaveValue("gui-needs");
+    await page.getByLabel("Name").fill("Gui Needs");
+    await named(page, "agents.create.button").click();
+    await expect(page).toHaveURL(/\/agents\/gui-needs\/$/);
+
+    await page.goto(overview);
+    await expect(state).toHaveText("Incomplete · 1 of 3");
+    await expect(done()).toHaveCount(1);
+    await action("Add provider").click();
+    await expect(page).toHaveURL(/\/agents\/gui-needs\/providers\/$/);
+    await page.getByRole("button", { name: "Add provider", exact: true }).click();
+    const providers = page.getByRole("dialog", { name: "Add provider" });
+    await pickerChoices(providers).filter({ hasText: "gui needs key" }).click();
+    await providers.getByRole("button", { name: "Add", exact: true }).click();
+    await expect(providers).toBeHidden();
+
+    await page.goto(overview);
+    await expect(state).toHaveText("Incomplete · 2 of 3");
+    await action("Install on host").click();
+    await expect(page).toHaveURL(/\/sandboxes\/gui-needs\/hosts\/$/);
+    await page.getByRole("button", { name: "Install on host", exact: true }).click();
+    const hosts = page.getByRole("dialog", { name: "Install gui needs on a host" });
+    await pickerChoices(hosts).filter({ hasText: "test-host" }).click();
+    await hosts.getByRole("button", { name: "Install", exact: true }).click();
+    await expect(hostRow(page)).toContainText("installed", { timeout: 90_000 });
+    await expect(named(page, "sandboxes.status.summary")).toHaveText("Complete");
+
+    await page.goto(overview);
+    await expect(state).toHaveText("Complete");
+    await expect(done()).toHaveCount(3);
+    await expect(named(page, "sandboxes.checklist.configuration").getByRole("button")).toHaveCount(0);
+    await page.goto(`${base}/sandboxes/`);
+    const row = named(page, "sandboxes.list.table").getByRole("row").filter({ has: page.getByRole("link", { name: "gui needs", exact: true }) });
+    await expect(row).toContainText("Complete");
+    await expect(row).toContainText("Gui Needs");
+  } finally {
+    harness("release");
+  }
+});

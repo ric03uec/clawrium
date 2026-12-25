@@ -72,8 +72,12 @@ test("every page is titled by the top bar alone", async ({ page }) => {
       await expect(page.locator(".ds-app-page > *").first()).toBeVisible();
       await expect(page.getByText(/^Loading/)).toHaveCount(0);
       await expect(page.locator(".ds-page-header")).toHaveCount(0);
+      // The section is never titled again. A sandbox's Overview tab heads its
+      // one overview card with the sandbox's name (#1209); nothing else does.
+      const named = path === "/sandboxes/build-tools/overview/";
       for (const title of [section, shown].filter((each): each is string => Boolean(each)))
-        await expect(page.locator(".ds-app-page").getByRole("heading", { name: title, exact: true })).toHaveCount(0);
+        await expect(page.locator(".ds-app-page").getByRole("heading", { name: title, exact: true })).toHaveCount(named && title === shown ? 1 : 0);
+      if (named) await expect(page.locator('[data-i7n-name="sandboxes.card.overview"]').getByRole("heading", { name: shown, exact: true })).toBeVisible();
       for (const line of removed) await expect(page.getByText(line)).toHaveCount(0);
     });
   }
