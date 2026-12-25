@@ -218,8 +218,11 @@ test("the Agents list is about agents only", async ({ page }) => {
 
 test("a row's Edit opens the agent's page and Delete asks first, without opening the row", async ({ page }) => {
   const state = agentList();
+  // The confirmation names each host as the server displays it.
+  const edge = [{ ...on("h-edge", "installed"), display_name: "edge" }];
+  state.lists.agents![0].hosts = edge;
   state.lists.agents!.push(
-    agent("coder", "build tools", [on("h-edge", "installed")], { type: "claude-code" }),
+    agent("coder", "build tools", edge, { type: "claude-code" }),
     agent("drafter", "unused", [], { type: "claude-code" }),
   );
   await serve(page, state);
@@ -351,7 +354,7 @@ test("Claude Code is marked by its logo wherever an agent type is shown", async 
   await visit("/providers/team%20key/", () => named(page, "providers.agents.table"));
   await visit("/agents/new/?sandbox=build-tools", () => typeList(page));
   // On a host card the bundle also writes the type's kind beside the agent.
-  await visit("/sandboxes/?view=topology", () => cards(page));
+  await visit("/sandboxes/?view=topology", () => cards(page), { label: false });
   await expect(cards(page).locator("a.ds-host-agent").filter({ hasText: "claude one" }).locator(".ds-host-agent-kind")).toHaveText("claude-code");
 
   expect(requested).toContain("/agents/openai.svg");
