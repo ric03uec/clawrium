@@ -1,76 +1,13 @@
 // #1207 browser acceptance: the bundle's top bar is every page's title. It runs
 // against the exported GUI with the HTTP interface answered here, so each state
 // of a resource (loading, renamed, gone) can be set up exactly.
-import { expect, test, type Page, type Route } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { base, records, serve } from "./answered-api";
 
-const base = process.env.CLAWRIUM_LIVE_BASE_URL ?? "http://127.0.0.1:31801";
 // Signed in against a real server, its pages and records are its own.
 test.skip(Boolean(process.env.CLAWRIUM_LIVE_SHELL_PASSWORD), "answers the HTTP interface itself");
-
-const at = "2026-01-02T03:04:05Z";
-function records() {
-  return {
-    host: { id: "host-1", name: "edge", address: "edge.test:22", readiness: "ready", actual_state: "ready" } as Record<string, unknown>,
-    sandbox: { name: "build tools", identifier: "build-tools", description: "", labels: {}, max_install_count: 1, user: "build-tools", key_fingerprint: "SHA256:fixture", hosts: [], agents: [] },
-    agent: { name: "reviewer", identifier: "reviewer", type: "codex", state: "created", state_reason: "", version: "1.0.0", description: "", providers: [], default_provider: "", sandbox: { identifier: "build-tools", name: "build tools" }, hosts: [], created_at: at },
-    provider: { name: "team key", type: "codex-api-key", description: "", labels: {}, default_model: "model-a", created_at: at, credential_changed_at: at, agents: [], not_applied: [] },
-    // Resources that answer 404, and requests held until released.
-    gone: new Set<string>(),
-    held: new Map<string, Promise<void>>(),
-  };
-}
-type Records = ReturnType<typeof records>;
-
-async function serve(page: Page, state: Records) {
-  const origin = new URL(base).origin;
-  // A resource's address is served its section's page, as the kernel does.
-  await page.route(
-    (url) => /^\/(hosts|sandboxes|agents|providers)\/(?!new\/?$)[^/]+(\/[a-z]+)?\/$/.test(url.pathname),
-    async (route) => {
-      const section = new URL(route.request().url()).pathname.split("/")[1];
-      await route.fulfill({ response: await route.fetch({ url: `${origin}/${section}/` }) });
-    },
-  );
-  const answer = (route: Route, body: unknown, status = 200) =>
-    route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
-  await page.route(
-    (url) => url.pathname.startsWith("/api/") || url.pathname === "/healthz",
-    async (route) => {
-      const path = decodeURIComponent(new URL(route.request().url()).pathname);
-      const method = route.request().method();
-      await state.held.get(path);
-      if (state.gone.has(path)) return answer(route, { error: "not found" }, 404);
-      const change = method === "PATCH" || method === "PUT" ? route.request().postDataJSON() : null;
-      const [, , kind, name, extra] = path.split("/");
-      if (path === "/healthz") return answer(route, { status: "ok", version: "1", database: "connected", ansible_version: "1" });
-      if (kind === "auth") return answer(route, {});
-      if (kind === "settings") return answer(route, { default_max_install_count: 1, operation_limit: 1, gui_port: 0 });
-      if (kind === "dashboard") {
-        const none = { total: 0, installed: 0, attention: 0, valid: 0 };
-        return answer(route, { agents: none, hosts: none, providers: none, sandboxes: none, activity: [] });
-      }
-      if (kind === "agent-types") return answer(route, { agent_types: [{ type: "codex", label: "Codex", provider_types: ["codex-api-key"], default_version: "1.0.0" }] });
-      if (kind === "provider-types") return answer(route, { provider_types: [{ type: "codex-api-key", credential: "api-key" }] });
-      if (extra === "logs") return answer(route, { operations: [] });
-      if (kind === "hosts") {
-        if (change) Object.assign(state.host, change);
-        return answer(route, name ? { host: state.host } : { hosts: [state.host] });
-      }
-      if (kind === "sandboxes") {
-        if (change) Object.assign(state.sandbox, change);
-        return answer(route, name ? { sandbox: state.sandbox } : { sandboxes: [state.sandbox] });
-      }
-      if (kind === "agents") {
-        if (change) Object.assign(state.agent, change);
-        return answer(route, name ? { agent: state.agent } : { agents: [state.agent] });
-      }
-      if (kind === "providers") return answer(route, name ? { provider: state.provider } : { providers: [state.provider] });
-      return answer(route, { error: `no fixture for ${path}` }, 500);
-    },
-  );
-}
 
 const heading = (page: Page) => page.locator("h1");
 const subtitle = (page: Page) => page.locator(".ds-app-topbar-subtitle");

@@ -123,23 +123,73 @@ const agentColumns: ColumnDef<Agent>[] = [
   { accessorKey: "sandbox", header: "Sandbox", cell: ({ row }) => <a className="ds-link" href={sandboxHref(row.original.sandbox)}>{row.original.sandbox}</a> },
 ];
 
-// Each supported type, with the mark of the service it is a credential for.
-const kinds = [
-  {
-    type: "codex-chatgpt",
-    logo: "codex",
-    note: "Upload the sign-in file that codex login creates on your machine. Uses your ChatGPT plan.",
-  },
-  { type: "codex-api-key", logo: "codex", note: "Paste an OpenAI API key. Billed by usage." },
-  { type: "openrouter-api-key", logo: "openrouter", note: "Paste an OpenRouter API key. Billed by usage.", placeholder: "sk-or-…" },
-  { type: "claude-api-key", logo: "claude", note: "Paste a Claude API key. Billed by usage.", placeholder: "sk-ant-…" },
-];
+// What the pages add to each type the server offers: the mark of the service it
+// is a credential for, how its use is billed and what a key of it looks like.
+const kinds: Record<string, { logo: string; billing: string; placeholder?: string }> = {
+  "codex-chatgpt": { logo: "codex", billing: "ChatGPT plan" },
+  "codex-api-key": { logo: "codex", billing: "By usage" },
+  "openrouter-api-key": { logo: "openrouter", billing: "By usage", placeholder: "sk-or-…" },
+  "claude-api-key": { logo: "claude", billing: "By usage", placeholder: "sk-ant-…" },
+};
+// One empty list, so that a table is not handed new data on every render.
+const noTypes: ProviderType[] = [];
+const noProviders: Provider[] = [];
+const credentialName = (provider: ProviderType) => (provider.credential === "file" ? "Sign-in file" : "API key");
+
+// The types to choose from, one row for each the server offers.
+function TypeTable({ types, emptyMessage, onSelect }: { types: ProviderType[]; emptyMessage: string; onSelect: (type: string) => void }) {
+  const columns: ColumnDef<ProviderType>[] = [
+    {
+      id: "provider",
+      header: "Provider",
+      accessorFn: (provider) => kindName(provider.type),
+      cell: ({ row }) => (
+        <span className="inline-flex items-center gap-2">
+          <span aria-hidden="true" className="inline-flex">
+            <AgentLogo trackingId="providers.create.logo" kind={kinds[row.original.type]?.logo ?? row.original.type} size={20} />
+          </span>
+          {kindName(row.original.type)}
+        </span>
+      ),
+    },
+    { id: "credential", header: "Credential", accessorFn: credentialName },
+    { id: "billing", header: "Billing", accessorFn: (provider) => kinds[provider.type]?.billing ?? "—" },
+    {
+      id: "actions",
+      header: "Actions",
+      enableSorting: false,
+      cell: ({ row }) => (
+        <Button
+          trackingId="providers.create.kind"
+          type="button"
+          variant="outline"
+          size="sm"
+          aria-label={`Select ${kindName(row.original.type)}`}
+          onClick={() => onSelect(row.original.type)}
+        >
+          Select
+        </Button>
+      ),
+    },
+  ];
+  return (
+    <DataTable
+      trackingId="providers.create.types"
+      density="compact"
+      searchable={false}
+      data={types}
+      columns={columns}
+      emptyMessage={emptyMessage}
+      itemLabel={{ one: "provider type", other: "provider types" }}
+    />
+  );
+}
 
 // Adding is two steps: the credential, whose connection test brings the models
 // the service lists, then the default picked from them. The credential stays in
 // this form between the two.
 function AddProvider() {
-  const [types, setTypes] = useState<ProviderType[]>([]);
+  const [types, setTypes] = useState<ProviderType[] | null>(null);
   const [chosen, setChosen] = useState("");
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
@@ -166,8 +216,8 @@ function AddProvider() {
       .then((body) => setTypes(body.provider_types))
       .catch(() => setError("Unable to load the provider types. Reload to retry."));
   }, []);
-  const kind = types.find((candidate) => candidate.type === chosen);
-  const option = kinds.find((candidate) => candidate.type === chosen);
+  const kind = types?.find((candidate) => candidate.type === chosen);
+  const option = kinds[chosen];
   const byFile = kind?.credential === "file";
   const given = Boolean(byFile ? file : key.trim());
   const ready = Boolean(kind && name.trim() && given && model);
@@ -212,27 +262,11 @@ function AddProvider() {
     <>
         {!kind ? (
           <div className="grid gap-4">
-            <div className="grid gap-4 sm:grid-cols-2">
-              {kinds.map((offered) => (
-                <Button
-                  key={offered.type}
-                  trackingId="providers.create.kind"
-                  type="button"
-                  variant="outline"
-                  className="h-auto! flex-col! items-start! justify-start! gap-2! whitespace-normal! p-5! text-left!"
-                  disabled={!types.length}
-                  onClick={() => choose(offered.type)}
-                >
-                  <span className="flex items-center gap-2 text-base font-bold">
-                    <span aria-hidden="true">
-                      <AgentLogo trackingId="providers.create.logo" kind={offered.logo} size={20} />
-                    </span>
-                    {kindName(offered.type)}
-                  </span>
-                  <span className="font-normal text-muted-foreground">{offered.note}</span>
-                </Button>
-              ))}
-            </div>
+            <TypeTable
+              types={types ?? noTypes}
+              emptyMessage={types ? "The server offers no provider types." : error ? "Unable to load the provider types." : "Loading provider types…"}
+              onSelect={choose}
+            />
             {error && <Callout trackingId="providers.create.types-error" tone="danger" title={error} role="alert" />}
             <Button trackingId="providers.create.cancel" type="button" variant="ghost" className="justify-self-start" onClick={() => go("/providers/")}>
               Cancel
@@ -750,36 +784,33 @@ function ProviderList({ items, loading }: { items: Provider[] | null; loading: b
   const removed = stored ? (JSON.parse(stored) as { name: string; needed: SyncNeeded[] }) : null;
   return (
     <>
-      <div className="flex justify-end">
-        <Button
-          trackingId="providers.list.create"
-          variant="primary"
-          icon={<Icon name="plus" size={16} trackingId="providers.icon.create" />}
-          onClick={() => go("/providers/new/")}
-        >
-          Add provider
-        </Button>
-      </div>
       {removed && (
         <>
           <Callout trackingId="providers.list.removed" tone="success" title={`Deleted provider ${printable(removed.name)}.`} role="status" />
           <SyncNotice needed={removed.needed} />
         </>
       )}
-      {items ? (
-        <DataTable
-          trackingId="providers.list.table"
-          density="compact"
-          data={items}
-          columns={listColumns}
-          searchPlaceholder="Search providers…"
-          onRowClick={(provider) => go(href(provider.name))}
-          emptyMessage="No providers yet. Add a provider so agents can use a model."
-          itemLabel={{ one: "provider", other: "providers" }}
-        />
-      ) : (
-        loading && <p>Loading providers…</p>
-      )}
+      <DataTable
+        trackingId="providers.list.table"
+        density="compact"
+        data={items ?? noProviders}
+        columns={listColumns}
+        searchPlaceholder="Search providers…"
+        onRowClick={(provider) => go(href(provider.name))}
+        emptyMessage={items ? "No providers yet. Add a provider so agents can use a model." : loading ? "Loading providers…" : "Unable to load providers."}
+        itemLabel={{ one: "provider", other: "providers" }}
+        headerActions={
+          <Button
+            trackingId="providers.list.create"
+            variant="primary"
+            size="sm"
+            icon={<Icon name="plus" size={16} trackingId="providers.icon.create" />}
+            onClick={() => go("/providers/new/")}
+          >
+            Add provider
+          </Button>
+        }
+      />
     </>
   );
 }

@@ -1216,33 +1216,34 @@ export default function SandboxesPage() {
   );
   const listPage = (
     <>
-      <div className="flex justify-end">
-        <Button
-          trackingId="sandboxes.list.create"
-          variant="primary"
-          icon={<Icon name="plus" size={16} trackingId="sandboxes.icon.create" />}
-          onClick={() => go("/sandboxes/new/")}
-        >
-          Create sandbox
-        </Button>
-      </div>
       {deleted && <Callout trackingId="sandboxes.callout.deleted" tone="success" title={`Deleted sandbox ${deleted}.`} role="status" />}
-      {loading ? (
-        <p>Loading sandboxes…</p>
-      ) : (
-        <>
-          <DataTable
-            trackingId="sandboxes.list.table"
-            density="compact"
-            searchPlaceholder="Search by name or identifier…"
-            data={items}
-            columns={cols}
-            onRowClick={(x) => go(href(x.identifier))}
-            emptyMessage="No sandboxes yet. Create a sandbox to hold agents."
-            itemLabel={{ one: "sandbox", other: "sandboxes" }}
-          />
-        </>
-      )}
+      <DataTable
+        trackingId="sandboxes.list.table"
+        density="compact"
+        searchPlaceholder="Search by name or identifier…"
+        data={items}
+        columns={cols}
+        onRowClick={(x) => go(href(x.identifier))}
+        emptyMessage={
+          loading
+            ? "Loading sandboxes…"
+            : loadError && !items.length
+              ? "Unable to load sandboxes."
+              : "No sandboxes yet. Create a sandbox to hold agents."
+        }
+        itemLabel={{ one: "sandbox", other: "sandboxes" }}
+        headerActions={
+          <Button
+            trackingId="sandboxes.list.create"
+            variant="primary"
+            size="sm"
+            icon={<Icon name="plus" size={16} trackingId="sandboxes.icon.create" />}
+            onClick={() => go("/sandboxes/new/")}
+          >
+            Create sandbox
+          </Button>
+        }
+      />
     </>
   );
   return (
