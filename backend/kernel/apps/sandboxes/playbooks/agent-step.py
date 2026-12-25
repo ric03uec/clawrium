@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tarfile
 import threading
+import time
 import urllib.error
 import urllib.request
 
@@ -390,10 +391,38 @@ class ClaudeCode(Agent):
         # "2.1.0 (Claude Code)"
         return words[0] if words[1:] == ["(Claude", "Code)"] else ""
 
+    def stop(self):
+        """End this account's Claude Code, which would otherwise write its
+        files again after they are removed."""
+        programs = os.path.realpath(self.versions) + os.sep
+        until = time.monotonic() + 10
+        while True:
+            running = False
+            for pid in filter(str.isdigit, os.listdir("/proc")):
+                try:  # another account's program cannot be read
+                    if os.readlink("/proc/%s/exe" % pid).startswith(programs):
+                        running = True
+                        os.kill(int(pid), signal.SIGKILL)
+                except OSError:
+                    pass
+            if not running:
+                return
+            if time.monotonic() > until:
+                raise Failed("claude is still running and could not be stopped")
+            time.sleep(0.1)
+
     def forget(self):
+        self.stop()
         super().forget()
         for path in (self.state, os.path.join(HOME, ".cache/claude-cli-nodejs")):
             remove(path)
+        # Killed while writing its state, it leaves the lock and the new copy.
+        state = os.path.basename(self.state)
+        for name in os.listdir(HOME):
+            if name == state + ".lock" or name.startswith(state + ".tmp."):
+                path = os.path.join(HOME, name)
+                if os.lstat(path).st_uid == os.getuid():
+                    remove(path)
         # What it leaves in /tmp; the second directory may be another account's.
         remove("/tmp/claude-%d" % os.getuid())
         sockets = "/tmp/cc-socks"

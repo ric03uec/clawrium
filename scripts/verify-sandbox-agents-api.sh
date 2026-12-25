@@ -563,10 +563,18 @@ only_in "$cc_next"; only_in "$codex_next"
 # The Claude provider that is left is the one in use.
 test "$(on_host cat "$cc_dir/clawrium/api-key")" = "$cc_spare"
 
-# Deleting Claude Code takes everything it put there and leaves the others.
+# Deleting Claude Code takes everything it put there and leaves the others,
+# also with a session of the operator's still open, and with what a Claude Code
+# killed while writing its state leaves behind.
+cc_running() { dc exec -T test-host runuser -u claw-agents-claude -- sh -c 'readlink /proc/[0-9]*/exe 2>/dev/null | grep -c /clawrium/claude/ || true'; }
+dc exec -d test-host runuser -u claw-agents-claude -- env HOME="$cc" TERM=xterm sh -c 'cd && sleep 600 | script -qfc .local/bin/claude /dev/null >/dev/null'
+for _ in $(seq 100); do test "$(cc_running)" = 0 || break; sleep 0.1; done
+test "$(cc_running)" != 0 || { echo 'the open session did not start' >&2; false; }
+on_host runuser -u claw-agents-claude -- sh -c "umask 077 && mkdir -p $cc/.claude.json.lock && : >$cc/.claude.json.tmp.1.0123456789ab"
 ok 200 DELETE /api/agents/solo-claude '{"confirm_name":"Solo Claude","hosts":["test-host"]}'
 apply sync agents-claude
 line 'removed agent solo-claude and its credentials'
+test "$(cc_running)" = 0 || { echo 'claude was still running after its agent was deleted' >&2; false; }
 only_in "$cc_spare"
 on_host sh -c "cd $cc && for path in .claude .claude.json .cache/claude-cli-nodejs .local/bin/claude .local/share/clawrium/claude .local/share/clawrium/claude-agent /tmp/claude-\$(id -u claw-agents-claude); do
   test ! -e \"\$path\" || { echo \"left behind: \$path\" >&2; exit 1; }; done"
