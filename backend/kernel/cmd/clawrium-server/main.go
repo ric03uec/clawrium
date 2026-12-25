@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/ric03uec/clawrium/backend/kernel/apps/access"
+	"github.com/ric03uec/clawrium/backend/kernel/apps/activity"
 	"github.com/ric03uec/clawrium/backend/kernel/apps/agents"
 	"github.com/ric03uec/clawrium/backend/kernel/apps/dashboard"
 	"github.com/ric03uec/clawrium/backend/kernel/apps/gui"
@@ -28,7 +29,7 @@ import (
 	"github.com/ric03uec/clawrium/backend/system/version"
 )
 
-var schemaVersion = "26" // Set at image build time; a server never accepts a newer database schema.
+var schemaVersion = "27" // Set at image build time; a server never accepts a newer database schema.
 
 var errNewerSchema = errors.New("database schema is newer than this server")
 
@@ -122,6 +123,7 @@ var migrations = []string{
 	agents.CompatibilityMigration(),
 	agents.PiMigration(),
 	agents.ClaudeCodeMigration(),
+	activity.Migration(),
 }
 
 func targetSchema() (int, error) {
@@ -408,6 +410,15 @@ func main() {
 	mux.HandleFunc("/api/sandboxes", sandboxHandler)
 	mux.HandleFunc("/api/sandboxes/", sandboxHandler)
 	mux.HandleFunc("/api/settings", settingsHandler)
+	mux.HandleFunc("/api/activity", func(w http.ResponseWriter, r *http.Request) {
+		if accessService == nil {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"error":"activity temporarily unavailable"}`))
+			return
+		}
+		activity.Handler(accessService.DB).ServeHTTP(w, r)
+	})
 	mux.HandleFunc("/api/dashboard", func(w http.ResponseWriter, r *http.Request) {
 		if sandboxService == nil || providerService == nil || hostOperations == nil {
 			w.Header().Set("Content-Type", "application/json")
@@ -415,7 +426,7 @@ func main() {
 			_, _ = w.Write([]byte(`{"error":"dashboard temporarily unavailable"}`))
 			return
 		}
-		dashboard.Handler(sandboxService.DB, sandboxService, hostOperations, providerService).ServeHTTP(w, r)
+		dashboard.Handler(sandboxService, hostOperations, providerService).ServeHTTP(w, r)
 	})
 	mux.Handle("/", gui.Handler())
 	mux.Handle("/healthz", health.Handler(func() health.Snapshot {

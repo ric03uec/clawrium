@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/ric03uec/clawrium/backend/kernel/apps/activity"
 	"io"
 	"os"
 	"os/exec"
@@ -177,6 +178,15 @@ func (s *Service) reserveHostDelete(host string, op *Operation, confirmed []stri
 		return err
 	}
 	if _, err = tx.Exec(ctx, `INSERT INTO host_operations(id,host_id,operation_type,status,actual_state) VALUES($1,$2,$3,$4,$5)`, op.ID, host, op.Type, op.Status, state); err != nil {
+		return err
+	}
+	var name string
+	if err = tx.QueryRow(ctx, `SELECT name FROM hosts WHERE id=$1`, host).Scan(&name); err != nil {
+		return err
+	}
+	record := hostRecord(host, name, activity.Delete)
+	record.Status, record.OperationID = activity.Running, op.ID
+	if err = activity.Write(ctx, tx, record); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)
@@ -404,6 +414,12 @@ func (s *Service) purgeHostLocked(h *Host, operationID string, force bool) error
 			return rollback(err)
 		}
 		if _, err = tx.Exec(context.Background(), `DELETE FROM hosts WHERE id=$1`, h.ID); err != nil {
+			return rollback(err)
+		}
+		if err = activity.Finish(context.Background(), tx, operationID, activity.Succeeded, ""); err != nil {
+			return rollback(err)
+		}
+		if err = activity.Forget(context.Background(), tx, activity.Host, h.ID); err != nil {
 			return rollback(err)
 		}
 		if err = tx.Commit(context.Background()); err != nil {

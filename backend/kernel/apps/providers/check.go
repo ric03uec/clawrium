@@ -7,13 +7,18 @@ package providers
 import (
 	"context"
 	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"slices"
+	"strings"
 	"sync"
 	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/ric03uec/clawrium/backend/kernel/apps/activity"
 )
 
 const (
@@ -58,10 +63,25 @@ func (s *Service) Check(ctx context.Context, name string) (*Provider, error) {
 	if err != nil {
 		return nil, err
 	}
-	var status, detail string
-	status, detail = s.check(ctx, kind, string(credential), current.DefaultModel)
-	// A credential replaced while the test ran keeps no result from the old one.
-	if _, err := s.DB.Exec(ctx, "UPDATE providers SET check_status=$2,check_detail=$3,checked_at=now() WHERE name=$1 AND credential_changed_at=$4", name, status, detail, changed); err != nil {
+	record := providerRecord(name, activity.Test)
+	record.Status, record.OperationID = activity.Running, "check-"+rand.Text()
+	if err := activity.In(ctx, s.DB, func(tx pgx.Tx) error { return activity.Write(ctx, tx, record) }); err != nil {
+		return nil, err
+	}
+	status, detail := s.check(ctx, kind, string(credential), current.DefaultModel)
+	result, reason := activity.Succeeded, ""
+	if status != CheckValid {
+		result, reason = activity.Failed, detail
+	}
+	// The result is kept even when the client has stopped waiting for it.
+	finished := context.WithoutCancel(ctx)
+	if err := activity.In(finished, s.DB, func(tx pgx.Tx) error {
+		// A credential replaced while the test ran keeps no result from the old one.
+		if _, err := tx.Exec(finished, "UPDATE providers SET check_status=$2,check_detail=$3,checked_at=now() WHERE name=$1 AND credential_changed_at=$4", name, status, detail, changed); err != nil {
+			return err
+		}
+		return activity.Finish(finished, tx, record.OperationID, result, reason)
+	}); err != nil {
 		return nil, err
 	}
 	return s.Get(ctx, name)
@@ -140,6 +160,9 @@ type testRequest struct {
 	Type       string `json:"type"`
 	Credential string `json:"credential"`
 	Model      string `json:"model"`
+	// Name is that of the provider being added, so that a failed attempt to
+	// add it can be recorded.
+	Name string `json:"name"`
 }
 
 // Test asks the service about a credential that is not stored and, when it is
@@ -172,8 +195,28 @@ func (s *Service) Test(ctx context.Context, session string, req testRequest) (*C
 			check.Status, check.Detail = CheckRefused, notAccepted(kind)+": "+failed.why
 		}
 	}
+	if failed != nil {
+		if err := s.recordFailedTest(ctx, strings.TrimSpace(req.Name), check.Detail); err != nil {
+			return nil, nil, err
+		}
+	}
 	check.CheckedAt = s.now().UTC().Format(time.RFC3339Nano)
 	return &check, models, nil
+}
+
+// recordFailedTest records the failed attempt to add the named provider. A
+// test that names no provider that could be added records nothing.
+func (s *Service) recordFailedTest(ctx context.Context, name, reason string) error {
+	if s.DB == nil || validName(name) != nil {
+		return nil
+	}
+	var exists bool
+	if err := s.DB.QueryRow(context.WithoutCancel(ctx), "SELECT EXISTS(SELECT 1 FROM providers WHERE name=$1)", name).Scan(&exists); err != nil || exists {
+		return err
+	}
+	record := providerRecord(name, activity.Create)
+	record.Status, record.Reason, record.Gone = activity.Failed, reason, true
+	return s.recordFailure(record, nil)
 }
 
 // TestHandler serves POST /api/provider-tests for a signed-in session.

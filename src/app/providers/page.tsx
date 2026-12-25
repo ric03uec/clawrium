@@ -233,7 +233,8 @@ function AddProvider() {
     setTesting(true);
     const mine = asked.current;
     try {
-      const body = await send<{ check: Check; models: string[] }>("/api/provider-tests", "POST", await input());
+      // The name lets a failed attempt to add this provider be recorded.
+      const body = await send<{ check: Check; models: string[] }>("/api/provider-tests", "POST", { name, ...(await input()) });
       if (mine === asked.current) {
         setTested(body.check);
         setModels(body.models);

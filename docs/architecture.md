@@ -14,7 +14,11 @@ performs every host operation; `clawctl` and the browser are its HTTP clients.
     terminal and settings.
   - `agents`: the agents defined inside sandboxes. It acts on no host.
   - `providers`: model-service credentials, stored encrypted and never returned.
-  - `dashboard`: the read-only fleet summary.
+  - `dashboard`: the read-only fleet totals (`GET /api/dashboard`).
+  - `activity`: the latest 50 recorded actions (`GET /api/activity`, paged,
+    newest first). The other apps write each record in the transaction that
+    saves the change, after removing credentials from any failure reason.
+    `clawctl` does not read it.
   - `health` and `gui`: service state and the embedded browser export.
 - `backend/kernel/system/` holds reusable primitives, including encryption-key
   lifecycle.

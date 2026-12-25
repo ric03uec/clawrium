@@ -20,6 +20,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/ric03uec/clawrium/backend/kernel/apps/activity"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -186,6 +188,12 @@ func New(db *pgxpool.Pool, installationKey []byte) (*Service, error) {
 	if len(installationKey) != 32 {
 		return nil, errors.New("provider encryption key is invalid")
 	}
+	// A test cut short with the server has no other result.
+	if db != nil {
+		if _, err := db.Exec(context.Background(), "UPDATE activity SET status='interrupted',reason='workflow interrupted by kernel restart' WHERE kind='provider' AND status='running'"); err != nil {
+			return nil, err
+		}
+	}
 	return &Service{DB: db, key: slices.Clone(installationKey), now: time.Now, CheckTimeout: validationTimeout, Client: &http.Client{
 		Timeout: validationTimeout,
 		// A redirect must never carry the key somewhere else.
@@ -334,6 +342,29 @@ func credentialForm(kind Type, credential string) (string, error) {
 	return key, nil
 }
 
+// providerRecord is the activity record of something done to a provider, whose
+// name is its reference.
+func providerRecord(name, action string) activity.Record {
+	return activity.Record{Kind: activity.Provider, Object: name, Name: name, Action: action}
+}
+
+// recordFailure saves the record of an attempt that changed nothing, and
+// returns why it failed. The caller's context may already have ended.
+func (s *Service) recordFailure(record activity.Record, cause error) error {
+	ctx := context.Background()
+	if err := activity.In(ctx, s.DB, func(tx pgx.Tx) error { return activity.Write(ctx, tx, record) }); err != nil {
+		return errors.Join(cause, err)
+	}
+	return cause
+}
+
+// recordFailedAdd records a provider that was never added, which has no page.
+func (s *Service) recordFailedAdd(name string, cause error) error {
+	record := providerRecord(name, activity.Create)
+	record.Status, record.Reason, record.Gone = activity.Failed, cause.Error(), true
+	return s.recordFailure(record, cause)
+}
+
 func (s *Service) Create(ctx context.Context, req createRequest) (*Provider, error) {
 	kind, err := lookup(req.Type)
 	if err != nil {
@@ -371,9 +402,9 @@ func (s *Service) Create(ctx context.Context, req createRequest) (*Provider, err
 		case failed == nil:
 			list = fetched{models, s.now()}
 		case failed.refused():
-			return nil, reject(http.StatusUnprocessableEntity, "%s and nothing was saved: %s", notAccepted(kind), failed.why)
+			return nil, s.recordFailedAdd(name, reject(http.StatusUnprocessableEntity, "%s and nothing was saved: %s", notAccepted(kind), failed.why))
 		default:
-			return nil, reject(http.StatusBadGateway, "the list of models could not be fetched and nothing was saved: %s", failed.why)
+			return nil, s.recordFailedAdd(name, reject(http.StatusBadGateway, "the list of models could not be fetched and nothing was saved: %s", failed.why))
 		}
 	}
 	if !slices.Contains(list.models, model) {
@@ -412,6 +443,9 @@ func (s *Service) Create(ctx context.Context, req createRequest) (*Provider, err
 	if _, err := tx.Exec(ctx, "UPDATE providers SET check_status=$2,check_detail=$3,checked_at=$4 WHERE name=$1", name, CheckValid, works(kind, list.models, model), list.at); err != nil {
 		return nil, err
 	}
+	if err := activity.Write(ctx, tx, providerRecord(name, activity.Create)); err != nil {
+		return nil, err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return nil, err
 	}
@@ -447,7 +481,15 @@ func (s *Service) Edit(ctx context.Context, name string, req editRequest) (*Chan
 		credential, err := s.validCredential(ctx, kind, *req.Credential)
 		var refused rejection
 		if errors.As(err, &refused) {
-			return nil, reject(refused.status, "%s; the previous credential stays in use", refused.reason)
+			err := reject(refused.status, "%s; the previous credential stays in use", refused.reason)
+			// Only a request to the service is a failed attempt; a credential
+			// of the wrong form changed nothing and is just refused.
+			if refused.status == http.StatusUnprocessableEntity || refused.status == http.StatusBadGateway {
+				record := providerRecord(name, activity.Edit)
+				record.Summary, record.Status, record.Reason = "Credential replaced", activity.Failed, err.Error()
+				return nil, s.recordFailure(record, err)
+			}
+			return nil, err
 		}
 		if err != nil {
 			return nil, err
@@ -463,8 +505,9 @@ func (s *Service) Edit(ctx context.Context, name string, req editRequest) (*Chan
 	defer tx.Rollback(ctx)
 	// An agent being given this provider waits here, then marks its own
 	// sandbox; one already given it is seen below.
-	var model string
-	err = tx.QueryRow(ctx, "SELECT default_model FROM providers WHERE name=$1 FOR NO KEY UPDATE", name).Scan(&model)
+	var model, description string
+	var held []byte
+	err = tx.QueryRow(ctx, "SELECT default_model,description,labels FROM providers WHERE name=$1 FOR NO KEY UPDATE", name).Scan(&model, &description, &held)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, reject(http.StatusNotFound, "provider not found")
 	}
@@ -472,8 +515,13 @@ func (s *Service) Edit(ctx context.Context, name string, req editRequest) (*Chan
 		return nil, err
 	}
 	onHosts := sealed != nil
+	var changes []string
+	if sealed != nil {
+		changes = append(changes, "Credential replaced")
+	}
 	if req.Model != nil && *req.Model != model {
 		onHosts = true
+		changes = append(changes, "Default model changed")
 		if _, err := tx.Exec(ctx, "UPDATE providers SET default_model=$2 WHERE name=$1", name, *req.Model); err != nil {
 			return nil, err
 		}
@@ -487,6 +535,9 @@ func (s *Service) Edit(ctx context.Context, name string, req editRequest) (*Chan
 		}
 	}
 	if req.Description != nil {
+		if *req.Description != description {
+			changes = append(changes, "Description changed")
+		}
 		if _, err := tx.Exec(ctx, "UPDATE providers SET description=$2 WHERE name=$1", name, *req.Description); err != nil {
 			return nil, err
 		}
@@ -495,6 +546,13 @@ func (s *Service) Edit(ctx context.Context, name string, req editRequest) (*Chan
 		labels, err := json.Marshal(req.Labels)
 		if err != nil {
 			return nil, err
+		}
+		var before map[string]string
+		if err := json.Unmarshal(held, &before); err != nil {
+			return nil, err
+		}
+		if !maps.Equal(before, req.Labels) {
+			changes = append(changes, "Labels changed")
 		}
 		if _, err := tx.Exec(ctx, "UPDATE providers SET labels=$2 WHERE name=$1", name, labels); err != nil {
 			return nil, err
@@ -507,6 +565,13 @@ func (s *Service) Edit(ctx context.Context, name string, req editRequest) (*Chan
 			return nil, err
 		}
 		if needed, err = markConfigured(ctx, tx, agents); err != nil {
+			return nil, err
+		}
+	}
+	if len(changes) > 0 {
+		record := providerRecord(name, activity.Edit)
+		record.Summary = activity.Changes(changes)
+		if err := activity.Write(ctx, tx, record); err != nil {
 			return nil, err
 		}
 	}
@@ -580,6 +645,12 @@ func (s *Service) Delete(ctx context.Context, name string, req deleteRequest) (*
 		}
 	}
 	if _, err := tx.Exec(ctx, "DELETE FROM providers WHERE name=$1", name); err != nil {
+		return nil, err
+	}
+	if err := activity.Write(ctx, tx, providerRecord(name, activity.Delete)); err != nil {
+		return nil, err
+	}
+	if err := activity.Forget(ctx, tx, activity.Provider, name); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(ctx); err != nil {

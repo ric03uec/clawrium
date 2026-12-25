@@ -17,6 +17,14 @@ export function records() {
     lists: {} as { hosts?: Record<string, unknown>[]; sandboxes?: Record<string, unknown>[]; agents?: Record<string, unknown>[]; providers?: Record<string, unknown>[] },
     // Agents deleted through the interface, with what each request confirmed.
     deleted: [] as { identifier: string; confirmed: unknown }[],
+    // The dashboard's totals, and the recorded activity newest first.
+    totals: {
+      agents: { total: 0, installed: 0 },
+      hosts: { total: 0, attention: 0 },
+      providers: { total: 0, valid: 0, used: 0 },
+      sandboxes: { total: 0, installed: 0 },
+    },
+    activity: [] as Record<string, unknown>[],
     // Sections whose list is empty.
     empty: new Set<string>(),
     // Resources that answer 404, and requests held until released.
@@ -50,10 +58,8 @@ export async function serve(page: Page, state: Records) {
       if (path === "/healthz") return answer(route, { status: "ok", version: "1", database: "connected", ansible_version: "1" });
       if (kind === "auth") return answer(route, {});
       if (kind === "settings") return answer(route, { default_max_install_count: 1, operation_limit: 1, gui_port: 0 });
-      if (kind === "dashboard") {
-        const none = { total: 0, installed: 0, attention: 0, valid: 0 };
-        return answer(route, { agents: none, hosts: none, providers: none, sandboxes: none, activity: [] });
-      }
+      if (kind === "dashboard") return answer(route, state.totals);
+      if (kind === "activity") return answer(route, { activity: state.activity, total: state.activity.length, page: 1, size: 50 });
       if (kind === "agent-types") return answer(route, { agent_types: state.agentTypes });
       if (kind === "provider-types") return answer(route, { provider_types: state.providerTypes });
       if (extra === "logs") return answer(route, { operations: [] });

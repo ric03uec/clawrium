@@ -61,4 +61,15 @@ jq -e '
   recorded("change-address"; "succeeded") and
   recorded("rename"; "succeeded")
 ' "$tmp/updated-host-history.json" >/dev/null
+stage=recorded-activity
+echo 'SCENARIO=recorded-activity'
+curl -fsS -b "$cookie" "$base/api/activity?size=50" >"$tmp/activity.json"
+jq -e '
+  def recorded($name; $what): any(.activity[]; .type == "host" and .name == $name and .summary == $what and .result == "succeeded" and .exists);
+  recorded("updated-target"; "Renamed from http-ready, labels changed") and
+  recorded("updated-target"; "Labels changed") and
+  recorded("updated-target"; "Address changed") and
+  recorded("http-ready"; "Renamed from updated-target") and
+  any(.activity[]; .type == "host" and .summary == "Reinitialized" and .result == "succeeded" and .log and .operation_id != "")
+' "$tmp/activity.json" >/dev/null || { jq -c '[.activity[]|[.type,.name,.summary,.result]]' "$tmp/activity.json" >&2; exit 1; }
 echo 'host update API acceptance passed'

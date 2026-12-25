@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/ric03uec/clawrium/backend/kernel/apps/activity"
 	"github.com/ric03uec/clawrium/backend/kernel/apps/agents"
 	"github.com/ric03uec/clawrium/backend/kernel/apps/sandboxes"
 	"github.com/ric03uec/clawrium/backend/kernel/system/modelstub"
@@ -187,7 +188,7 @@ func TestPostgresProviders(t *testing.T) {
 	}
 	defer pool.Close()
 	// A provider record lists the agents that use it, so reading one needs their tables.
-	for _, migration := range []string{"CREATE TABLE IF NOT EXISTS hosts (id text PRIMARY KEY, name text NOT NULL DEFAULT '')", sandboxes.Migration(), sandboxes.EditMigration(), sandboxes.InstallMigration(), sandboxes.SyncMigration(), sandboxes.UninstallMigration(), sandboxes.AgentMigration(), Migration(), CheckMigration(), agents.Migration(), agents.RemovalMigration(), sandboxes.TerminalMigration(), agents.CompatibilityMigration()} {
+	for _, migration := range []string{"CREATE TABLE IF NOT EXISTS hosts (id text PRIMARY KEY, name text NOT NULL DEFAULT '')", sandboxes.Migration(), sandboxes.EditMigration(), sandboxes.InstallMigration(), sandboxes.SyncMigration(), sandboxes.UninstallMigration(), sandboxes.AgentMigration(), Migration(), CheckMigration(), agents.Migration(), agents.RemovalMigration(), sandboxes.TerminalMigration(), agents.CompatibilityMigration(), activity.Migration()} {
 		if _, err := pool.Exec(ctx, migration); err != nil {
 			t.Fatal(err)
 		}

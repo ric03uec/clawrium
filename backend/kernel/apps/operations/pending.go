@@ -5,11 +5,14 @@ package operations
 // has no operations, and cannot receive a sandbox until it is initialized.
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/jackc/pgx/v5"
+	"github.com/ric03uec/clawrium/backend/kernel/apps/activity"
 	"maps"
 	"os"
 	"os/exec"
@@ -70,7 +73,9 @@ func (s *Service) SaveHost(in SetupRequest) (string, string, error) {
 	named := s.pendingLocked(in.Name)
 	if in.EnrollmentID == "" {
 		if named == nil {
-			return s.createPendingLocked(in, timestamp())
+			return s.createPendingLocked(in, timestamp(), "", func(tx pgx.Tx) error {
+				return activity.Write(context.Background(), tx, hostRecord(in.Name, in.Name, activity.Create))
+			})
 		}
 		if !sameAddress(named.Address, in.Address) || named.User != in.User || !maps.Equal(named.Labels, in.Labels) {
 			return "", "", errNameTaken
@@ -84,19 +89,52 @@ func (s *Service) SaveHost(in SetupRequest) (string, string, error) {
 	if named != nil && named != old {
 		return "", "", errNameTaken
 	}
+	var changes []string
+	if old.HostID != in.Name {
+		changes = append(changes, "Renamed from "+old.HostID)
+	}
+	if old.Address != in.Address {
+		changes = append(changes, "Address changed")
+	}
+	if old.User != in.User {
+		changes = append(changes, "SSH user changed")
+	}
+	if !maps.Equal(old.Labels, in.Labels) {
+		changes = append(changes, "Labels changed")
+	}
+	record := func(tx pgx.Tx) error {
+		if len(changes) == 0 {
+			return nil
+		}
+		if old.HostID != in.Name {
+			if err := activity.Move(context.Background(), tx, activity.Host, old.HostID, in.Name); err != nil {
+				return err
+			}
+		}
+		r := hostRecord(in.Name, in.Name, activity.Edit)
+		r.Summary = activity.Changes(changes)
+		return activity.Write(context.Background(), tx, r)
+	}
 	// The key is named for the host and the script for the account, so either
 	// change makes a new record with a new key.
 	if old.HostID != in.Name || old.User != in.User {
-		id, block, err := s.createPendingLocked(in, old.CreatedAt)
+		moved := old.HostID != in.Name && len(s.validations[old.HostID]) > 0
+		id, block, err := s.createPendingLocked(in, old.CreatedAt, old.ID, func(tx pgx.Tx) error {
+			if moved {
+				if _, err := tx.Exec(context.Background(), `UPDATE host_validations SET host_id=$2 WHERE host_id=$1`, old.HostID, in.Name); err != nil {
+					return err
+				}
+			}
+			return record(tx)
+		})
 		if err != nil {
 			return "", "", err
 		}
-		if old.HostID != in.Name && len(s.validations[old.HostID]) > 0 {
+		if moved {
 			s.validations[in.Name] = s.validations[old.HostID]
 			delete(s.validations, old.HostID)
-			s.persist(`UPDATE host_validations SET host_id=$2 WHERE host_id=$1`, old.HostID, in.Name)
 		}
-		return id, block, s.deletePendingLocked(old)
+		return id, block, s.forgetPendingLocked(old)
 	}
 	next := &enrollment{ID: old.ID, HostID: old.HostID, Address: in.Address, User: old.User, Labels: maps.Clone(in.Labels), IdentityPath: old.IdentityPath, PublicKey: old.PublicKey, CreatedAt: old.CreatedAt, UpdatedAt: old.UpdatedAt}
 	if old.Address != in.Address || !maps.Equal(old.Labels, in.Labels) {
@@ -108,7 +146,12 @@ func (s *Service) SaveHost(in SetupRequest) (string, string, error) {
 		return "", "", err
 	}
 	labels, _ := json.Marshal(next.Labels)
-	if err := s.persist(`UPDATE host_enrollments SET address=$2,labels=$3,machine_identity=NULLIF($4,''),platform=NULLIF($5,''),verified_at=CASE WHEN $5='' THEN NULL ELSE verified_at END,updated_at=$6 WHERE id=$1`, next.ID, next.Address, labels, next.MachineIdentity, next.Platform, next.UpdatedAt); err != nil {
+	if err := s.inTx(func(tx pgx.Tx) error {
+		if _, err := tx.Exec(context.Background(), `UPDATE host_enrollments SET address=$2,labels=$3,machine_identity=NULLIF($4,''),platform=NULLIF($5,''),verified_at=CASE WHEN $5='' THEN NULL ELSE verified_at END,updated_at=$6 WHERE id=$1`, next.ID, next.Address, labels, next.MachineIdentity, next.Platform, next.UpdatedAt); err != nil {
+			return err
+		}
+		return record(tx)
+	}); err != nil {
 		return "", "", err
 	}
 	s.enrollments[next.ID] = next
@@ -117,7 +160,9 @@ func (s *Service) SaveHost(in SetupRequest) (string, string, error) {
 
 // createPendingLocked takes the time the person added the host, which outlives
 // a replaced record.
-func (s *Service) createPendingLocked(in SetupRequest, created time.Time) (string, string, error) {
+// The record of the change, and the removal of a replaced row, are saved with
+// the new one.
+func (s *Service) createPendingLocked(in SetupRequest, created time.Time, replaced string, record func(pgx.Tx) error) (string, string, error) {
 	b := make([]byte, 16)
 	if _, err := rand.Read(b); err != nil {
 		return "", "", err
@@ -139,7 +184,15 @@ func (s *Service) createPendingLocked(in SetupRequest, created time.Time) (strin
 	}
 	e := &enrollment{ID: id, HostID: in.Name, Address: in.Address, User: in.User, Labels: maps.Clone(in.Labels), IdentityPath: path, PublicKey: strings.TrimSpace(string(pub)), CreatedAt: created, UpdatedAt: timestamp()}
 	labels, _ := json.Marshal(e.Labels)
-	if err := s.persist(`INSERT INTO host_enrollments(id,host_id,address,ssh_user,labels,identity_path,public_key,created_at,updated_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`, id, e.HostID, e.Address, e.User, labels, path, e.PublicKey, e.CreatedAt, e.UpdatedAt); err != nil {
+	if err := s.inTx(func(tx pgx.Tx) error {
+		if _, err := tx.Exec(context.Background(), `DELETE FROM host_enrollments WHERE id=$1`, replaced); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(context.Background(), `INSERT INTO host_enrollments(id,host_id,address,ssh_user,labels,identity_path,public_key,created_at,updated_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`, id, e.HostID, e.Address, e.User, labels, path, e.PublicKey, e.CreatedAt, e.UpdatedAt); err != nil {
+			return err
+		}
+		return record(tx)
+	}); err != nil {
 		_ = os.Remove(path)
 		_ = os.Remove(path + ".pub")
 		return "", "", err
@@ -160,9 +213,22 @@ func (s *Service) pendingLocked(name string) *enrollment {
 // deletePendingLocked forgets the record and its key. It does not contact the
 // machine, where an already-run setup script leaves only the public key.
 func (s *Service) deletePendingLocked(e *enrollment) error {
-	if err := s.persist(`DELETE FROM host_enrollments WHERE id=$1`, e.ID); err != nil {
+	if err := s.inTx(func(tx pgx.Tx) error {
+		if _, err := tx.Exec(context.Background(), `DELETE FROM host_enrollments WHERE id=$1`, e.ID); err != nil {
+			return err
+		}
+		if err := activity.Write(context.Background(), tx, hostRecord(e.HostID, e.HostID, activity.Delete)); err != nil {
+			return err
+		}
+		return activity.Forget(context.Background(), tx, activity.Host, e.HostID)
+	}); err != nil {
 		return fmt.Errorf("delete host: %w", err)
 	}
+	return s.forgetPendingLocked(e)
+}
+
+// forgetPendingLocked drops what the kernel keeps beside a row that is gone.
+func (s *Service) forgetPendingLocked(e *enrollment) error {
 	delete(s.enrollments, e.ID)
 	if s.pendingLocked(e.HostID) == nil {
 		s.forgetValidationsLocked(e.HostID)

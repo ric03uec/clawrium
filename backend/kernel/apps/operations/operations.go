@@ -29,6 +29,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/ric03uec/clawrium/backend/kernel/apps/activity"
 )
 
 //go:embed playbooks/ubuntu-x86_64-initialize.yml
@@ -586,6 +587,11 @@ func NewPersistent(limit int, runner Runner, db *pgxpool.Pool) (*Service, error)
 	if err != nil {
 		return nil, err
 	}
+	// A queued operation is resumed, so its record stays running.
+	if _, err = db.Exec(context.Background(), `UPDATE activity a SET status='interrupted',reason='workflow interrupted by kernel restart'
+		WHERE a.kind='host' AND a.status='running' AND NOT EXISTS (SELECT 1 FROM host_operations o WHERE o.id=a.operation_id AND o.status='waiting')`); err != nil {
+		return nil, err
+	}
 	for _, h := range s.hosts {
 		r, e := db.Query(context.Background(), `SELECT id, operation_type,status,COALESCE(started_at,'epoch'),finished_at,duration_ms,actual_state FROM host_operations WHERE host_id=$1 ORDER BY sequence`, h.ID)
 		if e != nil {
@@ -680,6 +686,60 @@ func (s *Service) persist(sql string, args ...any) error {
 	return nil
 }
 
+// inTx runs work in a transaction, when there is a database.
+func (s *Service) inTx(work func(pgx.Tx) error) error {
+	if s.db == nil {
+		return nil
+	}
+	return activity.In(context.Background(), s.db, work)
+}
+
+// recorded makes one change and its activity record together.
+func (s *Service) recorded(record activity.Record, sql string, args ...any) error {
+	return s.inTx(func(tx pgx.Tx) error {
+		if _, err := tx.Exec(context.Background(), sql, args...); err != nil {
+			return err
+		}
+		return activity.Write(context.Background(), tx, record)
+	})
+}
+
+// hostRecord is the activity record of something done to a host, whose ID is
+// the reference that stays when it is renamed.
+func hostRecord(id, name, action string) activity.Record {
+	return activity.Record{Kind: activity.Host, Object: id, Name: name, Action: action}
+}
+
+func operationRecord(h *Host, o *Operation) activity.Record {
+	r := hostRecord(h.ID, h.Name, o.Type)
+	r.Status, r.OperationID = activity.Running, o.ID
+	return r
+}
+
+// failureReason is why an operation failed, from the same words its log holds.
+func failureReason(o *Operation) string {
+	if o.Status != "failed" && o.Status != "interrupted" {
+		return ""
+	}
+	if reason := o.ActualState["failure_reason"]; reason != "" {
+		return reason
+	}
+	for i := len(o.Entries) - 1; i >= 0; i-- {
+		if entry := o.Entries[i]; entry.Result == StepFailed {
+			if entry.Detail != "" {
+				return entry.Detail
+			}
+			return "failed at: " + entry.Text
+		}
+	}
+	for i := len(o.Entries) - 1; i >= 0; i-- {
+		if !closingLine.MatchString(o.Entries[i].Text) {
+			return o.Entries[i].Text
+		}
+	}
+	return "see the operation's log"
+}
+
 // beginSynchronousActionLocked publishes a running record only after the
 // caller has entered the host gate.  Its lines are fixed UI-facing summaries,
 // never values supplied by an operator or a remote machine.
@@ -702,6 +762,12 @@ func (s *Service) beginSynchronousActionLocked(h *Host, action string) (*Operati
 		}
 		if _, err = tx.Exec(context.Background(), `INSERT INTO host_operation_logs(operation_id,line) VALUES($1,$2)`, o.ID, o.Lines[0]); err != nil {
 			return nil, err
+		}
+		// Changes to a host are recorded as changes, once they are accepted.
+		if action == Check {
+			if err = activity.Write(context.Background(), tx, operationRecord(h, o)); err != nil {
+				return nil, err
+			}
 		}
 		if err = tx.Commit(context.Background()); err != nil {
 			return nil, err
@@ -730,11 +796,6 @@ func (s *Service) persistSynchronousTerminal(o *Operation, h *Host, includeHost 
 		return err
 	}
 	defer tx.Rollback(context.Background())
-	if includeHost && updateHost != nil {
-		if err = updateHost(tx); err != nil {
-			return err
-		}
-	}
 	if _, err = tx.Exec(context.Background(), `UPDATE host_operations SET status=$2,finished_at=$3,duration_ms=$4 WHERE id=$1`, o.ID, o.Status, o.FinishedAt, o.DurationMS); err != nil {
 		return err
 	}
@@ -745,6 +806,15 @@ func (s *Service) persistSynchronousTerminal(o *Operation, h *Host, includeHost 
 		if _, err = tx.Exec(context.Background(), `INSERT INTO host_operation_logs(operation_id,line) VALUES($1,$2)`, o.ID, line); err != nil {
 			return err
 		}
+	}
+	// Last, because the activity lock is held until the commit.
+	if includeHost && updateHost != nil {
+		if err = updateHost(tx); err != nil {
+			return err
+		}
+	}
+	if err = activity.Finish(context.Background(), tx, o.ID, o.Status, failureReason(o)); err != nil {
+		return err
 	}
 	return tx.Commit(context.Background())
 }
@@ -786,7 +856,7 @@ func commitSynchronousTerminal(o, staged *Operation, persist func() error) error
 	return nil
 }
 
-func (s *Service) failSynchronousAction(id string, o *Operation, status string) error {
+func (s *Service) failSynchronousAction(id string, o *Operation, status string, cause ...error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if o.Status != "running" || s.hosts[id] == nil {
@@ -794,7 +864,13 @@ func (s *Service) failSynchronousAction(id string, o *Operation, status string) 
 	}
 	staged := stagedSynchronousTerminal(o, status)
 	if err := commitSynchronousTerminal(o, staged, func() error {
-		return s.persistSynchronousTerminal(staged, nil, false, nil)
+		return s.persistSynchronousTerminal(staged, nil, true, func(tx pgx.Tx) error {
+			// The cause is the kernel's own message about the request.
+			if len(cause) == 0 || cause[0] == nil {
+				return nil
+			}
+			return activity.Finish(context.Background(), tx, o.ID, status, cause[0].Error())
+		})
 	}); err != nil {
 		return err
 	}
@@ -824,6 +900,9 @@ func (s *Service) persistTerminal(o *Operation, now time.Time, state []byte, lin
 			return err
 		}
 	}
+	if err = activity.Finish(context.Background(), tx, o.ID, o.Status, failureReason(o)); err != nil {
+		return err
+	}
 	return tx.Commit(context.Background())
 }
 func (s *Service) signal() {
@@ -839,25 +918,39 @@ func (s *Service) enrollmentDir() string {
 	return filepath.Join(os.TempDir(), "clawrium-host-keys")
 }
 
+// Validate checks a saved host because someone asked for that.
 func (s *Service) Validate(id string) (*Host, error) {
+	h, _, err := s.validate(id, true)
+	return h, err
+}
+
+// validate also returns the ID of the attempt that reached the host.
+func (s *Service) validate(id string, asked bool) (_ *Host, attempted string, _ error) {
 	s.mu.RLock()
 	e := s.enrollments[id]
 	s.mu.RUnlock()
 	if e == nil {
-		return nil, fmt.Errorf("enrollment not found")
+		return nil, "", fmt.Errorf("enrollment not found")
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	host, port, err := endpoint(e.Address)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	known := e.IdentityPath + ".known_hosts"
 	s.mu.Lock()
 	attempt, err := s.validationLocked(e.HostID)
+	if err == nil && asked {
+		err = s.inTx(func(tx pgx.Tx) error {
+			r := hostRecord(e.HostID, e.HostID, Validation)
+			r.Status, r.OperationID = activity.Running, attempt.ID
+			return activity.Write(context.Background(), tx, r)
+		})
+	}
 	s.mu.Unlock()
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	name, outcome := e.HostID, error(nil)
 	// Deferred before the lock below, so that it runs after that is released.
@@ -872,27 +965,27 @@ func (s *Service) Validate(id string) (*Host, error) {
 	platform, machine, err := s.verify(e, host, port, known)
 	if err != nil {
 		outcome = err
-		return nil, err
+		return nil, attempt.ID, err
 	}
 	if e.MachineIdentity != "" && e.MachineIdentity != machine {
 		outcome = fmt.Errorf("machine identity changed at this address; refusing to operate")
-		return nil, outcome
+		return nil, attempt.ID, outcome
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.enrollments[id] != e {
 		outcome = fmt.Errorf("host changed during validation; retry")
-		return nil, outcome
+		return nil, attempt.ID, outcome
 	}
 	now := timestamp()
 	if err := s.persist(`UPDATE host_enrollments SET machine_identity=$2,platform=$3,verified_at=now(),updated_at=$4 WHERE id=$1`, e.ID, machine, platform, now); err != nil {
 		outcome = fmt.Errorf("the verified record could not be saved")
-		return nil, fmt.Errorf("persist verified enrollment: %w", err)
+		return nil, attempt.ID, fmt.Errorf("persist verified enrollment: %w", err)
 	}
 	e.Platform, e.MachineIdentity, e.UpdatedAt = platform, machine, now
 	h := &Host{ID: e.HostID, Name: e.HostID, Kind: "host", Address: e.Address, Labels: maps.Clone(e.Labels), Platform: e.Platform, DesiredState: "ready", Actual: "verified", CreatedAt: e.CreatedAt, UpdatedAt: e.UpdatedAt, User: e.User, IdentityPath: e.IdentityPath, KnownHostsPath: known, Port: mustPort(port)}
 	h.setIdentityProjection(e.PublicKey)
-	return h, nil
+	return h, attempt.ID, nil
 }
 
 func (e *enrollment) step(name string) {
@@ -1024,8 +1117,25 @@ func mustPort(v string) int { var n int; fmt.Sscanf(v, "%d", &n); return n }
 func (s *Service) InitializeEnrollment(id string) (*Host, *Operation, error) {
 	// Validate again here: a prior observation is never authority to operate a
 	// different machine that has appeared at the same address.
-	h, err := s.Validate(id)
+	h, attempt, err := s.validate(id, false)
 	if err != nil {
+		// Initialization started, reached for the host and failed.
+		if attempt != "" {
+			s.mu.RLock()
+			e := s.enrollments[id]
+			var name string
+			if e != nil {
+				name = e.HostID
+			}
+			s.mu.RUnlock()
+			if name != "" {
+				r := hostRecord(name, name, Initialize)
+				r.Status, r.Reason, r.OperationID = activity.Failed, err.Error(), attempt
+				if recordErr := s.inTx(func(tx pgx.Tx) error { return activity.Write(context.Background(), tx, r) }); recordErr != nil {
+					err = errors.Join(err, recordErr)
+				}
+			}
+		}
 		return nil, nil, err
 	}
 	s.mu.Lock()
@@ -1064,6 +1174,9 @@ func (s *Service) InitializeEnrollment(id string) (*Host, *Operation, error) {
 		}
 		if err == nil {
 			_, err = tx.Exec(context.Background(), `DELETE FROM host_enrollments WHERE id=$1`, id)
+		}
+		if err == nil {
+			err = activity.Write(context.Background(), tx, operationRecord(h, o))
 		}
 		if err == nil {
 			err = tx.Commit(context.Background())
@@ -1149,7 +1262,7 @@ func (s *Service) Enroll(id, platform string) error {
 		return fmt.Errorf("host already enrolled")
 	}
 	now := timestamp()
-	if err := s.persist(`INSERT INTO hosts(id,name,platform,ssh_user,ssh_identity_path,ssh_known_hosts_path,ssh_port,created_at,updated_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$8)`, id, id, platform, c.User, c.IdentityPath, c.KnownHostsPath, c.Port, now); err != nil {
+	if err := s.recorded(hostRecord(id, id, activity.Create), `INSERT INTO hosts(id,name,platform,ssh_user,ssh_identity_path,ssh_known_hosts_path,ssh_port,created_at,updated_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$8)`, id, id, platform, c.User, c.IdentityPath, c.KnownHostsPath, c.Port, now); err != nil {
 		return fmt.Errorf("persist host: %w", err)
 	}
 	h := &Host{ID: id, Name: id, Kind: "host", DesiredState: "ready", Actual: "ready", Readiness: "unknown", Labels: map[string]string{}, Platform: platform, Address: id, User: c.User, IdentityPath: c.IdentityPath, KnownHostsPath: c.KnownHostsPath, Port: c.Port, CreatedAt: now, UpdatedAt: now, statusMu: newStatusGate()}
@@ -1193,7 +1306,7 @@ func (s *Service) StartType(host, operationType string) (*Operation, error) {
 	}
 	o := &Operation{ID: fmt.Sprintf("op-%s", hex.EncodeToString(b)), Type: operationType, Status: "waiting"}
 	h.Operations = append(h.Operations, o)
-	if err := s.persist(`INSERT INTO host_operations(id,host_id,operation_type,status) VALUES($1,$2,$3,$4)`, o.ID, h.ID, o.Type, o.Status); err != nil {
+	if err := s.recorded(operationRecord(h, o), `INSERT INTO host_operations(id,host_id,operation_type,status) VALUES($1,$2,$3,$4)`, o.ID, h.ID, o.Type, o.Status); err != nil {
 		h.Operations = h.Operations[:len(h.Operations)-1]
 		s.mu.Unlock()
 		return nil, fmt.Errorf("persist operation: %w", err)
@@ -1825,10 +1938,18 @@ func (s *Service) Update(reference string, in UpdateInput) (result *Host, retErr
 	if err != nil {
 		return nil, fmt.Errorf("persist host update action: %w", err)
 	}
-	preservePending := false
+	// An update is recorded when it is accepted. One that has to reach a new
+	// address is running until then, and fails only if reaching it does.
+	preservePending, reaching := false, false
 	defer func() {
 		if retErr != nil && !preservePending {
-			if err := s.failSynchronousAction(snapshot.ID, action, "failed"); err != nil {
+			var confirmation *IdentityConfirmationRequired
+			if reaching && errors.As(retErr, &confirmation) {
+				if err := s.inTx(func(tx pgx.Tx) error { return activity.Drop(context.Background(), tx, action.ID) }); err != nil {
+					retErr = errors.Join(retErr, fmt.Errorf("persist host update action: %w", err))
+				}
+			}
+			if err := s.failSynchronousAction(snapshot.ID, action, "failed", retErr); err != nil {
 				retErr = errors.Join(retErr, fmt.Errorf("persist host update action: %w", err))
 			}
 		}
@@ -1847,7 +1968,24 @@ func (s *Service) Update(reference string, in UpdateInput) (result *Host, retErr
 		}
 		in.Address = &normalized
 	}
+	if in.Name != nil && *in.Name != snapshot.Name {
+		s.mu.RLock()
+		other := s.resolveLocked(*in.Name)
+		taken := (other != nil && other.ID != snapshot.ID) || s.pendingLocked(*in.Name) != nil
+		s.mu.RUnlock()
+		if taken {
+			return nil, fmt.Errorf("host name already exists")
+		}
+	}
 	if in.Address != nil && !sameAddress(*in.Address, snapshot.Address) {
+		if err := s.inTx(func(tx pgx.Tx) error {
+			r := operationRecord(snapshot, action)
+			r.Action = Update
+			return activity.Write(context.Background(), tx, r)
+		}); err != nil {
+			return nil, fmt.Errorf("persist host update action: %w", err)
+		}
+		reaching = true
 		var err error
 		candidate, err = s.observeAddress(snapshot, *in.Address)
 		if err != nil {
@@ -1927,12 +2065,36 @@ func (s *Service) Update(reference string, in UpdateInput) (result *Host, retErr
 		staged.Labels = maps.Clone(*in.Labels)
 	}
 	staged.UpdatedAt = timestamp()
+	var changes []string
+	if staged.Name != h.Name {
+		changes = append(changes, "Renamed from "+h.Name)
+	}
+	if staged.Address != h.Address {
+		changes = append(changes, "Address changed")
+	}
+	if !maps.Equal(staged.Labels, h.Labels) {
+		changes = append(changes, "Labels changed")
+	}
 	terminal := stagedSynchronousTerminal(action, "succeeded")
 	if err := commitSynchronousTerminal(action, terminal, func() error {
 		return s.persistSynchronousTerminal(terminal, staged, true, func(tx pgx.Tx) error {
 			labels, _ := json.Marshal(staged.Labels)
-			_, err := tx.Exec(context.Background(), `UPDATE hosts SET name=$2,address=$3,ssh_port=$4,ssh_known_hosts_path=$5,labels=$6,machine_identity=$7,platform=$8,updated_at=$9 WHERE id=$1`, staged.ID, staged.Name, staged.Address, staged.Port, staged.KnownHostsPath, labels, staged.MachineIdentity, staged.Platform, staged.UpdatedAt)
-			return err
+			if _, err := tx.Exec(context.Background(), `UPDATE hosts SET name=$2,address=$3,ssh_port=$4,ssh_known_hosts_path=$5,labels=$6,machine_identity=$7,platform=$8,updated_at=$9 WHERE id=$1`, staged.ID, staged.Name, staged.Address, staged.Port, staged.KnownHostsPath, labels, staged.MachineIdentity, staged.Platform, staged.UpdatedAt); err != nil {
+				return err
+			}
+			// The record of an address change that had to reach the host is
+			// written again, to say what changed.
+			if reaching {
+				if err := activity.Drop(context.Background(), tx, action.ID); err != nil {
+					return err
+				}
+			}
+			if len(changes) == 0 {
+				return nil
+			}
+			r := operationRecord(staged, action)
+			r.Action, r.Summary, r.Status = Update, activity.Changes(changes), activity.Succeeded
+			return activity.Write(context.Background(), tx, r)
 		})
 	}); err != nil {
 		// The host and terminal record share this transaction. If it rejects the
@@ -2114,6 +2276,9 @@ func (s *Service) InterruptRunning() {
 				s.persist(settleLog, o.ID, StepFailed, "interrupted by kernel restart")
 				s.persist(`UPDATE host_operations SET status='interrupted',finished_at=$2,duration_ms=$3 WHERE id=$1`, o.ID, now, o.DurationMS)
 				s.persist(`INSERT INTO host_operation_logs(operation_id,line) VALUES($1,$2)`, o.ID, "workflow interrupted by kernel restart")
+				s.inTx(func(tx pgx.Tx) error {
+					return activity.Finish(context.Background(), tx, o.ID, activity.Interrupted, "workflow interrupted by kernel restart")
+				})
 				if !isSynchronousAction(o.Type) && s.running > 0 {
 					s.running--
 				}

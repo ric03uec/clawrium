@@ -14,6 +14,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/ric03uec/clawrium/backend/kernel/apps/activity"
 	"io"
 	"net"
 	"net/http"
@@ -218,11 +219,12 @@ func (s *Service) Terminal(w http.ResponseWriter, r *http.Request, ref string) {
 
 	client, err := s.terminalClient(ctx, *host, target)
 	if err != nil {
+		s.recordRefusedTerminal(target.identifier, host.ID, host.Name, err.Error())
 		finishTerminal(socket, err.Error())
 		return
 	}
 	defer client.Close()
-	record := s.recordTerminal(target.identifier, host.ID)
+	record := s.recordTerminal(target.identifier, host.ID, host.Name)
 	reason := serveTerminal(ctx, stop, socket, client, terminalSize(r), func(ctx context.Context) string {
 		if !session.Alive(ctx) {
 			return closedSignedOut
@@ -409,14 +411,20 @@ func serveTerminal(ctx context.Context, stop context.CancelCauseFunc, socket *we
 	}
 }
 
-// recordTerminal adds the session to the host's history and returns how to
-// close the entry.
-func (s *Service) recordTerminal(identifier, host string) func(reason string) {
+// recordTerminal adds the session to the host's history and to the activity,
+// and returns how to close both.
+func (s *Service) recordTerminal(identifier, host, hostName string) func(reason string) {
 	ctx := context.Background()
 	id, err := installationID()
 	if err == nil {
-		_, err = s.DB.Exec(ctx, `INSERT INTO sandbox_operations(id,sandbox_name,host_name,operation_type,status,started_at)
- SELECT $1,name,$3,'terminal','succeeded',now() FROM sandboxes WHERE identifier=$2`, id, identifier, host)
+		err = activity.In(ctx, s.DB, func(tx pgx.Tx) error {
+			var name string
+			if err := tx.QueryRow(ctx, `INSERT INTO sandbox_operations(id,sandbox_name,host_name,operation_type,status,started_at)
+ SELECT $1,name,$3,'terminal','succeeded',now() FROM sandboxes WHERE identifier=$2 RETURNING sandbox_name`, id, identifier, host).Scan(&name); err != nil {
+				return err
+			}
+			return activity.Write(ctx, tx, operationRecord(identifier, name, "terminal", id, host, hostName))
+		})
 	}
 	if err != nil {
 		return func(string) {}
@@ -424,8 +432,27 @@ func (s *Service) recordTerminal(identifier, host string) func(reason string) {
 	s.historyLine(id, "terminal opened", operations.StepSucceeded)
 	return func(reason string) {
 		s.historyLine(id, "terminal closed: "+reason, "")
-		_, _ = s.DB.Exec(ctx, "UPDATE sandbox_operations SET finished_at=now() WHERE id=$1", id)
+		_ = activity.In(ctx, s.DB, func(tx pgx.Tx) error {
+			if _, err := tx.Exec(ctx, "UPDATE sandbox_operations SET finished_at=now() WHERE id=$1", id); err != nil {
+				return err
+			}
+			return activity.Finish(ctx, tx, id, activity.Succeeded, "")
+		})
 	}
+}
+
+// recordRefusedTerminal records a session that could not reach the host.
+func (s *Service) recordRefusedTerminal(identifier, host, hostName, reason string) {
+	ctx := context.Background()
+	_ = activity.In(ctx, s.DB, func(tx pgx.Tx) error {
+		var name string
+		if err := tx.QueryRow(ctx, "SELECT name FROM sandboxes WHERE identifier=$1", identifier).Scan(&name); err != nil {
+			return err
+		}
+		r := operationRecord(identifier, name, "terminal", "", host, hostName)
+		r.Status, r.Reason = activity.Failed, installSafe(reason)
+		return activity.Write(ctx, tx, r)
+	})
 }
 
 func (s *Service) historyLine(id, line, result string) {

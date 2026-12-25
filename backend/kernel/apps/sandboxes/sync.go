@@ -5,6 +5,7 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"github.com/ric03uec/clawrium/backend/kernel/apps/activity"
 	"strings"
 	"time"
 
@@ -108,6 +109,9 @@ func (s *Service) Sync(ctx context.Context, ref, hostRef string) (*Operation, er
 		if _, err = tx.Exec(ctx, `INSERT INTO sandbox_logs(sandbox_name,host_name,line) VALUES($1,$2,$3)`, name, h.ID, line); err != nil {
 			return nil, err
 		}
+	}
+	if err = activity.Write(ctx, tx, operationRecord(identifier, name, "sync", id, h.ID, h.Name)); err != nil {
+		return nil, err
 	}
 	if err = tx.Commit(ctx); err != nil {
 		return nil, err

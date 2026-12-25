@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ric03uec/clawrium/backend/kernel/apps/activity"
 	"github.com/ric03uec/clawrium/backend/kernel/system/modelstub"
 )
 
@@ -183,7 +184,7 @@ func upgradeContracts(t *testing.T, ctx context.Context, s *Service) {
 	if _, err := s.DB.Exec(ctx, "INSERT INTO provider_credentials(provider_name,ciphertext) VALUES('from before',$1)", sealed); err != nil {
 		t.Fatal(err)
 	}
-	for _, migration := range []string{Migration(), CheckMigration()} {
+	for _, migration := range []string{Migration(), CheckMigration(), activity.Migration()} {
 		if _, err := s.DB.Exec(ctx, migration); err != nil {
 			t.Fatal(err)
 		}

@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/ric03uec/clawrium/backend/kernel/apps/activity"
 	"net"
 	"os"
 	"os/exec"
@@ -155,6 +156,9 @@ func (s *Service) Install(ctx context.Context, ref, hostRef string) (*Operation,
 		if _, err = tx.Exec(ctx, `INSERT INTO sandbox_logs(sandbox_name,host_name,line) VALUES($1,$2,$3)`, name, h.ID, line); err != nil {
 			return nil, err
 		}
+	}
+	if err = activity.Write(ctx, tx, operationRecord(identifier, name, "install", id, h.ID, h.Name)); err != nil {
+		return nil, err
 	}
 	if err = tx.Commit(ctx); err != nil {
 		return nil, err
@@ -424,6 +428,16 @@ func (s *Service) finish(id, status, reason string, applied plan, unanswered ...
 		if _, err = tx.Exec(ctx, `UPDATE sandbox_hosts SET state='failed',reason=$3 WHERE sandbox_name=$1 AND host_name=$2`, name, host, reason); err != nil {
 			return
 		}
+	}
+	result, why := status, installSafe(reason)
+	if status == "succeeded" {
+		why = installSafe(warning)
+		if warning != "" {
+			result = activity.Warning
+		}
+	}
+	if err = activity.Finish(ctx, tx, id, result, why); err != nil {
+		return
 	}
 	_ = tx.Commit(ctx)
 }

@@ -129,7 +129,8 @@ if test -z "$mode" || test "$mode" = api-rotation; then
   CLAWRIUM_HOSTOPS_URL="$base" CLAWRIUM_HOSTOPS_PROJECT="$project" CLAWRIUM_PROVIDER_TEST_BINARY="$tmp/provider-kernel-tests" "$root/scripts/verify-provider-api.sh"
   CGO_ENABLED=0 go test -c -o "$tmp/agent-kernel-tests" ./backend/kernel/apps/agents
   CGO_ENABLED=0 go test -c -o "$tmp/server-kernel-tests" ./backend/kernel/cmd/clawrium-server
-  CLAWRIUM_HOSTOPS_URL="$base" CLAWRIUM_HOSTOPS_PROJECT="$project" CLAWRIUM_AGENT_TEST_BINARY="$tmp/agent-kernel-tests" CLAWRIUM_SERVER_TEST_BINARY="$tmp/server-kernel-tests" "$root/scripts/verify-agent-api.sh"
+  CGO_ENABLED=0 go test -c -o "$tmp/activity-kernel-tests" ./backend/kernel/apps/activity
+  CLAWRIUM_HOSTOPS_URL="$base" CLAWRIUM_HOSTOPS_PROJECT="$project" CLAWRIUM_AGENT_TEST_BINARY="$tmp/agent-kernel-tests" CLAWRIUM_SERVER_TEST_BINARY="$tmp/server-kernel-tests" CLAWRIUM_ACTIVITY_TEST_BINARY="$tmp/activity-kernel-tests" "$root/scripts/verify-agent-api.sh"
   # Run alone, rotation leaves provider update to the operations fixture,
   # which has more room in its step budget.
   test "$mode" = api-rotation || CLAWRIUM_HOSTOPS_URL="$base" CLAWRIUM_HOSTOPS_PROJECT="$project" CLAWRIUM_PROVIDER_TEST_BINARY="$tmp/provider-kernel-tests" "$root/scripts/verify-provider-update-api.sh"
@@ -169,7 +170,7 @@ if test "$mode" = browser; then
     done
     test -f "$CLAWRIUM_HOSTOPS_BROWSER_READY_FILE" || { echo 'STAGE=frontend-deps readiness timed out' >&2; exit 1; }
   fi
-  browser_args=(tests/live-http.browser.spec.ts tests/sandboxes.browser.spec.ts tests/host-routes.browser.spec.ts tests/providers.browser.spec.ts tests/agents.browser.spec.ts tests/agent-hosts.browser.spec.ts tests/gui-pages.browser.spec.ts --grep "${CLAWRIUM_HOSTOPS_BROWSER_GREP:-follows host history|host queue|@host-initialize|@host-status|@host-update|@host-delete|@provider-1173|@provider-1176|@provider-1177|@agent-1174|@agent-1175|@agent-1178|@agent-1204|@agent-1205|@gui-1179|@gui-1209|@gui-1211|@gui-1212}")
+  browser_args=(tests/live-http.browser.spec.ts tests/sandboxes.browser.spec.ts tests/host-routes.browser.spec.ts tests/providers.browser.spec.ts tests/agents.browser.spec.ts tests/agent-hosts.browser.spec.ts tests/gui-pages.browser.spec.ts --grep "${CLAWRIUM_HOSTOPS_BROWSER_GREP:-follows host history|host queue|@host-initialize|@host-status|@host-update|@host-delete|@provider-1173|@provider-1176|@provider-1177|@agent-1174|@agent-1175|@agent-1178|@agent-1204|@agent-1205|@gui-1179|@gui-1209|@gui-1211|@gui-1212|@gui-1213}")
   # The history case restarts the server every case here shares, so a selection
   # that includes it runs one worker; so does an unselected run.
   workers=${CLAWRIUM_HOSTOPS_BROWSER_WORKERS:-}

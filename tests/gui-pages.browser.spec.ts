@@ -212,3 +212,31 @@ test("the provider, agent, sandbox and host pages work together @gui-1179", asyn
   for (const [sandbox, name] of [["pages-gui-one", "pages gui one"], ["pages-gui-empty", "pages gui empty"]])
     await api(page, "DELETE", `/api/sandboxes/${sandbox}`, { confirm_name: name, hosts: [], agents: [] });
 });
+
+// #1213: what another client does over HTTP appears in an open dashboard, and
+// the table says what the interface says.
+test("an action over HTTP appears in the open dashboard @gui-1213", async ({ page }) => {
+  test.setTimeout(90_000);
+  await signIn(page);
+  await page.goto(`${base}/dashboard/`);
+  await expect(page.locator("h1")).toHaveText("Dashboard");
+  const table = page.getByRole("region", { name: "Activity" });
+  const row = (what: string) =>
+    table.locator("tbody tr").filter({ hasText: "dashboard gui box" }).filter({ has: page.getByRole("cell", { name: what, exact: true }) });
+  await expect(row("Created")).toHaveCount(0);
+
+  await api(page, "POST", "/api/sandboxes", { name: "dashboard gui box" });
+  await expect(row("Created")).toHaveCount(1, { timeout: 15_000 });
+  await expect(row("Created").getByRole("link", { name: "dashboard gui box" })).toHaveAttribute("href", "/sandboxes/dashboard-gui-box/overview/");
+  const { activity } = (await api(page, "GET", "/api/activity?size=10")) as { activity: { type: string; name: string; summary: string; result: string }[] };
+  const word = (value: string) => value[0].toUpperCase() + value.slice(1);
+  await expect
+    .poll(() => table.locator("tbody tr").evaluateAll((rows) => rows.map((each) => [...each.querySelectorAll("td")].slice(1).map((cell) => cell.textContent))))
+    .toEqual(activity.map((entry) => [word(entry.type), entry.name, entry.summary, expect.stringMatching(`^${word(entry.result)}`)]));
+
+  // Deleted, its name is no longer a link.
+  await api(page, "DELETE", "/api/sandboxes/dashboard-gui-box", { confirm_name: "dashboard gui box", hosts: [], agents: [] });
+  await expect(row("Deleted")).toHaveCount(1, { timeout: 15_000 });
+  await expect(row("Created")).toHaveCount(1);
+  await expect(table.getByRole("link", { name: "dashboard gui box" })).toHaveCount(0);
+});

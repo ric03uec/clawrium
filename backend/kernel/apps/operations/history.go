@@ -8,6 +8,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/jackc/pgx/v5"
+	"github.com/ric03uec/clawrium/backend/kernel/apps/activity"
 	"slices"
 	"time"
 )
@@ -89,8 +91,17 @@ func (s *Service) finishValidation(host string, o *Operation, cause error) {
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	o.FinishedAt, o.DurationMS = &now, now.Sub(o.StartedAt).Milliseconds()
 	entries, _ := json.Marshal(o.Entries)
+	reason := ""
+	if cause != nil {
+		reason = cause.Error()
+	}
 	s.mu.Unlock()
-	s.persist(`INSERT INTO host_validations(id,host_id,status,started_at,finished_at,entries) VALUES($1,$2,$3,$4,$5,$6)`, o.ID, host, o.Status, o.StartedAt, now, entries)
+	s.inTx(func(tx pgx.Tx) error {
+		if _, err := tx.Exec(context.Background(), `INSERT INTO host_validations(id,host_id,status,started_at,finished_at,entries) VALUES($1,$2,$3,$4,$5,$6)`, o.ID, host, o.Status, o.StartedAt, now, entries); err != nil {
+			return err
+		}
+		return activity.Finish(context.Background(), tx, o.ID, o.Status, reason)
+	})
 }
 
 func (s *Service) loadValidations(ctx context.Context) error {
