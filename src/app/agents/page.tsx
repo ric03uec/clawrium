@@ -1,11 +1,11 @@
 "use client";
 // The agent list and one agent's page with its Overview, Providers and
-// Settings tabs; creating an agent is in new/. The kernel decides what
+// Settings tabs; creating and cloning an agent are in new/. The kernel decides what
 // an agent may be; these pages show its records and its refusals.
 import { printable } from "@/lib/printable";
 import { FormEvent, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
-import { Pencil, Trash2 } from "lucide-react";
+import { Copy, Pencil, Trash2 } from "lucide-react";
 import { BackLink } from "@/app/_components/design-system-pending/back-link";
 import { CodeText } from "@/app/_components/design-system-pending/code-text";
 import { ConfirmDialog } from "@/app/_components/design-system-pending/confirm-dialog";
@@ -85,6 +85,7 @@ const listColumns = (onDelete: (identifier: string) => void): ColumnDef<Agent>[]
     cell: ({ row }) => (
       <RowActions className="justify-start!">
         <RowAction trackingId="agents.list.edit" icon={<Pencil aria-hidden="true" />} label={`Edit ${printable(row.original.name)}`} onClick={() => go(href(row.original.identifier))} />
+        <RowAction trackingId="agents.list.clone" icon={<Copy aria-hidden="true" />} label={`Clone ${printable(row.original.name)}`} onClick={() => go("/agents/new/?clone=" + encodeURIComponent(row.original.identifier))} />
         <RowAction trackingId="agents.list.delete" tone="destructive" icon={<Trash2 aria-hidden="true" />} label={`Delete ${printable(row.original.name)}`} onClick={() => onDelete(row.original.identifier)} />
       </RowActions>
     ),

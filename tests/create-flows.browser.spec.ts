@@ -719,3 +719,385 @@ test("the steps fit a wide and a narrow window in both themes", async ({ page })
       }
     }
 });
+
+// #1212: Clone in the Agents list opens the create agent flow filled in from the
+// source. The same path against a real server is in agents.browser.spec.ts
+// (@gui-1212).
+const flowSteps = (...states: string[]) => ["Sandbox", "Agent", "Providers"].map((name, index) => `${name}${states[index]}`);
+const openClone = (page: Page, source = "original") => page.goto(`${base}/agents/new/?clone=${source}`);
+const nameField = (page: Page) => page.getByLabel("Name", { exact: true });
+const versionField = (page: Page) => page.getByLabel("Version", { exact: true });
+const descriptionField = (page: Page) => page.getByLabel(/^Description/);
+const checkbox = (page: Page, name: string) => providerChoice(page, name).getByRole("checkbox");
+const chooseSandbox = async (page: Page, sandbox: string) => {
+  await page.locator("#agent-sandbox").selectOption(sandbox);
+  await press(page, "Continue");
+  await expect(steps(page)).toHaveText(flowSteps(done, now, rest));
+};
+const toProviders = async (page: Page, sandbox: string, name: string) => {
+  await chooseSandbox(page, sandbox);
+  await nameField(page).fill(name);
+  await press(page, "Continue");
+  await expect(steps(page)).toHaveText(flowSteps(done, done, now));
+};
+const cloneIt = (page: Page) => press(page, "Clone agent and open it");
+const notes = (page: Page) => card(page).getByRole("status");
+
+// A Codex agent with three providers, and a second sandbox for its clone.
+async function cloning(page: Page, more: { sandboxes?: string[] } = {}) {
+  const kernel = await server(page, {
+    sandboxes: ["origin", "copy home", ...(more.sandboxes ?? [])],
+    providers: [provider("sign in", "codex-chatgpt"), provider("first key"), provider("second key"), provider("claude key", "claude-api-key")],
+  });
+  const source = kernel.add("original", "codex", kernel.boxes[0], { version: "0.0.1", description: "old and reliable" });
+  kernel.holds(source, ["sign in", "first key", "second key"], "first key");
+  return { ...kernel, source };
+}
+const asCloned = {
+  type: "codex", sandbox: "copy-home", version: "0.0.1", description: "old and reliable",
+  providers: ["sign in", "first key", "second key"], default_provider: "first key",
+};
+
+test("the Agents list offers Edit, Clone and Delete, and Clone does not open the row", async ({ page }) => {
+  const kernel = await cloning(page);
+  await page.goto(`${base}/agents/`);
+  const actions = named(page, "agents.list.table").getByRole("row").filter({ hasText: "original" }).locator("[data-i7n-component='row-action']");
+  await expect(actions).toHaveCount(3);
+  for (const [index, label] of ["Edit original", "Clone original", "Delete original"].entries())
+    await expect(actions.nth(index)).toHaveAccessibleName(label);
+  await actions.nth(1).click();
+  await expect(page).toHaveURL(address("/agents/new/?clone=original"));
+  await expect(page.locator(".ds-app-topbar-subtitle")).toHaveText("Create agent");
+  await expect(steps(page)).toHaveText(flowSteps(now, rest, rest));
+  expect(kernel.sent).toEqual([]);
+});
+
+test("a clone is filled in from the source, and only its last button creates it", async ({ page }) => {
+  const kernel = await cloning(page);
+  const before = structuredClone(kernel.source);
+  await openClone(page);
+  await expect(page.locator("#agent-sandbox")).toHaveValue("");
+  await expect(card(page).getByRole("button")).toHaveText(["Cancel", "Continue"]);
+  await expect(button(page, "Continue")).toBeDisabled();
+  await chooseSandbox(page, "copy-home");
+
+  await expect(card(page)).toContainText("Sandbox: copy home");
+  await expect(card(page)).toContainText("Cloned from the agent original in sandbox origin. The original is not changed.");
+  await expect(main(page).getByRole("radio", { name: "Clone an existing agent" })).toHaveCount(0);
+  await expect(nameField(page)).toHaveValue("");
+  await expect(agentType(page, "Codex")).toBeChecked();
+  await expect(versionField(page)).toHaveValue("0.0.1");
+  await expect(descriptionField(page)).toHaveValue("old and reliable");
+  await expect(notes(page)).toHaveCount(0);
+  await expect(card(page).getByRole("button", { name: /^(Cancel|Back|Continue)$/ })).toHaveText(["Cancel", "Back", "Continue"]);
+  await expect(button(page, "Continue")).toBeDisabled();
+  await nameField(page).fill("copy");
+  await press(page, "Continue");
+
+  await expect(steps(page)).toHaveText(flowSteps(done, done, now));
+  await expect(card(page)).toContainText("Agent: copy, Codex, in sandbox copy home");
+  for (const name of asCloned.providers) await expect(checkbox(page, name)).toBeChecked();
+  await expect(providerChoice(page, "first key")).toContainText("Default");
+  await expect(providerChoice(page, "claude key")).toHaveCount(0);
+  await expect(card(page).getByRole("button", { name: /^(Cancel|Back|Clone agent and open it)$/ })).toHaveText(["Cancel", "Back", "Clone agent and open it"]);
+
+  // Back to each earlier step and forward again keeps what was entered.
+  await checkbox(page, "sign in").uncheck();
+  await press(page, "Set second key as default");
+  await press(page, "Back");
+  await expect(nameField(page)).toHaveValue("copy");
+  await nameField(page).fill("changed copy");
+  await versionField(page).fill("0.0.2");
+  await descriptionField(page).fill("changed");
+  await press(page, "Back");
+  await expect(page.locator("#agent-sandbox")).toHaveValue("copy-home");
+  await press(page, "Continue");
+  await expect(nameField(page)).toHaveValue("changed copy");
+  await expect(versionField(page)).toHaveValue("0.0.2");
+  await expect(descriptionField(page)).toHaveValue("changed");
+  await press(page, "Continue");
+  await expect(checkbox(page, "sign in")).not.toBeChecked();
+  await expect(providerChoice(page, "second key")).toContainText("Default");
+  await expect(page).toHaveURL(address("/agents/new/?clone=original"));
+  expect(kernel.sent).toEqual([]);
+
+  await cloneIt(page);
+  await expect(page).toHaveURL(address("/agents/changed-copy/"));
+  expect(kernel.writes()).toEqual(["POST /api/agents"]);
+  expect(kernel.sent[0].body).toEqual({
+    name: "changed copy", type: "codex", sandbox: "copy-home", version: "0.0.2", description: "changed",
+    providers: ["first key", "second key"], default_provider: "second key",
+  });
+  expect(kernel.source).toEqual(before);
+  for (const request of kernel.asked) expect(existing).toContain(request);
+});
+
+test("a clone left as it was filled in takes the source's values", async ({ page }) => {
+  const kernel = await cloning(page);
+  await openClone(page);
+  await toProviders(page, "copy-home", "copy");
+  await cloneIt(page);
+  await expect(page).toHaveURL(address("/agents/copy/"));
+  expect(kernel.sent.map((each) => each.body)).toEqual([{ name: "copy", ...asCloned }]);
+});
+
+test("cancelling a clone at any step creates nothing", async ({ page }) => {
+  const kernel = await cloning(page);
+  for (const reached of [0, 1, 2]) {
+    await openClone(page);
+    if (reached > 0) await chooseSandbox(page, "copy-home");
+    if (reached > 1) {
+      await nameField(page).fill("copy");
+      await press(page, "Continue");
+      await expect(checkbox(page, "first key")).toBeChecked();
+    }
+    await press(page, "Cancel");
+    await expect(page).toHaveURL(address("/agents/"));
+  }
+  expect(kernel.sent).toEqual([]);
+});
+
+test("a reload starts the clone again at the first step, filled in from the source", async ({ page }) => {
+  const kernel = await cloning(page);
+  await openClone(page);
+  await toProviders(page, "copy-home", "copy");
+  await press(page, "Back");
+  await versionField(page).fill("9.9.9");
+  await press(page, "Continue");
+  await page.reload();
+  await expect(steps(page)).toHaveText(flowSteps(now, rest, rest));
+  await expect(page).toHaveURL(address("/agents/new/?clone=original"));
+  await expect(page.locator("#agent-sandbox")).toHaveValue("");
+  await chooseSandbox(page, "copy-home");
+  await expect(nameField(page)).toHaveValue("");
+  await expect(versionField(page)).toHaveValue("0.0.1");
+  expect(kernel.sent).toEqual([]);
+});
+
+test("another type brings its own version and keeps the providers it accepts, and the source's type brings them back", async ({ page }) => {
+  const kernel = await cloning(page);
+  kernel.holds(kernel.source, ["sign in", "first key"], "sign in");
+  await openClone(page);
+  await chooseSandbox(page, "copy-home");
+  await nameField(page).fill("copy");
+  await descriptionField(page).fill("kept");
+
+  await agentType(page, "Pi").check();
+  await expect(versionField(page)).toHaveValue("2.0.0");
+  await expect(notes(page)).toHaveText("Left out because a Pi agent does not accept it: sign in. The default is now first key.");
+  await agentType(page, "Claude Code").check();
+  await expect(versionField(page)).toHaveValue("3.0.0");
+  await expect(notes(page)).toHaveText("Left out because a Claude Code agent does not accept them: sign in and first key.");
+  await expect(nameField(page)).toHaveValue("copy");
+  await expect(descriptionField(page)).toHaveValue("kept");
+  await press(page, "Continue");
+  await expect(providerChoice(page, "claude key")).toBeVisible();
+  await expect(card(page).getByRole("checkbox", { checked: true })).toHaveCount(0);
+  await press(page, "Back");
+
+  await agentType(page, "Codex").check();
+  await expect(versionField(page)).toHaveValue("0.0.1");
+  await expect(notes(page)).toHaveCount(0);
+  await expect(nameField(page)).toHaveValue("copy");
+  await press(page, "Continue");
+  await expect(checkbox(page, "sign in")).toBeChecked();
+  await expect(checkbox(page, "first key")).toBeChecked();
+  await expect(providerChoice(page, "sign in")).toContainText("Default");
+
+  // Created as the other type: what it does not accept is not sent.
+  await press(page, "Back");
+  await agentType(page, "Pi").check();
+  await press(page, "Continue");
+  await expect(notes(page)).toHaveText("Left out because a Pi agent does not accept it: sign in. The default is now first key.");
+  await expect(providerChoice(page, "sign in")).toHaveCount(0);
+  await expect(providerChoice(page, "first key")).toContainText("Default");
+  await checkbox(page, "claude key").check();
+  expect(kernel.sent).toEqual([]);
+  await cloneIt(page);
+  await expect(page).toHaveURL(address("/agents/copy/"));
+  expect(kernel.sent.map((each) => each.body)).toEqual([
+    { name: "copy", type: "pi", sandbox: "copy-home", version: "2.0.0", description: "kept", providers: ["first key", "claude key"], default_provider: "first key" },
+  ]);
+});
+
+test("a clone can be created with no provider", async ({ page }) => {
+  const kernel = await cloning(page);
+  await openClone(page);
+  await toProviders(page, "copy-home", "bare");
+  for (const name of asCloned.providers) await checkbox(page, name).uncheck();
+  await cloneIt(page);
+  await expect(page).toHaveURL(address("/agents/bare/"));
+  expect(kernel.sent.map((each) => each.body)).toEqual([{ name: "bare", ...asCloned, providers: [], default_provider: "" }]);
+});
+
+test("a type the chosen sandbox already has is shown taken, and another is left to the operator", async ({ page }) => {
+  const kernel = await cloning(page, { sandboxes: ["full"] });
+  for (const kind of kinds) kernel.add(`${kind.type} here`, kind.type, kernel.boxes[2]);
+  await openClone(page);
+  await expect(page.locator('#agent-sandbox option[value="full"]')).toBeDisabled();
+  await expect(page.locator('#agent-sandbox option[value="origin"]')).toBeEnabled();
+  await chooseSandbox(page, "origin");
+  await nameField(page).fill("copy");
+  await expect(agentType(page, "Codex")).toBeDisabled();
+  await expect(card(page)).toContainText("already in this sandbox: original");
+  for (const label of ["Pi", "Claude Code"]) await expect(agentType(page, label)).not.toBeChecked();
+  await expect(button(page, "Continue")).toBeDisabled();
+  await agentType(page, "Pi").check();
+  await expect(button(page, "Continue")).toBeEnabled();
+  expect(kernel.sent).toEqual([]);
+});
+
+test("a deleted provider is left out and said so, and a deleted default passes to the first left", async ({ page }) => {
+  const kernel = await cloning(page);
+  kernel.removeProvider("first key");
+  const said = "Left out because it was deleted: first key. The default is now sign in.";
+  await openClone(page);
+  await chooseSandbox(page, "copy-home");
+  await expect(notes(page)).toHaveText(said);
+  await nameField(page).fill("copy");
+  await press(page, "Continue");
+  await expect(notes(page)).toHaveText(said);
+  await expect(providerChoice(page, "first key")).toHaveCount(0);
+  await expect(providerChoice(page, "sign in")).toContainText("Default");
+  await cloneIt(page);
+  await expect(page).toHaveURL(address("/agents/copy/"));
+  expect(kernel.sent.map((each) => each.body)).toEqual([{ name: "copy", ...asCloned, providers: ["sign in", "second key"], default_provider: "sign in" }]);
+});
+
+test("an unknown source says so and offers to start again", async ({ page }) => {
+  const kernel = await cloning(page);
+  await openClone(page, "nobody");
+  await expect(alert(page)).toHaveText("Agent not found. It may have been deleted.");
+  await main(page).getByRole("link", { name: "Start again", exact: true }).click();
+  await expect(page).toHaveURL(address("/agents/new/"));
+  await expect(steps(page)).toHaveText(flowSteps(now, rest, rest));
+  expect(kernel.sent).toEqual([]);
+});
+
+test("a source deleted meanwhile does not stop the clone, and a reload says it is gone", async ({ page }) => {
+  const kernel = await cloning(page);
+  await openClone(page);
+  await chooseSandbox(page, "copy-home");
+  kernel.agents.splice(0, 1);
+  await nameField(page).fill("survivor");
+  await press(page, "Continue");
+  await cloneIt(page);
+  await expect(page).toHaveURL(address("/agents/survivor/"));
+  expect(kernel.sent.map((each) => each.body)).toEqual([{ name: "survivor", ...asCloned }]);
+  await openClone(page);
+  await expect(alert(page)).toHaveText("Agent not found. It may have been deleted.");
+});
+
+test("a refused clone stays on its last step with everything entered, and a retry creates one agent", async ({ page }) => {
+  const kernel = await cloning(page, { sandboxes: ["spare"] });
+  await openClone(page);
+  // The name is another agent's.
+  await toProviders(page, "copy-home", "original");
+  await checkbox(page, "sign in").uncheck();
+  await cloneIt(page);
+  await expect(alert(page)).toContainText("already exists");
+  await expect(steps(page)).toHaveText(flowSteps(done, done, now));
+  await expect(checkbox(page, "sign in")).not.toBeChecked();
+  await press(page, "Back");
+  await expect(nameField(page)).toHaveValue("original");
+  await nameField(page).fill("copy");
+  await press(page, "Continue");
+
+  // The sandbox gains an agent of the type.
+  const other = kernel.add("from elsewhere", "codex", kernel.boxes[1]);
+  await cloneIt(page);
+  await expect(alert(page)).toHaveText('sandbox "copy home" already has a Codex agent; a sandbox holds at most one agent of each type');
+  await press(page, "Back");
+  await expect(card(page)).toContainText("already in this sandbox: from elsewhere");
+  await expect(button(page, "Continue")).toBeDisabled();
+  await expect(nameField(page)).toHaveValue("copy");
+  kernel.agents.splice(kernel.agents.indexOf(other), 1);
+  await press(page, "Back");
+  await press(page, "Continue");
+  await press(page, "Continue");
+
+  // The sandbox is deleted.
+  const [gone] = kernel.boxes.splice(1, 1);
+  await cloneIt(page);
+  await expect(alert(page)).toHaveText("sandbox not found");
+  await press(page, "Back");
+  await expect(alert(page)).toHaveText("Sandbox not found. It may have been deleted.");
+  await press(page, "Back");
+  await toProviders(page, "spare", "copy");
+  await expect(checkbox(page, "sign in")).not.toBeChecked();
+  kernel.boxes.push(gone);
+
+  // A chosen provider is deleted.
+  kernel.removeProvider("second key");
+  await cloneIt(page);
+  await expect(alert(page)).toHaveText('provider "second key" not found');
+  await expect(notes(page)).toHaveText("Left out because it was deleted: second key.");
+  await expect(providerChoice(page, "second key")).toHaveCount(0);
+  expect(kernel.agents.map((each) => each.name)).toEqual(["original"]);
+  await cloneIt(page);
+  await expect(page).toHaveURL(address("/agents/copy/"));
+  expect(kernel.agents.map((each) => each.name)).toEqual(["original", "copy"]);
+  expect(kernel.sent).toHaveLength(5);
+  expect(kernel.sent.at(-1)!.body).toEqual({ name: "copy", ...asCloned, sandbox: "spare", providers: ["first key"] });
+});
+
+test("format characters in names are shown escaped in the Clone action and its flow", async ({ page }) => {
+  const kernel = await server(page, { sandboxes: [`ori${odd}gin`], providers: [provider(`ke${odd}y`), provider(`cla${odd}ude`, "claude-api-key")] });
+  const source = kernel.add(`so${odd}urce`, "codex", kernel.boxes[0]);
+  kernel.holds(source, [`ke${odd}y`]);
+  const plain = async () => expect(await main(page).innerText()).not.toContain(odd);
+  await page.goto(`${base}/agents/`);
+  await page.getByRole("button", { name: "Clone so\\u202eurce", exact: true }).click();
+  await expect(page.locator("#agent-sandbox")).toContainText("ori\\u202egin");
+  await chooseSandbox(page, source.sandbox.identifier);
+  await expect(card(page)).toContainText("Cloned from the agent so\\u202eurce in sandbox ori\\u202egin.");
+  await expect(card(page)).toContainText("already in this sandbox: so\\u202eurce");
+  await plain();
+  await agentType(page, "Claude Code").check();
+  await expect(notes(page)).toContainText("does not accept it: ke\\u202ey.");
+  await nameField(page).fill(`co${odd}py`);
+  await press(page, "Continue");
+  await expect(card(page)).toContainText("Agent: co\\u202epy, Claude Code, in sandbox ori\\u202egin");
+  await expect(providerChoice(page, "cla\\u202eude")).toBeVisible();
+  await plain();
+});
+
+test("the clone steps fit a wide and a narrow window in both themes", async ({ page }) => {
+  test.setTimeout(90_000);
+  const long = "long".repeat(14);
+  const kernel = await server(page, { sandboxes: [`box ${long}`, "open"], providers: [provider(`key ${long}`)] });
+  const source = kernel.add(`agent ${long}`, "codex", kernel.boxes[0]);
+  kernel.holds(source, [`key ${long}`]);
+  for (const theme of ["light", "dark"])
+    for (const [width, height] of [[1440, 960], [390, 844]]) {
+      await page.setViewportSize({ width, height });
+      const fits = async (step: string) => {
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+        const panel = (await card(page).boundingBox())!;
+        for (const each of await card(page).getByRole("button").all()) {
+          const bounds = (await each.boundingBox())!;
+          expect(bounds.x + bounds.width).toBeLessThanOrEqual(panel.x + panel.width);
+        }
+        await page.screenshot({ path: test.info().outputPath(`1212-${step}-${theme}-${width}.png`), fullPage: true });
+      };
+      const paint = () => page.evaluate((value) => document.documentElement.setAttribute("data-theme", value), theme);
+      await page.goto(`${base}/agents/`);
+      await paint();
+      await expect(page.getByRole("button", { name: `Clone agent ${long}`, exact: true })).toBeVisible();
+      await page.screenshot({ path: test.info().outputPath(`1212-list-${theme}-${width}.png`), fullPage: true });
+      await openClone(page, source.identifier);
+      await paint();
+      await expect(page.locator("#agent-sandbox option")).toHaveCount(3);
+      await fits("sandbox");
+      await chooseSandbox(page, kernel.boxes[0].identifier);
+      await nameField(page).fill(`copy ${long}`);
+      await agentType(page, "Claude Code").check();
+      await expect(notes(page)).toContainText("does not accept it");
+      await fits("agent");
+      await press(page, "Continue");
+      await expect(page.getByText("Loading")).toHaveCount(0);
+      await expect(card(page).getByRole("link", { name: "Add provider" })).toBeVisible();
+      await fits("providers");
+    }
+  expect(kernel.sent).toEqual([]);
+});

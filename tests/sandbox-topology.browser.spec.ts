@@ -221,9 +221,10 @@ test("a row's Edit opens the agent's page and Delete asks first, without opening
   await serve(page, state);
   await page.goto(`${base}/agents/`);
   const actions = row(page, "reviewer").locator(".ds-row-actions [data-i7n-component='row-action']");
-  await expect(actions).toHaveCount(2);
+  await expect(actions).toHaveCount(3);
   await expect(actions.nth(0)).toHaveAccessibleName("Edit reviewer");
-  await expect(actions.nth(1)).toHaveAccessibleName("Delete reviewer");
+  await expect(actions.nth(1)).toHaveAccessibleName("Clone reviewer");
+  await expect(actions.nth(2)).toHaveAccessibleName("Delete reviewer");
 
   const remove = page.getByRole("button", { name: "Delete writer", exact: true });
   const dialog = page.getByRole("dialog", { name: "Delete writer?" });

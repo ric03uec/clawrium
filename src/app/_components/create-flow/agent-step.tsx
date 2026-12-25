@@ -16,6 +16,60 @@ import { SegmentedControl } from "@/design-system/segmented-control";
 import { Textarea } from "@/design-system/textarea";
 import { printable } from "@/lib/printable";
 import { Problem, StepActions, type FlowSandbox } from "./flow";
+import { LeftOut } from "./providers-step";
+
+export const NameField = ({ value, onChange }: { value: string; onChange: (value: string) => void }) => (
+  <Field trackingId="create-flow.field.agent-name" label="Name" htmlFor="agent-name" hint="Unique name for this agent.">
+    <Input id="agent-name" trackingId="create-flow.input.agent-name" placeholder="reviewer" value={value} onChange={(event) => onChange(event.target.value)} required />
+  </Field>
+);
+
+// A type the sandbox already has cannot be chosen, and names the agent there.
+export function KindFields({
+  types,
+  sandbox,
+  type,
+  onType,
+  version,
+  onVersion,
+  description,
+  onDescription,
+}: {
+  types: AgentType[];
+  sandbox: FlowSandbox;
+  type: string;
+  onType: (type: string) => void;
+  version: string;
+  onVersion: (version: string) => void;
+  description: string;
+  onDescription: (description: string) => void;
+}) {
+  const kind = types.find((candidate) => candidate.type === type);
+  const occupant = (of: string) => sandbox.agents.find((agent) => agent.type === of);
+  return (
+    <>
+      <ChoiceList
+        legend="Agent type"
+        name="agent-type"
+        choices={types.map((candidate) => ({
+          id: candidate.type,
+          label: <AgentKind type={candidate.type} />,
+          disabled: Boolean(occupant(candidate.type)),
+          detail: occupant(candidate.type) && `already in this sandbox: ${printable(occupant(candidate.type)!.name)}`,
+        }))}
+        chosen={[type]}
+        hint={kind && `Accepted provider types: ${acceptedNames(kind)}.`}
+        onChange={([next]) => onType(next)}
+      />
+      <Field trackingId="create-flow.field.agent-version" label="Version" htmlFor="agent-version" hint={`The ${kind?.label ?? "agent"} release to install.`}>
+        <Input id="agent-version" trackingId="create-flow.input.agent-version" value={version} onChange={(event) => onVersion(event.target.value)} />
+      </Field>
+      <Field trackingId="create-flow.field.agent-description" label="Description (optional)" htmlFor="agent-description">
+        <Textarea id="agent-description" trackingId="create-flow.textarea.agent-description" placeholder="Reviews pull requests" value={description} onChange={(event) => onDescription(event.target.value)} />
+      </Field>
+    </>
+  );
+}
 
 export function AgentStep({
   sandbox,
@@ -141,12 +195,7 @@ export function AgentStep({
               </KeyValueItem>
             </KeyValueList>
           )}
-          {deleted.length > 0 && (
-            <p role="status" className="wrap-anywhere">
-              Left out because {deleted.length === 1 ? "it was" : "they were"} deleted: {listed(deleted.map((provider) => printable(provider.name)))}.
-              {deleted.some((provider) => provider.default) && copiedDefault && ` The default is now ${printable(copiedDefault.name)}.`}
-            </p>
-          )}
+          <LeftOut deleted={deleted} defaultName={copiedDefault?.name} />
           {taken && (
             <p role="status">
               This sandbox already has a {agentName(taken.type)} agent: {printable(taken.name)}.
@@ -154,35 +203,22 @@ export function AgentStep({
           )}
         </div>
       )}
-      <Field trackingId="create-flow.field.agent-name" label="Name" htmlFor="agent-name" hint="Unique name for this agent.">
-        <Input id="agent-name" trackingId="create-flow.input.agent-name" placeholder="reviewer" value={name} onChange={(event) => setName(event.target.value)} required />
-      </Field>
+      <NameField value={name} onChange={setName} />
       {!copying && (
-        <>
-          <ChoiceList
-            legend="Agent type"
-            name="agent-type"
-            choices={types.map((candidate) => ({
-              id: candidate.type,
-              label: <AgentKind type={candidate.type} />,
-              disabled: Boolean(occupant(candidate.type)),
-              detail: occupant(candidate.type) && `already in this sandbox: ${printable(occupant(candidate.type)!.name)}`,
-            }))}
-            chosen={[picked]}
-            hint={kind && `Accepted provider types: ${acceptedNames(kind)}.`}
-            onChange={([next]) => {
-              setPicked(next);
-              // Each type has its own release.
-              setVersion(null);
-            }}
-          />
-          <Field trackingId="create-flow.field.agent-version" label="Version" htmlFor="agent-version" hint={`The ${kind?.label ?? "agent"} release to install.`}>
-            <Input id="agent-version" trackingId="create-flow.input.agent-version" value={version ?? kind?.default_version ?? ""} onChange={(event) => setVersion(event.target.value)} />
-          </Field>
-          <Field trackingId="create-flow.field.agent-description" label="Description (optional)" htmlFor="agent-description">
-            <Textarea id="agent-description" trackingId="create-flow.textarea.agent-description" placeholder="Reviews pull requests" value={description} onChange={(event) => setDescription(event.target.value)} />
-          </Field>
-        </>
+        <KindFields
+          types={types}
+          sandbox={sandbox}
+          type={picked}
+          onType={(next) => {
+            setPicked(next);
+            // Each type has its own release.
+            setVersion(null);
+          }}
+          version={version ?? kind?.default_version ?? ""}
+          onVersion={setVersion}
+          description={description}
+          onDescription={setDescription}
+        />
       )}
       <StepActions>
         {actions}
