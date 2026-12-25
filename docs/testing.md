@@ -29,6 +29,11 @@ No automated test calls the real service.
 It accepts any credential it was not told to refuse, and records each request
 unchanged, so use made-up credentials only.
 
+Log redaction blanks any word that shares six characters with a credential. A
+made-up credential must share no such run with text the test expects to read in a
+log or a reason. An old and a new credential must not contain one another, or an
+assertion that the old one is gone matches the new one.
+
 ## Agent packages
 
 A sandbox install or sync downloads each agent's published program. In a

@@ -22,8 +22,12 @@ check or a failing step-time budget unless the owner asks.
 [step budget made a warning](https://github.com/ric03uec/clawrium/pull/1191).
 
 When a check fails, read its log, fix the cause and rerun that test once. Do not
-use repetition loops or stress runs to prove the fix.
-[Proof far larger than its test-script fix](https://github.com/ric03uec/clawrium/pull/1183).
+use repetition loops or stress runs to prove the fix. When a local failure's log
+does not show the cause, rerun it once, record it as unexplained, and make the
+check print what it saw.
+[Proof far larger than its test-script fix](https://github.com/ric03uec/clawrium/pull/1183),
+[leftover check that named nothing](https://github.com/ric03uec/clawrium/pull/1222),
+[enrollment failure with no cause](https://github.com/ric03uec/clawrium/pull/1227).
 
 ## Binary files
 
@@ -47,7 +51,10 @@ logos the application displays (`public/clawrium-logo.png` and the files in
    verifier, or evidence capture fails, preserve the original outcome and say
    exactly what later fix, source revision, and rerun establish. Do not replace
    a failure with a cleaner success record or extend a claim beyond the tested
-   surface. The [PR #1114 review](https://github.com/ric03uec/clawrium/pull/1114#pullrequestreview-6427068449)
+   surface. When a criterion names a tier that cannot show it, such as stored
+   data in the database-less `make test-unit`, prove it in the tier that can and
+   say so in the pull request ([database contracts](https://github.com/ric03uec/clawrium/pull/1230)).
+   The [PR #1114 review](https://github.com/ric03uec/clawrium/pull/1114#pullrequestreview-6427068449)
    and [#1098 acceptance comment](https://github.com/ric03uec/clawrium/issues/1098#issuecomment-7874548903)
    distinguish historical failures, source ranges, and nonvisual coverage.
 
@@ -112,10 +119,14 @@ logos the application displays (`public/clawrium-logo.png` and the files in
     a failure. Give parallel cases separate mutable fixtures and outputs; a
     second browser worker must not share a server that another case restarts.
     Measure end-to-end fixture times before splitting independent work. Verify
-    any state passed between cases.
+    any state passed between cases. After `docker compose kill`, `docker wait`
+    for the container to stop before `up`, or `up --wait` can see it running and
+    fail with exit 137.
     [Queue timing](https://github.com/ric03uec/clawrium/issues/1120#issuecomment-7900962355),
     [suite timing and fixture split](https://github.com/ric03uec/clawrium/pull/1165),
-    [restart under a second worker](https://github.com/ric03uec/clawrium/pull/1185).
+    [restart under a second worker](https://github.com/ric03uec/clawrium/pull/1185),
+    [restart before the stop](https://github.com/ric03uec/clawrium/pull/1219),
+    [the same in another verifier](https://github.com/ric03uec/clawrium/pull/1228).
 
 11. **Review what the operator confirmed.** For an action affecting multiple
     resources, test what happens when another client changes the target or
@@ -143,10 +154,11 @@ logos the application displays (`public/clawrium-logo.png` and the files in
 
 15. **Neutralize format characters in operator-entered text.** Rejecting control
     characters (Unicode `Cc`) leaves format characters (`Cf`), including bidi
-    controls such as U+202E. Neutralize them wherever a name is printed, and
-    test with such a name. Do not start refusing them at input unless the issue
-    asks.
-    [#1178 review finding](https://github.com/ric03uec/clawrium/pull/1190).
+    controls such as U+202E. Neutralize them wherever a name or label is printed,
+    and test with one that holds such a character. Do not start refusing them at
+    input unless the issue asks.
+    [#1178 review finding](https://github.com/ric03uec/clawrium/pull/1190),
+    [provider labels](https://github.com/ric03uec/clawrium/pull/1222).
 
 16. **Assert only what the behaviour controls.** A check for "nothing answers"
     or "nothing changed" must accept every way that outcome appears, such as a
@@ -154,3 +166,23 @@ logos the application displays (`public/clawrium-logo.png` and the files in
     own, such as disk block totals.
     [TLS key check](https://github.com/ric03uec/clawrium/pull/1189),
     [host comparison](https://github.com/ric03uec/clawrium/pull/1191).
+    Take what is expected from the criterion, then check it against a real run
+    before the full tier: an empty field may be omitted and one action may record
+    two entries. Run a changed verifier or spec on its own before its full tier.
+    [Omitted reason and extra record](https://github.com/ric03uec/clawrium/pull/1230),
+    [running record](https://github.com/ric03uec/clawrium/pull/1231).
+
+17. **Run a third-party agent program to learn what it does.** Before relying on
+    where it saves a setting, what it leaves behind or how many requests it
+    makes, run the pinned version; Codex, Pi and Claude Code differ. When a
+    script or an agent runs one unattended, give it `</dev/null`: it may wait on
+    standard input.
+    [Retries on a refused key](https://github.com/ric03uec/clawrium/pull/1221),
+    [leftovers and a hung `pi --print`](https://github.com/ric03uec/clawrium/pull/1223),
+    [saved model per program](https://github.com/ric03uec/clawrium/pull/1232).
+
+18. **Raise both schema numbers with a migration:** `schemaVersion` in
+    `backend/kernel/cmd/clawrium-server/main.go` and `KERNEL_SCHEMA_VERSION` in
+    `Dockerfile`. The image is built with the Dockerfile's number, and no
+    pull-request check compares the two; only `make test-release` does.
+    [Migration not run](https://github.com/ric03uec/clawrium/pull/1221).
