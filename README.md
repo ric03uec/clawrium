@@ -59,12 +59,6 @@ The legacy Python product is unsupported. Its source and history remain at the i
 
 ## Install
 
-**The published v26.12.5 does not contain everything this README describes** (it
-has no Pi or Claude Code agents, no OpenRouter or Claude providers, no guided
-flows and no activity). To use all of it, follow
-[Build from source](#build-from-source) in place of the Server and Client steps,
-then continue at [Add a host](#add-a-host).
-
 Use two machines. The **control-plane machine** runs Docker and serves the GUI
 on `127.0.0.1:12000`. The **host** is the Ubuntu x86_64 machine where the agents
 will be installed, reached from the server over SSH. Run commands on the
@@ -93,7 +87,7 @@ command from this directory.
 
 ```bash
 mkdir -p clawrium/build && cd clawrium
-curl -fLo build/docker-compose.install.yml https://raw.githubusercontent.com/ric03uec/clawrium/v26.12.5/build/docker-compose.install.yml
+curl -fLo build/docker-compose.install.yml https://raw.githubusercontent.com/ric03uec/clawrium/v26.12.6/build/docker-compose.install.yml
 umask 077
 test -e .env || cat > .env <<EOF
 CLAWRIUM_DB_PASSWORD=$(openssl rand -hex 20)
@@ -110,12 +104,12 @@ Keep `.env`: the database password in it is needed on every start. Open
 ### Client
 
 Download `clawctl` and its checksums from the
-[v26.12.5 release](https://github.com/ric03uec/clawrium/releases/tag/v26.12.5),
+[v26.12.6 release](https://github.com/ric03uec/clawrium/releases/tag/v26.12.6),
 verify, and install it to `~/.local/bin`:
 
 ```bash
-curl -fLO https://github.com/ric03uec/clawrium/releases/download/v26.12.5/clawctl-linux-amd64
-curl -fLO https://github.com/ric03uec/clawrium/releases/download/v26.12.5/checksums.txt
+curl -fLO https://github.com/ric03uec/clawrium/releases/download/v26.12.6/clawctl-linux-amd64
+curl -fLO https://github.com/ric03uec/clawrium/releases/download/v26.12.6/checksums.txt
 mkdir -p ~/.local/bin
 sha256sum -c --ignore-missing checksums.txt && install -m 0755 clawctl-linux-amd64 ~/.local/bin/clawctl
 export PATH="$HOME/.local/bin:$PATH"
@@ -155,9 +149,9 @@ sudo usermod -aG docker "$USER"
 ```
 
 The server runs in the Compose project `clawrium-main`. If that project already
-holds an installation, this build uses its data and upgrades the database, and
-v26.12.5 cannot open it afterwards. **Back up first**, from the directory you
-built it in:
+holds an installation, this build uses its data. A v26.12.5 installation has its
+database upgraded, and v26.12.5 cannot open it afterwards. **Back up first**,
+from the directory you built it in:
 
 ```bash
 umask 077
@@ -193,7 +187,8 @@ mkdir -p ~/.local/bin && install -m 0755 bin/clawctl ~/.local/bin/clawctl
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
-A build from `main` still reports version 26.12.5. Open
+A build from `main` reports version 26.12.6, even when `main` holds changes
+made after that release. Open
 `http://127.0.0.1:12000`, sign in as `admin` with the password you set and change
 it. Then point `clawctl` at the server and sign in; `sign-in` prompts without
 echo.
@@ -217,29 +212,30 @@ docker compose -p clawrium-main -f build/docker-compose.yml --env-file build/.en
 The password recovery command changes the same way. Continue at
 [Add a host](#add-a-host).
 
-## Upgrade from v26.12.4
+## Upgrade from v26.12.5
 
-- The default port changes from `8080` to `12000`. A `CLAWRIUM_PORT` line in
-  `.env` still chooses the port.
-- The new server upgrades the database when it first starts, and v26.12.4 cannot
+- The new server upgrades the database when it first starts, and v26.12.5 cannot
   open it afterwards. **Back up first.**
+- The dashboard's activity starts empty: what happened before the upgrade is not
+  listed in it.
+- `clawctl dashboard` prints only totals; activity is shown in the browser.
 
-From the directory that holds your v26.12.4 `.env`, stop the server and back up
+From the directory that holds your v26.12.5 `.env`, stop the server and back up
 the database and the server's keys. Both files are secrets; keep them private.
 Continue only if both commands succeed.
 
 ```bash
 umask 077
 docker compose -f build/docker-compose.install.yml --env-file .env stop server
-docker compose -f build/docker-compose.install.yml --env-file .env exec -T db pg_dump -U clawrium -d clawrium -Fc > clawrium-26.12.4-db.dump
-docker compose -f build/docker-compose.install.yml --env-file .env cp server:/var/lib/clawrium - > clawrium-26.12.4-keys.tar
+docker compose -f build/docker-compose.install.yml --env-file .env exec -T db pg_dump -U clawrium -d clawrium -Fc > clawrium-26.12.5-db.dump
+docker compose -f build/docker-compose.install.yml --env-file .env cp server:/var/lib/clawrium - > clawrium-26.12.5-keys.tar
 ```
 
 Remove any `CLAWRIUM_VERSION` line from `.env`, then replace the install file and
 start the new server:
 
 ```bash
-curl -fLo build/docker-compose.install.yml https://raw.githubusercontent.com/ric03uec/clawrium/v26.12.5/build/docker-compose.install.yml
+curl -fLo build/docker-compose.install.yml https://raw.githubusercontent.com/ric03uec/clawrium/v26.12.6/build/docker-compose.install.yml
 docker compose -f build/docker-compose.install.yml --env-file .env up -d --wait
 ```
 
@@ -248,10 +244,10 @@ the new address and `clawctl sign-in`. With HTTPS, also download the
 [overlay files](docs/release.md#https-inputs) again and add your overlay's
 `-f` to `up`.
 
-For a source-built v26.12.4, use `-p clawrium-main -f build/docker-compose.yml
+For a source-built v26.12.5, use `-p clawrium-main -f build/docker-compose.yml
 --env-file build/.env` in the backup commands. Then remove the
-`CLAWRIUM_VERSION` and `CLAWRIUM_PORT` lines from `build/.env`, check out the
-`v26.12.5` tag and follow [Build from source](#build-from-source) from
+`CLAWRIUM_VERSION` line from `build/.env`, check out the
+`v26.12.6` tag and follow [Build from source](#build-from-source) from
 `make build-server`.
 
 ## Add a host

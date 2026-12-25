@@ -46,11 +46,11 @@ describe("browser authentication interactions", () => {
   });
 
   it("loads live settings, saves a password, and never renders arbitrary API errors", async () => {
-    const fetch = vi.fn((url: string) => Promise.resolve(url === "/healthz" ? response(200, { version: "26.12.5", database: "connected" }) : url === "/api/settings" ? response(200, { default_max_install_count: 3, operation_limit: 2, gui_port: 12000 }) : url === "/api/auth/password" ? response(500, { error: "internal database address" }) : response(200, { status: "signed in" })));
+    const fetch = vi.fn((url: string) => Promise.resolve(url === "/healthz" ? response(200, { version: "26.12.6", database: "connected" }) : url === "/api/settings" ? response(200, { default_max_install_count: 3, operation_limit: 2, gui_port: 12000 }) : url === "/api/auth/password" ? response(500, { error: "internal database address" }) : response(200, { status: "signed in" })));
     vi.stubGlobal("fetch", fetch);
     const user = userEvent.setup();
     render(<Settings />);
-    expect(await screen.findByText("26.12.5")).toBeVisible();
+    expect(await screen.findByText("26.12.6")).toBeVisible();
     expect(screen.getByText("connected")).toBeVisible();
     expect(await screen.findByText("12000")).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Edit password" }));
@@ -63,7 +63,7 @@ describe("browser authentication interactions", () => {
   });
 
   it("saves the default max install count and refuses less than 1", async () => {
-    const fetch = vi.fn((url: string, init?: RequestInit) => Promise.resolve(url === "/api/settings" && init?.method === "PUT" ? response(200) : url === "/api/settings" ? response(200, { default_max_install_count: 3, operation_limit: 2, gui_port: 12000 }) : response(200, { version: "26.12.5", database: "connected" })));
+    const fetch = vi.fn((url: string, init?: RequestInit) => Promise.resolve(url === "/api/settings" && init?.method === "PUT" ? response(200) : url === "/api/settings" ? response(200, { default_max_install_count: 3, operation_limit: 2, gui_port: 12000 }) : response(200, { version: "26.12.6", database: "connected" })));
     vi.stubGlobal("fetch", fetch);
     const user = userEvent.setup();
     render(<Settings />);

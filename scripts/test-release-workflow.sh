@@ -4,7 +4,7 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/clawrium1099-release-guard.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
-release_version=26.12.5
+release_version=26.12.6
 git -C "$tmp" init -q -b main
 git -C "$tmp" config user.email release-guard@example.invalid
 git -C "$tmp" config user.name release-guard
