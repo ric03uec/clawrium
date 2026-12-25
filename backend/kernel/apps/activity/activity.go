@@ -38,13 +38,37 @@ const (
 	Test   = "test"
 )
 
-// The short phrase a client shows for an action. A sandbox operation names its
-// host after it.
-var phrases = map[string]string{
-	Create: "Created", Delete: "Deleted", Test: "Tested connection",
-	"initialize": "Initialized", "reinitialize": "Reinitialized", "rotate-key": "Rotated key",
-	"check": "Checked status", "validate": "Validated", "update": "Updated",
-	"install": "Installed on", "sync": "Synced on", "uninstall": "Uninstalled from", "terminal": "Terminal session on",
+// The short phrase a client shows for an action: done says it happened, attempt
+// names it while it has not. A sandbox operation names its host after it. A
+// change is described by what was changed instead, and the only one that can
+// fail is the replacement of a provider's credential.
+var phrases = map[string]struct{ done, attempt string }{
+	Create: {"Created", "Create"}, Delete: {"Deleted", "Delete"}, Test: {"Tested connection", "Test connection"},
+	Edit:         {"", "Replace credential"},
+	"initialize": {"Initialized", "Initialize"}, "reinitialize": {"Reinitialized", "Reinitialize"},
+	"rotate-key": {"Rotated key", "Rotate key"}, "check": {"Checked status", "Check status"},
+	"validate": {"Validated", "Validate"}, "update": {"Updated", "Update"},
+	"install": {"Installed on", "Install on"}, "sync": {"Synced on", "Sync on"}, "uninstall": {"Uninstalled from", "Uninstall from"},
+	// A session is a thing and not a deed, so it reads the same either way.
+	"terminal": {"Terminal session on", "Terminal session on"},
+}
+
+func onHost(words, host string) string {
+	if host == "" {
+		return words
+	}
+	return words + " " + host
+}
+
+// phrase follows the result of a record. It is applied when the record is read,
+// so that whatever set the result, the two agree. The stored summary is that of
+// a success.
+func phrase(action, result, host, summary string) string {
+	switch result {
+	case Running, Failed, Interrupted:
+		return onHost(phrases[action].attempt, host)
+	}
+	return summary
 }
 
 // Changes is the phrase for a change: what was changed, never a value of a
@@ -124,10 +148,7 @@ func Write(ctx context.Context, tx Execer, records ...Record) error {
 			r.Status = Succeeded
 		}
 		if r.Summary == "" {
-			r.Summary = phrases[r.Action]
-			if r.HostName != "" {
-				r.Summary += " " + r.HostName
-			}
+			r.Summary = onHost(phrases[r.Action].done, r.HostName)
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO activity(kind,object,name,action,summary,host_id,host_name,status,reason,operation_id,gone) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
 			r.Kind, r.Object, r.Name, r.Action, r.Summary, r.HostID, r.HostName, r.Status, r.Reason, r.OperationID, r.Gone); err != nil {
@@ -273,6 +294,9 @@ func Read(ctx context.Context, db *pgxpool.Pool, page, size int) (Page, error) {
 	out.Activity, err = pgx.CollectRows(rows, pgx.RowToStructByPos[Entry])
 	if out.Activity == nil {
 		out.Activity = []Entry{}
+	}
+	for i, e := range out.Activity {
+		out.Activity[i].Summary = phrase(e.Action, e.Result, e.HostName, e.Summary)
 	}
 	return out, err
 }

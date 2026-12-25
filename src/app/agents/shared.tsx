@@ -117,7 +117,8 @@ export function DeleteAgent({
       title={`Delete ${printable(agent.name)}?`}
       description={
         (hosts
-          ? `Its sandbox ${agent.sandbox.name} is installed on: ${hosts}. No host changes now. The agent and its credentials are removed from a host at its next sync or uninstall.`
+          ? `Its sandbox ${agent.sandbox.name} is installed on: ${hosts}. No host changes now. The agent and its credentials are removed from a host at its next sync or uninstall.` +
+            (agent.type === "claude-code" ? " The next sync also ends open Claude Code sessions in this sandbox." : "")
           : `Its sandbox ${agent.sandbox.name} is not installed on any host.`) + " Its providers and sandbox are not affected."
       }
       confirmLabel="Delete agent"

@@ -218,6 +218,10 @@ test("the Agents list is about agents only", async ({ page }) => {
 
 test("a row's Edit opens the agent's page and Delete asks first, without opening the row", async ({ page }) => {
   const state = agentList();
+  state.lists.agents!.push(
+    agent("coder", "build tools", [on("h-edge", "installed")], { type: "claude-code" }),
+    agent("drafter", "unused", [], { type: "claude-code" }),
+  );
   await serve(page, state);
   await page.goto(`${base}/agents/`);
   const actions = row(page, "reviewer").locator(".ds-row-actions [data-i7n-component='row-action']");
@@ -236,6 +240,18 @@ test("a row's Edit opens the agent's page and Delete asks first, without opening
   await expect(page).toHaveURL(/\/agents\/$/);
   await expect(row(page, "writer")).toBeVisible();
   expect(state.deleted).toEqual([]);
+
+  // Only a Claude Code agent on a host has sessions that the next sync ends.
+  const ended = "The next sync also ends open Claude Code sessions in this sandbox.";
+  for (const [name, installed, ends] of [["coder", true, true], ["drafter", false, false], ["reviewer", true, false]] as const) {
+    await page.getByRole("button", { name: `Delete ${name}`, exact: true }).click();
+    const asked = page.getByRole("dialog", { name: `Delete ${name}?` });
+    await expect(asked).toContainText(installed ? "is installed on:" : "is not installed on any host.");
+    await expect(asked).toContainText("Its providers and sandbox are not affected.");
+    await expect(asked.getByText(ended)).toHaveCount(ends ? 1 : 0);
+    await asked.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(asked).toHaveCount(0);
+  }
 
   await remove.click();
   await dialog.getByRole("button", { name: "Delete agent", exact: true }).click();

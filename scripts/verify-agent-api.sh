@@ -131,7 +131,7 @@ body --arg c "$secret" '.check.status=="refused" and (tostring|contains($c)|not)
 recorded "$since" '[]'
 status=$(call POST /api/providers "$(jq -nc --arg c "$secret" '{name:"agent turned away",type:"codex-api-key",credential:$c,model:"gpt-6.3-astra"}')")
 test "$status" = 422 || { echo "refused credential: $status" >&2; exit 1; }
-recorded "$since" '[["provider","agent turned away","Created","failed"]]'
+recorded "$since" '[["provider","agent turned away","Create","failed"]]'
 body --arg c "$secret" '(.activity[0]|.reason|contains("was turned away")) and (.activity[0].exists|not) and (tostring|contains($c)|not)'
 sql 'SELECT * FROM activity' >"$tmp/rows"
 grep -Fq 'was turned away' "$tmp/rows"

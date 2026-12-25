@@ -184,8 +184,10 @@ line 'sandbox sync finished with a warning'
 state agents-two installed
 # The activity keeps the warning and its reason, without the credential.
 activity() { # RESULT REASON
+  local what='Sync on test-host'
+  test "$1" != warning || what='Synced on test-host'
   ok 200 GET '/api/activity?size=1'
-  body --arg id "$op" --arg r "$1" --arg w "$2" --arg c "$key" '.activity[0]|.operation_id==$id and .type=="sandbox" and .summary=="Synced on test-host" and .result==$r and .log and (.reason|contains($w)) and (tostring|contains($c)|not)'
+  body --arg id "$op" --arg r "$1" --arg w "$2" --arg c "$key" --arg s "$what" '.activity[0]|.operation_id==$id and .type=="sandbox" and .summary==$s and .result==$r and .log and (.reason|contains($w)) and (tostring|contains($c)|not)'
   sql 'SELECT * FROM activity' >"$tmp/rows"
   grep -Fq -- "$2" "$tmp/rows"
   if grep -Fq -- "$key" "$tmp/rows"; then echo 'a credential is in the activity table' >&2; return 1; fi
@@ -260,12 +262,15 @@ ok 200 PATCH /api/agents/both '{"add_providers":["host again"],"default_provider
 apply sync agents-one
 "$harness" hold-model /responses
 start sync agents-one; "$harness" model-reached
+activity running ''
 ok 200 PATCH '/api/providers/host%20again' "$(jq -nc --rawfile c "$tmp/signin-after" '{credential:$c}')"
 "$harness" release-model
 finished succeeded
 state agents-one configured
 only_in "$during" "$one/.codex/auth.json"; only_in "$after"
 apply sync agents-one; state agents-one installed
+ok 200 GET '/api/activity?size=1'
+body '.activity[0]|.summary=="Synced on test-host" and .result=="succeeded"'
 only_in "$after" "$one/.codex/auth.json"
 # The same for a removed provider and a deleted agent.
 "$harness" hold-model /responses
