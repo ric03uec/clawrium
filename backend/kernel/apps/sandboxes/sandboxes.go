@@ -13,6 +13,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/ric03uec/clawrium/backend/kernel/apps/activity"
+	"maps"
 	"net/http"
 	"regexp"
 	"sort"
@@ -124,6 +126,10 @@ func New(db *pgxpool.Pool, installationKey []byte, hosts ...*operations.Service)
 	// Remote work cannot safely be assumed to have completed after a kernel
 	// death.  Preserve the pair so retry can verify an idempotent replay, but
 	// never leave an operator-facing Installing state behind.
+	// Whatever was running was cut short with the server.
+	if _, err := db.Exec(context.Background(), `UPDATE activity SET status='interrupted',reason='workflow interrupted by kernel restart' WHERE kind='sandbox' AND status='running'`); err != nil {
+		return nil, err
+	}
 	if _, err := db.Exec(context.Background(), `WITH interrupted AS (UPDATE sandbox_operations SET status='failed',reason='workflow interrupted by kernel restart',finished_at=now() WHERE status='running' RETURNING sandbox_name,host_name) UPDATE sandbox_hosts h SET state='failed',reason='workflow interrupted by kernel restart' FROM interrupted i WHERE h.sandbox_name=i.sandbox_name AND h.host_name=i.host_name`); err != nil {
 		return nil, err
 	}
@@ -343,6 +349,19 @@ func namespaceConflict(ctx context.Context, tx pgx.Tx, first, second, selfID str
 	return exists, err
 }
 
+// sandboxRecord is the activity record of something done to a sandbox, whose
+// identifier is the reference that stays when it is renamed.
+func sandboxRecord(identifier, name, action string) activity.Record {
+	return activity.Record{Kind: activity.Sandbox, Object: identifier, Name: name, Action: action}
+}
+
+// operationRecord is that of an operation on one host, which is running.
+func operationRecord(identifier, name, action, operation, host, hostName string) activity.Record {
+	r := sandboxRecord(identifier, name, action)
+	r.Status, r.OperationID, r.HostID, r.HostName = activity.Running, operation, host, hostName
+	return r
+}
+
 func (s *Service) Create(ctx context.Context, req createRequest) (*Sandbox, error) {
 	if err := validName(req.Name); err != nil {
 		return nil, err
@@ -409,6 +428,9 @@ func (s *Service) Create(ctx context.Context, req createRequest) (*Sandbox, erro
 		}
 		return nil, err
 	}
+	if err = activity.Write(ctx, tx, sandboxRecord(id, name, activity.Create)); err != nil {
+		return nil, err
+	}
 	if err = tx.Commit(ctx); err != nil {
 		return nil, err
 	}
@@ -447,7 +469,7 @@ func (s *Service) Edit(ctx context.Context, ref string, req editRequest) (*Sandb
 	if deleting {
 		return nil, errors.New("sandbox deletion is already running")
 	}
-	persistedName := name
+	persistedName, before, beforeMax := name, description, max
 	if req.Name != nil {
 		if err = lockNamespace(ctx, tx, persistedName, id, strings.TrimSpace(*req.Name)); err != nil {
 			return nil, err
@@ -467,6 +489,7 @@ func (s *Service) Edit(ctx context.Context, ref string, req editRequest) (*Sandb
 		}
 		max = *req.MaxInstallCount
 	}
+	var changes []string
 	if req.Name != nil {
 		clashes, lockErr := namespaceConflict(ctx, tx, strings.TrimSpace(*req.Name), id, id)
 		if lockErr != nil {
@@ -477,11 +500,23 @@ func (s *Service) Edit(ctx context.Context, ref string, req editRequest) (*Sandb
 		}
 		name = strings.TrimSpace(*req.Name)
 	}
+	if name != persistedName {
+		changes = append(changes, "Renamed from "+persistedName)
+	}
 	if req.Description != nil {
 		description = *req.Description
 	}
+	if description != before {
+		changes = append(changes, "Description changed")
+	}
 	if req.Labels != nil {
+		if !maps.Equal(labels, *req.Labels) {
+			changes = append(changes, "Labels changed")
+		}
 		labels = *req.Labels
+	}
+	if max != beforeMax {
+		changes = append(changes, "Max install count changed")
 	}
 	labelsJSON, err := json.Marshal(labels)
 	if err != nil {
@@ -536,6 +571,16 @@ func (s *Service) Edit(ctx context.Context, ref string, req editRequest) (*Sandb
 			return nil, errors.New("sandbox name already exists")
 		}
 		return nil, err
+	}
+	if rotated {
+		changes = append(changes, "SSH key replaced")
+	}
+	if len(changes) > 0 {
+		record := sandboxRecord(id, name, activity.Edit)
+		record.Summary = activity.Changes(changes)
+		if err = activity.Write(ctx, tx, record); err != nil {
+			return nil, err
+		}
 	}
 	if err = tx.Commit(ctx); err != nil {
 		return nil, err

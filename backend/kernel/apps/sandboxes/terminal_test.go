@@ -19,6 +19,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/ric03uec/clawrium/backend/kernel/apps/access"
+	"github.com/ric03uec/clawrium/backend/kernel/apps/activity"
 	"github.com/ric03uec/clawrium/backend/kernel/apps/agents"
 	"github.com/ric03uec/clawrium/backend/kernel/apps/providers"
 	"golang.org/x/crypto/ssh"
@@ -270,7 +271,7 @@ func TestPostgresTerminalTarget(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pool.Close()
-	for _, migration := range []string{"CREATE TABLE IF NOT EXISTS hosts (id text PRIMARY KEY)", Migration(), EditMigration(), InstallMigration(), SyncMigration(), UninstallMigration(), AgentMigration(), providers.Migration(), providers.CheckMigration(), agents.Migration(), agents.RemovalMigration(), LogMigration(), TerminalMigration()} {
+	for _, migration := range []string{"CREATE TABLE IF NOT EXISTS hosts (id text PRIMARY KEY)", Migration(), EditMigration(), InstallMigration(), SyncMigration(), UninstallMigration(), AgentMigration(), providers.Migration(), providers.CheckMigration(), agents.Migration(), agents.RemovalMigration(), LogMigration(), TerminalMigration(), activity.Migration()} {
 		if _, err = pool.Exec(ctx, migration); err != nil {
 			t.Fatal(err)
 		}
@@ -304,7 +305,7 @@ func TestPostgresTerminalTarget(t *testing.T) {
 	if !s.stillInstalled(ctx, id, host) {
 		t.Fatal("not installed")
 	}
-	record := s.recordTerminal(id, host)
+	record := s.recordTerminal(id, host, "terminal host")
 	record(closedShell)
 	var lines string
 	if err := pool.QueryRow(ctx, "SELECT string_agg(l.line, '; ' ORDER BY l.sequence) FROM sandbox_operations o JOIN sandbox_operation_logs l ON l.operation_id=o.id WHERE o.sandbox_name=$1 AND o.operation_type='terminal' AND o.finished_at IS NOT NULL", name).Scan(&lines); err != nil || lines != "terminal opened; terminal closed: "+closedShell {

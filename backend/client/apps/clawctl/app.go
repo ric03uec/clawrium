@@ -772,7 +772,7 @@ Commands:
   sandbox uninstall <sandbox> --host <host> uninstall a sandbox from one host and follow it
   sandbox delete <sandbox> [--confirm-name NAME] delete a sandbox after confirming its current host inventory
   sandbox logs <sandbox> [--host <host>] read sandbox operations
-  dashboard              show fleet totals and recent activity
+  dashboard              show fleet totals
   settings get
   settings set default-max-install-count <n>
   provider get [--types]  list providers, or the supported types

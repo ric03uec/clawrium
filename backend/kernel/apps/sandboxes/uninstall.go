@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/ric03uec/clawrium/backend/kernel/apps/activity"
 	"os/exec"
 	"slices"
 	"strings"
@@ -101,6 +102,9 @@ func (s *Service) uninstall(ctx context.Context, ref, hostRef string, retiringHo
 			return nil, err
 		}
 	}
+	if err = activity.Write(ctx, tx, operationRecord(identifier, name, "uninstall", id, h.ID, h.Name)); err != nil {
+		return nil, err
+	}
 	if err = tx.Commit(ctx); err != nil {
 		return nil, err
 	}
@@ -183,7 +187,7 @@ func (s *Service) waitForUninstall(ctx context.Context, id string) error {
 // Delete validates the operator's displayed hosts and agents under a sandbox
 // row lock and removes every remote account before the catalogue row (and its
 // agents and encrypted key) can be cascaded away.
-func (s *Service) Delete(ctx context.Context, ref, confirmation string, requested, requestedAgents []string) (string, error) {
+func (s *Service) Delete(ctx context.Context, ref, confirmation string, requested, requestedAgents []string) (_ string, failure error) {
 	tx, err := s.DB.Begin(ctx)
 	if err != nil {
 		return "", err
@@ -251,13 +255,31 @@ func (s *Service) Delete(ctx context.Context, ref, confirmation string, requeste
 	if _, err = tx.Exec(ctx, `UPDATE sandboxes SET deleting=true WHERE identifier=$1`, identifier); err != nil {
 		return "", err
 	}
+	started := sandboxRecord(identifier, name, activity.Delete)
+	started.Status = activity.Running
+	if err = activity.Write(ctx, tx, started); err != nil {
+		return "", err
+	}
 	if err = tx.Commit(ctx); err != nil {
 		return "", err
 	}
 	deleted := false
 	defer func() {
-		if !deleted {
-			_, _ = s.DB.Exec(context.Background(), `UPDATE sandboxes SET deleting=false WHERE identifier=$1`, identifier)
+		if deleted {
+			return
+		}
+		ctx := context.Background()
+		reason := "sandbox deletion failed"
+		if failure != nil {
+			reason = installSafe(failure.Error())
+		}
+		if err := activity.In(ctx, s.DB, func(tx pgx.Tx) error {
+			if _, err := tx.Exec(ctx, `UPDATE sandboxes SET deleting=false WHERE identifier=$1`, identifier); err != nil {
+				return err
+			}
+			return activity.End(ctx, tx, activity.Sandbox, identifier, activity.Delete, activity.Failed, reason)
+		}); err != nil {
+			failure = errors.Join(failure, err)
 		}
 	}()
 	for _, h := range actual {
@@ -281,12 +303,39 @@ func (s *Service) Delete(ctx context.Context, ref, confirmation string, requeste
 	if remaining != 0 {
 		return "", errors.New("sandbox host inventory changed during deletion")
 	}
+	// The agents go with the sandbox, so each is recorded as deleted.
+	gone, err := finalTx.Query(ctx, `SELECT identifier,name FROM agents WHERE sandbox_identifier=$1 ORDER BY name`, identifier)
+	if err != nil {
+		return "", err
+	}
+	var records []activity.Record
+	var agentID, agentName string
+	if _, err = pgx.ForEachRow(gone, []any{&agentID, &agentName}, func() error {
+		records = append(records, activity.Record{Kind: activity.Agent, Object: agentID, Name: agentName, Action: activity.Delete})
+		return nil
+	}); err != nil {
+		return "", err
+	}
 	result, err := finalTx.Exec(ctx, `DELETE FROM sandboxes WHERE identifier=$1 AND deleting=true`, identifier)
 	if err != nil {
 		return "", err
 	}
 	if result.RowsAffected() != 1 {
 		return "", errors.New("sandbox not found")
+	}
+	if err = activity.Write(ctx, finalTx, records...); err != nil {
+		return "", err
+	}
+	for _, record := range records {
+		if err = activity.Forget(ctx, finalTx, activity.Agent, record.Object); err != nil {
+			return "", err
+		}
+	}
+	if err = activity.End(ctx, finalTx, activity.Sandbox, identifier, activity.Delete, activity.Succeeded, ""); err != nil {
+		return "", err
+	}
+	if err = activity.Forget(ctx, finalTx, activity.Sandbox, identifier); err != nil {
+		return "", err
 	}
 	if err = finalTx.Commit(ctx); err != nil {
 		return "", err

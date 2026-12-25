@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/ric03uec/clawrium/backend/kernel/apps/activity"
 	"github.com/ric03uec/clawrium/backend/kernel/apps/operations"
 	"net/http"
 	"regexp"
@@ -441,6 +442,11 @@ func addProvider(ctx context.Context, tx pgx.Tx, agent, agentType, provider stri
 	return err
 }
 
+// agentRecord is the activity record of a change to an agent.
+func agentRecord(identifier, name, action string) activity.Record {
+	return activity.Record{Kind: activity.Agent, Object: identifier, Name: name, Action: action}
+}
+
 func (s *Service) Create(ctx context.Context, req createRequest) (*Change, error) {
 	types, err := s.Types(ctx)
 	if err != nil {
@@ -520,6 +526,9 @@ func (s *Service) Create(ctx context.Context, req createRequest) (*Change, error
 	if err != nil {
 		return nil, err
 	}
+	if err := activity.Write(ctx, tx, agentRecord(id, name, activity.Create)); err != nil {
+		return nil, err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return nil, err
 	}
@@ -537,6 +546,7 @@ func (s *Service) changed(ctx context.Context, id, sandboxID string, hosts []str
 // locked is an agent held for a change, with the sandbox it belongs to.
 type locked struct {
 	id, name, kind, version, defaultProvider string
+	description                              string
 	sandboxName, sandboxID                   string
 }
 
@@ -552,8 +562,8 @@ func (s *Service) lockAgent(ctx context.Context, tx pgx.Tx, ref string) (locked,
 	if a.sandboxName, a.sandboxID, err = lockSandbox(ctx, tx, current.Sandbox.Identifier); err != nil {
 		return a, err
 	}
-	err = tx.QueryRow(ctx, "SELECT name,type,version,coalesce(default_provider,'') FROM agents WHERE identifier=$1 FOR UPDATE", a.id).
-		Scan(&a.name, &a.kind, &a.version, &a.defaultProvider)
+	err = tx.QueryRow(ctx, "SELECT name,type,version,coalesce(default_provider,''),description FROM agents WHERE identifier=$1 FOR UPDATE", a.id).
+		Scan(&a.name, &a.kind, &a.version, &a.defaultProvider, &a.description)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return a, reject(http.StatusNotFound, "agent not found")
 	}
@@ -609,12 +619,19 @@ func (s *Service) Edit(ctx context.Context, ref string, req editRequest) (*Chang
 	if err != nil {
 		return nil, err
 	}
+	var changes []string
+	now := a.name
 	if req.Name != nil && name != a.name {
 		if err := rename(ctx, tx, a.id, name); err != nil {
 			return nil, err
 		}
+		now = name
+		changes = append(changes, "Renamed from "+a.name)
 	}
 	if req.Description != nil {
+		if *req.Description != a.description {
+			changes = append(changes, "Description changed")
+		}
 		if _, err := tx.Exec(ctx, "UPDATE agents SET description=$2 WHERE identifier=$1", a.id, *req.Description); err != nil {
 			return nil, err
 		}
@@ -633,6 +650,9 @@ func (s *Service) Edit(ctx context.Context, ref string, req editRequest) (*Chang
 			return nil, err
 		}
 		newVersion = *req.Version != a.version
+		if newVersion {
+			changes = append(changes, "Version changed")
+		}
 		if _, err := tx.Exec(ctx, "UPDATE agents SET version=$2 WHERE identifier=$1", a.id, *req.Version); err != nil {
 			return nil, err
 		}
@@ -664,6 +684,7 @@ func (s *Service) Edit(ctx context.Context, ref string, req editRequest) (*Chang
 			return nil, err
 		}
 		held = append(held, provider)
+		changes = append(changes, "Provider "+provider+" added")
 	}
 	for _, provider := range req.RemoveProviders {
 		if !slices.Contains(held, provider) {
@@ -672,6 +693,7 @@ func (s *Service) Edit(ctx context.Context, ref string, req editRequest) (*Chang
 		if _, err := tx.Exec(ctx, "DELETE FROM agent_providers WHERE agent_identifier=$1 AND provider_name=$2", a.id, provider); err != nil {
 			return nil, err
 		}
+		changes = append(changes, "Provider "+provider+" removed")
 	}
 	next := defaultAfter(held, a.defaultProvider, req.RemoveProviders, removed)
 	if req.DefaultProvider != "" {
@@ -689,6 +711,16 @@ func (s *Service) Edit(ctx context.Context, ref string, req editRequest) (*Chang
 	var hosts []string
 	if newVersion || len(req.AddProviders) > 0 || len(req.RemoveProviders) > 0 || next != a.defaultProvider {
 		if hosts, err = markConfigured(ctx, tx, a.sandboxName); err != nil {
+			return nil, err
+		}
+	}
+	if next != a.defaultProvider {
+		changes = append(changes, "Default provider changed")
+	}
+	if len(changes) > 0 {
+		record := agentRecord(a.id, now, activity.Edit)
+		record.Summary = activity.Changes(changes)
+		if err := activity.Write(ctx, tx, record); err != nil {
 			return nil, err
 		}
 	}
@@ -736,6 +768,12 @@ func (s *Service) Delete(ctx context.Context, ref string, req deleteRequest) (*C
 		return nil, err
 	}
 	if _, err := tx.Exec(ctx, "DELETE FROM agents WHERE identifier=$1", a.id); err != nil {
+		return nil, err
+	}
+	if err := activity.Write(ctx, tx, agentRecord(a.id, a.name, activity.Delete)); err != nil {
+		return nil, err
+	}
+	if err := activity.Forget(ctx, tx, activity.Agent, a.id); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(ctx); err != nil {

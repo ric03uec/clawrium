@@ -7,6 +7,7 @@ package providers
 import (
 	"context"
 	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -14,6 +15,9 @@ import (
 	"slices"
 	"sync"
 	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/ric03uec/clawrium/backend/kernel/apps/activity"
 )
 
 const (
@@ -58,10 +62,25 @@ func (s *Service) Check(ctx context.Context, name string) (*Provider, error) {
 	if err != nil {
 		return nil, err
 	}
-	var status, detail string
-	status, detail = s.check(ctx, kind, string(credential), current.DefaultModel)
-	// A credential replaced while the test ran keeps no result from the old one.
-	if _, err := s.DB.Exec(ctx, "UPDATE providers SET check_status=$2,check_detail=$3,checked_at=now() WHERE name=$1 AND credential_changed_at=$4", name, status, detail, changed); err != nil {
+	record := providerRecord(name, activity.Test)
+	record.Status, record.OperationID = activity.Running, "check-"+rand.Text()
+	if err := activity.In(ctx, s.DB, func(tx pgx.Tx) error { return activity.Write(ctx, tx, record) }); err != nil {
+		return nil, err
+	}
+	status, detail := s.check(ctx, kind, string(credential), current.DefaultModel)
+	result, reason := activity.Succeeded, ""
+	if status != CheckValid {
+		result, reason = activity.Failed, detail
+	}
+	// The result is kept even when the client has stopped waiting for it.
+	finished := context.WithoutCancel(ctx)
+	if err := activity.In(finished, s.DB, func(tx pgx.Tx) error {
+		// A credential replaced while the test ran keeps no result from the old one.
+		if _, err := tx.Exec(finished, "UPDATE providers SET check_status=$2,check_detail=$3,checked_at=now() WHERE name=$1 AND credential_changed_at=$4", name, status, detail, changed); err != nil {
+			return err
+		}
+		return activity.Finish(finished, tx, record.OperationID, result, reason)
+	}); err != nil {
 		return nil, err
 	}
 	return s.Get(ctx, name)

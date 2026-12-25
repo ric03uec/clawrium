@@ -215,8 +215,11 @@ operation. A subsequent `host check` performs a fresh bounded observation;
 `describe` and `hosts` display the stored readiness and observation time without
 rechecking. If initialization fails, correct the stated condition and retry with
 `clawctl host initialize "$host_name"`.
-`clawctl dashboard` shows the totals and the latest activity that the
-browser's **Fleet dashboard** shows.
+`clawctl dashboard` shows the fleet totals. The browser's **Dashboard** page
+counts sandboxes, hosts and providers, and lists the latest 50 recorded actions
+with their results: each create, change and deletion of a host, sandbox, agent
+or provider, each operation on a host or sandbox, and each connection test of
+a saved provider that you ask for. Activity starts empty after an upgrade.
 
 The browser offers the same workflow at `http://127.0.0.1:12000/hosts`: **Add
 host** saves the host and shows the script, and the host's page offers the script

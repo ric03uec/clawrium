@@ -3,11 +3,12 @@
 # creating Codex agents in sandboxes, giving and taking their providers, their
 # rejections, and the sandbox becoming Configured on the test host. Then #1175:
 # changing and deleting agents, and sandboxes with agents. Credentials
-# are made up; the model service is the shared stand-in.
+# are made up; the model service is the shared stand-in. The same actions are
+# read back from the recorded activity (#1213).
 set -Eeuo pipefail
 trap 'printf "VERIFY_AGENT_API_ERROR line=%s\n" "$LINENO" >&2' ERR
 root=$(cd "$(dirname "$0")/.." && pwd)
-: "${CLAWRIUM_HOSTOPS_URL:?}" "${CLAWRIUM_HOSTOPS_PROJECT:?}" "${CLAWRIUM_AGENT_TEST_BINARY:?}" "${CLAWRIUM_SERVER_TEST_BINARY:?}"
+: "${CLAWRIUM_HOSTOPS_URL:?}" "${CLAWRIUM_HOSTOPS_PROJECT:?}" "${CLAWRIUM_AGENT_TEST_BINARY:?}" "${CLAWRIUM_SERVER_TEST_BINARY:?}" "${CLAWRIUM_ACTIVITY_TEST_BINARY:?}" "${CLAWRIUM_OPERATIONS_TEST_BINARY:?}"
 tmp=$(mktemp -d); held=
 finish() {
   local status=$?
@@ -35,6 +36,17 @@ dc exec -T db createdb -U clawrium clawrium_compatibility_contracts
 dc cp "$CLAWRIUM_SERVER_TEST_BINARY" db:/tmp/server-kernel-tests
 dc exec -T -e CLAWRIUM_COMPATIBILITY_TEST_DATABASE_URL='postgres://clawrium:clawrium@127.0.0.1:5432/clawrium_compatibility_contracts?sslmode=disable' db /tmp/server-kernel-tests -test.run '^TestPostgresCompatibility$' -test.count=1 -test.v
 
+# #1213: the upgrade to the activity table, and the records each change writes.
+# The records run in the server's container, which can make host keys.
+dc exec -T db createdb -U clawrium clawrium_activity_upgrade
+dc exec -T -e CLAWRIUM_ACTIVITY_UPGRADE_DATABASE_URL='postgres://clawrium:clawrium@127.0.0.1:5432/clawrium_activity_upgrade?sslmode=disable' db /tmp/server-kernel-tests -test.run '^TestPostgresActivityUpgrade$' -test.count=1
+dc exec -T db createdb -U clawrium clawrium_activity_contracts
+dc cp "$CLAWRIUM_ACTIVITY_TEST_BINARY" server:/tmp/activity-kernel-tests
+dc exec -T -e CLAWRIUM_ACTIVITY_TEST_DATABASE_URL='postgres://clawrium:clawrium@db:5432/clawrium_activity_contracts?sslmode=disable' server /tmp/activity-kernel-tests -test.run '^TestPostgresActivity$' -test.count=1
+dc exec -T db createdb -U clawrium clawrium_address_contracts
+dc cp "$CLAWRIUM_OPERATIONS_TEST_BINARY" server:/tmp/operations-kernel-tests
+dc exec -T -e CLAWRIUM_ADDRESS_TEST_DATABASE_URL='postgres://clawrium:clawrium@db:5432/clawrium_address_contracts?sslmode=disable' server /tmp/operations-kernel-tests -test.run '^TestPostgresAddressChangeRecord$' -test.count=1
+
 curl -fsS -c "$cookie" -H 'Content-Type: application/json' --data '{"username":"admin","password":"isolated-operations-password"}' "$base/api/auth/sign-in" >/dev/null
 call() { # METHOD PATH [JSON]; prints the status, leaves the body in $tmp/body
   local data=()
@@ -49,9 +61,15 @@ refused() { # STATUS REASON METHOD PATH [JSON]
     { echo "$3 $4: expected $1 $reason, got $status $(cat "$tmp/body")" >&2; return 1; }
 }
 body() { jq -e "$@" "$tmp/body" >/dev/null || { echo "unexpected body: $(cat "$tmp/body")" >&2; return 1; }; }
+# The newest record's ID, and what has been recorded since one, oldest first.
+newest() { ok 200 GET '/api/activity?size=1' && jq -r '.activity[0].id // 0' "$tmp/body"; }
+recorded() { # ID [[type,name,what happened,result]...]
+  ok 200 GET '/api/activity?size=50'
+  body --argjson since "$1" --argjson want "$2" '[.activity[]|select(.id>$since)|[.type,.name,.summary,.result]]|reverse==$want'
+}
 
 # Without a session every request is rejected.
-for request in 'GET /api/agents' 'GET /api/agents/anything' 'GET /api/agent-types' 'POST /api/agents' 'PATCH /api/agents/anything'; do
+for request in 'GET /api/agents' 'GET /api/agents/anything' 'GET /api/agent-types' 'POST /api/agents' 'PATCH /api/agents/anything' 'GET /api/activity'; do
   test "$(curl -s -o /dev/null -w '%{http_code}' -X "${request% *}" "$base${request#* }")" = 401
   test "$(curl -s -o /dev/null -w '%{http_code}' -X "${request% *}" -H 'Cookie: clawrium_session=invalid' "$base${request#* }")" = 401
 done
@@ -63,10 +81,17 @@ version=$(jq -r '.agent_types[0].default_version' "$tmp/body")
 # No route changes what is accepted.
 for method in POST PUT PATCH DELETE; do
   refused 405 'method not allowed' "$method" /api/agent-types '{}'
+  refused 405 'method not allowed' "$method" /api/activity '{}'
 done
+refused 400 'page must be one whole number, 1 or more' GET '/api/activity?page=0'
+refused 400 'size must be one whole number from 1 to 50' GET '/api/activity?size=51'
 
 "$harness" acquire
 held=1
+# Enrolling the test host over HTTP was recorded.
+ok 200 GET '/api/activity?size=50'
+body '[.activity[]|select(.type=="host" and .name=="test-host" and .result=="succeeded" and .exists)|.summary]|any(startswith("Initialized"))'
+since=$(newest)
 for name in 'agent api one' 'agent api two'; do
   ok 201 POST /api/sandboxes "{\"name\":\"$name\"}"
   body '.sandbox.agents==[]'
@@ -89,13 +114,38 @@ pair() {
   ok 200 GET /api/sandboxes/agent-api-one
   body --arg state "$1" '[.sandbox.hosts[]|select(.name=="test-host").state]==[$state]'
 }
+recorded "$since" '[["sandbox","agent api one","Created","succeeded"],["sandbox","agent api two","Created","succeeded"]]'
+since=$(newest)
 apply install
+recorded "$since" '[["sandbox","agent api one","Installed on test-host","succeeded"]]'
+body '.activity[0]|.log and .exists and .host=="test-host" and .reference=="agent-api-one" and .operation_id!="" and (has("reason")|not)'
+
+# A credential the model service turns away: recorded as failed with its
+# reason, and the credential is in neither the reply nor the database.
+secret=sk-$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n')
+jq -nc --arg c "$secret" '{credential:$c,reason:("key "+$c+" was turned away")}' | curl -fsS --data @- "$("$harness" model-url)/refuse" >/dev/null
+since=$(newest)
+# Testing details that are not saved records nothing, even when refused.
+ok 200 POST /api/provider-tests "$(jq -nc --arg c "$secret" '{type:"codex-api-key",credential:$c}')"
+body --arg c "$secret" '.check.status=="refused" and (tostring|contains($c)|not)'
+recorded "$since" '[]'
+status=$(call POST /api/providers "$(jq -nc --arg c "$secret" '{name:"agent turned away",type:"codex-api-key",credential:$c,model:"gpt-6.3-astra"}')")
+test "$status" = 422 || { echo "refused credential: $status" >&2; exit 1; }
+recorded "$since" '[["provider","agent turned away","Created","failed"]]'
+body --arg c "$secret" '(.activity[0]|.reason|contains("was turned away")) and (.activity[0].exists|not) and (tostring|contains($c)|not)'
+sql 'SELECT * FROM activity' >"$tmp/rows"
+grep -Fq 'was turned away' "$tmp/rows"
+if grep -Fq -- "$secret" "$tmp/rows"; then echo 'a credential is in the activity table' >&2; exit 1; fi
+since=$(newest)
 
 for name in 'api sign-in' api-key spare; do
   type=codex-api-key; credential=sk-fixture-agent-api-$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')
   if test "$name" = 'api sign-in'; then type=codex-chatgpt; credential=$("$harness" signin agent-api); fi
   ok 201 POST /api/providers "$(jq -nc --arg n "agent $name" --arg t "$type" --arg c "$credential" '{name:$n,type:$t,credential:$c,model:"gpt-6.3-astra"}')"
 done
+
+recorded "$since" '[["provider","agent api sign-in","Created","succeeded"],["provider","agent api-key","Created","succeeded"],["provider","agent spare","Created","succeeded"]]'
+since=$(newest)
 
 # A name and a sandbox are enough; no host is named. No provider: Created, warned.
 machine=$("$harness" exec sh -c 'getent passwd; ls -A /home; ls /etc/sudoers.d' | sha256sum)
@@ -104,7 +154,12 @@ body --arg v "$version" '.agent | .name=="Api Reviewer" and .identifier=="api-re
   and .state=="created" and .state_reason=="it has no provider" and .default_provider=="" and .providers==[] and .description=="over HTTP"
   and .sandbox=={name:"agent api one",identifier:"agent-api-one"} and ([.hosts[]|{name,state}]==[{name:"test-host",state:"configured"}])'
 pair configured
+recorded "$since" '[["agent","Api Reviewer","Created","succeeded"]]'
 
+# Refusals, reads, signing in and signing out record nothing.
+since=$(newest)
+curl -fsS -c "$tmp/other-cookie" -H 'Content-Type: application/json' --data '{"username":"admin","password":"isolated-operations-password"}' "$base/api/auth/sign-in" >/dev/null
+curl -fsS -b "$tmp/other-cookie" -X POST "$base/api/auth/logout" >/dev/null
 refused 409 'already has a Codex agent' POST /api/agents '{"name":"second","type":"codex","sandbox":"agent-api-one"}'
 refused 409 'already exists' POST /api/agents '{"name":"Api Reviewer","type":"codex","sandbox":"agent-api-two"}'
 refused 400 'supported types: codex, pi, claude-code' POST /api/agents '{"name":"other","type":"claude","sandbox":"agent-api-two"}'
@@ -115,6 +170,7 @@ refused 404 'provider "absent" not found' POST /api/agents '{"name":"other","typ
 refused 400 'is not one of' POST /api/agents '{"name":"other","type":"codex","sandbox":"agent-api-two","default_provider":"agent api-key"}'
 ok 200 GET /api/agents
 body '[.agents[].name]==["Api Reviewer"]'
+recorded "$since" '[]'
 
 # With providers it is Configured; the first given is the default unless named.
 ok 201 POST /api/agents '{"name":"api second","type":"codex","sandbox":"agent-api-two","version":"0.1.0","providers":["agent api-key","agent api sign-in"]}'
@@ -185,10 +241,12 @@ needs='[{host:"test-host",command:"clawctl sandbox sync agent-api-one --host tes
 apply sync
 
 # A rename or a description changes nothing on any host.
+since=$(newest)
 patch '{"name":"Api Renamed","description":"renamed over HTTP"}'
 body '.needs_sync==[] and (.agent|.name=="Api Renamed" and .identifier=="api-reviewer" and .description=="renamed over HTTP" and [.hosts[].state]==["installed"])'
 patch '{"description":""}'
 body '.needs_sync==[] and .agent.description==""'
+recorded "$since" '[["agent","Api Renamed","Renamed from Api Reviewer, description changed","succeeded"],["agent","Api Renamed","Description changed","succeeded"]]'
 pair installed
 refused 409 'already exists' PATCH /api/agents/api-reviewer '{"name":"api second"}'
 refused 400 'must not contain' PATCH /api/agents/api-reviewer '{"name":"a/b"}'
@@ -210,9 +268,11 @@ refused 409 'must match the agent name "Api Renamed"' DELETE /api/agents/api-rev
 refused 409 'confirm the current hosts: test-host' DELETE /api/agents/api-reviewer '{"confirm_name":"Api Renamed","hosts":[]}'
 refused 404 'agent not found' DELETE /api/agents/absent '{"confirm_name":"absent","hosts":[]}'
 pair installed
+since=$(newest)
 ok 200 DELETE /api/agents/api-reviewer '{"confirm_name":"Api Renamed","hosts":["test-host"]}'
 body ".deleted and .agent.name==\"Api Renamed\" and [.agent.hosts[].state]==[\"configured\"] and .needs_sync==$needs"
 pair configured
+recorded "$since" '[["agent","Api Renamed","Deleted","succeeded"]]'
 refused 404 'agent not found' GET /api/agents/api-reviewer
 ok 200 GET /api/agents
 body '[.agents[].name]==["api second"]'
@@ -287,7 +347,11 @@ done
 # Deleting the sandbox confirms its agents, uninstalls it and takes them with it.
 refused 409 'confirm current agents: Api Reviewer' DELETE /api/sandboxes/agent-api-one '{"confirm_name":"agent api one","hosts":["test-host"]}'
 ok 200 GET /api/agents/api-reviewer
+since=$(newest)
 ok 200 DELETE /api/sandboxes/agent-api-one '{"confirm_name":"agent api one","hosts":["test-host"],"agents":["Api Reviewer"]}'
+# Deleting an installed sandbox uninstalls it, an operation with its own record.
+recorded "$since" '[["sandbox","agent api one","Deleted","succeeded"],["sandbox","agent api one","Uninstalled from test-host","succeeded"],["agent","Api Reviewer","Deleted","succeeded"]]'
+body --argjson since "$since" '[.activity[]|select(.id>$since)|.exists]==[false,false,false]'
 refused 404 'agent not found' GET /api/agents/api-reviewer
 ok 200 GET /api/providers
 body '[.providers[].name|select(startswith("agent "))]|length==3'

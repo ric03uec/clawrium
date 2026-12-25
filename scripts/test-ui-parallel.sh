@@ -177,7 +177,7 @@ run_export_assertions() {
   if ! wait_stage 'exported Chromium assertion' "$browser"; then status=1; fi
   return "$status"
 }
-browser_selection='follows host history|host queue|@host-initialize|@host-status|@host-update|@host-delete|@catalogue-1144|@sandbox-1145|@sandbox-1148|@provider-1173|@provider-1176|@provider-1177|@agent-1174|@agent-1175|@agent-1178|@agent-1204|@agent-1205|@gui-1179|@gui-1209|@gui-1211|@gui-1212|updates, repairs, and safely rotates'
+browser_selection='follows host history|host queue|@host-initialize|@host-status|@host-update|@host-delete|@catalogue-1144|@sandbox-1145|@sandbox-1148|@provider-1173|@provider-1176|@provider-1177|@agent-1174|@agent-1175|@agent-1178|@agent-1204|@agent-1205|@gui-1179|@gui-1209|@gui-1211|@gui-1212|@gui-1213|updates, repairs, and safely rotates'
 browser_initialize_selection='@host-status|@host-initialize'
 # These two flows use different enrolled hosts. Run them concurrently in
 # separate Compose projects under the same job and share the built images.

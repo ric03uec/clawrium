@@ -50,7 +50,28 @@ run p1 provider create 'agent cli sign-in' --type codex-chatgpt --model gpt-6.3-
 printf 'sk-fixture-agent-cli-1\n' | run p2 provider create 'agent cli-key' --type codex-api-key --model gpt-6.3-astra
 printf 'sk-fixture-agent-cli-2\n' | run p3 provider create 'agent cli spare' --type codex-api-key --model gpt-6.3-astra
 
+# A key refused when clawctl creates a provider is one failed entry.
+activity() { curl -fsS -b "$tmp/cookie" "$CLAWRIUM_HOSTOPS_URL/api/activity?size=50" >"$tmp/activity"; }
+jq -nc --arg p "$CLAWRIUM_HOSTOPS_PASSWORD" '{username:"admin",password:$p}' |
+  curl -fsS -c "$tmp/cookie" -H 'Content-Type: application/json' --data @- "$CLAWRIUM_HOSTOPS_URL/api/auth/sign-in" >/dev/null
+refused=sk-$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n')
+jq -nc --arg c "$refused" '{credential:$c,reason:"this key was turned away"}' | curl -fsS --data @- "$("$harness" model-url)/refuse" >/dev/null
+activity; since=$(jq '.activity[0].id // 0' "$tmp/activity")
+printf '%s\n' "$refused" | rejected 'this key was turned away' provider create 'agent cli refused' --type codex-api-key --model gpt-6.3-astra
+activity
+jq -e --argjson since "$since" '[.activity[]|select(.id>$since)|[.type,.name,.summary,.result]]==[["provider","agent cli refused","Created","failed"]]' "$tmp/activity" >/dev/null ||
+  { cat "$tmp/activity" >&2; exit 1; }
+
 run create agent create 'Cli Reviewer' --type codex --sandbox 'agent cli one' --description 'from clawctl'
+# #1213: what clawctl did is in the activity, and clawctl itself lists none.
+activity
+jq -e '.activity[0]|[.type,.name,.summary,.result]==["agent","Cli Reviewer","Created","succeeded"]' "$tmp/activity" >/dev/null ||
+  { cat "$tmp/activity" >&2; exit 1; }
+run totals dashboard
+grep -Eq '^Agents: [0-9]+ \([0-9]+ installed\)$' "$tmp/totals" || { cat "$tmp/totals" >&2; exit 1; }
+if grep -Eiq 'activity|Cli Reviewer' "$tmp/totals"; then echo 'clawctl dashboard lists activity' >&2; cat "$tmp/totals" >&2; exit 1; fi
+run help --help
+grep -Eq '^ +dashboard +show fleet totals$' "$tmp/help" || { cat "$tmp/help" >&2; exit 1; }
 for line in 'Name: Cli Reviewer' 'Identifier: cli-reviewer' 'Type: codex' "Version: $version" 'Description: from clawctl' \
   'State: created (it has no provider)' 'Sandbox: agent cli one (agent-cli-one)' 'Default provider: none' \
   'Warning: this agent has no provider' 'Sandbox on hosts: 1 configured' 'Host: test-host (configured)'; do

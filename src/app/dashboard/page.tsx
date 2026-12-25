@@ -1,181 +1,225 @@
 "use client";
-// The fleet at a glance: four totals and the latest recorded activity, both as
-// the server reports them.
+// The fleet at a glance: a card for each of sandboxes, hosts and providers, and
+// the recorded activity, all as the server reports them and read again every
+// five seconds.
 
 import { printable } from "@/lib/printable";
-import { useEffect, useState, type ReactNode } from "react";
-import { PendingIcon } from "@/app/_components/design-system-pending/icon";
+import { useEffect, useState } from "react";
+import type { ColumnDef } from "@tanstack/react-table";
 import styles from "@/app/_components/narrow-shell.module.css";
 import { PreviewShell } from "@/app/_components/preview-shell";
 import { formatTime } from "@/app/_components/time";
 import { Button } from "@/design-system/button";
 import { Callout } from "@/design-system/callout";
 import { Card } from "@/design-system/card";
-import { Eyebrow } from "@/design-system/eyebrow";
-import { Icon } from "@/design-system/icon";
-import { StatBlock } from "@/design-system/stat-block";
+import { DataTable } from "@/design-system/data-table";
+import { MetricCard } from "@/design-system/metric-card";
+import { MetricCardGrid } from "@/design-system/metric-card-grid";
 import { StatusChip } from "@/design-system/status-chip";
 
-type Activity = {
-  id: string;
-  kind: "host" | "sandbox" | "provider";
-  action: string;
-  status: string;
-  subject: string;
-  reference: string;
-  host?: string;
-  host_name?: string;
-  reason?: string;
+type Entry = {
+  id: number;
   at: string;
+  type: "agent" | "sandbox" | "host" | "provider";
+  reference: string;
+  name: string;
+  summary: string;
+  host?: string;
+  result: "running" | "succeeded" | "failed" | "interrupted" | "warning";
+  reason?: string;
+  operation_id?: string;
+  exists: boolean;
+  log: boolean;
 };
 type Summary = {
-  agents: { total: number; installed: number };
+  agents: { total: number };
   hosts: { total: number; attention: number };
-  providers: { total: number; valid: number };
+  providers: { total: number; used: number };
   sandboxes: { total: number; installed: number };
-  activity: Activity[] | null;
+};
+type Activity = { entries: Entry[]; total: number; read: string };
+
+const types = { agent: "Agent", sandbox: "Sandbox", host: "Host", provider: "Provider" };
+const results = {
+  running: { label: "Running", status: "checking" },
+  succeeded: { label: "Succeeded", status: "online" },
+  failed: { label: "Failed", status: "error" },
+  interrupted: { label: "Interrupted", status: "degraded" },
+  warning: { label: "Warning", status: "degraded" },
 };
 
-const actions: Record<string, string> = {
-  initialize: "Initialize host",
-  reinitialize: "Reinitialize",
-  "rotate-key": "Rotate key",
-  delete: "Delete host",
-  check: "Check status",
-  validate: "Validate host",
-  rename: "Edit name",
-  "edit-labels": "Edit labels",
-  "change-address": "Edit address",
-  update: "Update host",
-  install: "Install sandbox",
-  sync: "Sync sandbox",
-  uninstall: "Uninstall sandbox",
-  terminal: "Terminal session",
-  test: "Test connection",
+const objectPage = (entry: Entry) => {
+  const reference = encodeURIComponent(entry.reference);
+  if (entry.type === "host") return `/hosts/${reference}/overview/`;
+  if (entry.type === "sandbox") return `/sandboxes/${reference}/overview/`;
+  return `/${entry.type}s/${reference}/`;
 };
-const chips: Record<string, string> = { succeeded: "online", failed: "error", warning: "degraded", interrupted: "degraded" };
+// Only host and sandbox operations have a log.
+const logPage = (entry: Entry) =>
+  entry.type === "host"
+    ? `/hosts/${encodeURIComponent(entry.reference)}/logs/?operation=${encodeURIComponent(entry.operation_id ?? "")}`
+    : `/sandboxes/${encodeURIComponent(entry.reference)}/hosts/?host=${encodeURIComponent(entry.host ?? "")}&view=details`;
 
-const addresses = (item: Activity) => {
-  const reference = encodeURIComponent(item.reference);
-  if (item.kind === "provider") return { object: `/providers/${reference}/`, detail: `/providers/${reference}/`, view: "View provider" };
-  if (item.kind === "host") return { object: `/hosts/${reference}/overview/`, detail: `/hosts/${reference}/logs/?operation=${encodeURIComponent(item.id)}`, view: "View log" };
-  return {
-    object: `/sandboxes/${reference}/overview/`,
-    detail: `/sandboxes/${reference}/hosts/?host=${encodeURIComponent(item.host ?? "")}&view=details`,
-    view: "View log",
-  };
-};
+// Each column's value is the text it shows, so that the search finds it.
+const columns: ColumnDef<Entry>[] = [
+  {
+    id: "time",
+    header: "Time",
+    accessorFn: (entry) => formatTime(entry.at, "").replace(/\s/g, " "),
+    sortingFn: (a, b) => Date.parse(a.original.at) - Date.parse(b.original.at) || a.original.id - b.original.id,
+    cell: ({ row }) => formatTime(row.original.at, ""),
+  },
+  { id: "type", header: "Type", accessorFn: (entry) => types[entry.type] },
+  {
+    id: "name",
+    header: "Name",
+    accessorFn: (entry) => printable(entry.name),
+    cell: ({ row }) =>
+      row.original.exists ? (
+        <a className="ds-link" href={objectPage(row.original)}>{printable(row.original.name)}</a>
+      ) : (
+        printable(row.original.name)
+      ),
+  },
+  {
+    id: "what",
+    header: "What happened",
+    accessorFn: (entry) => printable(entry.summary),
+    cell: ({ row }) =>
+      row.original.log ? (
+        <a className="ds-link" href={logPage(row.original)}>{printable(row.original.summary)}</a>
+      ) : (
+        printable(row.original.summary)
+      ),
+  },
+  {
+    id: "result",
+    header: "Result",
+    accessorFn: (entry) => `${results[entry.result].label} ${printable(entry.reason ?? "")}`,
+    cell: ({ row }) => {
+      const { result, reason } = row.original;
+      return (
+        <>
+          <StatusChip trackingId="dashboard.status.activity" status={results[result].status} label={results[result].label} />
+          {reason && (
+            <span className={`block max-w-sm min-w-48 whitespace-normal break-words ${result === "failed" ? "text-destructive" : "text-muted-foreground"}`}>
+              {printable(reason)}
+            </span>
+          )}
+        </>
+      );
+    },
+  },
+];
 
+const needAttention = (count: number) => (count ? `${count} ${count === 1 ? "needs" : "need"} attention` : "All ready");
 const go = (to: string) => location.assign(to);
+
+async function read<Body>(path: string) {
+  const response = await fetch(path, { credentials: "same-origin", cache: "no-store" });
+  if (!response.ok) throw new Error();
+  return (await response.json()) as Body;
+}
 
 export default function Dashboard() {
   const [summary, setSummary] = useState<Summary | null>(null);
+  const [activity, setActivity] = useState<Activity | null>(null);
   const [error, setError] = useState("");
 
   useEffect(() => {
     let timer: number;
     let left = false;
-    async function read() {
+    async function refresh() {
       try {
-        const response = await fetch("/api/dashboard", { credentials: "same-origin", cache: "no-store" });
-        if (!response.ok) throw new Error();
-        const body = (await response.json()) as Summary;
+        const [totals, page] = await Promise.all([
+          read<Summary>("/api/dashboard"),
+          read<{ activity: Entry[]; total: number }>("/api/activity?size=50"),
+        ]);
         if (!left) {
-          setSummary(body);
+          const next = JSON.stringify(page.activity);
+          setSummary(totals);
+          // The table goes back to its first page when it is handed a new list,
+          // so the same entries are kept as the same list.
+          setActivity((last) => (last?.read === next ? last : { entries: page.activity, total: page.total, read: next }));
           setError("");
         }
       } catch {
         if (!left) setError("Unable to load the dashboard.");
       }
-      if (!left) timer = window.setTimeout(read, 5000);
+      if (!left) timer = window.setTimeout(refresh, 5000);
     }
-    void read();
+    void refresh();
     return () => {
       left = true;
       window.clearTimeout(timer);
     };
   }, []);
 
-  const name = (icon: ReactNode, text: string) => (
-    <span className="flex items-center gap-2 text-sm font-normal text-muted-foreground">
-      {icon}
-      {text}
-    </span>
-  );
-  const value = (number?: number) => number ?? "–";
-  const activity = summary?.activity ?? [];
+  const nothing =
+    summary && activity && !activity.total && ![summary.sandboxes, summary.hosts, summary.providers, summary.agents].some(({ total }) => total);
 
   return (
     <PreviewShell className={styles.shell} title="Dashboard" active="/dashboard">
       {error && <Callout trackingId="dashboard.callout.error" tone="danger" title={error} role="alert" />}
-      <div className="grid gap-6 sm:grid-cols-2 xl:grid-cols-4">
-        <a href="/agents/" className="grid no-underline">
-          <StatBlock trackingId="dashboard.stat.agents" layout="stacked" value={value(summary?.agents.total)} source={summary && `${summary.agents.installed} of ${summary.agents.total} installed`}>
-            {name(<PendingIcon name="bot" size={14} trackingId="dashboard.icon.agents" />, "Agents")}
-          </StatBlock>
-        </a>
-        <a href="/hosts/" className="grid no-underline">
-          <StatBlock trackingId="dashboard.stat.hosts" layout="stacked" value={value(summary?.hosts.total)} source={summary && (summary.hosts.attention ? <span className="text-destructive">{summary.hosts.attention} need attention</span> : "None need attention")}>
-            {name(<PendingIcon name="server" size={14} trackingId="dashboard.icon.hosts" />, "Hosts")}
-          </StatBlock>
-        </a>
-        <a href="/providers/" className="grid no-underline">
-          <StatBlock trackingId="dashboard.stat.providers" layout="stacked" value={value(summary?.providers.total)} source={summary && `${summary.providers.valid} of ${summary.providers.total} valid`}>
-            {name(<Icon name="sparkles" size={14} trackingId="dashboard.icon.providers" />, "Providers")}
-          </StatBlock>
-        </a>
-        <a href="/sandboxes/" className="grid no-underline">
-          <StatBlock trackingId="dashboard.stat.sandboxes" layout="stacked" value={value(summary?.sandboxes.total)} source={summary && `${summary.sandboxes.installed} of ${summary.sandboxes.total} installed`}>
-            {name(<PendingIcon name="box" size={14} trackingId="dashboard.icon.sandboxes" />, "Sandboxes")}
-          </StatBlock>
-        </a>
-      </div>
-      <Card trackingId="dashboard.card.activity" className="p-4">
-        <Eyebrow trackingId="dashboard.eyebrow.activity" tone="muted">
-          Recent activity
-        </Eyebrow>
-        {!summary ? (
-          <p className="pt-2 text-muted-foreground">{error ? "Unavailable." : "Loading…"}</p>
-        ) : !activity.length ? (
-          <div className="grid justify-items-center gap-3 py-8 text-center">
-            <p>Nothing has happened yet. Add a provider, then create an agent.</p>
-            <div className="flex flex-wrap justify-center gap-2">
-              <Button trackingId="dashboard.empty.add-provider" variant="primary" icon={<Icon name="plus" size={16} trackingId="dashboard.icon.add-provider" />} onClick={() => go("/providers/new/")}>
-                Add provider
-              </Button>
-              <Button trackingId="dashboard.empty.create-agent" variant="outline" onClick={() => go("/agents/new/")}>
-                Create agent
-              </Button>
-            </div>
+      {nothing ? (
+        <Card trackingId="dashboard.card.empty" className="grid justify-items-center gap-3 p-8 text-center">
+          <p>Nothing to show yet</p>
+          <div className="flex flex-wrap justify-center gap-2">
+            <Button trackingId="dashboard.empty.add-host" variant="primary" onClick={() => go("/hosts/")}>
+              Add a host
+            </Button>
+            <Button trackingId="dashboard.empty.create-sandbox" variant="outline" onClick={() => go("/sandboxes/new/")}>
+              Create sandbox
+            </Button>
           </div>
-        ) : (
-          <ul className="divide-y divide-border pt-1 text-sm">
-            {activity.map((item) => {
-              const to = addresses(item);
-              const failed = item.status === "failed";
-              return (
-                <li key={item.kind + item.id} data-status={item.status} className="flex flex-wrap items-center gap-x-4 gap-y-1 py-3">
-                  <span className="w-28 shrink-0">
-                    <StatusChip trackingId="dashboard.status.activity" status={chips[item.status] ?? "checking"} label={item.status} />
-                  </span>
-                  <span className="min-w-0 flex-1 basis-56 break-words">
-                    {actions[item.action] ?? item.action}{" "}
-                    <a className="ds-link" href={to.object}>{printable(item.subject)}</a>
-                    {item.host_name && (
-                      <>
-                        {" "}on <a className="ds-link" href={`/hosts/${encodeURIComponent(item.host_name)}/overview/`}>{item.host_name}</a>
-                      </>
-                    )}
-                    {item.reason && <span className={`block text-sm ${failed ? "text-destructive" : "text-muted-foreground"}`}>{item.reason}</span>}
-                  </span>
-                  <span className="text-sm text-muted-foreground">{formatTime(item.at, "")}</span>
-                  <a className="ds-link text-sm" href={to.detail}>{to.view}</a>
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </Card>
+        </Card>
+      ) : (
+        <>
+          <MetricCardGrid trackingId="dashboard.grid.totals">
+            <MetricCard
+              trackingId="dashboard.metric.sandboxes"
+              emphasis="title"
+              title={<a href="/sandboxes/">Sandboxes</a>}
+              value={summary ? summary.sandboxes.total : "–"}
+              detail={summary && `${summary.sandboxes.installed} on a host`}
+              help="A sandbox is a Linux user space that holds agents. You create it once, add agents and their providers, and install it on one or more hosts."
+              helpLabel="What is a sandbox?"
+            />
+            <MetricCard
+              trackingId="dashboard.metric.hosts"
+              emphasis="title"
+              title={<a href="/hosts/">Hosts</a>}
+              value={summary ? summary.hosts.total : "–"}
+              detail={summary && needAttention(summary.hosts.attention)}
+              help="A host is a machine Clawrium reaches over SSH. Sandboxes are installed on hosts, and the agents in them run there."
+              helpLabel="What is a host?"
+            />
+            <MetricCard
+              trackingId="dashboard.metric.providers"
+              emphasis="title"
+              title={<a href="/providers/">Providers</a>}
+              value={summary ? summary.providers.total : "–"}
+              detail={summary && `${summary.providers.used} used by an agent`}
+              help="A provider is a credential an agent uses to reach its model, such as a Codex sign-in or an API key. One provider can be given to any number of agents."
+              helpLabel="What is a provider?"
+            />
+          </MetricCardGrid>
+          {activity ? (
+            <DataTable
+              trackingId="dashboard.table.activity"
+              title="Activity"
+              columns={columns}
+              data={activity.entries}
+              pageSize={10}
+              searchPlaceholder="Search activity…"
+              itemLabel={{ one: "entry", other: "entries" }}
+              emptyMessage="No activity yet."
+            />
+          ) : (
+            <p className="text-muted-foreground">{error ? "Unavailable." : "Loading…"}</p>
+          )}
+        </>
+      )}
     </PreviewShell>
   );
 }

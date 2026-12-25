@@ -176,12 +176,21 @@ only_in "$spare" "$one/.codex/providers/host spare.json"
 
 # A request the model does not answer: the sandbox is Installed with a warning
 # that names the agent and the step, and a later answered sync clears it.
-jq -nc --arg c "$key" '{credential:$c,reason:"the model service turned this request away"}' | curl -fsS --data @- "$model/refuse" >/dev/null
+jq -nc --arg c "$key" '{credential:$c,reason:("the model service turned this request away for "+$c)}' | curl -fsS --data @- "$model/refuse" >/dev/null
 apply sync agents-two
 record '.warning|startswith("agent Keyed: request to the model: ") and contains("turned this request away")'
 record '.entries|any(.result=="warning" and (.detail|contains("turned this request away")))'
 line 'sandbox sync finished with a warning'
 state agents-two installed
+# The activity keeps the warning and its reason, without the credential.
+activity() { # RESULT REASON
+  ok 200 GET '/api/activity?size=1'
+  body --arg id "$op" --arg r "$1" --arg w "$2" --arg c "$key" '.activity[0]|.operation_id==$id and .type=="sandbox" and .summary=="Synced on test-host" and .result==$r and .log and (.reason|contains($w)) and (tostring|contains($c)|not)'
+  sql 'SELECT * FROM activity' >"$tmp/rows"
+  grep -Fq -- "$2" "$tmp/rows"
+  if grep -Fq -- "$key" "$tmp/rows"; then echo 'a credential is in the activity table' >&2; return 1; fi
+}
+activity warning 'turned this request away'
 pair agents-two | jq -e '.warning|startswith("agent Keyed: request to the model: ")' >/dev/null
 state agents-one installed; state agents-three installed
 jq -nc --arg c "$key" '{credential:$c}' | curl -fsS --data @- "$model/accept" >/dev/null
@@ -193,6 +202,7 @@ state agents-two installed
 on_host sh -c "rm $two/.codex/auth.json && mkdir -p $two/.codex/auth.json/blocked"
 start sync agents-two; finished failed
 record '.reason|startswith("agent Keyed: placing credentials: ")'
+activity failed 'agent Keyed: placing credentials: '
 state agents-two failed; state agents-one installed
 on_host rm -r "$two/.codex/auth.json"
 apply sync agents-two
@@ -301,6 +311,10 @@ apply install agents-two; state agents-two installed
 start uninstall agents-two; finished succeeded
 line 'agent Keyed: removing it and its credentials'
 on_host sh -c "! getent passwd claw-agents-two && test ! -e $two"
+# Installed and then uninstalled, nothing of the sandbox links to a log there.
+ok 200 GET '/api/activity?size=50'
+body '[.activity[]|select(.type=="sandbox" and .reference=="agents-two" and .host=="test-host")] as $ran
+  | ($ran|any(.summary=="Installed on test-host")) and ($ran[0].summary=="Uninstalled from test-host") and ($ran|all(.log|not))'
 only_in "$spare"
 
 # #1204: a Codex and a Pi agent in one sandbox. Pi holds a provider of every

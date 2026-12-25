@@ -4,51 +4,48 @@ import { render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import Dashboard from "@/app/dashboard/page";
 
-const answer = (status: number, body: unknown = {}) => {
-  const fetch = vi.fn().mockImplementation(() => Promise.resolve(new Response(JSON.stringify(body), { status })));
+const answer = (status: number, totals: unknown = {}, activity: unknown[] = []) => {
+  const fetch = vi.fn().mockImplementation((path: string) =>
+    Promise.resolve(new Response(JSON.stringify(path === "/api/dashboard" ? totals : { activity, total: activity.length }), { status })),
+  );
   vi.stubGlobal("fetch", fetch);
   return fetch;
 };
 const totals = {
   agents: { total: 3, installed: 2 },
-  hosts: { total: 2, attention: 1 },
-  providers: { total: 1, valid: 0 },
+  hosts: { total: 2, attention: 0 },
+  providers: { total: 2, valid: 0, used: 1 },
   sandboxes: { total: 4, installed: 1 },
 };
-const at = "2026-01-02T03:04:05Z";
+const none = {
+  agents: { total: 0, installed: 0 },
+  hosts: { total: 0, attention: 0 },
+  providers: { total: 0, valid: 0, used: 0 },
+  sandboxes: { total: 0, installed: 0 },
+};
 
 afterEach(() => vi.unstubAllGlobals());
 
 describe("dashboard", () => {
-  it("shows the totals and links each activity to its object and log", async () => {
-    const fetch = answer(200, {
-      ...totals,
-      activity: [
-        { id: "op-1", kind: "host", action: "initialize", status: "failed", subject: "build box", reference: "build", reason: "the host could not be reached over SSH", at },
-        { id: "op-2", kind: "sandbox", action: "install", status: "succeeded", subject: "tools", reference: "tools-id", host: "build", host_name: "build box", at },
-      ],
-    });
+  it("counts sandboxes, hosts and providers and reads the activity", async () => {
+    const fetch = answer(200, totals);
     render(<Dashboard />);
-    expect(await screen.findByText("2 of 3 installed")).toBeVisible();
-    expect(screen.getByText("1 need attention")).toBeVisible();
-    expect(screen.getByText("0 of 1 valid")).toBeVisible();
-    expect(screen.getByText("1 of 4 installed")).toBeVisible();
-    expect(screen.getByText("the host could not be reached over SSH")).toBeVisible();
-    expect(screen.getAllByRole("link", { name: "View log" }).map((link) => link.getAttribute("href"))).toEqual([
-      "/hosts/build/logs/?operation=op-1",
-      "/sandboxes/tools-id/hosts/?host=build&view=details",
-    ]);
-    expect(screen.getByRole("link", { name: "tools" })).toHaveAttribute("href", "/sandboxes/tools-id/overview/");
-    expect(fetch).toHaveBeenCalledWith("/api/dashboard", { credentials: "same-origin", cache: "no-store" });
+    expect(await screen.findByText("1 on a host")).toBeVisible();
+    expect(screen.getByText("All ready")).toBeVisible();
+    expect(screen.getByText("1 used by an agent")).toBeVisible();
+    expect(screen.getByText("No activity yet.")).toBeVisible();
+    for (const path of ["/api/dashboard", "/api/activity?size=50"]) {
+      expect(fetch).toHaveBeenCalledWith(path, { credentials: "same-origin", cache: "no-store" });
+    }
   });
 
-  it("offers the first steps when nothing has happened", async () => {
-    answer(200, { ...totals, hosts: { total: 0, attention: 0 }, activity: null });
+  it("offers the first steps when there is nothing at all", async () => {
+    answer(200, none);
     render(<Dashboard />);
-    expect(await screen.findByText("Nothing has happened yet. Add a provider, then create an agent.")).toBeVisible();
-    expect(screen.getByText("None need attention")).toBeVisible();
-    expect(screen.getByRole("button", { name: "Add provider" })).toBeEnabled();
-    expect(screen.getByRole("button", { name: "Create agent" })).toBeEnabled();
+    expect(await screen.findByText("Nothing to show yet")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Add a host" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Create sandbox" })).toBeEnabled();
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
   });
 
   it("does not show the server's error text", async () => {

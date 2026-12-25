@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/ric03uec/clawrium/backend/kernel/apps/activity"
 	"github.com/ric03uec/clawrium/backend/kernel/apps/agents"
 	"github.com/ric03uec/clawrium/backend/kernel/apps/providers"
 	"github.com/ric03uec/clawrium/backend/kernel/apps/sandboxes"
@@ -101,7 +102,7 @@ func TestPostgresAgents(t *testing.T) {
 		}
 	}
 	exec("CREATE TABLE IF NOT EXISTS hosts (id text PRIMARY KEY, name text NOT NULL DEFAULT '', address text NOT NULL DEFAULT '')")
-	for _, migration := range []string{sandboxes.Migration(), sandboxes.EditMigration(), sandboxes.InstallMigration(), sandboxes.SyncMigration(), sandboxes.UninstallMigration(), sandboxes.AgentMigration(), providers.Migration(), providers.CheckMigration(), agents.Migration(), agents.RemovalMigration(), sandboxes.LogMigration(), sandboxes.TerminalMigration(), agents.CompatibilityMigration(), agents.PiMigration(), agents.ClaudeCodeMigration()} {
+	for _, migration := range []string{sandboxes.Migration(), sandboxes.EditMigration(), sandboxes.InstallMigration(), sandboxes.SyncMigration(), sandboxes.UninstallMigration(), sandboxes.AgentMigration(), providers.Migration(), providers.CheckMigration(), agents.Migration(), agents.RemovalMigration(), sandboxes.LogMigration(), sandboxes.TerminalMigration(), agents.CompatibilityMigration(), agents.PiMigration(), agents.ClaudeCodeMigration(), activity.Migration()} {
 		exec(migration)
 	}
 	key := []byte("01234567890123456789012345678901")
