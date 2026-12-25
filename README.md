@@ -401,8 +401,9 @@ clawctl provider edit codex-key --model gpt-6.1-sol
 clawctl provider delete codex-key              # type the name, or add --yes
 ```
 
-`provider edit` also takes `--description` and `--label` (which replaces all
-labels). Deleting a provider first shows the agents, sandboxes and hosts it
+`provider edit` also takes `--description`, `--label KEY=VALUE` (which replaces
+all labels) and `--remove-label KEY` (which removes one and keeps the rest; repeat
+it to remove more). Deleting a provider first shows the agents, sandboxes and hosts it
 affects. It destroys the server's copy of the credential; the copy on a host
 stays until that sandbox is synced or uninstalled. Each affected agent becomes
 `failed` until you take the provider off it with

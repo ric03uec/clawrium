@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -72,12 +73,14 @@ type providerDelete struct {
 }
 
 type providerEdit struct {
-	Credential  *string           `json:"credential,omitempty"`
-	Model       *string           `json:"model,omitempty"`
-	Description *string           `json:"description,omitempty"`
-	Labels      map[string]string `json:"labels,omitempty"`
-	replace     bool
-	file        string
+	Credential  *string `json:"credential,omitempty"`
+	Model       *string `json:"model,omitempty"`
+	Description *string `json:"description,omitempty"`
+	// An empty set is sent: it removes the last label.
+	Labels  map[string]string `json:"labels,omitzero"`
+	removed []string
+	replace bool
+	file    string
 }
 
 const neverArgument = "an API key is read from a prompt or standard input, never from an argument"
@@ -95,7 +98,7 @@ func providerEditArgs(args []string) (string, providerEdit, error) {
 		case "--credential":
 			request.replace = true
 			continue
-		case "--model", "--description", "--label", "--file":
+		case "--model", "--description", "--label", "--remove-label", "--file":
 		case "--name":
 			return "", request, errors.New("a provider's name cannot be changed")
 		case "--type":
@@ -128,15 +131,29 @@ func providerEditArgs(args []string) (string, providerEdit, error) {
 				request.Labels = map[string]string{}
 			}
 			request.Labels[key] = label
+		case "--remove-label":
+			// Removing applies to what --label has given so far, as in host edit.
+			delete(request.Labels, value)
+			request.removed = append(request.removed, value)
 		}
 	}
 	if request.file != "" && !request.replace {
 		return "", request, errors.New("--file is used with --credential")
 	}
-	if !request.replace && request.Model == nil && request.Description == nil && request.Labels == nil {
-		return "", request, errors.New("provide --credential, --model, --description or --label")
+	if !request.replace && request.Model == nil && request.Description == nil && request.Labels == nil && request.removed == nil {
+		return "", request, errors.New("provide --credential, --model, --description, --label or --remove-label")
 	}
 	return args[0], request, nil
+}
+
+// withoutLabels is never nil, so a set emptied by it is still sent.
+func withoutLabels(labels map[string]string, keys []string) map[string]string {
+	left := map[string]string{}
+	maps.Copy(left, labels)
+	for _, key := range keys {
+		delete(left, key)
+	}
+	return left
 }
 
 // readCredential reads a credential the way its type is given.
@@ -298,7 +315,7 @@ func printProvider(p provider) {
 	}
 	sort.Strings(labels)
 	if len(labels) > 0 {
-		fmt.Printf("Labels: %s\n", strings.Join(labels, ", "))
+		fmt.Printf("Labels: %s\n", printable(strings.Join(labels, ", ")))
 	}
 	fmt.Println(checkLine(p))
 	for _, h := range p.NotApplied {
@@ -388,22 +405,36 @@ func editProvider(c *client, args []string) {
 		fail("provider edit: %v", err)
 	}
 	address := "/api/providers/" + url.PathEscape(name)
-	var v struct {
-		Provider  provider     `json:"provider"`
-		NeedsSync []syncNeeded `json:"needs_sync"`
+	// Each read gets its own value: decoding into a used one would keep the
+	// labels that the next reply no longer has.
+	read := func() provider {
+		var current struct {
+			Provider provider `json:"provider"`
+		}
+		providerResponse(c, "edit", http.MethodGet, address, nil, http.StatusOK, &current)
+		return current.Provider
 	}
 	if request.replace {
-		providerResponse(c, "edit", http.MethodGet, address, nil, http.StatusOK, &v)
+		kind := read().Type
 		types := providerTypes(c)
-		index := slices.IndexFunc(types, func(t providerType) bool { return t.Type == v.Provider.Type })
+		index := slices.IndexFunc(types, func(t providerType) bool { return t.Type == kind })
 		if index < 0 {
-			fail("provider edit: the server does not list the type %s", v.Provider.Type)
+			fail("provider edit: the server does not list the type %s", kind)
 		}
 		credential, err := readCredential(types[index], request.file)
 		if err != nil {
 			fail("provider edit: %v", err)
 		}
 		request.Credential = &credential
+	}
+	// --label replaces the whole set; --remove-label alone takes from the one
+	// the provider has now.
+	if request.Labels == nil && request.removed != nil {
+		request.Labels = withoutLabels(read().Labels, request.removed)
+	}
+	var v struct {
+		Provider  provider     `json:"provider"`
+		NeedsSync []syncNeeded `json:"needs_sync"`
 	}
 	providerResponse(c, "edit", http.MethodPatch, address, request, http.StatusOK, &v)
 	printProvider(v.Provider)

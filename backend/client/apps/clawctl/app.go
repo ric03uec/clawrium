@@ -781,7 +781,7 @@ Commands:
   provider create <name> --type codex-api-key|openrouter-api-key|claude-api-key [--model NAME] [--description TEXT] [--label KEY=VALUE]
                               an API key is read from a prompt or standard input; without --model the
                               service's models are listed to pick the default from
-  provider edit <provider> [--credential [--file PATH]] [--model NAME] [--description TEXT] [--label KEY=VALUE]
+  provider edit <provider> [--credential [--file PATH]] [--model NAME] [--description TEXT] [--label KEY=VALUE] [--remove-label KEY]
                               the API key comes from a prompt or standard input
   provider check <provider>   test the stored credential against the service
   provider delete <provider> [--yes]

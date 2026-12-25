@@ -126,3 +126,44 @@ func TestFormatCharactersArePrintedAsEscapes(t *testing.T) {
 		t.Errorf("notice = %q %+v", notice, request)
 	}
 }
+
+// An emptied label set is sent as {}, which is what removes the last label.
+func TestProviderEditRemovesLabels(t *testing.T) {
+	_, request, err := providerEditArgs([]string{"p", "--remove-label", "zone"})
+	if err != nil || request.Labels != nil || !slices.Equal(request.removed, []string{"zone"}) {
+		t.Fatalf("parsed %+v %v", request, err)
+	}
+	for _, test := range []struct {
+		labels map[string]string
+		keys   []string
+		want   string
+	}{
+		{map[string]string{"zone": "lab"}, []string{"zone"}, `{"labels":{}}`},
+		{map[string]string{"zone": "lab", "team": "a"}, []string{"zone"}, `{"labels":{"team":"a"}}`},
+		{map[string]string{"team": "a"}, []string{"absent"}, `{"labels":{"team":"a"}}`},
+		{nil, []string{"absent"}, `{"labels":{}}`},
+	} {
+		sent, err := json.Marshal(providerEdit{Labels: withoutLabels(test.labels, test.keys)})
+		if err != nil || string(sent) != test.want {
+			t.Errorf("without %v from %v = %s %v, want %s", test.keys, test.labels, sent, err, test.want)
+		}
+	}
+	// --label replaces the set, and flags apply in the order given, as in host edit.
+	for _, test := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"p", "--label", "a=1", "--remove-label", "a"}, `{"labels":{}}`},
+		{[]string{"p", "--remove-label", "a", "--label", "a=1"}, `{"labels":{"a":"1"}}`},
+		{[]string{"p", "--description", "d"}, `{"description":"d"}`},
+	} {
+		_, request, err := providerEditArgs(test.args)
+		sent, _ := json.Marshal(request)
+		if err != nil || string(sent) != test.want {
+			t.Errorf("%v = %s %v, want %s", test.args, sent, err, test.want)
+		}
+	}
+	if _, _, err := providerEditArgs([]string{"p", "--remove-label"}); err == nil || err.Error() != "--remove-label requires a value" {
+		t.Errorf("missing key: %v", err)
+	}
+}

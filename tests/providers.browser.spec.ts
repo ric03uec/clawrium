@@ -453,6 +453,29 @@ test("an operator updates a provider in the browser @provider-1176", async ({ pa
     await expect(details(page)).toContainText(await local(page, changed.provider.credential_changed_at));
     await expect(agentsTable(page).getByRole("row").filter({ hasText: "edit gui second" })).toContainText("configured");
 
+    // #1206: the last label, removed from clawctl, is gone over HTTP and here.
+    cli("", "provider", "edit", "edit gui key", "--remove-label", "surface");
+    expect((await stored(page, "edit gui key")).labels).toEqual({});
+    await page.reload();
+    await expect(details(page)).toBeVisible();
+    await expect(described(page)).not.toContainText("Labels:");
+    // Removed in the browser, it is gone from clawctl. A format character shows escaped.
+    await api(page, "PATCH", "/api/providers/edit%20gui%20key", { labels: { note: "a\u202eb" } });
+    await page.reload();
+    await expect(described(page)).toContainText("Labels: note=a\\u202eb");
+    await page.getByRole("button", { name: "Edit description", exact: true }).click();
+    await form.getByRole("button", { name: "Remove label 1" }).click();
+    await form.getByRole("button", { name: "Save" }).click();
+    await expect(form).toHaveCount(0);
+    await expect(described(page)).not.toContainText("Labels:");
+    expect((await stored(page, "edit gui key")).labels).toEqual({});
+    expect(cli("", "provider", "describe", "edit gui key")).not.toContain("Labels:");
+    // Removed over HTTP, it is gone from clawctl too.
+    await api(page, "PATCH", "/api/providers/edit%20gui%20key", { labels: { surface: "http" } });
+    expect(cli("", "provider", "describe", "edit gui key")).toContain("Labels: surface=http");
+    await api(page, "PATCH", "/api/providers/edit%20gui%20key", { labels: {} });
+    expect(cli("", "provider", "describe", "edit gui key")).not.toContain("Labels:");
+
     const surfaces = [await page.content(), await received(), compose("logs", "--no-color", "server")].join("\n");
     for (const value of [key, next, refused, later, refresh, refreshNext]) expect(surfaces).not.toContain(value);
   } finally {

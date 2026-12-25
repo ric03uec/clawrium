@@ -70,6 +70,37 @@ has edit 'Description: changed from clawctl'; has edit 'Labels: surface=cli, tea
 run edit provider edit 'update cli-key' --description ''
 has edit 'Description: none'; has edit 'Labels: surface=cli, team=a'; unsynced edit
 states installed installed installed installed
+
+printf '%s\n' "$CLAWRIUM_HOSTOPS_PASSWORD" | jq -Rc '{username:"admin",password:.}' |
+  curl -fsS -c "$tmp/cookie" -H 'Content-Type: application/json' --data @- "$CLAWRIUM_HOSTOPS_URL/api/auth/sign-in" >/dev/null
+api() { local path=$1; shift; curl -fsS -b "$tmp/cookie" "$@" "$CLAWRIUM_HOSTOPS_URL$path"; }
+labels_over_http() { api '/api/providers/update%20cli-key' | jq -e --argjson want "$1" '.provider.labels==$want' >/dev/null || { api '/api/providers/update%20cli-key' | jq .provider.labels >&2; return 1; }; }
+unlabelled() { ! grep -q '^Labels:' "$tmp/$1" || { cat "$tmp/$1" >&2; return 1; }; }
+
+# Labels are removed one at a time, down to none, and read the same over HTTP
+# and back. Removing one the provider does not have changes nothing.
+run edit provider edit 'update cli-key' --remove-label team
+has edit 'Labels: surface=cli'; unsynced edit
+run edit provider edit 'update cli-key' --remove-label absent
+has edit 'Labels: surface=cli'
+rejected '--remove-label requires a value' provider edit 'update cli-key' --remove-label
+rejected '--remove-label requires a value' provider edit 'update cli-key' --remove-label ''
+run edit provider edit 'update cli-key' --remove-label surface
+unlabelled edit; unsynced edit; labels_over_http '{}'
+# Set over HTTP, read and then removed from clawctl; cleared over HTTP, read
+# from clawctl. A format character in a label is printed escaped and kept.
+mark=$(printf '\342\200\256')
+jq -nc --arg v "a${mark}b" '{labels:{note:$v}}' |
+  api '/api/providers/update%20cli-key' -X PATCH -H 'Content-Type: application/json' --data @- >/dev/null
+run edit provider describe 'update cli-key'
+has edit 'Labels: note=a\u202eb'
+labels_over_http "$(jq -nc --arg v "a${mark}b" '{note:$v}')"
+api '/api/providers/update%20cli-key' -X PATCH -H 'Content-Type: application/json' --data '{"labels":{}}' >/dev/null
+run edit provider describe 'update cli-key'
+unlabelled edit
+run edit provider edit 'update cli-key' --label surface=cli --label team=a
+has edit 'Labels: surface=cli, team=a'
+states installed installed installed installed
 run added provider describe 'update cli-key'
 
 # Rejections exit non-zero with the reason and change nothing.
@@ -145,9 +176,6 @@ has edit 'Default model: gpt-6-sol'; needs edit one; needs edit two
 states configured configured installed installed
 
 # Same result: the provider and what it affects read the same over HTTP.
-printf '%s\n' "$CLAWRIUM_HOSTOPS_PASSWORD" | jq -Rc '{username:"admin",password:.}' |
-  curl -fsS -c "$tmp/cookie" -H 'Content-Type: application/json' --data @- "$CLAWRIUM_HOSTOPS_URL/api/auth/sign-in" >/dev/null
-api() { curl -fsS -b "$tmp/cookie" "$CLAWRIUM_HOSTOPS_URL$1"; }
 run same provider describe 'update cli-key'
 api '/api/providers/update%20cli-key' | jq -r '.provider | "Name: \(.name)", "Type: \(.type)", "Default model: \(.default_model)",
   "Credential changed: \(.credential_changed_at)", "Labels: \(.labels|to_entries|map(.key+"="+.value)|sort|join(", "))",
