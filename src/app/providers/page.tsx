@@ -657,7 +657,7 @@ function ProviderDetail({
       {error && <Callout trackingId="providers.detail.error" tone="danger" title={error} role="alert" />}
       <SyncNotice needed={needed} />
       <DescriptionCard text={provider.description} onEdit={() => setEditing("details")}>
-        {labels.length > 0 && <p className="break-words text-sm text-muted-foreground">Labels: {labels.join(", ")}</p>}
+        {labels.length > 0 && <p className="break-words text-sm text-muted-foreground">Labels: {printable(labels.join(", "))}</p>}
       </DescriptionCard>
       <Card trackingId="providers.card.credential" className="gap-3 p-4">
         <div>
