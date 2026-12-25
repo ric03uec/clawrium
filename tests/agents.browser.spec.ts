@@ -2,7 +2,7 @@
 // and gives them providers. #1175: the operator changes and deletes them. Runs in an owned host-operations fixture with the test
 // host; every credential is made up.
 import { expect, test, type Page } from "@playwright/test";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { composeArgs, pickerChoices } from "./browser-fixture";
 import { captureScreen } from "./screen-captures";
 import { agentType, chooseProviders, createAgent, openAgent, providerChoice } from "./create-flow";
@@ -459,8 +459,10 @@ test("an operator clones an agent from the list, and neither agent changes the o
 
   cli("", "server", "set", base!);
   cli(password + "\n", "sign-in", "--password-stdin");
-  const help = cli("", "agent", "--help");
-  expect(help).toContain("create");
+  // clawctl answers this with its usage, on stderr and with a failing status.
+  const { stdout, stderr } = spawnSync(clawctl!, ["agent", "--help"], { env, encoding: "utf8" });
+  const help = stdout + stderr;
+  expect(help).toContain("agent create");
   expect(help).not.toMatch(/clone/i);
 
   await api(page, "DELETE", "/api/agents/clone-source", { confirm_name: "Clone Original", hosts: [] });
